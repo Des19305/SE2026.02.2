@@ -181,6 +181,7 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 	player.setup(_create_grid())
 	var far_target := DummyTarget.new(30, Vector2i(3, 1))
 	var non_damageable := Node2D.new()
+	var positionless_target := DummyTarget.new(30)
 
 	var resolved_count := 0
 	combat.attack_resolved.connect(func(_a: Node, _t: Node, _d: int) -> void: resolved_count += 1)
@@ -196,6 +197,10 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 		message = "non-damageable target must fail"
 	elif combat.resolve_attack(player, far_target, 0)["ok"] or combat.resolve_attack(player, far_target, -5)["ok"]:
 		message = "non-positive base_damage must fail"
+	elif combat.resolve_attack(player, positionless_target, 10)["ok"]:
+		message = "positionless target must fail before damage"
+	elif positionless_target.get_current_hp() != 30:
+		message = "positionless target must not take damage"
 	else:
 		var range_result: Dictionary = player.try_attack(far_target, combat)
 		if range_result.get("ok", true) or range_result.get("error", "") != "target_out_of_range":
@@ -208,6 +213,7 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 			message = "failed attacks must not emit attack_resolved"
 
 	non_damageable.free()
+	positionless_target.free()
 	far_target.free()
 	player.free()
 	combat.free()
