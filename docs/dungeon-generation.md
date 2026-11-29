@@ -13,6 +13,7 @@ This document explains what the generator does today, how other modules should c
 | `procedural-dungeon/tests/test_dungeon_generator.gd` | Generator and validator tests. |
 | `procedural-dungeon/tests/test_seed_utils.gd` | Seed utility tests. |
 | `procedural-dungeon/tests/run_tests.gd` | Headless test runner (shared with the Run Management tests). |
+| `procedural-dungeon/tests/benchmark_dungeon_generation.gd` | Standalone headless generation benchmark. |
 | `procedural-dungeon/tests/test_case.gd` | `check()`, `check_eq()` and `expect_error()` helpers used by the tests. |
 
 The script has no `class_name`. Load it with `preload`:
@@ -26,7 +27,7 @@ const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd
 ### `generate_dungeon(seed: int, config: Dictionary) -> Dictionary`
 
 1. Checks `config` with `check_config()`. If it is invalid, returns `INVALID_CONFIG` without generating anything.
-2. Tries up to `config.max_attempts` times (default `DEFAULT_MAX_ATTEMPTS = 10`). Each attempt builds a layout with BSP, then runs `validate_dungeon(dungeon, config)`.
+2. Tries up to `config.max_attempts` times (default `DEFAULT_MAX_ATTEMPTS = 10`, including the first attempt). Each attempt runs BSP and, if it produces a candidate layout, calls `validate_dungeon(dungeon, config)`.
 3. Returns the first valid layout. If no attempt is valid, returns `GENERATION_FAILED`.
 
 Success result (keys from `architecture.md` §7.2, plus two extra keys):
@@ -42,13 +43,13 @@ Success result (keys from `architecture.md` §7.2, plus two extra keys):
 | `generator_version` | `int` | Extra key, see §4 |
 | `attempts` | `int` | Extra key: how many attempts were needed (1 = first try) |
 
-Failure result: the same keys, with `ok = false`, empty `tiles` and `rooms`, `start_cell = boss_cell = Vector2i.ZERO`, and:
+Failure results contain `ok = false`, empty `tiles` and `rooms`, `start_cell = boss_cell = Vector2i.ZERO`, and an `error_message`. The `attempts` field is present only on success.
 
 | `error` | When | `error_message` example |
 |---|---|---|
 | `INVALID_CONFIG` | `check_config()` rejected the config | `missing config key: height` |
 | `GENERATION_FAILED` | Config is valid but no attempt produced a valid dungeon | `No valid dungeon after 10 attempts (attempt 0: only 4 rooms fit, need at least 12 \| ...)` |
-| `INVALID_DUNGEON` | Defined as a constant, not returned by the generator yet (see §7) | |
+| `INVALID_DUNGEON` | Defined as a constant and reserved for a future contract decision (see §8) | |
 
 Callers must check `ok` before using any layout field. `error` is meant for code (`match`, tests); `error_message` is meant for logs and bug reports and its wording may change.
 
@@ -82,8 +83,11 @@ The optional `config` parameter is an addition to the §7.2 signature. Existing 
 ## 3. Determinism and retries
 
 - Every random choice comes from a `RandomNumberGenerator` created for the attempt. Nothing uses the global `randi()` / `randf()`.
-- Attempt `k` (0-based) seeds its RNG with `seed + k * ATTEMPT_SEED_STRIDE`, where `ATTEMPT_SEED_STRIDE = 1_000_003`. Any attempt can therefore be reproduced from the run seed alone, and no unrecorded seed is ever used. This is the strategy `architecture.md` §6.4 still lists as unsettled; it should be copied there once the team agrees.
-- The same seed, config and `GENERATOR_VERSION` give the same `tiles`, `rooms` (same order), `start_cell` and `boss_cell`.
+- Attempt `k` (zero-based) seeds its RNG with `seed + k * 1_000_003`. The first attempt uses the supplied seed directly.
+- A failed layout build or validation check advances to the next attempt when one remains. The first validated layout ends generation. Exhausting the attempt limit returns `GENERATION_FAILED`. Config rejection returns `INVALID_CONFIG` before any attempt.
+- The same seed, config and `GENERATOR_VERSION` give the same `tiles`, `rooms` (same order), `start_cell` and `boss_cell` in a compatible Godot environment.
+
+**Open question for Hiển Long.** Should the current defaults and seed formula in `architecture.md` §6.4 become the agreed retry contract? The default allows 10 attempts, including the first (up to 9 retries).
 
 ### Creating and reading seeds (`seed_utils.gd`)
 
@@ -145,7 +149,33 @@ var grid_result := DungeonGrid.from_dungeon(dungeon)  # Player/Render module (PR
 | 30 × 30, 2–4 rooms, room side 3–6 | Debug (used in tests; not yet agreed) | 100 | All valid |
 | 30 × 30, 8–12 rooms, room side 5–10 | Debug with default room counts | 100 | None generated: BSP fits only about 4 rooms at this size |
 
-Timing for the default config, 1000 seeds, generation + validation + retries, no rendering: average 1.0 ms, p95 1.2 ms (target: average < 100 ms, p95 < 200 ms). Measured on 2026-11-05 with Godot 4.7.2 on Windows 11, on commit `4f92e44`. It has not been re-measured after `e6bf4d7`, which adds more validation checks, and the benchmark is not yet a script in the repository (see §7).
+On 2026-11-05, commit `4f92e44` averaged 1.0 ms with a P95 of 1.2 ms across 1,000 seeds with the default config (Godot 4.7.2, Windows 11). These historical measurements predate the additional validation checks in `e6bf4d7`.
+
+### Benchmark
+
+Run this command from the repository root to benchmark seeds 1 through 1,000 with the default config.
+
+```bash
+godot --headless --path procedural-dungeon --script res://tests/benchmark_dungeon_generation.gd
+```
+
+Use `--seeds=N` and `--start=S` after `--` to change the seed count and starting seed. Add `--out=PATH` to save the report as JSON. This example writes the report to Godot’s user data directory.
+
+```bash
+godot --headless --path procedural-dungeon --script res://tests/benchmark_dungeon_generation.gd -- --seeds=100 --start=2000 --out=user://dungeon-generation-benchmark.json
+```
+
+The report includes the Godot version, OS, processor name and logical core count, generator version, seed range, and effective config. Each timing sample measures one generator call, including validation, any retries, and final failure handling. The sample excludes scene setup and rendering. The existing tests cover layout determinism separately.
+
+| Metric | Meaning | Benchmark result |
+|---|---|---|
+| Average (ms) | Mean wall time across all measured seeds | 1.254 |
+| P95 (ms) | Wall time at rank `ceil(0.95 × N)` in the sorted sample | 1.494 |
+| Total generation attempts | Sum of the initial attempts and all retries | 1,000 |
+| Total retries | Attempts after the first for each seed, including retries on seeds that ultimately fail | 0 |
+| Final failures | Seeds that returned `GENERATION_FAILED` after using the full attempt budget | 0 |
+
+Measured on 2026-11-29: seeds 1–1,000, default config (`width` 50, `height` 50, `min_rooms` 8, `max_rooms` 12, `min_room_size` 5, `max_room_size` 10, `max_attempts` 10), Godot 4.7.2-stable (official, ed1daf0bf), Windows, Intel Core i5-11400H @ 2.70GHz (12 logical cores), generator version 1. A second run gave 1.236 ms average and 1.479 ms P95. Timings depend on the machine; attempt, retry and failure counts depend only on the seed range and config.
 
 ## 7. Running the tests
 
@@ -159,17 +189,15 @@ At `e6bf4d7`: 39 tests, 39 passed (19 generator tests, 20 Run Management tests).
 
 The checks were confirmed to catch real faults: disabling `check_config()` or the overlap check makes three tests fail.
 
-The current `.github/workflows/ci.yml` validates the Godot project in `procedural-dungeon/` and runs the shared automated test suite with `godot --headless --path . -s res://tests/run_tests.gd`. The runner automatically discovers `test_*.gd` scripts in `procedural-dungeon/tests/`, including Dungeon Generation and Run Management tests, and exits nonzero on failures or unexpected script errors.
+The current `.github/workflows/ci.yml` validates the Godot project in `procedural-dungeon/` and runs the shared automated test suite with `godot --headless --path . -s res://tests/run_tests.gd`. The runner automatically discovers `test_*.gd` scripts in `procedural-dungeon/tests/`, including Dungeon Generation and Run Management tests, and exits nonzero on failures or unexpected script errors. The benchmark is not a `test_*.gd` file, so CI does not run it; run it separately using the command above.
 
 ## 8. Open items
 
 | Item | Needs |
 |---|---|
-| Add the retry strategy (§3) to `architecture.md` §6.4 | Agreement from Long (docs owner) |
 | Accept the optional `config` parameter of `validate_dungeon` | Agreement from Long (shared API) |
 | Agree on a debug config for 30 × 30 | Team decision; tests currently use 2–4 rooms, side 3–6 |
 | Return `INVALID_DUNGEON` somewhere, or remove the constant | Team decision; today only Run Management re-validates and it reports a text message |
-| Commit a benchmark script (1000 seeds, average/p95, failures, retries) | Nguyễn Thanh Hùng (Dungeon Generation and seed-reliability benchmark) |
 | Merge `tests/run_tests.gd` with the runner in PR #7 | Agreement with Duy (both PRs add this file) |
 | Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Hùng (seed utilities) / Long (Inventory/Equipment UI and HUD integration) |
 | Run record retention is finalized at 70 days (`RECORD_RETENTION_DAYS = 70`) | Nguyễn Thanh Hùng (Run Management Backend owner) |
