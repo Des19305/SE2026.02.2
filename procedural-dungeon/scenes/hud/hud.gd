@@ -1,16 +1,21 @@
 class_name HUD
 extends CanvasLayer
 
+const ATTACK_STATUS_DURATION := 1.5
+
 var _player: Player
 var _equipment_manager: EquipmentManager
 var _inventory_manager: InventoryManager
 var _run_manager: Node
+var _combat_manager: Node
 var _current_hp: int = 100
 var _max_hp: int = 100
 var _seed: String = "—"
 var _inventory_used: int = 0
 var _inventory_capacity: int = 12
 var _equipment: Dictionary = {}
+var _attack_status: String = ""
+var _attack_status_timer: float = 0.0
 var _wired := false
 
 
@@ -33,11 +38,21 @@ func _ready() -> void:
 	_refresh_ui()
 
 
+func _process(delta: float) -> void:
+	if _attack_status_timer <= 0.0:
+		return
+	_attack_status_timer = maxf(_attack_status_timer - delta, 0.0)
+	if _attack_status_timer == 0.0:
+		_attack_status = ""
+		_refresh_ui()
+
+
 func setup(
 	player: Player,
 	equipment_manager: EquipmentManager,
 	inventory_manager: InventoryManager,
-	run_manager: Node
+	run_manager: Node,
+	combat_manager: Node = null
 ) -> void:
 	if _wired:
 		return
@@ -46,10 +61,15 @@ func setup(
 	_equipment_manager = equipment_manager
 	_inventory_manager = inventory_manager
 	_run_manager = run_manager
+	_combat_manager = combat_manager
 	_wired = true
 
 	_player.health_changed.connect(_refresh_hp)
 	_player.max_hp_changed.connect(_refresh_max_hp)
+	if _player.has_signal("attack_triggered"):
+		_player.attack_triggered.connect(_on_attack_triggered)
+	if _combat_manager != null and _combat_manager.has_signal("attack_resolved"):
+		_combat_manager.attack_resolved.connect(_on_attack_resolved)
 	_equipment_manager.equipment_changed.connect(_refresh_equipment)
 	_equipment_manager.equipment_slots_changed.connect(_refresh_equipment)
 	_inventory_manager.inventory_changed.connect(_refresh_inventory)
@@ -103,7 +123,24 @@ func _refresh_inventory(_items: Array) -> void:
 
 func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_seed = str(run_seed)
+	_attack_status = ""
+	_attack_status_timer = 0.0
 	_refresh_initial_state()
+
+
+func _on_attack_triggered(_direction: Vector2i) -> void:
+	if _attack_status_timer <= 0.0 or _attack_status == "Attack: Swing":
+		_attack_status = "Attack: Swing"
+		_attack_status_timer = ATTACK_STATUS_DURATION
+		_refresh_ui()
+
+
+func _on_attack_resolved(attacker: Node, _target: Node, damage: int) -> void:
+	if attacker != _player:
+		return
+	_attack_status = "Attack: Hit (-%d HP)" % damage
+	_attack_status_timer = ATTACK_STATUS_DURATION
+	_refresh_ui()
 
 
 func _refresh_ui() -> void:
@@ -135,3 +172,10 @@ func _refresh_ui() -> void:
 			var item_id: String = _equipment[slot_id]
 			lines.append("%s: %s" % [slot_id, item_id if item_id != "" else "—"])
 		equipment_label.text = "Equipment:\n" + "\n".join(lines)
+
+	var attack_label := get_node_or_null(
+		"MarginContainer/VBoxContainer/AttackLabel"
+	)
+	if attack_label != null:
+		attack_label.visible = not _attack_status.is_empty()
+		attack_label.text = _attack_status
