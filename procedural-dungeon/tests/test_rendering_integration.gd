@@ -317,10 +317,24 @@ func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> v
 			check(grid != null, "%s: renderer.grid should be set" % label)
 			if grid == null:
 				continue
+			var dungeon: Dictionary = start_result["dungeon"]
+			var generated_start: Vector2i = dungeon["start_cell"]
 			check_eq(Vector2i(grid.width, grid.height), Vector2i(config["width"], config["height"]), "%s: grid size" % label)
+			check_eq(Vector2i(grid.width, grid.height), Vector2i(dungeon["width"], dungeon["height"]), "%s: generated grid size" % label)
+			var mismatch := Vector2i(-1, -1)
+			for y in dungeon["height"]:
+				for x in dungeon["width"]:
+					var cell := Vector2i(x, y)
+					if grid.is_walkable(cell) != (dungeon["tiles"][y][x] == GridScript.FLOOR):
+						mismatch = cell
+						break
+				if mismatch != Vector2i(-1, -1):
+					break
+			check_eq(mismatch, Vector2i(-1, -1), "%s: renderer grid differs from generated tiles" % label)
+			check_eq(grid.start_cell, generated_start, "%s: renderer start cell" % label)
 			check(main.player.grid == grid, "%s: player and renderer should share grid" % label)
-			check_eq(main.player.cell, grid.start_cell, "%s: player spawn cell" % label)
-			check_eq(main.player.position, grid.cell_center(grid.start_cell), "%s: player spawn position" % label)
+			check_eq(main.player.cell, generated_start, "%s: player spawn cell" % label)
+			check_eq(main.player.global_position, renderer.to_global(grid.cell_center(generated_start)), "%s: player spawn position" % label)
 
 			var viewport_size: Vector2 = main.get_viewport().get_visible_rect().size
 			var world_width: float = viewport_size.x / maxf(camera.zoom.x, 0.001)
