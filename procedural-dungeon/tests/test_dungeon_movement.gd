@@ -113,14 +113,20 @@ func test_player_blocked_by_walls() -> String:
     var player: Player = PlayerScript.new()
     player.setup(_grid())
     var message := ""
-    if player.try_move(Vector2i.UP)["ok"] != false or player.cell != Vector2i(1, 1):
+    var up_position := player.position
+    if player.try_move(Vector2i.UP)["ok"] != false or player.cell != Vector2i(1, 1) or player.position != up_position:
         message = "wall above did not block"
-    elif player.try_move(Vector2i.LEFT)["ok"] != false or player.cell != Vector2i(1, 1):
-        message = "wall on the left did not block"
-    elif player.try_move(Vector2i.RIGHT)["ok"] != true or player.cell != Vector2i(2, 1):
-        message = "could not walk onto floor"
-    elif player.try_move(Vector2i.DOWN)["ok"] != false or player.cell != Vector2i(2, 1):
-        message = "inner wall did not block"
+    if message.is_empty():
+        var left_position := player.position
+        if player.try_move(Vector2i.LEFT)["ok"] != false or player.cell != Vector2i(1, 1) or player.position != left_position:
+            message = "wall on the left did not block"
+    if message.is_empty():
+        if player.try_move(Vector2i.RIGHT)["ok"] != true or player.cell != Vector2i(2, 1):
+            message = "could not walk onto floor"
+    if message.is_empty():
+        var down_position := player.position
+        if player.try_move(Vector2i.DOWN)["ok"] != false or player.cell != Vector2i(2, 1) or player.position != down_position:
+            message = "inner wall did not block"
     player.free()
     return message
 

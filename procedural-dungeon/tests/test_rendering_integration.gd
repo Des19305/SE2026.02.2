@@ -259,6 +259,109 @@ func test_camera_covers_dungeon_with_reasonable_padding() -> void:
 	await _remove_fixture(fixture)
 
 
+func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	if main == null:
+		await _remove_fixture(fixture)
+		return
+	await _process_frame()
+
+	var renderer: DungeonRenderer = _find_renderer(main)
+	var camera: Camera2D = _find_camera(main)
+	if renderer == null or main.player == null or camera == null:
+		check(false, "Main should own renderer, player, and camera")
+		await _remove_fixture(fixture)
+		return
+
+	var configs := [
+		CONFIG,
+		{
+			"width": 30,
+			"height": 30,
+			"min_rooms": 2,
+			"max_rooms": 4,
+			"min_room_size": 3,
+			"max_room_size": 6,
+		},
+		{
+			"width": 20,
+			"height": 20,
+			"min_rooms": 2,
+			"max_rooms": 4,
+			"min_room_size": 3,
+			"max_room_size": 5,
+		},
+		{
+			"width": 60,
+			"height": 40,
+			"min_rooms": 6,
+			"max_rooms": 10,
+			"min_room_size": 4,
+			"max_room_size": 8,
+		},
+	]
+	var seeds := [0, 1, 7, 42, 99, 12345]
+
+	for config in configs:
+		for seed_value in seeds:
+			main.run_manager.end_run(true, "multi-seed test")
+			var start_result: Dictionary = main.start_run(seed_value, config)
+			var label := "seed %d (%dx%d)" % [seed_value, config["width"], config["height"]]
+			check(start_result["ok"], "%s: start_run failed: %s" % [label, start_result.get("error", "")])
+			if not start_result["ok"]:
+				continue
+			await _process_frame()
+
+			var grid: DungeonGrid = renderer.grid
+			check(grid != null, "%s: renderer.grid should be set" % label)
+			if grid == null:
+				continue
+			var dungeon: Dictionary = start_result["dungeon"]
+			var generated_start: Vector2i = dungeon["start_cell"]
+			check_eq(Vector2i(grid.width, grid.height), Vector2i(config["width"], config["height"]), "%s: grid size" % label)
+			check_eq(Vector2i(grid.width, grid.height), Vector2i(dungeon["width"], dungeon["height"]), "%s: generated grid size" % label)
+			var mismatch := Vector2i(-1, -1)
+			for y in dungeon["height"]:
+				for x in dungeon["width"]:
+					var cell := Vector2i(x, y)
+					if grid.is_walkable(cell) != (dungeon["tiles"][y][x] == GridScript.FLOOR):
+						mismatch = cell
+						break
+				if mismatch != Vector2i(-1, -1):
+					break
+			check_eq(mismatch, Vector2i(-1, -1), "%s: renderer grid differs from generated tiles" % label)
+			check_eq(grid.start_cell, generated_start, "%s: renderer start cell" % label)
+			check(main.player.grid == grid, "%s: player and renderer should share grid" % label)
+			check_eq(main.player.cell, generated_start, "%s: player spawn cell" % label)
+			check_eq(main.player.global_position, renderer.to_global(grid.cell_center(generated_start)), "%s: player spawn position" % label)
+
+			var viewport_size: Vector2 = main.get_viewport().get_visible_rect().size
+			var world_width: float = viewport_size.x / maxf(camera.zoom.x, 0.001)
+			var world_height: float = viewport_size.y / maxf(camera.zoom.y, 0.001)
+			var dungeon_width: float = grid.width * DungeonGrid.CELL_SIZE
+			var dungeon_height: float = grid.height * DungeonGrid.CELL_SIZE
+			check(world_width >= dungeon_width * 1.05, "%s: camera width coverage" % label)
+			check(world_height >= dungeon_height * 1.05, "%s: camera height coverage" % label)
+
+			var moved := false
+			for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+				var target: Vector2i = main.player.cell + direction
+				var before_cell: Vector2i = main.player.cell
+				var move_result: Dictionary = main.player.try_move(direction)
+				if grid.is_walkable(target):
+					check(move_result["ok"], "%s: walkable step to %s should succeed" % [label, target])
+					if move_result["ok"]:
+						moved = true
+						break
+				else:
+					check(not move_result["ok"], "%s: blocked step to %s should fail" % [label, target])
+					check_eq(main.player.cell, before_cell, "%s: blocked step should keep player cell" % label)
+			check(moved, "%s: player should have at least one walkable neighbor from start" % label)
+
+	await _remove_fixture(fixture)
+
+
 func test_hud_remains_compatible_after_rendering_start() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]

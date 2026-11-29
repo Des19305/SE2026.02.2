@@ -30,12 +30,31 @@ const DEBUG_CONFIG := {
 	"min_room_size": 3,
 	"max_room_size": 6,
 }
+## Minimum supported square size from RunConfigValidator (20x20).
+const MIN_SIZE_CONFIG := {
+	"width": 20,
+	"height": 20,
+	"min_rooms": 2,
+	"max_rooms": 4,
+	"min_room_size": 3,
+	"max_room_size": 5,
+}
+## Non-square rectangular configuration.
+const RECT_CONFIG := {
+	"width": 60,
+	"height": 40,
+	"min_rooms": 6,
+	"max_rooms": 10,
+	"min_room_size": 4,
+	"max_room_size": 8,
+}
+const SUPPORTED_CONFIGS := [CONFIG, DEBUG_CONFIG, MIN_SIZE_CONFIG, RECT_CONFIG]
 const SEEDS := [0, 1, 7, 42, 99, 2024, 12345, 65535, 999999, 2147483647]
 const DIRECTIONS := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 
 
 func test_grid_matches_generated_tiles() -> void:
-	for config in [CONFIG, DEBUG_CONFIG]:
+	for config in SUPPORTED_CONFIGS:
 		for seed_value in SEEDS:
 			var dungeon := DungeonGenerator.generate_dungeon(seed_value, config)
 			var label := _label(seed_value, config)
@@ -53,26 +72,27 @@ func test_grid_matches_generated_tiles() -> void:
 
 
 func test_player_spawns_on_start_cell_of_generated_dungeon() -> void:
-	for seed_value in SEEDS:
-		var dungeon := DungeonGenerator.generate_dungeon(seed_value, CONFIG)
-		var label := _label(seed_value, CONFIG)
-		if not _check_generated(dungeon, label):
-			continue
-		var grid: DungeonGrid = GridScript.from_dungeon(dungeon)["grid"]
-		var renderer: DungeonRenderer = RendererScript.new()
-		var player: Player = PlayerScript.new()
-		renderer.setup(grid)
-		renderer.add_child(player)
-		var result := player.setup(grid)
-		check(result["ok"], "%s: player setup failed: %s" % [label, result["error"]])
-		check_eq(player.cell, dungeon["start_cell"], "%s player cell" % label)
-		check_eq(player.position, grid.cell_center(dungeon["start_cell"]), "%s player position" % label)
-		check(renderer.grid == player.grid, "%s: renderer and player use different grids" % label)
-		renderer.free()
+	for config in SUPPORTED_CONFIGS:
+		for seed_value in SEEDS:
+			var dungeon := DungeonGenerator.generate_dungeon(seed_value, config)
+			var label := _label(seed_value, config)
+			if not _check_generated(dungeon, label):
+				continue
+			var grid: DungeonGrid = GridScript.from_dungeon(dungeon)["grid"]
+			var renderer: DungeonRenderer = RendererScript.new()
+			var player: Player = PlayerScript.new()
+			renderer.setup(grid)
+			renderer.add_child(player)
+			var result := player.setup(grid)
+			check(result["ok"], "%s: player setup failed: %s" % [label, result["error"]])
+			check_eq(player.cell, dungeon["start_cell"], "%s player cell" % label)
+			check_eq(player.position, grid.cell_center(dungeon["start_cell"]), "%s player position" % label)
+			check(renderer.grid == player.grid, "%s: renderer and player use different grids" % label)
+			renderer.free()
 
 
 func test_player_walks_to_boss_and_walls_block() -> void:
-	for config in [CONFIG, DEBUG_CONFIG]:
+	for config in SUPPORTED_CONFIGS:
 		for seed_value in SEEDS:
 			var dungeon := DungeonGenerator.generate_dungeon(seed_value, config)
 			var label := _label(seed_value, config)
