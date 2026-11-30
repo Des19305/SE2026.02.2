@@ -5,6 +5,8 @@ const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const ItemDatabaseScript := preload("res://scripts/inventory/item_database.gd")
 const InventoryManagerScript := preload("res://scripts/inventory/inventory_manager.gd")
 const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manager.gd")
+const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
@@ -20,6 +22,8 @@ const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 var run_manager
 var item_database: ItemDatabase
 var player: Player
+var combat_manager
+var _combat_targets_by_cell: Dictionary = {}
 var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
@@ -30,6 +34,7 @@ var dungeon_camera: Camera2D
 var inventory_ui
 var hotbar_ui
 var ui_layer: CanvasLayer
+var _player_defeat_handled := false
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -64,6 +69,10 @@ func _ready() -> void:
 	player = PlayerScript.new()
 	dungeon_renderer.add_child(player)
 
+	combat_manager = CombatManagerScript.new()
+	add_child(combat_manager)
+	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	equipment_manager = EquipmentManagerScript.new(
 		item_database,
@@ -75,9 +84,16 @@ func _ready() -> void:
 	hud = HUDScene.instantiate()
 	add_child(hud)
 	if hud is HUD:
-		hud.setup(player, equipment_manager, inventory_manager, run_manager)
+		hud.setup(
+			player,
+			equipment_manager,
+			inventory_manager,
+			run_manager,
+			combat_manager
+		)
 
 	run_manager.run_started.connect(_on_run_started)
+	player.died.connect(_on_player_died)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -105,13 +121,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key_event := event as InputEventKey
 	if not key_event.pressed or key_event.echo:
 		return
-	if key_event.keycode != KEY_E:
-		return
-	if inventory_ui == null:
-		return
-
-	get_viewport().set_input_as_handled()
-	inventory_ui.toggle_inventory()
+	if key_event.keycode == KEY_E:
+		if inventory_ui == null:
+			return
+		get_viewport().set_input_as_handled()
+		inventory_ui.toggle_inventory()
+	elif key_event.keycode == KEY_T:
+		get_viewport().set_input_as_handled()
+		toggle_test_target_in_front()
 
 
 func _on_run_started(_seed: int, dungeon: Dictionary) -> void:
@@ -124,9 +141,20 @@ func _on_run_started(_seed: int, dungeon: Dictionary) -> void:
 	if not player_setup["ok"]:
 		return
 
+	_player_defeat_handled = false
+	_clear_combat_targets()
 	dungeon_grid = new_grid
 	dungeon_renderer.setup(new_grid)
 	_frame_camera(new_grid)
+
+
+func _on_player_died(_source: Node) -> void:
+	if _player_defeat_handled:
+		return
+	_player_defeat_handled = true
+	if run_manager == null:
+		return
+	run_manager.end_run(false, "player died")
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
@@ -168,3 +196,49 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 	if item_database == null:
 		return {"ok": false, "error": "Production composition is not ready"}
 	return item_database.register_definition(definition)
+
+
+func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
+	if target != null and is_instance_valid(target):
+		return target
+	return null
+
+
+func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
+	if dungeon_grid == null or not dungeon_grid.is_walkable(target_cell):
+		return null
+	if _get_attack_target_at_cell(target_cell) != null:
+		return null
+	var dummy := CombatDummyScript.new()
+	dungeon_renderer.add_child(dummy)
+	dummy.setup(target_cell, dungeon_grid, initial_hp)
+	_combat_targets_by_cell[target_cell] = dummy
+	dummy.died.connect(_on_combat_target_died.bind(target_cell, dummy))
+	return dummy
+
+
+func toggle_test_target_in_front() -> Node:
+	if player == null:
+		return null
+	var target_cell: Vector2i = player.cell + player.facing_direction
+	var existing: Node = _get_attack_target_at_cell(target_cell)
+	if existing != null:
+		_combat_targets_by_cell.erase(target_cell)
+		existing.queue_free()
+		return null
+	return spawn_test_target(target_cell)
+
+
+func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
+	if _combat_targets_by_cell.get(target_cell, null) == target:
+		_combat_targets_by_cell.erase(target_cell)
+	if is_instance_valid(target):
+		target.queue_free()
+
+
+func _clear_combat_targets() -> void:
+	for target in _combat_targets_by_cell.values():
+		if is_instance_valid(target):
+			target.queue_free()
+	_combat_targets_by_cell.clear()
