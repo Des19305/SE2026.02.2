@@ -47,6 +47,25 @@ class DummyTarget:
 		return {"ok": true, "hp": _hp, "defeated": _defeated}
 
 
+class PositionlessTarget:
+	extends Node2D
+
+	var _hp: int = 30
+
+	func _init(initial_hp: int = 30) -> void:
+		_hp = initial_hp
+
+	func get_current_hp() -> int:
+		return _hp
+
+	func is_alive() -> bool:
+		return _hp > 0
+
+	func take_damage(amount: int, _source: Node = null) -> Dictionary:
+		_hp = maxi(_hp - amount, 0)
+		return {"ok": true, "hp": _hp, "defeated": _hp == 0}
+
+
 func _create_grid() -> DungeonGrid:
 	var dungeon := {
 		"ok": true,
@@ -180,11 +199,16 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
 	var far_target := DummyTarget.new(30, Vector2i(3, 1))
+	var valid_target := DummyTarget.new(30, Vector2i(2, 1))
 	var non_damageable := Node2D.new()
-	var positionless_target := DummyTarget.new(30)
+	var positionless_target := PositionlessTarget.new(30)
+	var positionless_attacker := Node2D.new()
 
 	var resolved_count := 0
 	combat.attack_resolved.connect(func(_a: Node, _t: Node, _d: int) -> void: resolved_count += 1)
+
+	var target_pos_result: Dictionary = combat.resolve_attack(player, positionless_target, 10)
+	var attacker_pos_result: Dictionary = combat.resolve_attack(positionless_attacker, valid_target, 10)
 
 	var message := ""
 	if combat.resolve_attack(null, far_target, 10)["ok"]:
@@ -197,10 +221,14 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 		message = "non-damageable target must fail"
 	elif combat.resolve_attack(player, far_target, 0)["ok"] or combat.resolve_attack(player, far_target, -5)["ok"]:
 		message = "non-positive base_damage must fail"
-	elif combat.resolve_attack(player, positionless_target, 10)["ok"]:
-		message = "positionless target must fail before damage"
+	elif target_pos_result.get("ok", true) or target_pos_result.get("error", "") != "target_position_missing":
+		message = "positionless target must fail with target_position_missing"
 	elif positionless_target.get_current_hp() != 30:
 		message = "positionless target must not take damage"
+	elif attacker_pos_result.get("ok", true) or attacker_pos_result.get("error", "") != "attacker_position_missing":
+		message = "positionless attacker must fail with attacker_position_missing"
+	elif valid_target.get_current_hp() != 30:
+		message = "target must not take damage from positionless attacker"
 	else:
 		var range_result: Dictionary = player.try_attack(far_target, combat)
 		if range_result.get("ok", true) or range_result.get("error", "") != "target_out_of_range":
@@ -213,7 +241,9 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 			message = "failed attacks must not emit attack_resolved"
 
 	non_damageable.free()
+	positionless_attacker.free()
 	positionless_target.free()
+	valid_target.free()
 	far_target.free()
 	player.free()
 	combat.free()
