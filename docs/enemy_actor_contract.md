@@ -112,6 +112,12 @@ Returns `{"ok": bool, "error": String, "enemy": Enemy}` (`"enemy"` is `null` on 
 - Independent from `Player` with no shared damageable base class or `Player` refactoring.
 - `Main` references `Enemy` via `preload("res://scenes/enemies/enemy.gd")` so headless runs and tests do not rely on a pre-populated global script class cache.
 
+### Responsibility Allocation
+
+- **Enemy AI:** Trần Văn Duy is the responsible owner for Enemy AI.
+- This allocation does not expand the scope or acceptance criteria of Issue 10/#25 or other existing issues.
+- Enemy AI work must be implemented through separately agreed Issue scope and must preserve the existing out-of-scope boundaries below.
+
 ### Out of Scope for Issue 10 (#25)
 
 - Enemy AI, pathfinding, movement, or player-blocking behavior.

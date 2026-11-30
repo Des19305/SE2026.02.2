@@ -188,14 +188,15 @@ Item Database lưu metadata; không trực tiếp tính toán hoặc apply effec
 - **Equipment Manager:** Quản lý equipment state, slot, compatibility, reservation, tổng hợp effects và điều phối việc cập nhật effects khi equipment thay đổi.
 - **Item Database:** Cung cấp Item Definition, item type, tags, slot requirements và effects.
 - **Inventory Manager:** Quản lý item count và phối hợp transfer item với Equipment Manager.
-- **Player/Stat handling:** Long phụ trách; chịu trách nhiệm xử lý và áp dụng stat/effects lên Player thông qua interface được thống nhất.
+- **Inventory/Equipment UI:** Long phụ trách triển khai và tích hợp UI; đây không tự động chuyển ownership của Inventory Manager hoặc Run Management backend.
+- **Player/Stat handling:** Duy phụ trách triển khai Player, Player Stats và áp dụng stat/effects qua interface đã thống nhất. Duy phối hợp Player-related implementation và integration; Long vẫn phụ trách architecture và integration coordination.
 - **Combat:** Sử dụng các stat/effect interface đã thống nhất; không mở rộng hoặc triển khai Combat trong phạm vi cập nhật Issue #5 shared contract.
 
 ### 5.3. Effect Integration Boundary
 
 Equipment Manager không trực tiếp sửa các stat nội bộ của Player.
 
-Khi equipment thay đổi, Equipment Manager điều phối việc cập nhật effects dựa trên equipment state mới. Player/Stat handling chịu trách nhiệm áp dụng stat changes.
+Khi equipment thay đổi, Equipment Manager điều phối việc cập nhật effects dựa trên equipment state mới. Duy, với vai trò Player/Stat handling, chịu trách nhiệm triển khai và áp dụng stat changes; Long phối hợp architecture và integration giữa các module.
 
 Effects phải được đồng bộ chính xác theo equipment state hiện hành, tránh cộng chồng lặp hoặc không gỡ được effects khi unequip/replace.
 

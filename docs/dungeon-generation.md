@@ -169,8 +169,8 @@ CI does not run these tests yet. `ci.yml` validates the empty `project.godot` in
 | Accept the optional `config` parameter of `validate_dungeon` | Agreement from Long (shared API) |
 | Agree on a debug config for 30 × 30 | Team decision; tests currently use 2–4 rooms, side 3–6 |
 | Return `INVALID_DUNGEON` somewhere, or remove the constant | Team decision; today only Run Management re-validates and it reports a text message |
-| Commit a benchmark script (1000 seeds, average/p95, failures, retries) | Issue for AC-ENG-03 |
-| Make CI run `tests/run_tests.gd` on `procedural-dungeon/` | CI owner |
+| Commit a benchmark script (1000 seeds, average/p95, failures, retries) | Nguyễn Thanh Hùng (Dungeon Generation and seed-reliability benchmark) |
+| Make CI run `tests/run_tests.gd` on `procedural-dungeon/` | Long (CI and integration owner) |
 | Merge `tests/run_tests.gd` with the runner in PR #7 | Agreement with Duy (both PRs add this file) |
-| Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Kiên (Run Management, HUD) |
-| Run record retention is 70 days in `run_manager.gd`; review on PR #6 asks for 35 | Kiên / Long (Run Management) |
+| Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Hùng (seed utilities) / Long (Inventory/Equipment UI and HUD integration) |
+| Run record retention is 70 days in `run_manager.gd`; review on PR #6 asks for 35 | Retention requirement is unresolved; ownership remains to be determined |

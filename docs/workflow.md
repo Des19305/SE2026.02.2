@@ -14,14 +14,18 @@ Each team member owns a primary area of responsibility. Members should coordinat
 
 | Member | Role | Primary Responsibilities |
 |---|---|---|
-| Nguyễn Trọng Hiển Long | Team Lead & Integration | Manage backlog, GitHub Issues, project structure, coding conventions, integration, merge conflicts, CI, pull request reviews, and documentation. |
-| Nguyễn Thanh Hùng | Dungeon Generation | Implement grid-based dungeon generation, seed-based reproducibility, connectivity validation, start and boss positions, unit tests, property tests, and performance benchmarks. |
-| Trần Văn Duy | Player & Combat | Implement player movement, collision, health, attacks, damage handling, three enemy types, and coordinate boss behavior and win/loss conditions. |
-| Đặng Chí Kiên | Inventory, UI & Run Management | Implement inventory, item usage, HUD, seed display, run status, replay functionality, and tests for inventory, seed retention, and replay. |
+| Nguyễn Trọng Hiển Long | Team Lead, Integration & Architecture | Manage backlog, GitHub Issues, project structure, coding conventions, integration, merge conflicts, CI, pull request reviews, architecture coordination, and documentation. Own Inventory/Equipment UI implementation and integration; this does not transfer Inventory Manager or Run Management backend ownership. |
+| Nguyễn Thanh Hùng | Dungeon Generation & Seed Reliability | Implement grid-based dungeon generation, seed-based reproducibility, connectivity validation, start and boss positions. Own dungeon-specific unit tests, property tests, determinism tests, and performance benchmarks. |
+| Trần Văn Duy | Player, Stats & Combat | Implement player movement, collision, health, player stats, attacks, damage handling, enemy AI, three enemy types, and coordinate boss behavior and win/loss conditions. |
+| Đặng Chí Kiên | Limited Run Management Verification | Remain responsible for Issue #13 verification until its agreed progress checkpoint. This does not assign inventory, UI, or Run Management backend implementation beyond that issue. |
 
 ### 2.1. Shared Responsibilities
 
 - Every member is responsible for the correctness, testing, and documentation of their own changes.
+- Hùng is responsible for testing and benchmarking work specific to Dungeon Generation and seed reliability; module owners remain responsible for testing their own modules.
+- Long owns Inventory/Equipment UI implementation and integration, but does not automatically own Inventory Manager or Run Management backend implementation.
+- Duy owns Player, Player Stats, Combat, and Enemy AI implementation; Long remains responsible for integration and architecture coordination.
+- Kiên remains assigned to Issue #13 verification until its agreed progress checkpoint.
 - Members must follow the shared API contracts in `architecture.md`, especially Section 7.
 - Members must notify affected teammates before changing shared function signatures, return structures, signals, or module responsibilities.
 - The team lead coordinates integration but does not replace the technical responsibility of individual module owners.
@@ -128,10 +132,10 @@ Each team member should work on a separate branch based on their assigned respon
 
 | Team Member | Suggested Branch | Main Responsibilities |
 |---|---|---|
-| Member 1 — Hiển Long | `ci/setup-validation` | CI setup, project structure, integration, and code review |
-| Member 2 — Thanh Hùng | `feature/dungeon-generation` | Dungeon generator, seed reproducibility, and unit/property tests |
-| Member 3 — Văn Duy | `feature/player-combat` | Player mechanics, combat, enemies, and boss |
-| Member 4 — Chí Kiên | `feature/inventory-run-management` | Inventory, UI, seed management, and replay |
+| Member 1 — Hiển Long | `ci/setup-validation` | CI setup, project structure, integration, architecture coordination, code review, and Inventory/Equipment UI implementation |
+| Member 2 — Thanh Hùng | `feature/dungeon-generation` | Dungeon generator, seed reproducibility, dungeon-specific tests, seed reliability, and dungeon benchmarks |
+| Member 3 — Văn Duy | `feature/player-combat` | Player mechanics, Player Stats, combat, Enemy AI, enemies, and boss |
+| Member 4 — Chí Kiên | `feature/inventory-run-management` | Limited Run Management verification, currently focused on Issue #13; preserve the existing branch as historical task context |
 
 **Branch Workflow:**
 1. Create a branch from the latest `main` before starting a task.
@@ -203,11 +207,11 @@ Each member should run the tests relevant to their changes.
 
 | Module | Required Verification |
 |---|---|
-| Dungeon Generation | Unit tests, multi-seed validity tests, connectivity checks, and determinism tests. |
-| Player & Combat | Movement and collision checks, damage and health tests, enemy behavior checks, and defeat handling. |
+| Dungeon Generation | Hùng owns unit tests, multi-seed validity tests, connectivity checks, determinism tests, and dungeon benchmarks. |
+| Player & Combat | Duy owns movement and collision checks, Player Stat, damage and health tests, enemy behavior checks, and defeat handling. |
 | Inventory | Add/remove item tests, item-use validation, quantity consistency, and failure handling. |
 | Run Management | Seed retention, replay with the original configuration, generation failure handling, and fresh-run behavior. |
-| UI & Integration | Seed and health display, inventory interactions, win/loss feedback, and integration with the underlying modules. |
+| UI & Integration | Long owns Inventory/Equipment UI implementation and integration; UI/health/display integration should coordinate with the underlying module owners. |
 
 ### 7.2. Generator Testing
 
@@ -235,7 +239,7 @@ The planned verification stages are:
 4. Run automated tests that have been implemented and configured.
 5. Add build or export verification if required by the project.
 
-The team lead maintains the CI workflow, while module owners are responsible for ensuring their tests can be executed by the shared verification process.
+The team lead maintains the CI workflow, while module owners are responsible for ensuring their tests can be executed by the shared verification process. Hùng's testing and benchmarking scope is limited to Dungeon Generation and seed reliability; it does not replace verification owned by other module owners.
 
 The team must distinguish between existing CI checks and planned checks in project documentation.
 

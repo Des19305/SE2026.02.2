@@ -8,9 +8,9 @@ The `architecture.md` and `workflow.md` documents describe different aspects of 
 Each team member should prioritize the sections related to their assigned responsibilities. Read the required sections before implementation, and refer to the supporting sections whenever needed. You do not need to study every technical detail of another member's module unless your work depends on it.
 
 ### 1. Member 1 — Nguyễn Trọng Hiển Long
-**Role: Team Lead & Integration**
+**Role: Team Lead, Integration & Architecture**
 
-**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, and code quality.
+**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, architecture coordination, and Inventory/Equipment UI implementation and integration. Inventory Manager and Run Management backend ownership are not transferred automatically.
 
 **Read in `architecture.md`:**
 - **Section 1 — Overview:** Understand the overall project goal.
@@ -30,12 +30,12 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 7.3 — CI Workflow**
 - **Sections 8–12 — AI-Assisted Code, Bug Resolution, Requirement Changes, Integration Failures, and Definition of Done**
 
-**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements, and help the team integrate modules without breaking the `main` branch.
+**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements and architecture decisions, implement and integrate Inventory/Equipment UI, and help the team integrate modules without breaking the `main` branch.
 
 ### 2. Member 2 — Nguyễn Thanh Hùng
-**Role: Dungeon Generation**
+**Role: Dungeon Generation & Seed Reliability**
 
-**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, and generator testing.
+**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, dungeon-specific testing, and dungeon benchmarks. Testing and benchmarking responsibilities are limited to Dungeon Generation and related seed reliability.
 
 **Read in `architecture.md`:**
 - **Section 2.1 — Development Environment:** Use the agreed Godot version.
@@ -59,9 +59,9 @@ Each team member should prioritize the sections related to their assigned respon
 **Expected outcome:** Produce valid dungeon data, ensure that the same seed and configuration reproduce the same layout, report generation failures explicitly, and provide meaningful tests and benchmark results.
 
 ### 3. Member 3 — Trần Văn Duy
-**Role: Player & Combat**
+**Role: Player, Player Stats & Combat**
 
-**Primary focus:** Player movement, collision, health, attacks, damage handling, enemies, boss behavior, and win/loss conditions.
+**Primary focus:** Player movement, collision, health, Player Stats, attacks, damage handling, Enemy AI, enemies, boss behavior, and win/loss conditions. Enemy AI responsibility does not by itself expand existing Issue scopes.
 
 **Read in `architecture.md`:**
 - **Sections 2.1 and 3 — Development Environment and High-Level Architecture:** Understand the technical environment and module boundaries.
@@ -79,21 +79,21 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 8 — Coding Agent and AI-Generated Code Policy**
 - **Sections 9–11 — Bug Resolution, Requirement Changes, and Integration Failures**
 
-**Expected outcome:** Implement player and enemy behavior consistently, handle health and defeat states correctly, test gameplay edge cases, and communicate changes to shared signals or combat interfaces before integration.
+**Expected outcome:** Implement Player and Player Stats consistently, handle health and defeat states correctly, implement Enemy AI within separately agreed Issue scope, test gameplay edge cases, and communicate changes to shared signals or combat interfaces before integration.
 
 ### 4. Member 4 — Đặng Chí Kiên
-**Role: Inventory, UI & Run Management**
+**Role: Limited Run Management Verification**
 
-**Primary focus:** Item management, item usage, HUD, seed display, run status, and replay functionality.
+**Primary focus:** Limited Run Management verification, currently focused on Issue #13. This role replaces broad Inventory/UI ownership and does not transfer Inventory Manager or Run Management backend implementation without separate approval.
 
 **Read in `architecture.md`:**
 - **Sections 2.1 and 3 — Development Environment and High-Level Architecture:** Understand the technical environment and module boundaries.
-- **Sections 4.6–4.8 — Inventory, Run Management, and UI:** Study your module responsibilities.
+- **Sections 4.8 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
+- **Section 4.7 — Run Management:** Understand the run-management responsibilities relevant to Issue #13 verification.
 - **Section 6 — Seed and Replay Design:** Understand what must be retained for replay and what replay does not restore.
 - **Section 7.1 — General Conventions:** Understand shared APIs, return structures, and signals.
 - **Section 7.3 — Run Management API:** Follow the run initialization, replay, and run-completion contracts.
-- **Section 7.5 — Inventory API:** Follow the item-management functions, return values, and signals.
-- **Sections 7.6–7.7 — UI and Main Game Integration, API Verification and Change Control:** Understand how the UI interacts with the underlying modules.
+- **Sections 7.6–7.7 — UI and Main Game Integration, API Verification and Change Control:** Understand how UI and Run Management interactions are verified.
 - **Section 8 — Dungeon Validity and Testing Strategy:** Understand the validity and determinism requirements that affect replay.
 - **Section 10 — Architecture Principles:** Follow the shared design principles.
 
@@ -104,7 +104,7 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 8 — Coding Agent and AI-Generated Code Policy**
 - **Sections 9–11 — Bug Resolution, Requirement Changes, and Integration Failures**
 
-**Expected outcome:** Keep inventory operations consistent, display the correct game state, retain the original seed and generation configuration, and ensure replay starts a fresh run with the same dungeon layout.
+**Expected outcome:** Verify Issue #13 against its agreed acceptance criteria and report generation, replay, run-state, or verification failures until the agreed progress checkpoint. Do not transfer or expand the issue without separate approval.
 
 ### 5. Shared Reading Requirements
 
