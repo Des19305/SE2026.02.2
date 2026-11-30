@@ -7,6 +7,7 @@ const InventoryManagerScript := preload("res://scripts/inventory/inventory_manag
 const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manager.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
@@ -203,6 +204,46 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	if target != null and is_instance_valid(target):
 		return target
 	return null
+
+
+func spawn_enemy(target_cell: Vector2i, initial_hp: int) -> Dictionary:
+	if dungeon_grid == null or dungeon_renderer == null:
+		return {
+			"ok": false,
+			"error": "Production composition is not ready",
+			"enemy": null,
+		}
+	if player != null and target_cell == player.cell:
+		return {
+			"ok": false,
+			"error": "cell_occupied_by_player",
+			"enemy": null,
+		}
+	if _get_attack_target_at_cell(target_cell) != null:
+		return {
+			"ok": false,
+			"error": "cell_already_occupied",
+			"enemy": null,
+		}
+
+	var enemy := EnemyScript.new()
+	var setup_result: Dictionary = enemy.setup(dungeon_grid, target_cell, initial_hp)
+	if not setup_result.get("ok", false):
+		enemy.free()
+		return {
+			"ok": false,
+			"error": str(setup_result.get("error", "Enemy setup failed")),
+			"enemy": null,
+		}
+
+	dungeon_renderer.add_child(enemy)
+	_combat_targets_by_cell[target_cell] = enemy
+	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
+	return {
+		"ok": true,
+		"error": "",
+		"enemy": enemy,
+	}
 
 
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
