@@ -215,6 +215,104 @@ func test_replay_replaces_grid_and_resets_player_spawn() -> void:
 	await _remove_fixture(fixture)
 
 
+func test_player_defeat_ends_run_once_and_updates_hud() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	if main == null:
+		await _remove_fixture(fixture)
+		return
+	await _process_frame()
+
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(
+		func(won: bool, reason: String) -> void:
+			ended_events.append([won, reason])
+	)
+
+	var attacker := Node2D.new()
+	main.add_child(attacker)
+	var damage_result: Dictionary = main.player.take_damage(
+		main.player.get_current_hp(),
+		attacker
+	)
+	await _process_frame()
+
+	check(damage_result["ok"], "fatal player damage should succeed")
+	check(damage_result["defeated"], "fatal damage should defeat the player")
+	check_eq(ended_events, [[false, "player died"]], "player defeat should end the run once")
+	check(main.run_manager.current_run.is_empty(), "defeated run should be completed")
+
+	main._on_player_died(attacker)
+	main._on_player_died(attacker)
+	await _process_frame()
+	check_eq(ended_events, [[false, "player died"]], "duplicate player death handling must not end the run again")
+
+	if main.hud != null:
+		var run_status_label: Label = main.hud.get_node(
+			"MarginContainer/VBoxContainer/RunStatusLabel"
+		)
+		check(run_status_label.visible, "HUD should display the defeat outcome")
+		check_eq(run_status_label.text, "Defeat: player died", "HUD defeat text")
+
+	attacker.queue_free()
+	await _remove_fixture(fixture)
+
+
+func test_player_defeat_displays_hud_when_run_save_fails() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	if main == null:
+		await _remove_fixture(fixture)
+		return
+	await _process_frame()
+
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(
+		func(won: bool, reason: String) -> void:
+			ended_events.append([won, reason])
+	)
+
+	var record_path: String = main.run_manager.records_dir.path_join(
+		main.run_manager.current_run["run_id"] + ".json"
+	)
+	DirAccess.remove_absolute(record_path)
+	DirAccess.make_dir_recursive_absolute(record_path)
+
+	var attacker := Node2D.new()
+	main.add_child(attacker)
+	var damage_result: Dictionary = main.player.take_damage(
+		main.player.get_current_hp(),
+		attacker
+	)
+	await _process_frame()
+
+	check(damage_result["ok"], "fatal player damage should succeed")
+	check(damage_result["defeated"], "fatal damage should defeat the player")
+	check_eq(ended_events, [], "failed save must not emit run_ended")
+	check_eq(
+		main.run_manager.current_run.get("status", ""),
+		"in_progress",
+		"failed save must leave the run in progress"
+	)
+	check(main._player_defeat_handled, "player defeat should be handled once")
+
+	main._on_player_died(attacker)
+	main._on_player_died(attacker)
+	await _process_frame()
+	check_eq(ended_events, [], "duplicate player death must not emit run_ended")
+	check(main._player_defeat_handled, "duplicate player death must remain protected")
+
+	if main.hud != null:
+		var run_status_label: Label = main.hud.get_node(
+			"MarginContainer/VBoxContainer/RunStatusLabel"
+		)
+		check(run_status_label.visible, "HUD should display defeat despite save failure")
+		check_eq(run_status_label.text, "Defeat: player died", "HUD save-failure defeat text")
+
+	attacker.queue_free()
+	await _remove_fixture(fixture)
+
+
 func test_camera_covers_dungeon_with_reasonable_padding() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]

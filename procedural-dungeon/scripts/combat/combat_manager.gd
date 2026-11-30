@@ -61,8 +61,10 @@ func _read_hp(entity: Node) -> int:
 func _check_range(attacker: Node, target: Node) -> Dictionary:
 	var attacker_cell_info := _get_cell(attacker)
 	var target_cell_info := _get_cell(target)
-	if not attacker_cell_info["has_cell"] or not target_cell_info["has_cell"]:
-		return {"ok": true, "error": ""}
+	if not attacker_cell_info["has_cell"]:
+		return {"ok": false, "error": "attacker_position_missing"}
+	if not target_cell_info["has_cell"]:
+		return {"ok": false, "error": "target_position_missing"}
 
 	var attacker_cell: Vector2i = attacker_cell_info["cell"]
 	var target_cell: Vector2i = target_cell_info["cell"]

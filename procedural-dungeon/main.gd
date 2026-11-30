@@ -34,6 +34,7 @@ var dungeon_camera: Camera2D
 var inventory_ui
 var hotbar_ui
 var ui_layer: CanvasLayer
+var _player_defeat_handled := false
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -92,6 +93,7 @@ func _ready() -> void:
 		)
 
 	run_manager.run_started.connect(_on_run_started)
+	player.died.connect(_on_player_died)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -139,10 +141,20 @@ func _on_run_started(_seed: int, dungeon: Dictionary) -> void:
 	if not player_setup["ok"]:
 		return
 
+	_player_defeat_handled = false
 	_clear_combat_targets()
 	dungeon_grid = new_grid
 	dungeon_renderer.setup(new_grid)
 	_frame_camera(new_grid)
+
+
+func _on_player_died(_source: Node) -> void:
+	if _player_defeat_handled:
+		return
+	_player_defeat_handled = true
+	if run_manager == null:
+		return
+	run_manager.end_run(false, "player died")
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
