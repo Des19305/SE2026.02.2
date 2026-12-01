@@ -115,6 +115,9 @@ Returns `{"ok": bool, "error": String, "enemy": Enemy}` (`"enemy"` is `null` on 
 ### Responsibility Allocation
 
 - **Enemy AI:** Trần Văn Duy is the responsible owner for Enemy AI.
+- Future encounter-driven Player combat-state transitions (`start_combat()` / `end_combat()`) belong to Duy's future Combat/Enemy AI responsibility.
+- This clarification does not expand the current Issue #10/#25 scope.
+- Such behavior must be handled through a separately agreed Issue and scope.
 - This allocation does not expand the scope or acceptance criteria of Issue 10/#25 or other existing issues.
 - Enemy AI work must be implemented through separately agreed Issue scope and must preserve the existing out-of-scope boundaries below.
 

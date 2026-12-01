@@ -17,7 +17,7 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 2 — Technology Stack:** Confirm the required tools, Godot version, testing approach, and resource-management rules.
 - **Section 3 — High-Level Architecture:** Understand how the main modules fit together.
 - **Section 4.1 — Main:** Understand the responsibilities of the main game coordinator.
-- **Section 4.8 — UI:** Understand the UI's role in the overall game flow.
+- **Section 4.9 — UI:** Understand the UI's role in the overall game flow.
 - **Section 7.1 — General Conventions:** Understand the rules for shared APIs, data structures, error handling, and signals.
 - **Section 7.6 — UI and Main Game Integration:** Understand how the major modules interact.
 - **Section 7.7 — API Verification and Change Control:** Coordinate interface changes and verify integration.
@@ -88,8 +88,8 @@ Each team member should prioritize the sections related to their assigned respon
 
 **Read in `architecture.md`:**
 - **Sections 2.1 and 3 — Development Environment and High-Level Architecture:** Understand the technical environment and module boundaries.
-- **Sections 4.8 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
-- **Section 4.7 — Run Management:** Understand the run-management responsibilities relevant to Issue #13 verification.
+- **Sections 4.9 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
+- **Section 4.8 — Run Management:** Understand the run-management responsibilities relevant to Issue #13 verification.
 - **Section 6 — Seed and Replay Design:** Understand what must be retained for replay and what replay does not restore.
 - **Section 7.1 — General Conventions:** Understand shared APIs, return structures, and signals.
 - **Section 7.3 — Run Management API:** Follow the run initialization, replay, and run-completion contracts.

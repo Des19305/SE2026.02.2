@@ -205,13 +205,13 @@ Testing is performed throughout development rather than postponed until the end 
 
 Each member should run the tests relevant to their changes.
 
-| Module | Required Verification |
-|---|---|
-| Dungeon Generation | Hùng owns unit tests, multi-seed validity tests, connectivity checks, determinism tests, and dungeon benchmarks. |
-| Player & Combat | Duy owns movement and collision checks, Player Stat, damage and health tests, enemy behavior checks, and defeat handling. |
-| Inventory | Add/remove item tests, item-use validation, quantity consistency, and failure handling. |
-| Run Management | Seed retention, replay with the original configuration, generation failure handling, and fresh-run behavior. |
-| UI & Integration | Long owns Inventory/Equipment UI implementation and integration; UI/health/display integration should coordinate with the underlying module owners. |
+| Module | Owner | Required Verification |
+|---|---|---|
+| Dungeon Generation | Hùng | Unit tests, multi-seed validity tests, connectivity checks, determinism tests, and dungeon benchmarks. |
+| Player, Stats & Combat | Duy | Movement and collision checks, Player Stat, damage and health tests, enemy behavior checks, and defeat handling. |
+| Inventory | TBD | Add/remove item tests, item-use validation, quantity consistency, and failure handling. |
+| Run Management | TBD | Seed retention, replay with the original configuration, generation failure handling, and fresh-run behavior. |
+| UI & Integration | Long | Seed and health display, inventory interactions, win/loss feedback, and integration with the underlying modules. |
 
 ### 7.2. Generator Testing
 
