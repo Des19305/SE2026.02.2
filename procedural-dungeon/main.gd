@@ -25,6 +25,10 @@ var item_database: ItemDatabase
 var player: Player
 var combat_manager
 var _combat_targets_by_cell: Dictionary = {}
+var _combat_group: Array = []
+var _combat_end_timer: float = 0.0
+var _combat_end_countdown_active: bool = false
+var _clearing_combat_targets: bool = false
 var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
@@ -42,6 +46,8 @@ var records_dir := "user://runs"
 
 ## Screen height kept free for the hotbar at the bottom (see hotbar_ui.tscn).
 const HOTBAR_RESERVED_HEIGHT := 115.0
+const COMBAT_END_GRACE_PERIOD: float = 3.0
+const SPAWN_RNG_SALT: int = 104729
 
 const STARTUP_RUN_CONFIG := {
 	"width": 50,
@@ -94,6 +100,7 @@ func _ready() -> void:
 		)
 
 	run_manager.run_started.connect(_on_run_started)
+	run_manager.run_ended.connect(_on_run_ended)
 	player.died.connect(_on_player_died)
 
 	ui_layer = CanvasLayer.new()
@@ -132,7 +139,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_test_target_in_front()
 
 
-func _on_run_started(_seed: int, dungeon: Dictionary) -> void:
+func _process(delta: float) -> void:
+	advance_combat_timer(delta)
+
+
+func advance_combat_timer(delta: float) -> void:
+	if not _combat_end_countdown_active:
+		return
+	_combat_end_timer -= delta
+	if _combat_end_timer <= 0.0:
+		_combat_end_countdown_active = false
+		_combat_end_timer = 0.0
+		if player != null:
+			player.end_combat()
+
+
+func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -143,10 +165,15 @@ func _on_run_started(_seed: int, dungeon: Dictionary) -> void:
 		return
 
 	_player_defeat_handled = false
-	_clear_combat_targets()
+	_reset_combat_state()
 	dungeon_grid = new_grid
 	dungeon_renderer.setup(new_grid)
 	_frame_camera(new_grid)
+	spawn_dungeon_enemies(run_seed, dungeon)
+
+
+func _on_run_ended(_won: bool, _reason: String) -> void:
+	_reset_combat_state()
 
 
 func _on_player_died(_source: Node) -> void:
@@ -206,7 +233,26 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	return null
 
 
-func spawn_enemy(target_cell: Vector2i, initial_hp: int) -> Dictionary:
+func get_combat_group() -> Array:
+	return _combat_group.duplicate()
+
+
+func is_combat_end_countdown_active() -> bool:
+	return _combat_end_countdown_active
+
+
+func get_combat_end_timer() -> float:
+	return _combat_end_timer
+
+
+func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
+	return _get_attack_target_at_cell(target_cell) != null
+
+
+func spawn_enemy(
+	target_cell: Vector2i,
+	initial_hp: int = EnemyScript.DEFAULT_MAX_HP
+) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
 			"ok": false,
@@ -236,14 +282,78 @@ func spawn_enemy(target_cell: Vector2i, initial_hp: int) -> Dictionary:
 			"enemy": null,
 		}
 
-	dungeon_renderer.add_child(enemy)
-	_combat_targets_by_cell[target_cell] = enemy
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
+	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
+	enemy.moved.connect(_on_enemy_moved.bind(enemy))
+	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
+	enemy.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
+	_combat_targets_by_cell[target_cell] = enemy
+	dungeon_renderer.add_child(enemy)
 	return {
 		"ok": true,
 		"error": "",
 		"enemy": enemy,
 	}
+
+
+func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
+	var spawned: Array = []
+	if dungeon_grid == null or dungeon_renderer == null:
+		return spawned
+
+	var rooms_var: Variant = dungeon.get("rooms", [])
+	if not (rooms_var is Array):
+		return spawned
+
+	var start_cell: Vector2i = dungeon.get("start_cell", dungeon_grid.start_cell)
+	var boss_cell: Vector2i = dungeon.get("boss_cell", Vector2i(-1, -1))
+	var spawn_rng := RandomNumberGenerator.new()
+	spawn_rng.seed = dungeon_seed + SPAWN_RNG_SALT
+
+	for room in rooms_var:
+		if not (room is Dictionary):
+			continue
+		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
+			continue
+		var rect := Rect2i(room["position"], room["size"])
+		if rect.has_point(start_cell) or rect.has_point(boss_cell):
+			continue
+
+		var target_count: int = _roll_room_enemy_count(rect.size, spawn_rng)
+		var candidates: Array[Vector2i] = []
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var candidate := Vector2i(x, y)
+				if not dungeon_grid.is_walkable(candidate):
+					continue
+				if player != null and candidate == player.cell:
+					continue
+				if _get_attack_target_at_cell(candidate) != null:
+					continue
+				candidates.append(candidate)
+
+		for i in range(candidates.size() - 1, 0, -1):
+			var j: int = spawn_rng.randi_range(0, i)
+			var tmp: Vector2i = candidates[i]
+			candidates[i] = candidates[j]
+			candidates[j] = tmp
+
+		var count: int = mini(target_count, candidates.size())
+		for idx in count:
+			var res: Dictionary = spawn_enemy(candidates[idx], EnemyScript.DEFAULT_MAX_HP)
+			if res.get("ok", false) and res.get("enemy") != null:
+				spawned.append(res["enemy"])
+
+	return spawned
+
+
+func _roll_room_enemy_count(room_size: Vector2i, rng: RandomNumberGenerator) -> int:
+	var area: int = room_size.x * room_size.y
+	if area <= 36:
+		return rng.randi_range(2, 3)
+	if area <= 64:
+		return rng.randi_range(3, 4)
+	return rng.randi_range(4, 5)
 
 
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
@@ -271,15 +381,79 @@ func toggle_test_target_in_front() -> Node:
 	return spawn_test_target(target_cell)
 
 
+func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> void:
+	if _combat_targets_by_cell.get(old_cell, null) == enemy:
+		_combat_targets_by_cell.erase(old_cell)
+	if is_instance_valid(enemy):
+		_combat_targets_by_cell[new_cell] = enemy
+
+
+func _on_enemy_aggro_entered(enemy: Node) -> void:
+	if enemy == null or not is_instance_valid(enemy):
+		return
+	if enemy.has_method("is_alive") and not bool(enemy.is_alive()):
+		return
+	if not _combat_group.has(enemy):
+		_combat_group.append(enemy)
+	if _combat_end_countdown_active:
+		_combat_end_countdown_active = false
+		_combat_end_timer = 0.0
+	if player != null and not player.is_in_combat():
+		player.start_combat()
+
+
+func _remove_from_combat_group(enemy: Node) -> void:
+	var idx: int = _combat_group.find(enemy)
+	if idx == -1:
+		return
+	_combat_group.remove_at(idx)
+	if _combat_group.is_empty() and player != null and player.is_in_combat():
+		_combat_end_countdown_active = true
+		_combat_end_timer = COMBAT_END_GRACE_PERIOD
+
+
 func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
+	var current_cell: Vector2i = target_cell
+	if is_instance_valid(target) and target.has_method("get_cell"):
+		current_cell = target.get_cell()
+	if _combat_targets_by_cell.get(current_cell, null) == target:
+		_combat_targets_by_cell.erase(current_cell)
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
+	_remove_from_combat_group(target)
 	if is_instance_valid(target):
 		target.queue_free()
 
 
+func _on_combat_target_tree_exiting(target: Node) -> void:
+	if _clearing_combat_targets:
+		return
+	if target != null and target.has_method("get_cell"):
+		var current_cell: Vector2i = target.get_cell()
+		if _combat_targets_by_cell.get(current_cell, null) == target:
+			_combat_targets_by_cell.erase(current_cell)
+	var stale_keys: Array = []
+	for key in _combat_targets_by_cell:
+		if _combat_targets_by_cell[key] == target:
+			stale_keys.append(key)
+	for key in stale_keys:
+		_combat_targets_by_cell.erase(key)
+	_remove_from_combat_group(target)
+
+
+func _reset_combat_state() -> void:
+	_combat_group.clear()
+	_combat_end_countdown_active = false
+	_combat_end_timer = 0.0
+	_clear_combat_targets()
+	if player != null:
+		player.end_combat()
+
+
 func _clear_combat_targets() -> void:
+	_clearing_combat_targets = true
 	for target in _combat_targets_by_cell.values():
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()
+	_clearing_combat_targets = false
