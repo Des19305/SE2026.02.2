@@ -102,7 +102,7 @@ func _ready() -> void:
 
 	inventory_ui = InventoryUIScene.instantiate()
 	ui_layer.add_child(inventory_ui)
-	inventory_ui.setup(inventory_manager, item_database, player)
+	inventory_ui.setup(inventory_manager, item_database, player, equipment_manager)
 
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
