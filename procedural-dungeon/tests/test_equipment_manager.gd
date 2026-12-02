@@ -50,6 +50,20 @@ class RollbackCommitFalseRestoresInventoryManager extends InventoryManager:
 		return super.commit_transfer_batch(removals, additions)
 
 
+class RollbackQuantityMismatchInventoryManager extends InventoryManager:
+	var commit_calls: int = 0
+
+	func commit_transfer_batch(removals: Dictionary, additions: Dictionary) -> bool:
+		commit_calls += 1
+		if commit_calls == 1:
+			return super.commit_transfer_batch(removals, additions)
+
+		var restored := super.commit_transfer_batch(removals, additions)
+		if restored and _item_counts.has("vital_armor"):
+			_item_counts["vital_armor"] = 0
+		return true
+
+
 class ReentrantRejectingMaxHpPlayer extends Player:
 	var reentrant_inventory: InventoryManager
 
@@ -62,6 +76,26 @@ class ReentrantRejectingMaxHpPlayer extends Player:
 			{"potion": 1}
 		)
 		return {"ok": false, "error": "effect_sync_rejected"}
+
+
+class ReentrantPublicMutationPlayer extends Player:
+	var reentrant_inventory: InventoryManager
+	var action: String
+	var reject_update: bool = false
+
+	func validate_max_hp_effects(_effects_by_source: Dictionary) -> Dictionary:
+		return {"ok": true, "error": ""}
+
+	func set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary:
+		if action == "add":
+			reentrant_inventory.add_item("potion", 1)
+		elif action == "remove":
+			reentrant_inventory.remove_item("potion", 1)
+
+		if reject_update:
+			return {"ok": false, "error": "effect_sync_rejected"}
+		return super.set_max_hp_effects(effects_by_source)
+
 
 var item_database
 var run_manager: Node
@@ -952,6 +986,91 @@ func test_reentrant_inventory_mutation_is_compensated() -> void:
 	check_eq(max_hp_events, [], "reentrant rejection emits no max_hp_changed")
 
 
+func test_reentrant_public_add_is_suspended_during_rejection() -> void:
+	check(inventory_manager.add_item("potion", 1), "add potion")
+	check(inventory_manager.add_item("vital_armor"), "add armor")
+	inventory_events.clear()
+	equipment_events.clear()
+
+	var public_player := ReentrantPublicMutationPlayer.new()
+	public_player.reentrant_inventory = inventory_manager
+	public_player.action = "add"
+	public_player.reject_update = true
+	var old_player := player
+	player = public_player
+	old_player.free()
+	equipment_manager._player = public_player
+
+	var result: Dictionary = equipment_manager.equip_item("vital_armor", "armor")
+
+	check_eq(result, _error("effect_sync_failed"), "public add rejection result")
+	check_eq(inventory_manager.get_item_count("potion"), 1, "public add is rolled back")
+	check_eq(inventory_manager.get_item_count("vital_armor"), 1, "public add rollback restores armor")
+	check_eq(equipment_manager.get_equipment()["armor"], "", "public add rejection leaves armor empty")
+	check_eq(inventory_events.size(), 0, "public add emits no transient Inventory signal")
+	check_eq(equipment_events.size(), 0, "public add rejection emits no Equipment signal")
+
+
+func test_reentrant_public_remove_is_suspended_during_rejection() -> void:
+	check(inventory_manager.add_item("potion", 1), "add potion")
+	check(inventory_manager.add_item("vital_armor"), "add armor")
+	inventory_events.clear()
+	equipment_events.clear()
+
+	var public_player := ReentrantPublicMutationPlayer.new()
+	public_player.reentrant_inventory = inventory_manager
+	public_player.action = "remove"
+	public_player.reject_update = true
+	var old_player := player
+	player = public_player
+	old_player.free()
+	equipment_manager._player = public_player
+
+	var result: Dictionary = equipment_manager.equip_item("vital_armor", "armor")
+
+	check_eq(result, _error("effect_sync_failed"), "public remove rejection result")
+	check_eq(inventory_manager.get_item_count("potion"), 1, "public remove is rolled back")
+	check_eq(inventory_manager.get_item_count("vital_armor"), 1, "public remove rollback restores armor")
+	check_eq(equipment_manager.get_equipment()["armor"], "", "public remove rejection leaves armor empty")
+	check_eq(inventory_events.size(), 0, "public remove emits no transient Inventory signal")
+	check_eq(equipment_events.size(), 0, "public remove rejection emits no Equipment signal")
+
+
+func test_reentrant_public_mutations_publish_once_on_success() -> void:
+	check(inventory_manager.add_item("potion", 1), "add potion")
+	check(inventory_manager.add_item("sword"), "add sword")
+	inventory_events.clear()
+	equipment_events.clear()
+
+	var public_player := ReentrantPublicMutationPlayer.new()
+	public_player.reentrant_inventory = inventory_manager
+	public_player.action = "add"
+	public_player.reject_update = false
+	var old_player := player
+	player = public_player
+	old_player.free()
+	equipment_manager._player = public_player
+
+	var result: Dictionary = equipment_manager.equip_item("sword", "weapon_1")
+
+	check_eq(result, {"ok": true, "error": ""}, "public add success result")
+	check_eq(inventory_manager.get_item_count("potion"), 2, "public add remains in final state")
+	check_eq(inventory_manager.get_item_count("sword"), 0, "sword removed by equipment")
+	check_eq(inventory_events.size(), 1, "public add and equipment publish one Inventory signal")
+	check_eq(equipment_events.size(), 1, "successful equipment publishes once")
+
+	public_player.action = "remove"
+	inventory_events.clear()
+	equipment_events.clear()
+	var unequip_result: Dictionary = equipment_manager.unequip_item("weapon_1")
+
+	check_eq(unequip_result, {"ok": true, "error": ""}, "public remove unequip result")
+	check_eq(inventory_manager.get_item_count("potion"), 1, "public remove remains in final state")
+	check_eq(inventory_manager.get_item_count("sword"), 1, "unequip returns sword")
+	check_eq(inventory_events.size(), 1, "public remove and unequip publish one Inventory signal")
+	check_eq(equipment_events.size(), 1, "unequip publishes Equipment once")
+
+
 func test_mutation_version_allows_later_valid_operation_after_rejection() -> void:
 	check(inventory_manager.add_item("vital_armor"), "add armor")
 	check(inventory_manager.add_item("vital_helmet"), "add helmet")
@@ -1105,9 +1224,10 @@ func test_set_effect_rejection_rolls_back_bow_multi_slot_equip() -> void:
 func test_rollback_failure_is_reported_explicitly() -> void:
 	var rollback_inventory := RollbackFailingInventoryManager.new(item_database, run_manager)
 	check(rollback_inventory.add_item("vital_armor"), "add armor to rollback test Inventory")
+	var correction_events: Array = []
 	rollback_inventory.inventory_changed.connect(
-		func(_items: Array) -> void:
-			check(false, "rollback failure test must not emit Inventory success")
+		func(items: Array) -> void:
+			correction_events.append(items)
 	)
 	var rollback_equipment := EquipmentManagerScript.new(
 		item_database,
@@ -1135,6 +1255,7 @@ func test_rollback_failure_is_reported_explicitly() -> void:
 	check_eq(rollback_inventory.get_item_count("vital_armor"), 0, "unrestored Inventory reports incomplete rollback")
 	check_eq(player.get_current_hp(), 100, "rollback failure leaves Player HP unchanged")
 	check_eq(player.get_max_hp(), 100, "rollback failure leaves Player Max HP unchanged")
+	check_eq(correction_events.size(), 1, "rollback failure publishes state-correction Inventory snapshot")
 
 
 func test_rollback_commit_false_is_accepted_when_counts_are_restored() -> void:
@@ -1171,6 +1292,62 @@ func test_rollback_commit_false_is_accepted_when_counts_are_restored() -> void:
 	check_eq(rollback_inventory.commit_calls, 2, "operation and rollback commits are both attempted")
 	check_eq(player.get_current_hp(), 100, "false rollback commit leaves Player HP unchanged")
 	check_eq(player.get_max_hp(), 100, "false rollback commit leaves Player Max HP unchanged")
+
+
+func test_rollback_quantity_mismatch_reports_failed_rollback() -> void:
+	var mismatch_inventory := RollbackQuantityMismatchInventoryManager.new(item_database, run_manager)
+	check(mismatch_inventory.add_item("vital_armor"), "add armor for mismatch rollback")
+	var inventory_correction_events: Array = []
+	mismatch_inventory.inventory_changed.connect(
+		func(items: Array) -> void:
+			inventory_correction_events.append(items)
+	)
+
+	var mismatch_equipment := EquipmentManagerScript.new(
+		item_database,
+		mismatch_inventory,
+		run_manager,
+		player
+	)
+	var rejecting_player := RejectingMaxHpPlayer.new()
+	rejecting_player._current_hp = 100
+	rejecting_player._max_hp = 100
+	var old_player := player
+	player = rejecting_player
+	old_player.free()
+	mismatch_equipment._player = player
+
+	var equipment_before: Dictionary = mismatch_equipment.get_equipment().duplicate()
+	var sources_before: Dictionary = mismatch_equipment._equipped_effect_source_ids_by_slot.duplicate()
+	var source_id_before: int = mismatch_equipment._next_effect_source_id
+	var health_events: Array = []
+	var max_hp_events: Array = []
+	player.health_changed.connect(
+		func(current_hp: int, max_hp: int) -> void:
+			health_events.append([current_hp, max_hp])
+	)
+	player.max_hp_changed.connect(
+		func(max_hp: int) -> void:
+			max_hp_events.append(max_hp)
+	)
+
+	var result: Dictionary = mismatch_equipment.equip_item("vital_armor", "armor")
+
+	check_eq(result, _error("rollback_failed"), "quantity mismatch must report rollback_failed")
+	check_eq(mismatch_inventory.get_item_count("vital_armor"), 0, "mismatched rollback leaves unrestored quantity")
+	check_eq(mismatch_equipment.get_equipment(), equipment_before, "mismatch rollback preserves Equipment")
+	check_eq(
+		mismatch_equipment._equipped_effect_source_ids_by_slot,
+		sources_before,
+		"mismatch rollback preserves effect sources"
+	)
+	check_eq(mismatch_equipment._next_effect_source_id, source_id_before, "mismatch rollback preserves source ID")
+	check_eq(mismatch_inventory.commit_calls, 2, "operation and rollback commits are both attempted")
+	check_eq(inventory_correction_events.size(), 1, "rollback mismatch publishes one state-correction snapshot")
+	check_eq(inventory_correction_events[0], [], "correction snapshot reflects unrestored Inventory")
+	check_eq(equipment_events.size(), 0, "rollback mismatch emits no Equipment success")
+	check_eq(health_events, [], "rollback mismatch emits no health success")
+	check_eq(max_hp_events, [], "rollback mismatch emits no Max HP success")
 
 
 func test_no_inventory_count_change_rollback_returns_success() -> void:

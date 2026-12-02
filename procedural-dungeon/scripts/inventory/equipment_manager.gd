@@ -188,6 +188,7 @@ func _commit_equipment_change(
 	var equipment_before: Dictionary = _equipped_item_ids_by_slot.duplicate()
 	var effect_sources_before: Dictionary = _equipped_effect_source_ids_by_slot.duplicate()
 	var next_effect_source_id_before: int = _next_effect_source_id
+	_inventory_manager._begin_inventory_publication_scope("equipment")
 
 	var inventory_changed: bool = _inventory_manager.commit_transfer_batch(
 		removals,
@@ -211,12 +212,20 @@ func _commit_equipment_change(
 			_equipped_effect_source_ids_by_slot = effect_sources_before
 			_next_effect_source_id = next_effect_source_id_before
 			if not inventory_rolled_back:
+				_inventory_manager._end_inventory_publication_scope(
+					"rollback_failed",
+					false,
+					true
+				)
 				return _failure("rollback_failed")
+			_inventory_manager._end_inventory_publication_scope("failure")
 			return _failure("effect_sync_failed")
 
-	_inventory_manager.publish_transfer_batch(inventory_changed)
 	if equipment_state_changed:
-		equipment_changed.emit()
+		_inventory_manager._queue_inventory_post_callable(
+			Callable(self, "_publish_equipment_changed")
+		)
+	_inventory_manager._end_inventory_publication_scope("success", inventory_changed)
 	return _success()
 
 
@@ -386,6 +395,10 @@ func _publish_run_reset_signals(
 		equipment_changed.emit()
 	if slots_changed:
 		equipment_slots_changed.emit()
+
+
+func _publish_equipment_changed() -> void:
+	equipment_changed.emit()
 
 
 func _success() -> Dictionary:
