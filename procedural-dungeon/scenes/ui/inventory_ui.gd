@@ -258,7 +258,7 @@ func select_slot(slot_id: String) -> bool:
 
 	_selected_slot_id = slot_id
 	_set_feedback("")
-	_refresh_equipment()
+	_refresh_equipment_selection()
 	slot_selection_changed.emit(slot_id)
 	return true
 
@@ -267,7 +267,7 @@ func get_selected_slot_id() -> String:
 	return _selected_slot_id
 
 
-func use_selected_item(player: Node) -> Dictionary:
+func use_selected_item(target_player: Node) -> Dictionary:
 	if inventory_manager == null:
 		return {
 			"ok": false,
@@ -285,9 +285,9 @@ func use_selected_item(player: Node) -> Dictionary:
 		}
 
 	if _inventory_open:
-		return inventory_manager.queue_consumable_use(_selected_item_id, player)
+		return inventory_manager.queue_consumable_use(_selected_item_id, target_player)
 
-	return inventory_manager.use_item(_selected_item_id, player)
+	return inventory_manager.use_item(_selected_item_id, target_player)
 
 
 func remove_selected_item(amount: int = 1) -> Dictionary:
@@ -588,8 +588,28 @@ func _refresh_equipment() -> void:
 		button.custom_minimum_size = Vector2(220, 36)
 		button.toggle_mode = true
 		button.button_pressed = (slot_id == _selected_slot_id)
-		button.pressed.connect(func() -> void: select_slot(slot_id))
+		button.set_meta("slot_id", slot_id)
+		button.pressed.connect(_on_equipment_slot_pressed.bind(slot_id))
 		slots_grid.add_child(button)
+
+
+func _on_equipment_slot_pressed(slot_id: String) -> void:
+	select_slot(slot_id)
+
+
+func _refresh_equipment_selection() -> void:
+	var slots_grid := get_node_or_null(
+		"MarginContainer/VBoxContainer/EquipmentSection/EquipmentScrollContainer/EquipmentSlotsGrid"
+	)
+	if slots_grid == null:
+		return
+
+	for child in slots_grid.get_children():
+		if child is Button:
+			var button := child as Button
+			button.button_pressed = (
+				button.get_meta("slot_id", "") == _selected_slot_id
+			)
 
 
 func _refresh_combat_state(_is_in_combat: bool = false) -> void:

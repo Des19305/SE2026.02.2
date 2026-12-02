@@ -215,6 +215,50 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	)
 
 
+func test_equipment_slot_pressed_signals_select_without_recreating_buttons() -> void:
+	var initial_buttons := _get_slot_buttons()
+	check_eq(initial_buttons.size(), 7, "test starts with all 7 default slot buttons")
+
+	var expected_slot_ids := [
+		"weapon_1",
+		"weapon_2",
+		"helmet",
+		"armor",
+		"boots",
+		"accessory_1",
+		"accessory_2",
+	]
+	var initial_instance_ids: Array[int] = []
+	for button in initial_buttons:
+		initial_instance_ids.append(button.get_instance_id())
+
+	for i in range(expected_slot_ids.size()):
+		initial_buttons[i].emit_signal("pressed")
+		check_eq(
+			inventory_ui.get_selected_slot_id(),
+			expected_slot_ids[i],
+			"Button.pressed selects %s" % expected_slot_ids[i]
+		)
+
+		var current_buttons := _get_slot_buttons()
+		check_eq(
+			current_buttons.size(),
+			7,
+			"selection keeps all 7 slot buttons"
+		)
+		for j in range(current_buttons.size()):
+			check_eq(
+				current_buttons[j].get_instance_id(),
+				initial_instance_ids[j],
+				"selection does not recreate slot button %d" % j
+			)
+			check_eq(
+				current_buttons[j].button_pressed,
+				j == i,
+				"only %s is pressed in toggle state" % expected_slot_ids[i]
+			)
+
+
 func test_equip_replace_unequip_updates_inventory_player_ui_and_hud() -> void:
 	check(inventory_manager.add_item("vitality_helm", 1), "add vitality_helm")
 	check(inventory_manager.add_item("sword", 1), "add sword")
