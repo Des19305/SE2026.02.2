@@ -10,13 +10,14 @@ Each team member should prioritize the sections related to their assigned respon
 ### 1. Member 1 — Nguyễn Trọng Hiển Long
 **Role: Team Lead, Integration & Architecture**
 
-**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, architecture coordination, and Inventory/Equipment UI implementation and integration. Inventory Manager and Run Management backend ownership are not transferred automatically.
+**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, architecture coordination, Inventory Manager Backend, and Inventory/Equipment UI implementation and integration. Run Management Backend is owned by Hùng.
 
 **Read in `architecture.md`:**
 - **Section 1 — Overview:** Understand the overall project goal.
 - **Section 2 — Technology Stack:** Confirm the required tools, Godot version, testing approach, and resource-management rules.
 - **Section 3 — High-Level Architecture:** Understand how the main modules fit together.
 - **Section 4.1 — Main:** Understand the responsibilities of the main game coordinator.
+- **Section 4.6 — Inventory:** Understand Inventory Manager Backend responsibilities.
 - **Section 4.9 — UI:** Understand the UI's role in the overall game flow.
 - **Section 7.1 — General Conventions:** Understand the rules for shared APIs, data structures, error handling, and signals.
 - **Section 7.6 — UI and Main Game Integration:** Understand how the major modules interact.
@@ -30,21 +31,23 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 7.3 — CI Workflow**
 - **Sections 8–12 — AI-Assisted Code, Bug Resolution, Requirement Changes, Integration Failures, and Definition of Done**
 
-**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements and architecture decisions, implement and integrate Inventory/Equipment UI, and help the team integrate modules without breaking the `main` branch.
+**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements and architecture decisions, implement the Inventory Manager Backend and Inventory/Equipment UI, integrate them, and help the team integrate modules without breaking the `main` branch.
 
 ### 2. Member 2 — Nguyễn Thanh Hùng
-**Role: Dungeon Generation & Seed Reliability**
+**Role: Dungeon Generation, Seed Reliability & Run Management**
 
-**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, dungeon-specific testing, and dungeon benchmarks. Testing and benchmarking responsibilities are limited to Dungeon Generation and related seed reliability.
+**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, Run Management Backend, dungeon-specific testing, and dungeon benchmarks. Dungeon-specific testing and benchmarking responsibilities cover Dungeon Generation and seed reliability; Run Management testing remains the responsibility of its module owner.
 
 **Read in `architecture.md`:**
 - **Section 2.1 — Development Environment:** Use the agreed Godot version.
 - **Section 2.2 — Deterministic Dungeon Generation:** Understand controlled randomness.
 - **Section 3 — High-Level Architecture:** Understand the generator's place in the game.
 - **Section 4.2 — Generation:** Understand the generator's responsibilities.
+- **Section 4.8 — Run Management:** Understand the Run Management Backend responsibilities.
 - **Section 5 — Dungeon Generation:** Study the proposed BSP algorithm, initial configuration, validity requirements, determinism, and failure handling.
 - **Section 6 — Seed and Replay Design:** Understand configuration consistency and reproducible generation.
 - **Sections 7.1–7.2 — General Conventions and Dungeon Generation API:** Follow the agreed function signatures and data structures.
+- **Section 7.3 — Run Management API:** Follow the Run Management contracts.
 - **Section 8 — Dungeon Validity and Testing Strategy:** Implement unit, property, determinism, and relevant integration tests.
 - **Section 9 — Initial Performance Targets:** Understand how to benchmark and report actual performance.
 - **Section 10 — Architecture Principles:** Follow the shared design principles.
@@ -56,10 +59,10 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 9 — Bug Reporting and Resolution**
 - **Sections 10–11 — Requirement Changes and Integration Failures**
 
-**Expected outcome:** Produce valid dungeon data, ensure that the same seed and configuration reproduce the same layout, report generation failures explicitly, and provide meaningful tests and benchmark results.
+**Expected outcome:** Produce valid dungeon data, implement Run Management Backend behavior, ensure that the same seed and configuration reproduce the same layout, report generation failures explicitly, and provide meaningful tests and benchmark results.
 
 ### 3. Member 3 — Trần Văn Duy
-**Role: Player, Player Stats & Combat**
+**Role: Player, Stats & Combat**
 
 **Primary focus:** Player movement, collision, health, Player Stats, attacks, damage handling, Enemy AI, enemies, boss behavior, and win/loss conditions. Enemy AI responsibility does not by itself expand existing Issue scopes.
 
@@ -82,14 +85,14 @@ Each team member should prioritize the sections related to their assigned respon
 **Expected outcome:** Implement Player and Player Stats consistently, handle health and defeat states correctly, implement Enemy AI within separately agreed Issue scope, test gameplay edge cases, and communicate changes to shared signals or combat interfaces before integration.
 
 ### 4. Member 4 — Đặng Chí Kiên
-**Role: Limited Run Management Verification**
+**Role: Issue #13 Verification**
 
-**Primary focus:** Limited Run Management verification, currently focused on Issue #13. This role replaces broad Inventory/UI ownership and does not transfer Inventory Manager or Run Management backend implementation without separate approval.
+**Primary focus:** Issue #13 verification only until the agreed progress checkpoint. This role does not assign backend implementation ownership.
 
 **Read in `architecture.md`:**
 - **Sections 2.1 and 3 — Development Environment and High-Level Architecture:** Understand the technical environment and module boundaries.
-- **Sections 4.9 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
 - **Section 4.8 — Run Management:** Understand the run-management responsibilities relevant to Issue #13 verification.
+- **Section 4.9 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
 - **Section 6 — Seed and Replay Design:** Understand what must be retained for replay and what replay does not restore.
 - **Section 7.1 — General Conventions:** Understand shared APIs, return structures, and signals.
 - **Section 7.3 — Run Management API:** Follow the run initialization, replay, and run-completion contracts.
