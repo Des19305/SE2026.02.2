@@ -152,14 +152,56 @@ func test_generation_failure_starts_no_run() -> void:
 	check_eq(started_events.size(), 0, "run_started count")
 
 
-func test_replay_regenerates_identical_layout() -> void:
-	var first: Dictionary = manager.start_new_run(99, CONFIG)
+func test_replay_preserves_custom_config_seed_and_layout() -> void:
+	var custom_config := {
+		"width": 30,
+		"height": 24,
+		"min_rooms": 3,
+		"max_rooms": 5,
+		"min_room_size": 4,
+		"max_room_size": 6,
+	}
+	var first: Dictionary = manager.start_new_run(123456, custom_config)
+	check(first["ok"], "custom run failed: %s" % first["error"])
+	var effective_config: Dictionary = manager.last_run["config"].duplicate(true)
 	manager.end_run(false, "player died")
 	var replay: Dictionary = manager.replay_last_run()
 	check(replay["ok"], "replay failed: %s" % replay["error"])
-	check_eq(replay["seed"], 99, "replay seed")
+	check_eq(replay["seed"], 123456, "replay seed")
+	check_eq(manager.last_run["seed"], 123456, "stored replay seed")
+	check_eq(manager.last_run["config"], effective_config, "effective replay config")
+	check_eq(manager.last_run["config"]["width"], 30, "custom width")
+	check_eq(manager.last_run["config"]["height"], 24, "custom height")
+	check_eq(manager.last_run["config"]["min_rooms"], 3, "custom min_rooms")
+	check_eq(manager.last_run["config"]["max_rooms"], 5, "custom max_rooms")
+	check_eq(manager.last_run["config"]["min_room_size"], 4, "custom min_room_size")
+	check_eq(manager.last_run["config"]["max_room_size"], 6, "custom max_room_size")
+	check_eq(manager.last_run["config"]["max_attempts"], DungeonGenerator.DEFAULT_MAX_ATTEMPTS, "default max_attempts")
 	check_eq(replay["dungeon"]["tiles"], first["dungeon"]["tiles"], "replay tiles")
+	check_eq(replay["dungeon"]["rooms"], first["dungeon"]["rooms"], "replay rooms")
+	check_eq(replay["dungeon"]["start_cell"], first["dungeon"]["start_cell"], "replay start_cell")
 	check_eq(replay["dungeon"]["boss_cell"], first["dungeon"]["boss_cell"], "replay boss_cell")
+
+
+func test_failed_new_run_preserves_previous_last_run() -> void:
+	var first: Dictionary = manager.start_new_run(77, CONFIG)
+	check(first["ok"], "valid run failed: %s" % first["error"])
+	check(manager.end_run(false, "player died")["ok"], "end valid run failed")
+	var retained_last_run: Dictionary = manager.last_run.duplicate(true)
+
+	var invalid_config := CONFIG.duplicate()
+	invalid_config["width"] = 201
+	var failed: Dictionary = manager.start_new_run(88, invalid_config)
+	check(not failed["ok"], "invalid run should fail")
+	check_eq(manager.last_run, retained_last_run, "failed run leaves last_run unchanged")
+
+	var replay: Dictionary = manager.replay_last_run()
+	check(replay["ok"], "retained last_run replay failed: %s" % replay["error"])
+	check_eq(replay["seed"], retained_last_run["seed"], "replay retained seed")
+	check_eq(replay["dungeon"]["tiles"], first["dungeon"]["tiles"], "replay retained tiles")
+	check_eq(replay["dungeon"]["rooms"], first["dungeon"]["rooms"], "replay retained rooms")
+	check_eq(replay["dungeon"]["start_cell"], first["dungeon"]["start_cell"], "replay retained start_cell")
+	check_eq(replay["dungeon"]["boss_cell"], first["dungeon"]["boss_cell"], "replay retained boss_cell")
 
 
 func test_replay_without_previous_run_fails() -> void:
