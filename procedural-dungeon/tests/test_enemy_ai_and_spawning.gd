@@ -1,0 +1,477 @@
+extends "res://tests/test_case.gd"
+
+const MainScene := preload("res://main.tscn")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const PlayerScript := preload("res://scenes/player/player.gd")
+const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
+const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
+const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
+
+const TEST_CONFIG_30X30 := {
+	"width": 30,
+	"height": 30,
+	"min_rooms": 3,
+	"max_rooms": 4,
+	"min_room_size": 3,
+	"max_room_size": 6,
+}
+
+
+func _create_open_grid(size: int, start_cell: Vector2i, wall_cells: Array[Vector2i] = []) -> DungeonGrid:
+	var tiles := []
+	for y in size:
+		var row := []
+		for x in size:
+			var is_border: bool = (x == 0 or y == 0 or x == size - 1 or y == size - 1)
+			row.append(0 if is_border else 1)
+		tiles.append(row)
+	for w in wall_cells:
+		tiles[w.y][w.x] = 0
+
+	var dungeon := {
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": size,
+		"height": size,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": start_cell,
+		"boss_cell": Vector2i(size - 2, size - 2),
+	}
+	return GridScript.from_dungeon(dungeon)["grid"]
+
+
+func _spawn_main_with_config(run_seed: int, config: Dictionary, records_dir: String) -> Main:
+	var main: Main = MainScene.instantiate() as Main
+	main.records_dir = records_dir
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	await tree.process_frame
+	await tree.process_frame
+	main.run_manager.end_run(true, "switch_config")
+	main.start_run(run_seed, config)
+	await tree.process_frame
+	return main
+
+
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file_name in dir.get_files():
+		dir.remove(file_name)
+	DirAccess.remove_absolute(path)
+
+
+func test_detection_boundary_and_sticky_aggro() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 2))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(8, 2), 30)  # Manhattan distance = 6 (> 5)
+	enemy.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	enemy.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.IDLE, "distance 6 should remain IDLE")
+	check(aggro_events.is_empty(), "distance 6 must not emit aggro_entered")
+	check(enemy.get_cell() == Vector2i(8, 2), "IDLE enemy must not move")
+
+	# Move player to (3, 2): Manhattan distance = 5 (<= 5)
+	player.try_move(Vector2i.RIGHT)
+	enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.AGGRO, "distance 5 must transition to AGGRO")
+	check(aggro_events == [enemy], "aggro_entered should emit once on transition")
+
+	# Move player back to (2, 2): distance > 5 again, enemy must stay AGGRO (sticky)
+	player.try_move(Vector2i.LEFT)
+	enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.AGGRO, "AGGRO must remain sticky when player leaves range")
+	check(aggro_events.size() == 1, "aggro_entered must not re-emit while already AGGRO")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_grid_movement_pursuit_and_obstacle_avoidance() -> void:
+	# Wall directly between enemy (6, 2) and player (2, 2) at (5, 2)
+	var walls: Array[Vector2i] = [Vector2i(5, 2)]
+	var grid := _create_open_grid(30, Vector2i(2, 2), walls)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var blocker := EnemyScript.new()
+	blocker.setup(grid, Vector2i(6, 1), 30)  # Blocks UP detour from (6, 2)
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 2), 30)
+	var occ_check := func(c: Vector2i) -> bool:
+		return c == blocker.get_cell()
+	enemy.setup_ai(player, combat, occ_check)
+
+	# Distance = 4 <= 5 -> aggros immediately; LEFT=(5,2) is wall, UP=(6,1) is blocker -> must pick DOWN=(6,3)
+	enemy.step_ai(0.5)
+	check(enemy.is_aggro(), "enemy should aggro at distance 4")
+	check(enemy.get_cell() == Vector2i(6, 3), "blocked enemy should pick valid alternative direction (6,3)")
+	check(enemy.get_cell() != blocker.get_cell(), "enemy must not stack onto another enemy")
+
+	# Cooldown prevents immediate second step
+	enemy.step_ai(0.2)
+	check(enemy.get_cell() == Vector2i(6, 3), "enemy must respect move interval cooldown")
+
+	# After remaining 0.3s, enemy steps closer toward player (LEFT to 5,3)
+	enemy.step_ai(0.3)
+	check(enemy.get_cell() == Vector2i(5, 3), "enemy should reduce Manhattan distance around obstacle")
+
+	# Walk enemy adjacent to player and verify it never steps onto player's tile
+	for _i in 6:
+		enemy.step_ai(0.5)
+	var final_dist: int = absi(enemy.get_cell().x - player.cell.x) + absi(enemy.get_cell().y - player.cell.y)
+	check(final_dist == 1, "enemy should stop adjacent to player without occupying player's tile")
+	check(enemy.get_cell() != player.cell, "enemy must never occupy player's tile")
+
+	enemy.free()
+	blocker.free()
+	player.free()
+	combat.free()
+
+
+func test_melee_attack_cooldown_and_combat_manager_integration() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var resolved_hits: Array = []
+	combat.attack_resolved.connect(
+		func(attacker: Node, target: Node, dmg: int) -> void:
+			resolved_hits.append([attacker, target, dmg])
+	)
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)  # distance = 2
+	enemy.setup_ai(player, combat)
+
+	var initial_hp: int = player.get_current_hp()
+	enemy.step_ai(0.5)  # Aggros and moves to (6, 5), now distance == 1
+	check(enemy.get_cell() == Vector2i(6, 5), "enemy should step adjacent to player")
+	check(player.get_current_hp() == initial_hp, "enemy should not attack on the same step it was at distance 2")
+
+	# Now adjacent (distance == 1): should attack via CombatManager
+	enemy.step_ai(0.1)
+	check(player.get_current_hp() == initial_hp - EnemyScript.BASE_ATTACK_DAMAGE, "adjacent enemy must damage player")
+	check(resolved_hits.size() == 1, "enemy attack must go through CombatManager.resolve_attack")
+
+	# Cooldown enforcement: 0.5s < ATTACK_INTERVAL (1.0s)
+	enemy.step_ai(0.5)
+	check(player.get_current_hp() == initial_hp - EnemyScript.BASE_ATTACK_DAMAGE, "attack cooldown must block early second hit")
+
+	# Complete cooldown
+	enemy.step_ai(0.5)
+	check(player.get_current_hp() == initial_hp - 2 * EnemyScript.BASE_ATTACK_DAMAGE, "enemy should attack again after cooldown")
+	check(resolved_hits.size() == 2, "second hit should resolve through CombatManager")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_combat_lifecycle_group_grace_period_and_equipment_lock() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_ai_lifecycle/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	# Register a sword item and put it in inventory to test EquipmentManager combat lock
+	var sword := ItemDataScript.new()
+	sword.id = "test_sword"
+	sword.name = "Test Sword"
+	sword.category = "Equipment"
+	sword.item_type = "equipment"
+	sword.slots_required = 1
+	sword.allowed_slot_types = ["weapon"]
+	sword.stackable = false
+	sword.max_stack = 1
+	var reg_res: Dictionary = main.register_item_definition(sword)
+	check(reg_res.get("ok", false), "register_item_definition should succeed")
+	var add_ok: bool = main.inventory_manager.add_item("test_sword", 1)
+	check(add_ok, "add_item should succeed")
+
+	# Find two walkable cells in Start Room: one adjacent to player, one further away
+	var p_cell: Vector2i = main.player.cell
+	var adj_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			adj_cell = c
+			break
+	check(adj_cell != Vector2i(-1, -1), "should find adjacent walkable cell")
+
+	var far_cell := Vector2i(-1, -1)
+	for y in main.dungeon_grid.height:
+		for x in main.dungeon_grid.width:
+			var c := Vector2i(x, y)
+			var dist: int = absi(c.x - p_cell.x) + absi(c.y - p_cell.y)
+			if dist > 8 and main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+				far_cell = c
+				break
+		if far_cell != Vector2i(-1, -1):
+			break
+	check(far_cell != Vector2i(-1, -1), "should find far walkable cell")
+
+	var res_a: Dictionary = main.spawn_enemy(adj_cell, 10)
+	var res_b: Dictionary = main.spawn_enemy(far_cell, 10)
+	check(res_a.get("ok", false) and res_b.get("ok", false), "manual test enemies should spawn")
+	var enemy_a: Enemy = res_a["enemy"]
+	var enemy_b: Enemy = res_b["enemy"]
+
+	# Before aggro: not in combat
+	check(not main.player.is_in_combat(), "player should not be in combat before aggro")
+	check(main.get_combat_group().is_empty(), "combat group should be empty before aggro")
+
+	# Trigger aggro on enemy_a only
+	enemy_a.step_ai(0.01)
+	enemy_b.step_ai(0.01)
+	check(main.player.is_in_combat(), "combat must start when first enemy aggros")
+	check(main.get_combat_group() == [enemy_a], "only aggroed enemy_a should join combat group")
+	check(not enemy_b.is_aggro(), "distant enemy_b must remain IDLE")
+
+	var locked_equip: Dictionary = main.equipment_manager.equip_item("test_sword", "weapon_1")
+	check(not locked_equip.get("ok", true), "equipment must be locked during combat")
+	check(locked_equip.get("error", "") == "in_combat", "equipment lock should report in_combat")
+
+	# Defeat enemy_a -> 3.0s grace period starts
+	enemy_a.take_damage(10, main.player)
+	check(main.get_combat_group().is_empty(), "combat group should be empty after enemy_a dies")
+	check(main.is_combat_end_countdown_active(), "3-second countdown must start when last group enemy dies")
+	check(main.player.is_in_combat(), "player must remain in combat during 3-second grace period")
+
+	main.advance_combat_timer(2.0)
+	check(main.player.is_in_combat(), "combat must not end before 3.0 seconds elapse")
+	check(main.is_combat_end_countdown_active(), "countdown should still be active at 2.0s")
+
+	# Aggro enemy_b mid-countdown -> cancels/resets countdown
+	enemy_b.step_ai(0.01, main.player)  # still >5 away, force aggro by moving player or calling with distance<=5
+	# Move enemy_b near player by placing player within 5 or using a third enemy near player
+	var near_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			near_cell = c
+			break
+	var res_c: Dictionary = main.spawn_enemy(near_cell, 10)
+	var enemy_c: Enemy = res_c["enemy"]
+	enemy_c.step_ai(0.01)
+	check(not main.is_combat_end_countdown_active(), "new aggro during grace period must cancel countdown")
+	check(main.get_combat_group() == [enemy_c], "newly aggroed enemy must join combat group")
+	check(main.player.is_in_combat(), "player must remain in combat")
+
+	# Defeat enemy_c and complete full 3.0s grace period
+	enemy_c.take_damage(10, main.player)
+	check(main.is_combat_end_countdown_active(), "countdown should restart when enemy_c dies")
+	main.advance_combat_timer(3.0)
+	check(not main.is_combat_end_countdown_active(), "countdown should finish after 3.0s")
+	check(not main.player.is_in_combat(), "combat must end after 3.0s grace period")
+
+	var unlocked_equip: Dictionary = main.equipment_manager.equip_item("test_sword", "weapon_1")
+	check(unlocked_equip.get("ok", false), "equipment must unlock after 3.0s grace period")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_target_registry_updates_on_movement_and_defeat_and_run_reset() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_ai_registry/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var p_cell: Vector2i = main.player.cell
+	var spawn_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c2: Vector2i = p_cell + dir * 2
+		var c1: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c2) and main.dungeon_grid.is_walkable(c1) \
+				and main._get_attack_target_at_cell(c2) == null \
+				and main._get_attack_target_at_cell(c1) == null:
+			spawn_cell = c2
+			break
+	check(spawn_cell != Vector2i(-1, -1), "should find 2-step walkable line in start room")
+
+	var res: Dictionary = main.spawn_enemy(spawn_cell, 20)
+	check(res.get("ok", false), "spawn_enemy should succeed")
+	var enemy: Enemy = res["enemy"]
+	check(main._get_attack_target_at_cell(spawn_cell) == enemy, "registry must hold enemy at spawn cell")
+
+	enemy.step_ai(0.5)
+	var moved_cell: Vector2i = enemy.get_cell()
+	check(moved_cell != spawn_cell, "enemy should move 1 step toward player")
+	check(main._get_attack_target_at_cell(spawn_cell) == null, "old cell must be cleared from registry after movement")
+	check(main._get_attack_target_at_cell(moved_cell) == enemy, "new cell must be registered after movement")
+
+	enemy.take_damage(20, main.player)
+	check(main._get_attack_target_at_cell(moved_cell) == null, "defeated enemy must be removed from registry immediately")
+	await tree.process_frame
+	check(not is_instance_valid(enemy), "defeated enemy node must be freed")
+
+	# Test full reset on run end / replay during active combat
+	var res2: Dictionary = main.spawn_enemy(spawn_cell, 20)
+	var enemy2: Enemy = res2["enemy"]
+	enemy2.step_ai(0.5)
+	check(main.player.is_in_combat(), "combat should be active before run end")
+	main.run_manager.end_run(true, "reset_test")
+	check(not main.player.is_in_combat(), "run end must reset combat state")
+	check(main.get_combat_group().is_empty(), "run end must clear combat group")
+	check(not main.is_combat_end_countdown_active(), "run end must clear countdown")
+
+	main.replay_last_run()
+	await tree.process_frame
+	check(not is_instance_valid(enemy2), "replay must free previous enemies")
+	check(not main.player.is_in_combat(), "new run must start out of combat")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_deterministic_enemy_spawning() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var seed_val := 12345
+	var spawn_config: Dictionary = Main.STARTUP_RUN_CONFIG
+	var baseline_dungeon: Dictionary = DungeonGenerator.generate_dungeon(seed_val, spawn_config)
+	check(baseline_dungeon.get("ok", false), "baseline dungeon should generate")
+
+	var records_dir_1 := "user://test_enemy_spawn_1/%d" % Time.get_ticks_usec()
+	var main_1: Main = await _spawn_main_with_config(seed_val, spawn_config, records_dir_1)
+
+	var positions_1: Array[Vector2i] = []
+	var seen_1: Dictionary = {}
+	var start_rect := Rect2i()
+	var boss_rect := Rect2i()
+	for r in baseline_dungeon["rooms"]:
+		var rect := Rect2i(r["position"], r["size"])
+		if rect.has_point(baseline_dungeon["start_cell"]):
+			start_rect = rect
+		if rect.has_point(baseline_dungeon["boss_cell"]):
+			boss_rect = rect
+
+	for cell_key in main_1._combat_targets_by_cell:
+		var c: Vector2i = cell_key
+		positions_1.append(c)
+		check(main_1.dungeon_grid.is_walkable(c), "spawned enemy must be on walkable tile")
+		check(c != main_1.player.cell, "spawned enemy must not overlap player")
+		check(not seen_1.has(c), "spawned enemies must not overlap each other")
+		seen_1[c] = true
+		check(not start_rect.has_point(c), "start room must have no spawned enemies")
+		check(not boss_rect.has_point(c), "boss room must have no spawned enemies")
+
+	positions_1.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	check(positions_1.size() > 0, "valid non-start/non-boss rooms should spawn enemies")
+
+	# Verify per-room counts match 2-3 (Small), 3-4 (Medium), 4-5 (Large)
+	for r in baseline_dungeon["rooms"]:
+		var rect := Rect2i(r["position"], r["size"])
+		if rect == start_rect or rect == boss_rect:
+			continue
+		var count_in_room := 0
+		for c in positions_1:
+			if rect.has_point(c):
+				count_in_room += 1
+		var area: int = rect.size.x * rect.size.y
+		if area <= 36:
+			check(count_in_room >= 2 and count_in_room <= 3, "Small room must spawn 2-3 enemies, got %d" % count_in_room)
+		elif area <= 64:
+			check(count_in_room >= 3 and count_in_room <= 4, "Medium room must spawn 3-4 enemies, got %d" % count_in_room)
+		else:
+			check(count_in_room >= 4 and count_in_room <= 5, "Large room must spawn 4-5 enemies, got %d" % count_in_room)
+
+	# Second run with same seed must produce identical spawn positions
+	var records_dir_2 := "user://test_enemy_spawn_2/%d" % Time.get_ticks_usec()
+	var main_2: Main = await _spawn_main_with_config(seed_val, spawn_config, records_dir_2)
+	var positions_2: Array[Vector2i] = []
+	for cell_key in main_2._combat_targets_by_cell:
+		positions_2.append(cell_key)
+	positions_2.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	check(positions_1 == positions_2, "same seed must produce identical enemy spawn positions")
+
+	# Verify DungeonGenerator output itself is unperturbed
+	var after_dungeon: Dictionary = DungeonGenerator.generate_dungeon(seed_val, spawn_config)
+	check(baseline_dungeon["tiles"] == after_dungeon["tiles"], "dungeon generation must not be perturbed")
+
+	main_1.queue_free()
+	main_2.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir_1)
+	_remove_dir(records_dir_2)
+
+
+func test_tree_exiting_cleans_registry_and_combat_group_without_death() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_tree_exit/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var p_cell: Vector2i = main.player.cell
+	var adj_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			adj_cell = c
+			break
+	check(adj_cell != Vector2i(-1, -1), "should find adjacent walkable cell")
+
+	var res: Dictionary = main.spawn_enemy(adj_cell, 20)
+	check(res.get("ok", false), "spawn_enemy should succeed")
+	var enemy: Enemy = res["enemy"]
+	enemy.step_ai(0.01)
+	check(main.player.is_in_combat(), "player should be in combat after aggro")
+	check(main.get_combat_group() == [enemy], "combat group should contain enemy")
+
+	# Free enemy directly without emitting died
+	enemy.queue_free()
+	await tree.process_frame
+	check(main._get_attack_target_at_cell(adj_cell) == null, "tree_exiting must clear target registry")
+	check(main.get_combat_group().is_empty(), "tree_exiting must remove enemy from combat group")
+	check(main.is_combat_end_countdown_active(), "combat-end grace countdown must start when last group enemy exits tree")
+
+	main.advance_combat_timer(3.0)
+	check(not main.player.is_in_combat(), "combat must end after 3.0s grace period")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_simultaneous_detection_on_spawn_via_process_frame() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_spawn_aggro/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var p_cell: Vector2i = main.player.cell
+	var near_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			near_cell = c
+			break
+	check(near_cell != Vector2i(-1, -1), "should find adjacent walkable cell")
+
+	var res: Dictionary = main.spawn_enemy(near_cell, 20)
+	check(res.get("ok", false), "spawn_enemy should succeed")
+	var enemy: Enemy = res["enemy"]
+
+	# Allow _process to run naturally on the next frame
+	await tree.process_frame
+	check(enemy.is_aggro(), "enemy spawned within range <= 5 should aggro on first process frame")
+	check(main.get_combat_group().has(enemy), "Main must receive aggro_entered and add enemy to combat group")
+	check(main.player.is_in_combat(), "player must enter combat when nearby spawned enemy aggros")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
