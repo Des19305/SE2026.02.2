@@ -106,7 +106,9 @@ Responsibilities:
 - Handle player movement and collision.
 - Maintain player-specific state.
 - Interact with enemies, combat, and inventory through defined interfaces.
-- Apply equipment effects to Player stats through an agreed interface; the Equipment Manager coordinates updates but does not directly modify Player stat internals.
+- Own base Player stats and apply active equipment effects through the approved Player effect interface.
+- Preserve base stats independently from equipment effects and recalculate HP effects from the active effect list.
+- The Equipment Manager coordinates equipment-effect updates but does not directly modify Player stat internals.
 
 ### 4.4 Combat
 
@@ -179,7 +181,9 @@ Responsibilities:
 - Validate equipment operations using Item Database metadata.
 - Coordinate item transfers with Inventory through public interfaces and preserve atomic operation behavior.
 - Implementation owner: Nguyễn Trọng Hiển Long (Equipment Manager / Issue #20).
-- Aggregate active equipment effects and coordinate updates with Player/Stat handling without directly modifying Player stat internals.
+- Aggregate active equipment effects and coordinate updates with Player/Stat handling through the approved Player effect interface.
+- Recalculate the active effect set from the current equipment state instead of repeatedly stacking or retaining stale effects.
+- Do not directly modify Player stat internals.
 
 ## 5. Dungeon Generation
 
@@ -420,6 +424,13 @@ The amount must be a positive integer. An invalid amount fails without changing 
 
 The result uses the shared `Dictionary` convention with `ok: bool` and `error: String`.
 
+Player equipment-effect APIs:
+
+- `validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+- `set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+
+The effect map is keyed by a non-empty source ID (`String`) and contains effect dictionaries. `validate_max_hp_effects()` validates the complete proposed effect set without changing HP. `set_max_hp_effects()` validates and applies the complete active effect set. Both APIs return the shared `{"ok": bool, "error": String}` convention. Success returns `{"ok": true, "error": ""}`. Invalid effects fail with `{"ok": false, "error": "invalid_effect"}` and preserve Player HP state and HP effects.
+
 Player HP getters:
 
 - `get_current_hp() -> int`
@@ -443,6 +454,8 @@ Combat signal:
 An entity emits `health_changed(current_hp, max_hp)` only when its current HP actually changes. The emitted values reflect the updated state. No signal is emitted when an operation fails or leaves current HP unchanged. Entities emit `died` once when they transition from alive to defeated. Combat emits `attack_resolved` after a successful attack. The entity's `died` signal is the authoritative notification that it has been defeated; Combat must not emit a duplicate death event.
 
 The Player emits `max_hp_changed(max_hp)` only when its Max HP changes. If an operation changes both Max HP and Current HP, the Player emits both `max_hp_changed` and `health_changed`; a Max HP change alone does not emit `health_changed`.
+
+For equipment effects, `max_hp_changed(max_hp)` emits only when Max HP changes. `health_changed(current_hp, max_hp)` emits only when Current HP changes.
 
 Cooldowns, attack range, and damage calculation must follow the gameplay rules agreed by the team.
 
@@ -533,7 +546,35 @@ Item Definitions distinguish `item_type` from `tags`. `item_type` is the primary
 
 Do not use `is_two_handed`; `slots_required` defines the number of slots an item needs. The Item Database provides metadata only and does not validate compatibility or calculate or apply effects.
 
-Item Definitions may also contain an `effects` collection. The documented basic effect fields are `type`, `stat`, `operation`, and `value`; additional fields such as `hp_behavior` may be used when required. The exact effect schema and value vocabulary remain unresolved.
+Item Definitions may contain an `effects` collection. The official effect schema for the current scope is limited to exactly five fields:
+
+| Field | Required type/value |
+|---|---|
+| `type` | `String`, exactly `"stat"` |
+| `stat` | `String`, exactly `"max_hp"` |
+| `operation` | `String`, exactly `"add"` |
+| `value` | Positive `int` |
+| `hp_behavior` | `"increase_max_only"` or `"increase_max_and_current"` |
+
+Example:
+
+```gdscript
+{
+	"type": "stat",
+	"stat": "max_hp",
+	"operation": "add",
+	"value": 20,
+	"hp_behavior": "increase_max_and_current",
+}
+```
+
+The current supported scope contains only:
+
+- Stat: `max_hp`
+- Operation: `add`
+- HP behavior: `increase_max_only` or `increase_max_and_current`
+
+No additional supported stats, operations, or HP behaviors are defined by this contract.
 
 The relationship between the existing `category` field and `item_type` is not defined by this contract.
 
@@ -569,7 +610,18 @@ The Equipment Manager validates that the item exists, can be equipped, and is co
 
 Equip, unequip, replace, and their Inventory transfers must be atomic. If an operation fails, Inventory and Equipment must remain in their pre-operation states; no item may be lost or left in a partially changed state. A replaced item must be returned to Inventory as part of a successful operation. If a safe transfer or replacement cannot be completed, the operation fails without partial mutation. The modules must use their public interfaces; no transaction API or direct internal-state access is defined by this contract.
 
-Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. The existing `main.gd` implementation calls `player.start_combat()` when an enemy enters its aggro state and starts an end-combat grace countdown when the combat group is empty; `player.end_combat()` ends the state after the countdown or during run reset. `Player.reset_hp()` also calls `end_combat()`. These existing APIs and calls do not belong to EquipmentManager. Future encounter-specific rules, boss behavior, and broader encounter-driven gameplay remain separate combat/enemy scopes. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls.
+For a rejection from `set_max_hp_effects()`, the approved compensating rollback mechanism is Option A:
+
+- The mechanism is private to `EquipmentManager` and Inventory batch APIs; it does not add a public transaction or rollback API.
+- Before committing the Inventory batch and resulting Equipment state, `EquipmentManager` retains the pre-operation Inventory quantities, Equipment state, effect-source mappings, and `_next_effect_source_id`.
+- If `set_max_hp_effects()` rejects the resulting effect set, `EquipmentManager` restores Inventory quantities with compensating `preflight_transfer_batch()` and `commit_transfer_batch()` operations.
+- It restores the pre-operation Equipment item mapping, effect-source mapping, and `_next_effect_source_id`.
+- `_inventory_mutation_version` may increase as Inventory state changes during compensation; exact restoration of that private version is not required.
+- Failed equipment changes publish no Inventory success mutation signal, `equipment_changed`, `equipment_slots_changed`, or Player HP success signal.
+- Compensation must be verified by checking restored Inventory quantities for every item ID represented in the before/after snapshots.
+- If compensating Inventory restoration cannot be completed or verified, the operation returns `rollback_failed` and explicitly reports that the original operation was not fully rolled back. It must not report or claim success.
+
+Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. The existing `main.gd` implementation calls `player.start_combat()` when an enemy enters its aggro state and starts an end-combat grace countdown when the combat group is empty; `player.end_combat()` ends the state after the countdown or during run reset. `Player.reset_hp()` also calls `end_combat()`. These existing APIs and calls do not belong to EquipmentManager. Future encounter-specific rules, boss behavior, and broader encounter-driven gameplay remain separate combat/enemy scopes. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls. Combat detection and encounter lifecycle remain outside EquipmentManager's responsibility.
 
 #### Signals
 
@@ -580,7 +632,33 @@ Both signals have no payload. Emit `equipment_changed` only after a successful o
 
 #### Equipment effects and Player integration
 
-The Equipment Manager aggregates effects from active equipment and coordinates their updates when equipment changes. Effects must reflect the current equipment state without being applied repeatedly or left stale. Player/Stat handling owns applying effects to Player stats; the Equipment Manager must not directly modify Player stat internals. The integration method and signature are unresolved.
+The Equipment Manager aggregates effects from active equipment and coordinates their updates when equipment changes. Effects must reflect the complete current equipment state without repeated application or stale effects. Player/Stat handling owns applying effects to Player stats; the Equipment Manager must not directly modify Player stat internals.
+
+The approved integration API is:
+
+- `validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+- `set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+
+Before an equipment mutation, the Equipment Manager must validate:
+
+- the Inventory batch; and
+- the complete resulting active equipment-effect set through `validate_max_hp_effects()`.
+
+After validation, the Equipment Manager supplies the complete active effect set to the Player through `set_max_hp_effects()`. The Player validates the complete set again, recalculates `Max HP` from base stats plus active effects, and updates Current HP according to the effect behaviors.
+
+Equipment effect aggregation uses one contribution per active effect source:
+
+- All valid effects that affect `max_hp` are added together.
+- A multi-slot item has one effect source even if it occupies multiple equipment slots.
+- Re-equipping or replacing equipment must produce the resulting source/effect set once, not stack duplicate contributions.
+- Player base Max HP is independent of equipment effects.
+- The Player recalculates `Max HP = base Max HP + sum(active equipment effects)` whenever `set_max_hp_effects()` receives the complete active set.
+
+If `validate_max_hp_effects()` or `set_max_hp_effects()` rejects the update, the operation is a failure:
+
+- Inventory state, Equipment state, and Player HP/effects must remain synchronized and unchanged.
+- No Inventory success mutation signal, `equipment_changed`, `equipment_slots_changed`, or Player HP success signal may be published for that failed operation.
+- Where `set_max_hp_effects()` rejection occurs after an Inventory batch commit, apply the approved Option A compensating rollback described above. Return `rollback_failed` instead of `effect_sync_failed` if Inventory compensation cannot be completed or verified.
 
 Max HP effects use the following behaviors:
 
@@ -593,10 +671,7 @@ When removing effects decreases Max HP, Current HP must not be increased automat
 
 - `get_equipment()` snapshot fields.
 - Public APIs for retrieving slot definitions and adding dynamic slots.
-- The Player/Stat effect integration method and signature.
-- Exact effect-schema details and value vocabulary.
 - The relationship between `category` and `item_type`.
-- Any transaction API or implementation mechanism for atomic cross-module transfers.
 
 #### Scope Boundaries
 

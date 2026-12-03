@@ -291,6 +291,26 @@ func test_run_reset_during_immediate_heal_prevents_stale_signals() -> void:
 	check_eq(item_use_events.size(), 0, "Run reset emits no stale item_used")
 
 
+func test_run_reset_during_inventory_signal_prevents_stale_item_used() -> void:
+	check(inventory_manager.add_item("potion", 1), "add potion")
+	inventory_events.clear()
+	item_use_events.clear()
+
+	var reset_started := false
+	inventory_manager.inventory_changed.connect(
+		func(_items: Array) -> void:
+			if not reset_started:
+				reset_started = true
+				run_manager.start_new_run(42, CONFIG)
+	)
+
+	var result: Dictionary = inventory_manager.use_item("potion", player)
+
+	check_eq(result["error"], "run_reset", "Inventory-signal Run reset reports run_reset")
+	check_eq(result["consumed"], true, "reset use retains the original consumed state")
+	check_eq(item_use_events.size(), 0, "Inventory-signal Run reset emits no stale item_used")
+
+
 func test_immediate_healing_failure_with_public_mutation_skips_compensation() -> void:
 	var failing_player := CallbackFailingPlayer.new()
 	failing_player._current_hp = 70
@@ -302,8 +322,8 @@ func test_immediate_healing_failure_with_public_mutation_skips_compensation() ->
 
 	check_eq(result["ok"], false, "healing failure remains a failure")
 	check_eq(result["error"], "effect_failed", "failing Player reports effect failure")
-	check_eq(result["consumed"], true, "compensation is skipped after public mutation")
-	check_eq(inventory_manager.get_item_count("potion"), 1, "callback mutation remains authoritative")
+	check_eq(result["consumed"], true, "nested mutation remains authoritative")
+	check_eq(inventory_manager.get_item_count("potion"), 2, "outer consumption is reversed while preserving nested potion addition")
 
 	failing_player.free()
 
