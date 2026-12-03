@@ -17,8 +17,10 @@ Player owns the authoritative Combat state and provides:
 - `is_in_combat() -> bool`
 - `combat_state_changed(is_in_combat: bool)`
 
-Future Combat gameplay must call `start_combat()` and `end_combat()` explicitly.
-Phase 7 does not implement Enemy, encounter detection, timers, or automatic Combat transitions.
+The Player implementation currently provides these APIs and emits `combat_state_changed` when the state changes.
+The existing `Main` composition calls `start_combat()` when an Enemy enters aggro and calls `end_combat()` after the combat-group grace countdown or during run/reset cleanup.
+Phase 7 of this Equipment contract does not implement Enemy AI, encounter detection, timers, or broader Combat transitions; those integrations belong to their existing gameplay owners and future encounter scope.
+EquipmentManager remains responsible only for enforcing the Player combat state on Equipment operations.
 
 Equipment Manager chịu trách nhiệm quản lý equipment state và đảm bảo các thao tác equip, unequip, replace được thực hiện an toàn.
 
@@ -185,6 +187,7 @@ Item Database lưu metadata; không trực tiếp tính toán hoặc apply effec
 
 ### 5.2. Ownership
 
+- **Equipment Manager / Issue #20:** Hiển Long owns the Equipment Manager implementation and verification.
 - **Equipment Manager:** Quản lý equipment state, slot, compatibility, reservation, tổng hợp effects và điều phối việc cập nhật effects khi equipment thay đổi.
 - **Item Database:** Cung cấp Item Definition, item type, tags, slot requirements và effects.
 - **Inventory Manager:** Quản lý item count và phối hợp transfer item với Equipment Manager.

@@ -14,19 +14,19 @@ Each team member owns a primary area of responsibility. Members should coordinat
 
 | Member | Role | Primary Responsibilities |
 |---|---|---|
-| Nguyễn Trọng Hiển Long | Team Lead, Integration & Architecture | Manage backlog, GitHub Issues, project structure, coding conventions, integration, merge conflicts, CI, pull request reviews, architecture coordination, and documentation. Own Inventory Manager Backend, Inventory/Equipment UI, and integration. |
-| Nguyễn Thanh Hùng | Dungeon Generation, Seed Reliability & Run Management | Implement grid-based dungeon generation, seed-based reproducibility, connectivity validation, start and boss positions. Own Run Management Backend. Own dungeon-specific unit tests, property tests, determinism tests, and performance benchmarks. |
+| Nguyễn Trọng Hiển Long | Team Lead, Integration & Architecture | Manage backlog, GitHub Issues, project structure, coding conventions, integration, merge conflicts, CI, pull request reviews, architecture coordination, and documentation. Own Inventory Manager Backend, Equipment Manager / Issue #20, Inventory/Equipment UI, and integration. |
+| Nguyễn Thanh Hùng | Dungeon Generation, Seed Reliability & Run Management | Implement grid-based dungeon generation, seed-based reproducibility, connectivity validation, start and boss positions. Own Run Management Backend and its implementation-related verification. |
 | Trần Văn Duy | Player, Stats & Combat | Implement player movement, collision, health, player stats, attacks, damage handling, enemy AI, three enemy types, and coordinate boss behavior and win/loss conditions. |
-| Đặng Chí Kiên | Issue #13 Verification | Remain responsible for Issue #13 verification only until its agreed progress checkpoint. This does not assign backend implementation ownership. |
+| Đặng Chí Kiên | No current assignment | Issue #13 is closed. The team lead will assign the next task after PR #30 is merged; this update does not assign a replacement issue. |
 
 ### 2.1. Shared Responsibilities
 
 - Every member is responsible for the correctness, testing, and documentation of their own changes.
 - Hùng is responsible for testing and benchmarking work specific to Dungeon Generation and seed reliability; module owners remain responsible for testing their own modules.
-- Long owns Inventory Manager Backend, Inventory/Equipment UI, and integration.
-- Hùng owns Run Management Backend in addition to Dungeon Generation and Seed Reliability.
+- Long owns Inventory Manager Backend, Equipment Manager / Issue #20, Inventory/Equipment UI, and integration.
+- Hùng owns Run Management Backend and verifies its implementation. Dungeon Generation testing and benchmarking remain separate responsibilities.
 - Duy owns Player, Stats & Combat, and Enemy AI implementation.
-- Kiên remains assigned to Issue #13 verification only until its agreed progress checkpoint; this does not assign backend implementation ownership.
+- Kiên has no replacement assignment in this update because Issue #13 is closed. Task assignment for all members will follow PR #30 merge.
 - Members must follow the shared API contracts in `architecture.md`, especially Section 7.
 - Members must notify affected teammates before changing shared function signatures, return structures, signals, or module responsibilities.
 - The team lead coordinates integration but does not replace the technical responsibility of individual module owners.
@@ -133,10 +133,10 @@ Each team member should work on a separate branch based on their assigned respon
 
 | Team Member | Suggested Branch | Main Responsibilities |
 |---|---|---|
-| Member 1 — Hiển Long | `ci/setup-validation` | CI setup, project structure, integration, architecture coordination, code review, Inventory Manager Backend, and Inventory/Equipment UI implementation |
+| Member 1 — Hiển Long | `ci/setup-validation` | CI setup, project structure, integration, architecture coordination, code review, Inventory Manager Backend, Equipment Manager / Issue #20, and Inventory/Equipment UI implementation |
 | Member 2 — Thanh Hùng | `feature/dungeon-generation` | Dungeon generator, seed reproducibility, Run Management Backend, dungeon-specific tests, seed reliability, and dungeon benchmarks |
 | Member 3 — Văn Duy | `feature/player-combat` | Player mechanics, Player Stats, combat, Enemy AI, enemies, and boss |
-| Member 4 — Chí Kiên | `feature/issue-13-verification` | Issue #13 verification only until the agreed progress checkpoint; no backend implementation ownership |
+| Member 4 — Chí Kiên | No current assignment | Issue #13 is closed; the team lead will assign the next task after PR #30 is merged |
 
 **Branch Workflow:**
 1. Create a branch from the latest `main` before starting a task.
@@ -211,6 +211,7 @@ Each member should run the tests relevant to their changes.
 | Dungeon Generation | Hùng | Unit tests, multi-seed validity tests, connectivity checks, determinism tests, and dungeon benchmarks. |
 | Player, Stats & Combat | Duy | Movement and collision checks, Player Stats, damage and health tests, enemy behavior checks, and defeat handling. |
 | Inventory Manager Backend | Long | Add/remove item tests, item-use validation, quantity consistency, and failure handling. |
+| Equipment Manager / Issue #20 | Hiển Long | Equip/unequip and replacement behavior, slot compatibility and reservation, atomic transfers, and equipment effect verification. |
 | Run Management | Hùng | Seed retention, replay with the original configuration, generation failure handling, and fresh-run behavior. |
 | UI & Integration | Long | Seed and health display, inventory interactions, win/loss feedback, and integration with the underlying modules. |
 
@@ -230,19 +231,13 @@ Performance benchmarks should use a documented configuration and seed set. The p
 
 ### 7.3. CI Workflow
 
-GitHub Actions should progressively validate the project as the implementation develops.
+The current GitHub Actions workflow runs on pushes, pull requests, and manual dispatch. It checks out the repository, installs Godot 4.7.2, reports the Godot version, imports and validates the project headlessly, and executes the shared automated test runner:
 
-The planned verification stages are:
+```bash
+godot --headless --path . -s res://tests/run_tests.gd
+```
 
-1. Check out the repository.
-2. Install or configure the agreed Godot version.
-3. Validate and import the project in headless mode.
-4. Run automated tests that have been implemented and configured.
-5. Add build or export verification if required by the project.
-
-The team lead maintains the CI workflow, while module owners are responsible for ensuring their tests can be executed by the shared verification process. Hùng's testing and benchmarking scope is limited to Dungeon Generation and seed reliability; it does not replace verification owned by other module owners.
-
-The team must distinguish between existing CI checks and planned checks in project documentation.
+The runner discovers `procedural-dungeon/tests/test_*.gd` scripts and reports script errors as test failures. The team lead maintains the CI workflow, while module owners remain responsible for ensuring their implementation verification is included in the shared test suite. Hùng's Dungeon Generation testing and benchmarking scope is separate from Run Management implementation verification owned by Hùng.
 
 ## 8. Coding Agent and AI-Generated Code Policy
 

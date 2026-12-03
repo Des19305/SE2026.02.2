@@ -10,7 +10,7 @@ Each team member should prioritize the sections related to their assigned respon
 ### 1. Member 1 — Nguyễn Trọng Hiển Long
 **Role: Team Lead, Integration & Architecture**
 
-**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, architecture coordination, Inventory Manager Backend, and Inventory/Equipment UI implementation and integration. Run Management Backend is owned by Hùng.
+**Primary focus:** Project structure, development workflow, CI, shared interfaces, integration, architecture coordination, Inventory Manager Backend, Equipment Manager / Issue #20, and Inventory/Equipment UI implementation and integration. Run Management Backend is owned by Hùng.
 
 **Read in `architecture.md`:**
 - **Section 1 — Overview:** Understand the overall project goal.
@@ -31,12 +31,12 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 7.3 — CI Workflow**
 - **Sections 8–12 — AI-Assisted Code, Bug Resolution, Requirement Changes, Integration Failures, and Definition of Done**
 
-**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements and architecture decisions, implement the Inventory Manager Backend and Inventory/Equipment UI, integrate them, and help the team integrate modules without breaking the `main` branch.
+**Expected outcome:** Maintain a clear backlog, establish the shared development process, keep CI checks accurate, coordinate API agreements and architecture decisions, implement the Inventory Manager Backend and Equipment Manager / Issue #20, implement and integrate Inventory/Equipment UI, and help the team integrate modules without breaking the `main` branch.
 
 ### 2. Member 2 — Nguyễn Thanh Hùng
 **Role: Dungeon Generation, Seed Reliability & Run Management**
 
-**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, Run Management Backend, dungeon-specific testing, and dungeon benchmarks. Dungeon-specific testing and benchmarking responsibilities cover Dungeon Generation and seed reliability; Run Management testing remains the responsibility of its module owner.
+**Primary focus:** BSP generation, seeded randomness, dungeon validity, reproducibility, Run Management Backend, dungeon-specific testing, and dungeon benchmarks. Hùng owns Run Management implementation and verification; Dungeon Generation testing and benchmarking remain separate from Run Management verification.
 
 **Read in `architecture.md`:**
 - **Section 2.1 — Development Environment:** Use the agreed Godot version.
@@ -85,18 +85,18 @@ Each team member should prioritize the sections related to their assigned respon
 **Expected outcome:** Implement Player and Player Stats consistently, handle health and defeat states correctly, implement Enemy AI within separately agreed Issue scope, test gameplay edge cases, and communicate changes to shared signals or combat interfaces before integration.
 
 ### 4. Member 4 — Đặng Chí Kiên
-**Role: Issue #13 Verification**
+**Role: No current assignment**
 
-**Primary focus:** Issue #13 verification only until the agreed progress checkpoint. This role does not assign backend implementation ownership.
+**Primary focus:** Issue #13 is closed. This update assigns no replacement issue or backend implementation ownership to Kiên. The team lead will assign the next tasks to all four members after PR #30 is merged.
 
 **Read in `architecture.md`:**
 - **Sections 2.1 and 3 — Development Environment and High-Level Architecture:** Understand the technical environment and module boundaries.
-- **Section 4.8 — Run Management:** Understand the run-management responsibilities relevant to Issue #13 verification.
-- **Section 4.9 — UI:** Understand the UI boundary without taking ownership of UI implementation from the approved owner.
-- **Section 6 — Seed and Replay Design:** Understand what must be retained for replay and what replay does not restore.
+- **Section 4.8 — Run Management:** Read as architectural reference for the Run Management module; this is not implementation ownership for Kiên.
+- **Section 4.9 — UI:** Read as architectural reference for the UI boundary; this is not implementation ownership for Kiên.
+- **Section 6 — Seed and Replay Design:** Understand replay behavior and the agreed run state.
 - **Section 7.1 — General Conventions:** Understand shared APIs, return structures, and signals.
-- **Section 7.3 — Run Management API:** Follow the run initialization, replay, and run-completion contracts.
-- **Sections 7.6–7.7 — UI and Main Game Integration, API Verification and Change Control:** Understand how UI and Run Management interactions are verified.
+- **Section 7.3 — Run Management API:** Read the run initialization, replay, and run-completion contracts as architectural reference; this does not assign Run Management implementation ownership to Kiên.
+- **Sections 7.6–7.7 — UI and Main Game Integration, API Verification and Change Control:** Read integration and change-control boundaries as architectural reference only; this is not UI or integration implementation ownership for Kiên.
 - **Section 8 — Dungeon Validity and Testing Strategy:** Understand the validity and determinism requirements that affect replay.
 - **Section 10 — Architecture Principles:** Follow the shared design principles.
 
@@ -107,7 +107,7 @@ Each team member should prioritize the sections related to their assigned respon
 - **Section 8 — Coding Agent and AI-Generated Code Policy**
 - **Sections 9–11 — Bug Resolution, Requirement Changes, and Integration Failures**
 
-**Expected outcome:** Verify Issue #13 against its agreed acceptance criteria and report generation, replay, run-state, or verification failures until the agreed progress checkpoint. Do not transfer or expand the issue without separate approval.
+**Expected outcome:** Study the shared architecture and workflow until the team lead assigns the next task; do not infer or start a replacement issue from this document.
 
 ### 5. Shared Reading Requirements
 
