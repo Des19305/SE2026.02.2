@@ -112,6 +112,13 @@ Returns `{"ok": bool, "error": String, "enemy": Enemy}` (`"enemy"` is `null` on 
 - Independent from `Player` with no shared damageable base class or `Player` refactoring.
 - `Main` references `Enemy` via `preload("res://scenes/enemies/enemy.gd")` so headless runs and tests do not rely on a pre-populated global script class cache.
 
+### Responsibility Allocation
+
+- **Enemy AI:** Trần Văn Duy is the responsible owner for Enemy AI.
+- The current `Player` implementation provides `start_combat()` / `end_combat()` and combat-state signaling. The current `Main` implementation calls `start_combat()` when an enemy enters aggro and uses a grace countdown before calling `end_combat()` once the combat group is empty; run/reset cleanup also ends combat.
+- Future boss-specific and encounter-specific combat behavior remains separate from this Enemy Actor Issue and must be handled through a separately agreed scope.
+- This clarification does not expand the current Issue #10/#25 scope.
+
 ### Out of Scope for Issue 10 (#25)
 
 - Enemy AI, pathfinding, movement, or player-blocking behavior.

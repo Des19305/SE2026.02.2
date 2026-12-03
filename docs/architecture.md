@@ -37,7 +37,7 @@ Changes to generation rules should be covered by regression tests to detect unex
 
 ### 2.3. Testing and Continuous Integration
 
-GitHub Actions should validate the project in a headless environment and progressively run automated tests as they become available.
+The current GitHub Actions workflow validates the project in `procedural-dungeon/` in headless mode and runs the shared test runner `res://tests/run_tests.gd`. It discovers `test_*.gd` scripts under `procedural-dungeon/tests/` and returns a failure exit code for failed assertions or unexpected script errors.
 
 The verification strategy should include:
 
@@ -178,6 +178,7 @@ Responsibilities:
 - Own and manage the player's equipment state, slot availability, and reservations.
 - Validate equipment operations using Item Database metadata.
 - Coordinate item transfers with Inventory through public interfaces and preserve atomic operation behavior.
+- Implementation owner: Nguyễn Trọng Hiển Long (Equipment Manager / Issue #20).
 - Aggregate active equipment effects and coordinate updates with Player/Stat handling without directly modifying Player stat internals.
 
 ## 5. Dungeon Generation
@@ -357,6 +358,7 @@ Runtime coordinates and sizes use `Vector2i`. When storing JSON, encode coordina
 **Module:** `scripts/run_management/`
 
 **Responsibility:** Manage run initialization, seed and configuration retention, replay, and run completion.
+The implementation owner is Nguyễn Thanh Hùng. Run records use `RECORD_RETENTION_DAYS = 70`.
 
 #### Public functions
 
@@ -567,7 +569,7 @@ The Equipment Manager validates that the item exists, can be equipped, and is co
 
 Equip, unequip, replace, and their Inventory transfers must be atomic. If an operation fails, Inventory and Equipment must remain in their pre-operation states; no item may be lost or left in a partially changed state. A replaced item must be returned to Inventory as part of a successful operation. If a safe transfer or replacement cannot be completed, the operation fails without partial mutation. The modules must use their public interfaces; no transaction API or direct internal-state access is defined by this contract.
 
-Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. Future Combat gameplay must control it explicitly. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls. Combat detection and encounter lifecycle are not implemented by EquipmentManager.
+Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. The existing `main.gd` implementation calls `player.start_combat()` when an enemy enters its aggro state and starts an end-combat grace countdown when the combat group is empty; `player.end_combat()` ends the state after the countdown or during run reset. `Player.reset_hp()` also calls `end_combat()`. These existing APIs and calls do not belong to EquipmentManager. Future encounter-specific rules, boss behavior, and broader encounter-driven gameplay remain separate combat/enemy scopes. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls.
 
 #### Signals
 
