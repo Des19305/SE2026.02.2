@@ -13,6 +13,7 @@ const CELL_SIZE: int = 32
 var width: int = 0
 var height: int = 0
 var start_cell: Vector2i = Vector2i.ZERO
+var boss_cell: Vector2i = Vector2i(-1, -1)
 var _cells: PackedByteArray = PackedByteArray()
 
 
@@ -57,6 +58,12 @@ static func from_dungeon(dungeon: Dictionary) -> Dictionary:
 	grid.start_cell = dungeon["start_cell"]
 	if not grid.is_walkable(grid.start_cell):
 		return _fail("start_cell %s is not a walkable tile" % str(grid.start_cell))
+	if dungeon.has("boss_cell"):
+		if typeof(dungeon["boss_cell"]) != TYPE_VECTOR2I:
+			return _fail("boss_cell must be Vector2i")
+		grid.boss_cell = dungeon["boss_cell"]
+		if not grid.is_walkable(grid.boss_cell):
+			return _fail("boss_cell %s is not a walkable tile" % str(grid.boss_cell))
 	return {"ok": true, "error": "", "grid": grid}
 
 
