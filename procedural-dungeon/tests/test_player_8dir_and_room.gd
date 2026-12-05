@@ -268,6 +268,7 @@ func test_player_hp_heal_and_death_triggers_game_over() -> String:
 	)
 
 	var p: Player = main.player
+	p.set_invulnerability_duration(0.0)
 	var dmg_res: Dictionary = p.take_damage(30)
 	var hp_after_dmg: int = p.get_current_hp()
 	var heal_res: Dictionary = p.heal(10)
@@ -382,6 +383,115 @@ func test_facing_indicator_points_update_across_all_8_directions() -> String:
 		if not pts[0].is_equal_approx(expected_tip):
 			message = "Facing indicator tip mismatch for %s: expected %s, got %s" % [str(dir), str(expected_tip), str(pts[0])]
 			break
+
+	player.free()
+	return message
+
+
+func test_auto_target_snaps_to_nearest_visible_enemy_and_falls_back() -> String:
+	var grid := _open_grid(14, 14)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	player.set_facing_direction(Vector2i.LEFT)
+
+	var near_enemy := CombatDummyScript.new()
+	near_enemy.setup(Vector2i(3, 3), grid, 20)
+	var far_enemy := CombatDummyScript.new()
+	far_enemy.setup(Vector2i(1, 6), grid, 20)
+	var targets: Array = [far_enemy, near_enemy]
+	player.set_target_provider(func() -> Array: return targets)
+
+	var aim_dir: Vector2i = player.get_aim_direction()
+	var fire_res: Dictionary = player.fire_projectile()
+	var proj: Node2D = fire_res.get("projectile", null)
+
+	var message := ""
+	if player.get_locked_target() != near_enemy:
+		message = "Auto-target should lock onto nearest visible enemy"
+	elif aim_dir != Vector2i(1, 1):
+		message = "Auto-target should snap aim to Vector2i(1, 1), got %s" % str(aim_dir)
+	elif not fire_res.get("ok", false) or proj == null or proj.direction != Vector2i(1, 1):
+		message = "Projectile should fire along snapped auto-target direction (1, 1)"
+	else:
+		player.auto_target_enabled = false
+		var fallback_dir: Vector2i = player.get_aim_direction()
+		if fallback_dir != Vector2i.LEFT or player.get_locked_target() != null:
+			message = "Disabling auto_target_enabled should fall back to facing_direction LEFT"
+		else:
+			player.auto_target_enabled = true
+			targets.clear()
+			if player.get_aim_direction() != Vector2i.LEFT or player.get_locked_target() != null:
+				message = "Empty target list should fall back to facing_direction LEFT"
+
+	if proj != null and is_instance_valid(proj):
+		proj.free()
+	near_enemy.free()
+	far_enemy.free()
+	player.free()
+	return message
+
+
+func test_auto_target_ignores_wall_locked_door_and_out_of_range() -> String:
+	var grid := _open_grid(14, 14, [Vector2i(6, 5)])
+	grid.set_cell_locked(Vector2i(5, 6), true)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(5, 5)
+	player.position = grid.cell_center(player.cell)
+	player.set_facing_direction(Vector2i.UP)
+
+	var wall_blocked := CombatDummyScript.new()
+	wall_blocked.setup(Vector2i(7, 5), grid, 20)
+	var door_blocked := CombatDummyScript.new()
+	door_blocked.setup(Vector2i(5, 7), grid, 20)
+	var out_of_range := CombatDummyScript.new()
+	out_of_range.setup(Vector2i(12, 12), grid, 20)
+	var valid_target := CombatDummyScript.new()
+	valid_target.setup(Vector2i(2, 2), grid, 20)
+
+	var targets: Array = [wall_blocked, door_blocked, out_of_range, valid_target]
+	player.set_target_provider(func() -> Array: return targets)
+
+	var locked := player.get_locked_target()
+	var aim := player.get_aim_direction()
+	var message := ""
+	if locked != valid_target:
+		message = "Auto-target must skip walled, locked-door, and out-of-range enemies, got %s" % str(locked)
+	elif aim != Vector2i(-1, -1):
+		message = "Auto-target should snap to valid diagonal target (-1, -1), got %s" % str(aim)
+
+	wall_blocked.free()
+	door_blocked.free()
+	out_of_range.free()
+	valid_target.free()
+	player.free()
+	return message
+
+
+func test_post_hit_invulnerability_prevents_burst_damage() -> String:
+	var grid := _open_grid()
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var first_hit: Dictionary = player.take_damage(15)
+	var second_hit: Dictionary = player.take_damage(15)
+	var invuln_during: bool = player.is_invulnerable()
+
+	player._process(0.6)
+	var invuln_after: bool = player.is_invulnerable()
+	var third_hit: Dictionary = player.take_damage(15)
+
+	var message := ""
+	if not first_hit.get("ok", false) or first_hit.get("hp", -1) != 85:
+		message = "First hit should deal 15 damage (hp=85)"
+	elif not invuln_during:
+		message = "Player should be invulnerable immediately after taking damage"
+	elif second_hit.get("ok", true) or second_hit.get("error", "") != "Player is invulnerable":
+		message = "Second hit during i-frames should be ignored, got %s" % str(second_hit)
+	elif invuln_after:
+		message = "Invulnerability should expire after 0.6s (> 0.5s)"
+	elif not third_hit.get("ok", false) or player.get_current_hp() != 70:
+		message = "Hit after i-frames expire should deal damage (hp=70)"
 
 	player.free()
 	return message
