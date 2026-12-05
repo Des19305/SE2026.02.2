@@ -1,0 +1,288 @@
+extends RefCounted
+
+const PlayerScript := preload("res://scenes/player/player.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
+const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
+const MainScript := preload("res://main.gd")
+
+
+func _open_grid(w: int = 14, h: int = 7, walls: Array = []) -> DungeonGrid:
+	var tiles: Array = []
+	for y in range(h):
+		var row: Array = []
+		for x in range(w):
+			if x == 0 or y == 0 or x == w - 1 or y == h - 1:
+				row.append(0)
+			else:
+				row.append(1)
+		tiles.append(row)
+	for wcell in walls:
+		tiles[wcell.y][wcell.x] = 0
+	var dungeon := {
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": w,
+		"height": h,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(1, 1),
+		"boss_cell": Vector2i(w - 2, h - 2),
+	}
+	return GridScript.from_dungeon(dungeon)["grid"]
+
+
+func test_8dir_input_combining() -> String:
+	if PlayerScript.combine_direction_inputs(true, false, false, true) != Vector2i(1, -1):
+		return "W+D should combine to (1, -1)"
+	if PlayerScript.combine_direction_inputs(false, true, true, false) != Vector2i(-1, 1):
+		return "S+A should combine to (-1, 1)"
+	if PlayerScript.combine_direction_inputs(true, false, true, false) != Vector2i(-1, -1):
+		return "W+A should combine to (-1, -1)"
+	if PlayerScript.combine_direction_inputs(false, true, false, true) != Vector2i(1, 1):
+		return "S+D should combine to (1, 1)"
+	if PlayerScript.combine_direction_inputs(true, true, false, false) != Vector2i.ZERO:
+		return "W+S should cancel to ZERO"
+	if PlayerScript.combine_direction_inputs(false, false, true, true) != Vector2i.ZERO:
+		return "A+D should cancel to ZERO"
+	if PlayerScript.combine_direction_inputs(true, false, false, false) != Vector2i.UP:
+		return "W alone should return UP"
+	return ""
+
+
+func test_4dir_backward_compatibility_and_8dir_movement() -> String:
+	var grid := _open_grid()
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var message := ""
+	if player.try_move(Vector2i(1, 1))["ok"] != false:
+		message = "default try_move must reject diagonal for 4-dir backward compatibility"
+	elif player.cell != Vector2i(1, 1):
+		message = "rejected 4-dir try_move must not move player"
+	elif not player.set_facing_direction(Vector2i(1, -1)) or player.facing_direction != Vector2i(1, -1):
+		message = "set_facing_direction must accept 8-dir unit vectors"
+	elif player.set_facing_direction(Vector2i.ZERO) or player.set_facing_direction(Vector2i(2, 0)):
+		message = "set_facing_direction must reject ZERO and non-unit vectors"
+	else:
+		var diag: Dictionary = player.try_move_8dir(Vector2i(1, 1))
+		if not diag.get("ok", false) or player.cell != Vector2i(2, 2):
+			message = "try_move_8dir should move diagonally to (2, 2)"
+		elif player.facing_direction != Vector2i(1, 1):
+			message = "facing_direction should update to (1, 1) after diagonal move"
+		else:
+			var diag2: Dictionary = player.try_move(Vector2i(1, -1), true)
+			if not diag2.get("ok", false) or player.cell != Vector2i(3, 1):
+				message = "try_move(dir, true) should move diagonally to (3, 1)"
+			elif player.facing_direction != Vector2i(1, -1):
+				message = "facing_direction should update to (1, -1)"
+
+	player.free()
+	return message
+
+
+func test_diagonal_corner_cutting_prevented_by_walls_and_locked_doors() -> String:
+	var grid := _open_grid(6, 6, [Vector2i(2, 1)])
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var message := ""
+	if player.try_move_8dir(Vector2i(1, 1))["ok"] != false or player.cell != Vector2i(1, 1):
+		message = "diagonal move must be blocked when horizontal corner neighbor (2, 1) is a wall"
+	else:
+		grid = _open_grid(6, 6, [Vector2i(1, 2)])
+		player.setup(grid)
+		if player.try_move_8dir(Vector2i(1, 1))["ok"] != false or player.cell != Vector2i(1, 1):
+			message = "diagonal move must be blocked when vertical corner neighbor (1, 2) is a wall"
+		else:
+			grid = _open_grid(6, 6)
+			player.setup(grid)
+			grid.set_cell_locked(Vector2i(2, 1), true)
+			if player.try_move_8dir(Vector2i(1, 1))["ok"] != false or player.cell != Vector2i(1, 1):
+				message = "diagonal move must be blocked when corner neighbor (2, 1) is a locked door"
+
+	player.free()
+	return message
+
+
+func test_cell_changed_signal_and_locked_door_hooks() -> String:
+	var grid := _open_grid(6, 6)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var cell_events: Array = []
+	player.cell_changed.connect(
+		func(old_cell: Vector2i, new_cell: Vector2i) -> void:
+			cell_events.append([old_cell, new_cell])
+	)
+
+	var blocked_set := {Vector2i(3, 1): true}
+	player.set_cell_blocked_checker(func(c: Vector2i) -> bool: return blocked_set.has(c))
+
+	var r1: Dictionary = player.try_move(Vector2i.RIGHT)
+	var r_blocked: Dictionary = player.try_move(Vector2i.RIGHT)
+	var r2: Dictionary = player.try_move_8dir(Vector2i(-1, 1))
+
+	var message := ""
+	if not r1["ok"] or r_blocked["ok"] or not r2["ok"]:
+		message = "expected first move and diagonal move to succeed and locked door (3, 1) to block"
+	elif cell_events != [[Vector2i(1, 1), Vector2i(2, 1)], [Vector2i(2, 1), Vector2i(1, 2)]]:
+		message = "cell_changed emitted %s, expected [[(1,1),(2,1)], [(2,1),(1,2)]]" % str(cell_events)
+
+	player.free()
+	return message
+
+
+func test_projectile_normalized_speed_cardinal_vs_diagonal() -> String:
+	var grid := _open_grid(14, 14)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	player.set_facing_direction(Vector2i.RIGHT)
+	var card_res: Dictionary = player.fire_projectile()
+	player._attack_cooldown = 0.0
+	player.set_facing_direction(Vector2i(1, 1))
+	var diag_res: Dictionary = player.fire_projectile()
+
+	var p_card: Node2D = card_res["projectile"]
+	var p_diag: Node2D = diag_res["projectile"]
+	var start_pos := grid.cell_center(Vector2i(1, 1))
+
+	p_card.advance(0.1)
+	p_diag.advance(0.1)
+
+	var dist_card: float = p_card.position.distance_to(start_pos)
+	var dist_diag: float = p_diag.position.distance_to(start_pos)
+	var expected: float = ProjectileScript.SPEED * 0.1
+
+	var message := ""
+	if absf(dist_card - expected) > 0.01 or absf(dist_diag - expected) > 0.01:
+		message = "cardinal (%f) and diagonal (%f) projectile speeds must both equal %f" % [dist_card, dist_diag, expected]
+
+	p_card.free()
+	p_diag.free()
+	player.free()
+	return message
+
+
+func test_projectile_substepping_prevents_wall_and_door_tunneling() -> String:
+	var grid := _open_grid(12, 5, [Vector2i(3, 1)])
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	player.set_facing_direction(Vector2i.RIGHT)
+
+	var wall_hits: Array = []
+	var p_wall: Node2D = player.fire_projectile()["projectile"]
+	p_wall.hit_obstacle.connect(func(c: Vector2i) -> void: wall_hits.append(c))
+	p_wall.advance(0.5)  # 240 px > 7 cells: would tunnel past 1-tile wall at (3, 1) without substepping
+
+	var message := ""
+	if p_wall.is_active():
+		message = "projectile must despawn when hitting 1-tile wall"
+	elif wall_hits != [Vector2i(3, 1)]:
+		message = "projectile should hit wall at (3, 1), got %s" % str(wall_hits)
+	else:
+		p_wall.free()
+		grid = _open_grid(12, 5)
+		player.setup(grid)
+		player._attack_cooldown = 0.0
+		grid.set_cell_locked(Vector2i(3, 1), true)
+		var door_hits: Array = []
+		var p_door: Node2D = player.fire_projectile()["projectile"]
+		p_door.hit_obstacle.connect(func(c: Vector2i) -> void: door_hits.append(c))
+		p_door.advance(0.5)
+		if p_door.is_active() or door_hits != [Vector2i(3, 1)]:
+			message = "projectile must be blocked by locked door at (3, 1) without tunneling"
+		p_door.free()
+
+	player.free()
+	return message
+
+
+func test_projectile_hits_enemy_respects_cooldown_and_max_range() -> String:
+	var grid := _open_grid(16, 5)
+	var combat := CombatManagerScript.new()
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var dummy: Node2D = CombatDummyScript.new()
+	dummy.setup(Vector2i(4, 1), grid, 25)
+
+	player.setup_combat(combat, func(c: Vector2i) -> Node:
+		return dummy if c == dummy.cell else null
+	)
+	player.set_facing_direction(Vector2i.RIGHT)
+
+	var resolved_events: Array = []
+	combat.attack_resolved.connect(func(a: Node, t: Node, d: int) -> void: resolved_events.append([a, t, d]))
+
+	var fire_1: Dictionary = player.fire_projectile()
+	var fire_2: Dictionary = player.fire_projectile()
+	var proj: Node2D = fire_1["projectile"]
+
+	var message := ""
+	if not fire_1.get("ok", false) or proj == null:
+		message = "fire_projectile should succeed when alive and off cooldown"
+	elif fire_2.get("ok", true) or fire_2.get("error", "") != "attack_on_cooldown":
+		message = "fire_projectile must respect player.get_attack_cooldown()"
+	else:
+		proj.advance(0.5)
+		if proj.is_active():
+			message = "projectile must despawn after hitting enemy"
+		elif dummy.get_current_hp() != 15:
+			message = "enemy HP should drop from 25 to 15, got %d" % dummy.get_current_hp()
+		elif resolved_events.size() != 1 or resolved_events[0][1] != dummy or resolved_events[0][2] != player.get_attack_damage():
+			message = "CombatManager.resolve_attack should resolve projectile hit with player.get_attack_damage()"
+		else:
+			player._attack_cooldown = 0.0
+			player.setup_combat(combat, func(_c: Vector2i) -> Node: return null)
+			var p_range: Node2D = player.fire_projectile()["projectile"]
+			var expired_events: Array = []
+			p_range.expired.connect(func() -> void: expired_events.append(true))
+			p_range.advance(1.0)
+			if p_range.is_active() or expired_events.size() != 1:
+				message = "projectile must despawn and emit expired after exceeding PROJECTILE_RANGE"
+			p_range.free()
+
+	if is_instance_valid(proj):
+		proj.free()
+	dummy.free()
+	player.free()
+	combat.free()
+	return message
+
+
+func test_player_hp_heal_and_death_triggers_game_over() -> String:
+	var tree := Engine.get_main_loop() as SceneTree
+	var main := MainScript.new()
+	var temp_dir := "user://test_player_8dir_runs_%d" % Time.get_ticks_usec()
+	main.records_dir = temp_dir
+	tree.root.add_child(main)
+
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(
+		func(won: bool, reason: String) -> void:
+			ended_events.append([won, reason])
+	)
+
+	var p: Player = main.player
+	var dmg_res: Dictionary = p.take_damage(30)
+	var hp_after_dmg: int = p.get_current_hp()
+	var heal_res: Dictionary = p.heal(10)
+	var hp_after_heal: int = p.get_current_hp()
+	var fatal_res: Dictionary = p.take_damage(999)
+
+	var message := ""
+	if not dmg_res.get("ok", false) or hp_after_dmg != 70:
+		message = "take_damage(30) should reduce HP to 70 (res=%s, hp=%d)" % [str(dmg_res), hp_after_dmg]
+	elif not heal_res.get("ok", false) or hp_after_heal != 80:
+		message = "heal(10) should restore HP to 80 (hp=%d)" % hp_after_heal
+	elif not fatal_res.get("defeated", false) or p.is_alive():
+		message = "fatal damage should mark player defeated"
+	elif ended_events != [[false, "player died"]]:
+		message = "player.died should trigger Main._on_player_died -> run_ended(false, 'player died'), got %s" % str(ended_events)
+
+	tree.root.remove_child(main)
+	main.free()
+	return message

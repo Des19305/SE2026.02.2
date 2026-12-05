@@ -4,20 +4,24 @@ extends Node2D
 ## Add the player as a child of the DungeonRenderer so both share the same local space.
 
 signal moved(cell: Vector2i)
+signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
+signal projectile_fired(projectile: Node, direction: Vector2i)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
 const ATTACK_FLASH_DURATION: float = 0.15  # seconds to highlight attacked cell
 const BASE_ATTACK_DAMAGE: int = 10
 const ATTACK_RANGE: int = 1
+const PROJECTILE_RANGE: float = 8.0
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const _INITIAL_MAX_HP := 100
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -33,6 +37,8 @@ var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
+var _locked_doors: Dictionary = {}
+var _is_cell_blocked: Callable = Callable()
 
 
 func get_current_hp() -> int:
@@ -82,9 +88,30 @@ func can_attack() -> bool:
 
 
 func set_facing_direction(direction: Vector2i) -> bool:
-	if absi(direction.x) + absi(direction.y) != 1:
+	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
 	facing_direction = direction
+	return true
+
+
+func set_cell_blocked_checker(checker: Callable) -> void:
+	_is_cell_blocked = checker
+
+
+func set_locked_doors(cells: Array) -> void:
+	_locked_doors.clear()
+	for door_cell in cells:
+		if door_cell is Vector2i:
+			_locked_doors[door_cell] = true
+
+
+func is_cell_passable(target_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(target_cell):
+		return false
+	if _locked_doors.has(target_cell):
+		return false
+	if _is_cell_blocked.is_valid() and bool(_is_cell_blocked.call(target_cell)):
+		return false
 	return true
 
 
@@ -274,23 +301,41 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	return {"ok": true, "error": ""}
 
 
-## Tries to move one orthogonal step. The grid decides whether the target is free.
+## Tries to move one grid step. By default only orthogonal steps are accepted
+## for backward compatibility; pass allow_diagonal = true (or call try_move_8dir)
+## to allow 8-directional steps with diagonal corner-cutting prevention.
 ## Returns {"ok": bool, "cell": Vector2i, "error": String}; on failure nothing changes.
-func try_move(direction: Vector2i) -> Dictionary:
+func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	if not is_alive():
 		return {"ok": false, "cell": cell, "error": "player is defeated"}
 	if grid == null:
 		return {"ok": false, "cell": cell, "error": "player is not set up"}
-	if absi(direction.x) + absi(direction.y) != 1:
-		return {"ok": false, "cell": cell, "error": "direction must be one orthogonal step"}
+	if allow_diagonal:
+		if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
+			return {"ok": false, "cell": cell, "error": "direction must be one 8-directional step"}
+	else:
+		if absi(direction.x) + absi(direction.y) != 1:
+			return {"ok": false, "cell": cell, "error": "direction must be one orthogonal step"}
 	facing_direction = direction
 	var target := cell + direction
-	if not grid.is_walkable(target):
+	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
+	if direction.x != 0 and direction.y != 0:
+		var side_x := cell + Vector2i(direction.x, 0)
+		var side_y := cell + Vector2i(0, direction.y)
+		if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+			return {"ok": false, "cell": cell, "error": "blocked"}
+	var old_cell := cell
 	cell = target
 	position = grid.cell_center(cell)
 	moved.emit(cell)
+	cell_changed.emit(old_cell, cell)
 	return {"ok": true, "cell": cell, "error": ""}
+
+
+## Convenience wrapper for 8-directional movement with corner-cutting prevention.
+func try_move_8dir(direction: Vector2i) -> Dictionary:
+	return try_move(direction, true)
 
 
 ## Attempts a basic attack against an explicit target or the target at the faced cell.
@@ -346,12 +391,61 @@ func _attack_failure(error: String) -> Dictionary:
 	}
 
 
+## Fires an 8-directional projectile along facing_direction, respecting attack cooldown.
+## Returns {"ok": bool, "error": String, "projectile": Projectile or null}.
+func fire_projectile(
+	combat_manager: Node = null,
+	target_provider: Callable = Callable(),
+	projectile_parent: Node = null
+) -> Dictionary:
+	if not is_alive():
+		return {"ok": false, "error": "player is defeated", "projectile": null}
+	if _attack_cooldown > 0.0:
+		return {"ok": false, "error": "attack_on_cooldown", "projectile": null}
+	if grid == null:
+		return {"ok": false, "error": "player is not set up", "projectile": null}
+	if facing_direction == Vector2i.ZERO or absi(facing_direction.x) > 1 or absi(facing_direction.y) > 1:
+		return {"ok": false, "error": "invalid_direction", "projectile": null}
+
+	var active_combat: Node = (
+		combat_manager if combat_manager != null else _combat_manager
+	)
+	var active_provider: Callable = (
+		target_provider if target_provider.is_valid() else _attack_target_provider
+	)
+
+	var projectile = ProjectileScript.new()
+	var setup_res: Dictionary = projectile.setup(
+		self,
+		facing_direction,
+		grid,
+		active_combat,
+		get_attack_damage(),
+		PROJECTILE_RANGE,
+		active_provider,
+		Callable(self, "is_cell_passable")
+	)
+	if not setup_res.get("ok", false):
+		projectile.free()
+		return {"ok": false, "error": str(setup_res.get("error", "projectile_setup_failed")), "projectile": null}
+
+	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
+	if parent_node != null:
+		parent_node.add_child(projectile)
+
+	_attack_cooldown = ATTACK_INTERVAL
+	_trigger_attack_flash(facing_direction)
+	attack_triggered.emit(facing_direction)
+	projectile_fired.emit(projectile, facing_direction)
+	return {"ok": true, "error": "", "projectile": projectile}
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_alive():
 		return
 	if event.is_action_pressed("attack") and not event.is_echo():
-		var result: Dictionary = try_attack()
-		if result.get("ok", false) or result.get("error", "") == "no_target":
+		var result: Dictionary = fire_projectile()
+		if result.get("ok", false):
 			get_viewport().set_input_as_handled()
 
 
@@ -367,20 +461,36 @@ func _process(delta: float) -> void:
 		return
 	var direction := _read_direction()
 	if direction != Vector2i.ZERO:
-		try_move(direction)
+		try_move(direction, true)
 		_cooldown = MOVE_INTERVAL
 
 
 func _read_direction() -> Vector2i:
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
-		return Vector2i.UP
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
-		return Vector2i.DOWN
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
-		return Vector2i.LEFT
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
-		return Vector2i.RIGHT
-	return Vector2i.ZERO
+	var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
+	var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
+	var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
+	var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
+	return combine_direction_inputs(up, down, left, right)
+
+
+## Combines directional input flags into an 8-directional Vector2i step.
+static func combine_direction_inputs(
+	up: bool,
+	down: bool,
+	left: bool,
+	right: bool
+) -> Vector2i:
+	var dx := 0
+	if left:
+		dx -= 1
+	if right:
+		dx += 1
+	var dy := 0
+	if up:
+		dy -= 1
+	if down:
+		dy += 1
+	return Vector2i(dx, dy)
 
 
 func _draw() -> void:
