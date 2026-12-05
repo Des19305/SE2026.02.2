@@ -20,6 +20,9 @@ var _deferred_request_sequence: int = 0
 var _deferred_generation: int = 0
 var _deferred_flush_active: bool = false
 var _inventory_mutation_version: int = 0
+var _inventory_publication_frames: Array[Dictionary] = []
+var _inventory_dispatch_queue: Array[Dictionary] = []
+var _inventory_dispatch_active: bool = false
 
 
 func _init(item_database: ItemDatabase, run_manager: Node) -> void:
@@ -124,13 +127,16 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 		return _finish_item_use(item_id, result)
 
 	var use_generation := _deferred_generation
+	var count_before_use: int = get_item_count(item_id)
+	_begin_inventory_publication_scope("use")
 	commit_transfer_batch({item_id: 1}, {})
-	var mutation_version_after_commit := _inventory_mutation_version
+	var count_after_consumption: int = get_item_count(item_id)
 
 	var healing_effect: Dictionary = validation["effect"]
 	var heal_result: Dictionary = player.heal(healing_effect["value"])
 
 	if _deferred_generation != use_generation:
+		_end_inventory_publication_scope("failure")
 		result["ok"] = false
 		result["error"] = "run_reset"
 		result["consumed"] = true
@@ -139,12 +145,8 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 	if heal_result.get("ok", false):
 		result["ok"] = true
 		result["consumed"] = true
-
-		if _inventory_mutation_version == mutation_version_after_commit:
-			publish_transfer_batch(true)
-		else:
-			# Public Inventory callbacks already published their own state changes.
-			pass
+		_finish_item_use(item_id, result, use_generation)
+		_end_inventory_publication_scope("success", true)
 
 		if _deferred_generation != use_generation:
 			result["ok"] = false
@@ -152,9 +154,10 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 			result["consumed"] = true
 			return result.duplicate(true)
 
-		return _finish_item_use(item_id, result)
+		return result
 
 	if _deferred_generation != use_generation:
+		_end_inventory_publication_scope("failure")
 		result["error"] = "run_reset"
 		result["consumed"] = true
 		return result.duplicate(true)
@@ -162,25 +165,42 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 	var healing_error := str(heal_result.get("error", "effect_failed"))
 	result["error"] = "hp_full" if healing_error == "hp_full" or player.get_current_hp() >= player.get_max_hp() else "effect_failed"
 
-	if _inventory_mutation_version == mutation_version_after_commit:
+	var current_count: int = get_item_count(item_id)
+	var nested_delta: int = current_count - count_after_consumption
+	var target_count: int = count_before_use + nested_delta
+	var compensation_applied := false
+
+	if target_count != current_count:
+		var compensating_removals: Dictionary = {}
+		var compensating_additions: Dictionary = {}
+		if current_count > target_count:
+			compensating_removals[item_id] = current_count - target_count
+		elif target_count > current_count:
+			compensating_additions[item_id] = target_count - current_count
+
 		var restore_preflight: Dictionary = preflight_transfer_batch(
-			{},
-			{item_id: 1}
+			compensating_removals,
+			compensating_additions
 		)
 		if restore_preflight["ok"]:
-			commit_transfer_batch({}, {item_id: 1})
-			result["consumed"] = false
-		else:
-			result["consumed"] = true
+			commit_transfer_batch(compensating_removals, compensating_additions)
+			compensation_applied = get_item_count(item_id) == target_count
+		result["consumed"] = not (compensation_applied and target_count == count_before_use)
 	else:
+		result["consumed"] = current_count != count_before_use
+
+	if not compensation_applied and target_count != current_count:
 		result["consumed"] = true
 
 	if _deferred_generation != use_generation:
+		_end_inventory_publication_scope("failure")
 		result["error"] = "run_reset"
 		result["consumed"] = true
 		return result.duplicate(true)
 
-	return _finish_item_use(item_id, result)
+	_finish_item_use(item_id, result, use_generation)
+	_end_inventory_publication_scope("failure")
+	return result
 
 
 func queue_consumable_use(item_id: String, user: Node) -> Dictionary:
@@ -567,7 +587,141 @@ func _transfer_batch_failure(error: String) -> Dictionary:
 	return {"ok": false, "error": error, "item_counts": {}}
 
 
+func _snapshot_inventory_state() -> Dictionary:
+	return {
+		"item_counts": _item_counts.duplicate(true),
+		"max_slots": _max_slots,
+		"capacity_upgrade_count": _capacity_upgrade_count,
+	}
+
+
+func _begin_inventory_publication_scope(kind: String) -> void:
+	_inventory_publication_frames.append({
+		"kind": kind,
+		"baseline": _snapshot_inventory_state(),
+		"nested_pending": false,
+		"pending_inventory": false,
+		"correction": false,
+		"post_signals": [],
+	})
+
+
+func _end_inventory_publication_scope(
+	status: String,
+	inventory_changed: bool = false,
+	correction: bool = false
+) -> void:
+	if _inventory_publication_frames.is_empty():
+		return
+
+	var frame_index: int = _inventory_publication_frames.size() - 1
+	var frame: Dictionary = _inventory_publication_frames[frame_index]
+	_inventory_publication_frames.resize(frame_index)
+	var actual_state: Dictionary = _snapshot_inventory_state()
+	var state_changed: bool = actual_state != frame["baseline"]
+
+	if status == "success":
+		frame["pending_inventory"] = (
+			(inventory_changed or frame["nested_pending"])
+			and state_changed
+		)
+	elif status == "failure":
+		frame["pending_inventory"] = (
+			frame["nested_pending"]
+			and state_changed
+		)
+	elif status == "rollback_failed":
+		frame["pending_inventory"] = correction and state_changed
+		frame["correction"] = correction
+
+	if not _inventory_publication_frames.is_empty():
+		var parent: Dictionary = _inventory_publication_frames[
+			_inventory_publication_frames.size() - 1
+		]
+		if frame["pending_inventory"]:
+			parent["nested_pending"] = true
+		if frame["correction"]:
+			parent["correction"] = true
+		for post_signal in frame["post_signals"]:
+			parent["post_signals"].append(post_signal)
+		return
+
+	_flush_inventory_publication_frame(frame)
+
+
+func _queue_inventory_post_callable(callable: Callable) -> void:
+	if not _inventory_publication_frames.is_empty():
+		var frame_index: int = _inventory_publication_frames.size() - 1
+		_inventory_publication_frames[frame_index]["post_signals"].append({
+			"kind": "callable",
+			"callable": callable,
+		})
+	elif _inventory_dispatch_active:
+		_inventory_dispatch_queue.append({
+			"kind": "callable",
+			"callable": callable,
+		})
+	else:
+		callable.call()
+
+
+func _flush_inventory_publication_frame(frame: Dictionary) -> void:
+	var entries: Array[Dictionary] = []
+	if frame["pending_inventory"]:
+		var dispatched_items: Array = get_items()
+		for item in dispatched_items:
+			item.make_read_only()
+		dispatched_items.make_read_only()
+		entries.append({
+			"kind": "inventory",
+			"items": dispatched_items,
+		})
+	for post_signal in frame["post_signals"]:
+		entries.append(post_signal)
+
+	if entries.is_empty():
+		return
+
+	if _inventory_dispatch_active:
+		_inventory_dispatch_queue.append_array(entries)
+		return
+
+	_inventory_dispatch_queue.append_array(entries)
+	_drain_inventory_dispatch_queue()
+
+
+func _drain_inventory_dispatch_queue() -> void:
+	if _inventory_dispatch_active:
+		return
+
+	_inventory_dispatch_active = true
+	while not _inventory_dispatch_queue.is_empty():
+		var entry: Dictionary = _inventory_dispatch_queue.pop_front()
+		if entry["kind"] == "inventory":
+			var items: Array = entry["items"]
+			inventory_changed.emit(items)
+		elif entry["kind"] == "callable":
+			var callable: Callable = entry["callable"]
+			callable.call()
+	_inventory_dispatch_active = false
+
+
 func _emit_inventory_changed() -> void:
+	if not _inventory_publication_frames.is_empty():
+		var frame_index: int = _inventory_publication_frames.size() - 1
+		_inventory_publication_frames[frame_index]["nested_pending"] = true
+		return
+	if _inventory_dispatch_active:
+		var dispatched_items: Array = get_items()
+		for item in dispatched_items:
+			item.make_read_only()
+		dispatched_items.make_read_only()
+		_inventory_dispatch_queue.append({
+			"kind": "inventory",
+			"items": dispatched_items,
+		})
+		return
+
 	var items := get_items()
 	for item in items:
 		item.make_read_only()
@@ -575,11 +729,31 @@ func _emit_inventory_changed() -> void:
 	inventory_changed.emit(items)
 
 
-func _finish_item_use(item_id: String, result: Dictionary) -> Dictionary:
+func _finish_item_use(
+	item_id: String,
+	result: Dictionary,
+	use_generation: int = -1
+) -> Dictionary:
 	var signal_result := result.duplicate(true)
 	signal_result.make_read_only()
-	item_used.emit(item_id, signal_result)
+	_queue_inventory_post_callable(
+		Callable(self, "_emit_item_used").bind(
+			item_id,
+			signal_result,
+			use_generation
+		)
+	)
 	return result
+
+
+func _emit_item_used(
+	item_id: String,
+	result: Dictionary,
+	use_generation: int = -1
+) -> void:
+	if use_generation >= 0 and _deferred_generation != use_generation:
+		return
+	item_used.emit(item_id, result)
 
 
 func _on_run_started(_seed: int, _dungeon: Dictionary) -> void:

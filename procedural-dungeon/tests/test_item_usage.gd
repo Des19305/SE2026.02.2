@@ -3,12 +3,39 @@ extends "res://tests/test_case.gd"
 const InventoryManagerScript := preload("res://scripts/inventory/inventory_manager.gd")
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
 const ItemDatabaseScript := preload("res://scripts/inventory/item_database.gd")
+const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manager.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 
 class FailingPlayer extends Player:
 	func heal(_amount: int) -> Dictionary:
 		return {"ok": false, "error": "Test healing failure"}
+
+
+class CallbackAddingFailingPlayer extends Player:
+	var inventory_manager
+
+	func heal(_amount: int) -> Dictionary:
+		inventory_manager.add_item("potion", 1)
+		return {"ok": false, "error": "Test healing failure"}
+
+
+class NestedRejectedEquipmentPlayer extends Player:
+	var equipment_manager
+	var triggered: bool = false
+
+	func heal(amount: int) -> Dictionary:
+		if not triggered:
+			triggered = true
+			equipment_manager.equip_item("vital_armor", "armor")
+		return super.heal(amount)
+
+	func validate_max_hp_effects(_effects_by_source: Dictionary) -> Dictionary:
+		return {"ok": true, "error": ""}
+
+	func set_max_hp_effects(_effects_by_source: Dictionary) -> Dictionary:
+		return {"ok": false, "error": "effect_sync_rejected"}
+
 
 var item_database
 var run_manager: Node
@@ -228,6 +255,82 @@ func test_other_player_heal_failure_maps_to_effect_failed() -> void:
 	check_eq(player.get_current_hp(), 70, "failed healing must not change HP")
 	check_eq(inventory_manager.get_item_count("potion"), 1, "failed healing must preserve item")
 	check_eq(inventory_events.size(), 0, "failed healing must not emit inventory_changed")
+	_assert_item_used("potion", result)
+
+
+func test_failed_use_preserves_nested_same_item_addition() -> void:
+	player = CallbackAddingFailingPlayer.new()
+	player.inventory_manager = inventory_manager
+	player._current_hp = 70
+	check(inventory_manager.add_item("potion", 1), "initial potion add")
+	inventory_events.clear()
+
+	var result: Dictionary = inventory_manager.use_item("potion", player)
+
+	check_eq(result["ok"], false, "nested potion addition does not make healing succeed")
+	check_eq(result["error"], "effect_failed", "healing failure remains effect_failed")
+	check_eq(result["consumed"], true, "outer use reports the nested final state")
+	check_eq(inventory_manager.get_item_count("potion"), 2, "compensation preserves nested potion addition")
+	check_eq(inventory_events.size(), 1, "nested final potion state publishes once")
+	check_eq(inventory_events[0], [{"item_id": "potion", "amount": 2}], "final potion snapshot")
+	_assert_item_used("potion", result)
+
+
+func test_successful_use_with_nested_rejected_equipment() -> void:
+	var nested_player := NestedRejectedEquipmentPlayer.new()
+	nested_player._current_hp = 70
+	var old_player := player
+	if is_instance_valid(old_player):
+		old_player.free()
+	player = nested_player
+
+	var definition: ItemData = ItemDataScript.new()
+	definition.id = "vital_armor"
+	definition.name = "Vital Armor"
+	definition.description = "Test equipment"
+	definition.icon = null
+	definition.category = "Equipment"
+	definition.item_type = "equipment"
+	definition.tags = []
+	definition.allowed_slot_types = ["armor"]
+	definition.slots_required = 1
+	definition.effects = [{
+		"type": "stat",
+		"stat": "max_hp",
+		"operation": "add",
+		"value": 20,
+		"hp_behavior": "increase_max_and_current",
+	}]
+	definition.stackable = false
+	definition.max_stack = 1
+	check(item_database.register_definition(definition)["ok"], "register nested equipment")
+
+	check(inventory_manager.add_item("potion", 1), "add potion")
+	check(inventory_manager.add_item("vital_armor", 1), "add armor")
+	var equipment_manager := EquipmentManagerScript.new(
+		item_database,
+		inventory_manager,
+		run_manager,
+		nested_player
+	)
+	nested_player.equipment_manager = equipment_manager
+	var equipment_events: Array = []
+	equipment_manager.equipment_changed.connect(
+		func() -> void:
+			equipment_events.append(true)
+	)
+	inventory_events.clear()
+	item_use_events.clear()
+
+	var result: Dictionary = inventory_manager.use_item("potion", nested_player)
+
+	check_eq(result["ok"], true, "nested rejected equip does not reject successful use")
+	check_eq(result["consumed"], true, "successful use consumes potion")
+	check_eq(inventory_manager.get_item_count("potion"), 0, "potion consumed despite nested rejection")
+	check_eq(inventory_manager.get_item_count("vital_armor"), 1, "rejected equip restores armor")
+	check_eq(inventory_events.size(), 1, "successful use publishes one final Inventory snapshot")
+	check_eq(inventory_events[0], [{"item_id": "vital_armor", "amount": 1}], "final Inventory snapshot")
+	check_eq(equipment_events, [], "nested rejected equip emits no Equipment success")
 	_assert_item_used("potion", result)
 
 
