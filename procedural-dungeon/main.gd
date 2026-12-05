@@ -195,14 +195,16 @@ func _on_player_died(_source: Node) -> void:
 func _on_boss_died(_source: Node) -> void:
 	if _boss_defeat_handled or _player_defeat_handled:
 		return
+	if run_manager == null:
+		return
+	var result: Dictionary = run_manager.end_run(true, "boss defeated")
+	if not bool(result.get("ok", false)):
+		return
 	_boss_defeat_handled = true
 	_remove_from_combat_group(boss)
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
-	if run_manager == null:
-		return
-	run_manager.end_run(true, "boss defeated")
 
 
 func _frame_camera(grid: DungeonGrid) -> void:

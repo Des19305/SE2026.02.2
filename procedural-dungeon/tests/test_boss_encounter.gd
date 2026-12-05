@@ -211,3 +211,49 @@ func test_boss_resets_and_respawns_on_replay() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_boss_defeat_retries_cleanly_when_end_run_fails() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_end_run_retry/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended_events.append([won, reason]))
+
+	var boss_ref: Node = main.boss
+	var run_id: String = main.run_manager.current_run["run_id"]
+	var record_path := records_dir.path_join(run_id + ".json")
+	DirAccess.remove_absolute(record_path)
+	DirAccess.make_dir_recursive_absolute(record_path)
+
+	# First Boss defeat attempt fails during end_run persistence.
+	boss_ref.take_damage(BossScript.BOSS_MAX_HP, main.player)
+	await tree.process_frame
+
+	check(is_instance_valid(boss_ref) and boss_ref.is_inside_tree(), "Boss must remain valid and in scene when end_run fails")
+	check(main.boss == boss_ref, "Main.boss reference must stay intact when end_run fails")
+	check(not main._boss_defeat_handled, "_boss_defeat_handled must remain false when end_run fails")
+	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
+	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
+
+	# Remove persistence blocker and retry Boss defeat.
+	DirAccess.remove_absolute(record_path)
+	main._on_boss_died(main.player)
+
+	check(main._boss_defeat_handled, "_boss_defeat_handled must become true once end_run succeeds")
+	check(main.boss == null, "Main.boss reference must be cleared after end_run succeeds")
+	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on successful retry")
+	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
+	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
+
+	# Subsequent calls must be ignored so victory never fires more than once.
+	main._on_boss_died(main.player)
+	check_eq(ended_events.size(), 1, "Victory must not fire more than once")
+
+	await tree.process_frame
+	check(not is_instance_valid(boss_ref), "Boss node must be freed after successful end_run")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
