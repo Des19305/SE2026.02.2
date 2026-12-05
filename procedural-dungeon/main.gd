@@ -17,6 +17,12 @@ const DungeonGridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonRendererScript := preload(
 	"res://scenes/dungeon/dungeon_renderer.gd"
 )
+const RoomGridGeneratorScript := preload(
+	"res://scripts/generation/room_grid_generator.gd"
+)
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 
@@ -40,6 +46,22 @@ var inventory_ui
 var hotbar_ui
 var ui_layer: CanvasLayer
 var _player_defeat_handled := false
+## Room & Map state of the current run (rebuilt on every run start).
+var room_controller = null
+var room_types: Array = []
+var room_decor: Array = []
+## room index -> Array of enemies, kept dormant until the player enters the room.
+var _enemies_by_room: Dictionary = {}
+var _camera_tween: Tween = null
+var _room_grid_run := false
+## Room the camera is zoomed into; -1 while showing a doorway or the floor.
+var _camera_room := -1
+var _camera_focus_rect := Rect2i()
+var _overview_held := false
+
+const ROOM_ZOOM_TIME := 0.35
+const DOORWAY_ZOOM_TIME := 0.3
+const FLOOR_INTRO_HOLD := 0.9
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -49,6 +71,9 @@ const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
 
+## Config of the run started when the game opens: room-by-room layout.
+const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
+## BSP config kept for tests and for comparing the two layouts.
 const STARTUP_RUN_CONFIG := {
 	"width": 50,
 	"height": 50,
@@ -69,6 +94,8 @@ func _ready() -> void:
 	dungeon_renderer = DungeonRendererScript.new()
 	add_child(dungeon_renderer)
 
+	# Same colour as the renderer's void, so zooming out never shows a grey edge.
+	RenderingServer.set_default_clear_color(DungeonRendererScript.VOID_COLOR)
 	dungeon_camera = Camera2D.new()
 	add_child(dungeon_camera)
 	dungeon_camera.make_current()
@@ -102,6 +129,7 @@ func _ready() -> void:
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
 	player.died.connect(_on_player_died)
+	player.moved.connect(_on_player_moved)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -116,7 +144,7 @@ func _ready() -> void:
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 
-	start_run(42, STARTUP_RUN_CONFIG)
+	start_run(42, DEFAULT_RUN_CONFIG)
 
 
 ## Opens the Inventory with E while the game runs. InventoryUI only processes
@@ -127,6 +155,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	var key_event := event as InputEventKey
+	# Hold Tab to zoom out over the whole floor (room-grid runs).
+	if key_event.keycode == KEY_TAB and not key_event.echo and is_room_grid_run():
+		get_viewport().set_input_as_handled()
+		set_floor_overview(key_event.pressed)
+		return
 	if not key_event.pressed or key_event.echo:
 		return
 	if key_event.keycode == KEY_E:
@@ -167,9 +200,146 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_player_defeat_handled = false
 	_reset_combat_state()
 	dungeon_grid = new_grid
-	dungeon_renderer.setup(new_grid)
-	_frame_camera(new_grid)
+	_setup_rooms(run_seed, dungeon, new_grid)
+	dungeon_renderer.setup(new_grid, room_controller, room_decor)
+	if is_room_grid_run():
+		# Intro: show the whole floor, then zoom into the start room.
+		_overview_held = false
+		_focus_floor(0.0)
+		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
+	else:
+		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
+	room_controller.on_player_moved(player.cell)
+
+
+## Zooms out over the whole floor while [param held] is true, then back in.
+func set_floor_overview(held: bool) -> void:
+	if held == _overview_held or room_controller == null:
+		return
+	_overview_held = held
+	if held:
+		_camera_room = -1
+		_focus_floor(ROOM_ZOOM_TIME)
+	elif room_controller.room_at(player.cell) != -1:
+		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME)
+	else:
+		_focus_doorway(player.cell)
+
+
+## Builds room types and the RoomController for a new run.
+func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
+	_enemies_by_room.clear()
+	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
+	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
+	room_controller = RoomControllerScript.new()
+	room_controller.setup(dungeon, grid, room_types)
+	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
+	room_controller.room_entered.connect(_on_room_entered)
+	room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
+	room_controller.room_cleared.connect(func(_room_index: int) -> void: dungeon_renderer.queue_redraw())
+
+
+## True when the current run uses the room-by-room layout.
+func is_room_grid_run() -> bool:
+	return room_controller != null and _room_grid_run
+
+
+func _on_player_moved(cell: Vector2i) -> void:
+	if room_controller == null:
+		return
+	room_controller.on_player_moved(cell)
+	if not is_room_grid_run() or _overview_held:
+		return
+	var room_index: int = room_controller.room_at(cell)
+	if room_index != -1:
+		if room_index != _camera_room:
+			_focus_room(room_index, ROOM_ZOOM_TIME)
+	elif room_controller.is_door(cell):
+		_focus_doorway(cell)
+
+
+func _on_room_entered(room_index: int) -> void:
+	# Enemies of a room wake up only when the player walks in (room-grid runs).
+	for enemy in _enemies_by_room.get(room_index, []):
+		if is_instance_valid(enemy):
+			enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	dungeon_renderer.queue_redraw()
+
+
+## Camera for room-grid runs. Three views, all animated (zoom + slide):
+##  - room view: one room and its walls fill the screen (inside a room);
+##  - doorway view: zoomed out over the two rooms a door joins;
+##  - floor view: every room of the floor (run intro, and while Tab is held).
+func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
+	if room_controller == null or room_index < 0:
+		return
+	_camera_room = room_index
+	_focus_rect(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
+
+
+func _focus_doorway(cell: Vector2i) -> void:
+	var joined: Array = room_controller.rooms_of_door(cell)
+	if joined.is_empty():
+		return
+	# Zoom out over both rooms of the door and the rooms next to them.
+	var rect: Rect2i = room_controller.get_room_rect(joined[0]).grow(1)
+	for room_index in joined:
+		for shown in [room_index] + room_controller.get_neighbors(room_index):
+			rect = rect.merge(room_controller.get_room_rect(shown).grow(1))
+	_camera_room = -1
+	_focus_rect(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+
+
+func _focus_floor(duration: float) -> void:
+	if room_controller == null or room_controller.rooms.is_empty():
+		return
+	var rect: Rect2i = room_controller.get_room_rect(0).grow(1)
+	for room_index in room_controller.rooms.size():
+		rect = rect.merge(room_controller.get_room_rect(room_index).grow(1))
+	_focus_rect(rect, duration, 0.0, true)
+
+
+## Tiles the camera shows (or is moving to) in room-grid runs.
+func get_camera_focus_rect() -> Rect2i:
+	return _camera_focus_rect
+
+
+## Moves the camera so [param rect] (in tiles) fills the usable screen.
+## [param overview] lets the renderer show the surrounding rooms dimmed instead
+## of hiding them.
+func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
+	if dungeon_camera == null:
+		return
+	_camera_focus_rect = rect
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var world_size := Vector2(rect.size) * cell_size
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	# Only the hotbar band at the bottom is kept free, so rooms fill as much of
+	# the screen as possible; the view is centred in the area above the hotbar.
+	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
+	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
+	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var target_zoom := Vector2(zoom_scale, zoom_scale)
+	if _camera_tween != null:
+		_camera_tween.kill()
+		_camera_tween = null
+	var apply_view := func() -> void: dungeon_renderer.set_view(rect, overview)
+	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+		dungeon_camera.position = target_position
+		dungeon_camera.zoom = target_zoom
+		apply_view.call()
+		return
+	_camera_tween = create_tween()
+	if delay > 0.0:
+		_camera_tween.tween_interval(delay)
+	# Lift the fog first when zooming out, drop it last when zooming in.
+	if overview:
+		_camera_tween.tween_callback(apply_view)
+	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	if not overview:
+		_camera_tween.tween_callback(apply_view)
 
 
 func _on_run_ended(_won: bool, _reason: String) -> void:
@@ -310,13 +480,17 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 	var spawn_rng := RandomNumberGenerator.new()
 	spawn_rng.seed = dungeon_seed + SPAWN_RNG_SALT
 
-	for room in rooms_var:
+	var dormant := is_room_grid_run()
+	for room_index in rooms_var.size():
+		var room: Variant = rooms_var[room_index]
 		if not (room is Dictionary):
 			continue
 		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
 			continue
 		var rect := Rect2i(room["position"], room["size"])
 		if rect.has_point(start_cell) or rect.has_point(boss_cell):
+			continue
+		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
 			continue
 
 		var target_count: int = _roll_room_enemy_count(rect.size, spawn_rng)
@@ -342,7 +516,15 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 		for idx in count:
 			var res: Dictionary = spawn_enemy(candidates[idx], EnemyScript.DEFAULT_MAX_HP)
 			if res.get("ok", false) and res.get("enemy") != null:
-				spawned.append(res["enemy"])
+				var enemy: Node = res["enemy"]
+				spawned.append(enemy)
+				if room_controller != null:
+					room_controller.register_enemy(enemy.get_instance_id(), room_index)
+				if not _enemies_by_room.has(room_index):
+					_enemies_by_room[room_index] = []
+				_enemies_by_room[room_index].append(enemy)
+				if dormant:
+					enemy.process_mode = Node.PROCESS_MODE_DISABLED
 
 	return spawned
 
@@ -421,6 +603,8 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
 	_remove_from_combat_group(target)
+	if room_controller != null and target != null:
+		room_controller.on_enemy_died(target.get_instance_id())
 	if is_instance_valid(target):
 		target.queue_free()
 

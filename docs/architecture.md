@@ -669,6 +669,24 @@ Before merging module implementations, the team should verify that:
 
 Any change to a shared function signature, return structure, signal, or module responsibility must be discussed and documented before dependent implementations are updated.
 
+### 7.9. Room & Map API
+
+- Implementation owner: Nguyễn Thanh Hùng.
+- Files: `scripts/generation/room_grid_generator.gd`, `scripts/rooms/room_types.gd`, `scripts/rooms/room_controller.gd`; details in `docs/dungeon-generation.md` §9.
+
+Connection points (wired in `main.gd`):
+
+| From | To | Mechanism |
+|---|---|---|
+| Player | Room | `Player.moved(cell)` -> `RoomController.on_player_moved(cell)` |
+| Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
+| Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
+| Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`); `is_walkable()` returns false on them, so movement is blocked without Player or Enemy knowing about rooms |
+
+Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
+
+Treasure rooms get no enemies. In room-grid runs the camera frames the current room and the renderer covers the rest of the floor.
+
 ## 8. Dungeon Validity and Testing Strategy
 
 A generated dungeon is valid only when it satisfies the complete requirements in Sections 5.3 and 7.2.
