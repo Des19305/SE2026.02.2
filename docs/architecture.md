@@ -446,6 +446,11 @@ The Player emits `max_hp_changed(max_hp)` only when its Max HP changes. If an op
 
 Cooldowns, attack range, and damage calculation must follow the gameplay rules agreed by the team.
 
+#### Boss Encounter Contract (Issue #35)
+
+- `Boss` (`scenes/enemies/boss.gd`, extending `Enemy`) represents the dungeon Boss with `BOSS_MAX_HP = 100`, `BOSS_ATTACK_DAMAGE = 15`, and `BOSS_DETECTION_RANGE = 5`, using the same `setup()`, `setup_ai()`, `take_damage()`, `CombatManager.resolve_attack()`, and single-emission `died(source)` contract.
+- `DungeonGrid.from_dungeon()` optionally reads `boss_cell` (defaulting to `Vector2i(-1, -1)` when omitted by minimal test fixtures) and validates walkability when provided.
+
 ### 7.5. Inventory API
 
 **Module:** `scripts/inventory/`
@@ -646,10 +651,10 @@ The main game flow is:
 
 1. Request a new run through Run Management.
 2. Check the returned result and stop initialization if it failed.
-3. Use valid dungeon data to construct the dungeon scene and place the player and boss.
+3. Use valid dungeon data to construct the dungeon scene and place the player and boss (`Main.spawn_boss()` places the single `Boss` at `dungeon["boss_cell"]`, kept separate from the regular enemy registry).
 4. Connect the required entity, inventory, equipment, and run signals.
-5. Forward relevant outcomes to Run Management and UI.
-6. Initialize a fresh run when replay is requested.
+5. Forward relevant outcomes to Run Management and UI: `Boss.died` triggers `RunManager.end_run(true, "boss defeated")` once (if the player has not already died), `Player.died` triggers `RunManager.end_run(false, "player died")` once, and reaching `boss_cell` while the Boss is alive does not end the run.
+6. Initialize a fresh run when replay is requested, freeing any previous Boss and spawning a fresh Boss at `boss_cell`.
 
 Equipment signals have no payload. Consumers may request equipment state through `get_equipment()`; its snapshot structure and the public API for retrieving slot definitions remain unresolved. The UI must not implement generation, combat, inventory, or equipment rules itself.
 
