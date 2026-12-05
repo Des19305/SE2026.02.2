@@ -33,6 +33,7 @@ var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
+var _movement_slow_sources: Dictionary = {}
 
 
 func get_current_hp() -> int:
@@ -63,6 +64,29 @@ func is_in_combat() -> bool:
 
 func is_alive() -> bool:
 	return not _is_dead and _current_hp > 0
+
+
+func set_movement_speed_multiplier(source_id: String, value: float) -> Dictionary:
+	if source_id.is_empty():
+		return {"ok": false, "error": "source_id is empty", "speed_multiplier": get_movement_speed_multiplier()}
+	if value <= 0.0 or value > 1.0:
+		return {"ok": false, "error": "speed multiplier must be greater than 0 and at most 1", "speed_multiplier": get_movement_speed_multiplier()}
+	_movement_slow_sources[source_id] = value
+	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+
+
+func clear_movement_slow(source_id: String) -> Dictionary:
+	if source_id.is_empty():
+		return {"ok": false, "error": "source_id is empty", "speed_multiplier": get_movement_speed_multiplier()}
+	_movement_slow_sources.erase(source_id)
+	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+
+
+func get_movement_speed_multiplier() -> float:
+	var speed_multiplier: float = 1.0
+	for value in _movement_slow_sources.values():
+		speed_multiplier = minf(speed_multiplier, float(value))
+	return speed_multiplier
 
 
 func get_attack_damage() -> int:
@@ -183,6 +207,7 @@ func validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary:
 
 func reset_hp(defer_signals: bool = false) -> Dictionary:
 	end_combat()
+	_movement_slow_sources.clear()
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	_max_hp_effects.clear()
@@ -267,6 +292,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "grid is null"}
 	if not new_grid.is_walkable(new_grid.start_cell):
 		return {"ok": false, "error": "start cell is not walkable"}
+	_movement_slow_sources.clear()
 	grid = new_grid
 	cell = grid.start_cell
 	position = grid.cell_center(cell)
@@ -368,7 +394,7 @@ func _process(delta: float) -> void:
 	var direction := _read_direction()
 	if direction != Vector2i.ZERO:
 		try_move(direction)
-		_cooldown = MOVE_INTERVAL
+		_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
 
 
 func _read_direction() -> Vector2i:

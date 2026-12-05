@@ -2,13 +2,16 @@ class_name Enemy
 extends Node2D
 ## Reusable grid-based enemy actor (docs/architecture.md, section 7.4).
 
+const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+
 signal health_changed(current_hp: int, max_hp: int)
 signal died(source: Node)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
 signal attacked(target: Node, damage: int)
 
-enum State { IDLE, AGGRO, DEAD }
+enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
+enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER }
 
 const DEFAULT_MAX_HP: int = 30
 const DETECTION_RANGE: int = 5
@@ -16,9 +19,25 @@ const ATTACK_RANGE: int = 1
 const BASE_ATTACK_DAMAGE: int = 10
 const MOVE_INTERVAL: float = 0.5
 const ATTACK_INTERVAL: float = 1.0
+const SPITTER_ATTACK_INTERVAL: float = 2.0
+const RUSHER_TELEGRAPH_DURATION: float = 0.6
+const RUSHER_STUN_DURATION: float = 1.0
+const EXPLODER_WARNING_DURATION: float = 1.5
+const POISON_POOL_DURATION: float = 5.0
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
+const WARNING_COLOR := Color("#d8a6ff")
 const TEXT_COLOR := Color("#eceff4")
+const EIGHT_DIRECTIONS: Array[Vector2i] = [
+	Vector2i.UP,
+	Vector2i.UP + Vector2i.RIGHT,
+	Vector2i.RIGHT,
+	Vector2i.DOWN + Vector2i.RIGHT,
+	Vector2i.DOWN,
+	Vector2i.DOWN + Vector2i.LEFT,
+	Vector2i.LEFT,
+	Vector2i.UP + Vector2i.LEFT,
+]
 const CARDINAL_DIRS: Array[Vector2i] = [
 	Vector2i.UP,
 	Vector2i.DOWN,
@@ -28,11 +47,13 @@ const CARDINAL_DIRS: Array[Vector2i] = [
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
+var facing_direction: Vector2i = Vector2i.DOWN
 var _current_hp: int = 0
 var _max_hp: int = 0
 var _is_dead: bool = false
 var _initialized: bool = false
 var _state: State = State.IDLE
+var _archetype: Archetype = Archetype.CRAWLER
 var _move_cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_damage: int = BASE_ATTACK_DAMAGE
@@ -41,6 +62,14 @@ var _attack_interval: float = ATTACK_INTERVAL
 var _player: Node = null
 var _combat_manager: Node = null
 var _occupancy_checker: Callable = Callable()
+var _rusher_telegraph_timer: float = 0.0
+var _rusher_stun_timer: float = 0.0
+var _rusher_charge_direction: Vector2i = Vector2i.ZERO
+var _exploder_warning_timer: float = 0.0
+var _exploder_warning_flash_timer: float = 0.0
+var _exploder_warning_flash_visible: bool = false
+var _damage_multiplier: float = 1.0
+var _pool_damage_multiplier: float = 1.0
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -68,8 +97,20 @@ func setup(
 	_is_dead = false
 	_initialized = true
 	_state = State.IDLE
+	_rusher_telegraph_timer = 0.0
+	_rusher_stun_timer = 0.0
+	_rusher_charge_direction = Vector2i.ZERO
+	_exploder_warning_timer = 0.0
+	_exploder_warning_flash_timer = 0.0
+	_exploder_warning_flash_visible = false
+	_damage_multiplier = 1.0
+	_pool_damage_multiplier = 1.0
+	facing_direction = Vector2i.DOWN
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
+	_attack_damage = BASE_ATTACK_DAMAGE
+	_move_interval = MOVE_INTERVAL
+	_attack_interval = ATTACK_INTERVAL
 	position = grid.cell_center(cell)
 	queue_redraw()
 	return {"ok": true, "error": ""}
@@ -84,6 +125,31 @@ func setup_ai(
 	_player = player
 	_combat_manager = combat_manager
 	_occupancy_checker = occupancy_checker
+
+
+func _set_archetype(archetype: Archetype) -> void:
+	_archetype = archetype
+	match _archetype:
+		Archetype.CRAWLER:
+			_attack_damage = BASE_ATTACK_DAMAGE
+			_move_interval = MOVE_INTERVAL
+			_attack_interval = ATTACK_INTERVAL
+		Archetype.SPITTER:
+			_attack_damage = 1
+			_move_interval = MOVE_INTERVAL
+			_attack_interval = SPITTER_ATTACK_INTERVAL
+		Archetype.RUSHER:
+			_attack_damage = 2
+			_move_interval = MOVE_INTERVAL
+			_attack_interval = ATTACK_INTERVAL
+		Archetype.POISON_SLIME:
+			_attack_damage = 0
+			_move_interval = MOVE_INTERVAL
+			_attack_interval = ATTACK_INTERVAL
+		Archetype.EXPLODER:
+			_attack_damage = 0
+			_move_interval = MOVE_INTERVAL
+			_attack_interval = ATTACK_INTERVAL
 
 
 func get_current_hp() -> int:
@@ -107,11 +173,23 @@ func is_aggro() -> bool:
 
 
 func get_attack_damage() -> int:
-	return _attack_damage
+	return int(floor(float(_attack_damage) * _damage_multiplier))
 
 
 func get_attack_range() -> int:
+	if _archetype == Archetype.SPITTER:
+		return 2
 	return ATTACK_RANGE
+
+
+func is_attack_target_in_range(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	var target_cell: Vector2i = _read_entity_cell(target)
+	if _archetype == Archetype.SPITTER:
+		return maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+	var distance: int = absi(target_cell.x - cell.x) + absi(target_cell.y - cell.y)
+	return distance <= get_attack_range()
 
 
 func get_attack_cooldown() -> float:
@@ -160,6 +238,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	if _current_hp == 0:
 		_is_dead = true
 		_state = State.DEAD
+		if _archetype == Archetype.POISON_SLIME:
+			_spawn_poison_pool()
 		died.emit(source)
 	queue_redraw()
 
@@ -199,6 +279,20 @@ func step_ai(
 	var player_cell: Vector2i = _read_entity_cell(target_player)
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 
+	match _archetype:
+		Archetype.SPITTER:
+			_step_spitter(delta, target_player, player_cell, combat_manager_override)
+			return
+		Archetype.RUSHER:
+			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
+			return
+		Archetype.POISON_SLIME:
+			_step_crawler(target_player, player_cell, occupancy_override)
+			return
+		Archetype.EXPLODER:
+			_step_exploder(delta, target_player, player_cell, occupancy_override)
+			return
+
 	if _state == State.IDLE:
 		if distance <= DETECTION_RANGE:
 			_state = State.AGGRO
@@ -209,7 +303,8 @@ func step_ai(
 
 	# _state is AGGRO (sticky until DEAD).
 	if distance == ATTACK_RANGE:
-		if _attack_cooldown <= 0.0:
+		_update_facing(player_cell)
+		if player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
 			var active_combat: Node = (
 				combat_manager_override if combat_manager_override != null else _combat_manager
 			)
@@ -229,6 +324,273 @@ func step_ai(
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
 		_try_step_toward(player_cell, occ_checker)
+
+
+func _step_crawler(
+	_target_player: Node,
+	player_cell: Vector2i,
+	occupancy_override: Callable
+) -> void:
+	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+	if _state == State.IDLE:
+		if distance <= DETECTION_RANGE:
+			_state = State.AGGRO
+			queue_redraw()
+			aggro_entered.emit(self)
+		else:
+			return
+
+	if distance == ATTACK_RANGE:
+		_update_facing(player_cell)
+		if player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
+			if _combat_manager != null and _combat_manager.has_method("resolve_attack"):
+				var res: Dictionary = _combat_manager.resolve_attack(
+					self,
+					_target_player,
+					get_attack_damage()
+				)
+				if res.get("ok", false):
+					_attack_cooldown = _attack_interval
+					attacked.emit(_target_player, int(res.get("damage", get_attack_damage())))
+		return
+
+	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
+
+
+func _step_spitter(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node
+) -> void:
+	var dx: int = player_cell.x - cell.x
+	var dy: int = player_cell.y - cell.y
+	var chebyshev_distance: int = maxi(absi(dx), absi(dy))
+
+	if _state == State.IDLE:
+		var manhattan_distance: int = absi(dx) + absi(dy)
+		if manhattan_distance <= DETECTION_RANGE:
+			_state = State.AGGRO
+			queue_redraw()
+			aggro_entered.emit(self)
+		else:
+			return
+
+	if chebyshev_distance <= 2:
+		_state = State.SHOOTING
+		facing_direction = _closest_eight_direction(player_cell)
+		queue_redraw()
+		if _attack_cooldown <= 0.0:
+			var active_combat: Node = (
+				combat_manager_override if combat_manager_override != null else _combat_manager
+			)
+			if active_combat != null and active_combat.has_method("resolve_attack"):
+				var res: Dictionary = active_combat.resolve_attack(
+					self,
+					target_player,
+					get_attack_damage()
+				)
+				if res.get("ok", false):
+					_attack_cooldown = _attack_interval
+					attacked.emit(target_player, int(res.get("damage", get_attack_damage())))
+		return
+
+	if _move_cooldown <= 0.0:
+		_state = State.AGGRO
+		_try_step_toward(player_cell, _occupancy_checker)
+
+
+func _step_rusher(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	if _state == State.STUNNED:
+		_rusher_stun_timer = maxf(_rusher_stun_timer - delta, 0.0)
+		if _rusher_stun_timer <= 0.0:
+			_state = State.IDLE
+			queue_redraw()
+		return
+
+	if _state == State.TELEGRAPH:
+		_rusher_telegraph_timer = maxf(_rusher_telegraph_timer - delta, 0.0)
+		queue_redraw()
+		if _rusher_telegraph_timer <= 0.0:
+			_state = State.CHARGING
+			queue_redraw()
+		return
+
+	if _state == State.CHARGING:
+		if _move_cooldown <= 0.0:
+			var next_cell: Vector2i = cell + _rusher_charge_direction
+			if target_player != null and is_instance_valid(target_player):
+				var target_cell: Vector2i = _read_entity_cell(target_player)
+				if next_cell == target_cell:
+					var active_combat: Node = (
+						combat_manager_override if combat_manager_override != null else _combat_manager
+					)
+					if active_combat != null and active_combat.has_method("resolve_attack"):
+						active_combat.resolve_attack(
+							self,
+							target_player,
+							get_attack_damage()
+						)
+					_begin_rusher_stun()
+					return
+
+			if not grid.is_walkable(next_cell):
+				_begin_rusher_stun()
+				return
+
+			var occ_checker: Callable = (
+				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+			)
+			if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
+				_begin_rusher_stun()
+				return
+
+			var old_cell := cell
+			cell = next_cell
+			facing_direction = _rusher_charge_direction
+			position = grid.cell_center(cell)
+			_move_cooldown = 0.05
+			queue_redraw()
+			moved.emit(old_cell, cell)
+		return
+
+	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
+	if not aligned:
+		_state = State.IDLE
+		return
+
+	if _state == State.IDLE:
+		_rusher_charge_direction = _direction_toward(player_cell)
+		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
+		_state = State.TELEGRAPH
+		queue_redraw()
+		aggro_entered.emit(self)
+
+
+func _begin_rusher_stun() -> void:
+	_rusher_stun_timer = RUSHER_STUN_DURATION
+	_rusher_charge_direction = Vector2i.ZERO
+	_state = State.STUNNED
+	queue_redraw()
+
+
+func _closest_eight_direction(target_cell: Vector2i) -> Vector2i:
+	var vector := Vector2(target_cell - cell)
+	if vector == Vector2.ZERO:
+		return Vector2i.DOWN
+	var best_direction: Vector2i = EIGHT_DIRECTIONS[0]
+	var best_dot: float = -2.0
+	for direction in EIGHT_DIRECTIONS:
+		var direction_vector := Vector2(direction)
+		var dot := vector.normalized().dot(direction_vector.normalized())
+		if dot > best_dot:
+			best_dot = dot
+			best_direction = direction
+	return best_direction
+
+
+func _direction_toward(target_cell: Vector2i) -> Vector2i:
+	var dx: int = target_cell.x - cell.x
+	var dy: int = target_cell.y - cell.y
+	if dx == 0:
+		return Vector2i(0, signi(dy))
+	if dy == 0:
+		return Vector2i(signi(dx), 0)
+	if absi(dx) >= absi(dy):
+		return Vector2i(signi(dx), 0)
+	return Vector2i(0, signi(dy))
+
+
+func _step_exploder(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	occupancy_override: Callable
+) -> void:
+	if _state == State.WARNING:
+		_exploder_warning_flash_timer = maxf(
+			_exploder_warning_flash_timer - delta,
+			0.0
+		)
+		if _exploder_warning_flash_timer <= 0.0:
+			_exploder_warning_flash_visible = not _exploder_warning_flash_visible
+			_exploder_warning_flash_timer = 0.15
+		queue_redraw()
+
+		_exploder_warning_timer = maxf(_exploder_warning_timer - delta, 0.0)
+		if _exploder_warning_timer <= 0.0:
+			_explode(target_player)
+		return
+
+	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+	if _state == State.IDLE:
+		if distance <= DETECTION_RANGE:
+			_state = State.AGGRO
+			queue_redraw()
+			aggro_entered.emit(self)
+		else:
+			return
+
+	if distance <= ATTACK_RANGE:
+		_exploder_warning_timer = EXPLODER_WARNING_DURATION
+		_exploder_warning_flash_timer = 0.15
+		_exploder_warning_flash_visible = true
+		_state = State.WARNING
+		queue_redraw()
+		return
+
+	if _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
+
+
+func _explode(target_player: Node) -> void:
+	if not is_alive():
+		return
+
+	if target_player != null and is_instance_valid(target_player):
+		var player_cell: Vector2i = _read_entity_cell(target_player)
+		var chebyshev_distance: int = maxi(
+			absi(player_cell.x - cell.x),
+			absi(player_cell.y - cell.y)
+		)
+		if chebyshev_distance <= 1 and target_player.has_method("get_current_hp") \
+				and target_player.has_method("get_max_hp"):
+			var hp_lost: int = int(target_player.get_max_hp()) - int(target_player.get_current_hp())
+			var damage: int = int(floor((5.0 + 0.25 * hp_lost) * _damage_multiplier))
+			if target_player.has_method("take_damage"):
+				target_player.take_damage(damage, self)
+
+	_is_dead = true
+	_state = State.DEAD
+	died.emit(self)
+	queue_free()
+
+
+func _spawn_poison_pool() -> void:
+	if get_parent() == null or _player == null or not is_instance_valid(_player):
+		return
+	var pool: Node = PoisonPoolScript.new()
+	pool.setup(
+		grid,
+		cell,
+		_player,
+		"poison_pool_%d" % get_instance_id(),
+		_pool_damage_multiplier
+	)
+	get_parent().add_child(pool)
 
 
 func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
@@ -262,6 +624,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 
 		var old_cell := cell
 		cell = next_cell
+		facing_direction = dir
 		position = grid.cell_center(cell)
 		_move_cooldown = _move_interval
 		queue_redraw()
@@ -269,6 +632,15 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 		return true
 
 	return false
+
+
+func _update_facing(target_cell: Vector2i) -> void:
+	var dx: int = target_cell.x - cell.x
+	var dy: int = target_cell.y - cell.y
+	if absi(dx) >= absi(dy) and dx != 0:
+		facing_direction = Vector2i(signi(dx), 0)
+	elif dy != 0:
+		facing_direction = Vector2i(0, signi(dy))
 
 
 func _read_entity_cell(entity: Node) -> Vector2i:
@@ -286,7 +658,11 @@ func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
 	var side := DungeonGrid.CELL_SIZE * 0.6
-	var fill_color := AGGRO_COLOR if _state == State.AGGRO else BODY_COLOR
+	var fill_color: Color = BODY_COLOR
+	if _state == State.AGGRO or _state == State.SHOOTING or _state == State.CHARGING:
+		fill_color = AGGRO_COLOR
+	elif _state == State.WARNING:
+		fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
 	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), fill_color)
 	var font := ThemeDB.fallback_font
 	if font != null:
