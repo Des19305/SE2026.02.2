@@ -1,0 +1,186 @@
+extends "res://tests/test_case.gd"
+## Room-grid generator: determinism, config handling and a 1000-seed property test.
+
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+
+## Larger floor used for determinism / property tests (and the pinned snapshot).
+const CONFIG := {
+	"layout": "room_grid",
+	"grid_cols": 9,
+	"grid_rows": 8,
+	"room_width": 13,
+	"room_height": 9,
+	"min_rooms": 8,
+	"max_rooms": 12,
+}
+const SMALL_CONFIG := {
+	"layout": "room_grid",
+	"grid_cols": 5,
+	"grid_rows": 5,
+	"room_width": 7,
+	"room_height": 5,
+	"min_rooms": 5,
+	"max_rooms": 8,
+}
+const PROPERTY_SEEDS := 1000
+
+
+func _layout_hash(dungeon: Dictionary) -> int:
+	return hash([dungeon["tiles"], dungeon["rooms"], dungeon["doors"], dungeon["start_cell"], dungeon["boss_cell"]])
+
+
+func test_same_seed_produces_identical_floor() -> void:
+	var a := RoomGridGenerator.generate_dungeon(12345, CONFIG)
+	var b := RoomGridGenerator.generate_dungeon(12345, CONFIG)
+	check(a["ok"] and b["ok"], "generation should succeed")
+	check_eq(_layout_hash(a), _layout_hash(b), "same seed must give the same layout hash")
+	check(a["tiles"] == b["tiles"], "same seed must give identical tiles")
+	check(a["rooms"] == b["rooms"], "same seed must give identical rooms")
+	check(a["doors"] == b["doors"], "same seed must give identical doors")
+
+
+func test_different_seeds_produce_different_floors() -> void:
+	var hashes := {}
+	for seed_value in range(1, 21):
+		hashes[_layout_hash(RoomGridGenerator.generate_dungeon(seed_value, CONFIG))] = true
+	check(hashes.size() >= 18, "20 seeds should give at least 18 distinct layouts, got %d" % hashes.size())
+
+
+func test_result_respects_config_and_keeps_bsp_contract_keys() -> void:
+	var dungeon := RoomGridGenerator.generate_dungeon(7, CONFIG)
+	check(dungeon["ok"], "generation should succeed")
+	for key in ["ok", "error", "seed", "width", "height", "tiles", "rooms", "start_cell", "boss_cell", "generator_version"]:
+		check(dungeon.has(key), "result should contain %s" % key)
+	check_eq(dungeon["layout"], "room_grid", "layout key")
+	check_eq(dungeon["width"], CONFIG["grid_cols"] * (CONFIG["room_width"] + 1) + 1, "width")
+	check_eq(dungeon["height"], CONFIG["grid_rows"] * (CONFIG["room_height"] + 1) + 1, "height")
+	for room in dungeon["rooms"]:
+		check_eq(room["size"], Vector2i(CONFIG["room_width"], CONFIG["room_height"]), "every room has the configured size")
+	check(Rect2i(dungeon["rooms"][0]["position"], dungeon["rooms"][0]["size"]).has_point(dungeon["start_cell"]),
+		"room 0 is the start room")
+
+
+func test_known_seed_layout_is_unchanged() -> void:
+	# Pinned snapshot: if this fails, the layout of existing seeds changed and
+	# GENERATOR_VERSION must be bumped (and this snapshot updated on purpose).
+	var dungeon := RoomGridGenerator.generate_dungeon(12345, CONFIG)
+	var slots: Array = []
+	for room in dungeon["rooms"]:
+		slots.append(room["slot"])
+	check_eq(str(slots), KNOWN_SLOTS_12345, "room slots for seed 12345")
+	check_eq(dungeon["boss_room"], KNOWN_BOSS_12345, "boss room for seed 12345")
+
+
+const KNOWN_SLOTS_12345 := "[(4, 4), (5, 4), (6, 4), (5, 5), (7, 4), (7, 3), (8, 4), (7, 5), (7, 2)]"
+const KNOWN_BOSS_12345 := 8
+
+
+func test_property_many_seeds_produce_valid_floors() -> void:
+	var failures_found := 0
+	for seed_value in PROPERTY_SEEDS:
+		var config: Dictionary = CONFIG if seed_value % 2 == 0 else SMALL_CONFIG
+		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, config)
+		var problems := _property_problems(dungeon, config)
+		if not problems.is_empty():
+			failures_found += 1
+			if failures_found <= 5:
+				check(false, "seed %d: %s" % [seed_value, "; ".join(problems)])
+	check_eq(failures_found, 0, "seeds violating room-grid invariants")
+
+
+func _property_problems(dungeon: Dictionary, config: Dictionary) -> Array:
+	var problems: Array = []
+	if not dungeon["ok"]:
+		return ["generation failed: %s" % dungeon.get("error_message", "")]
+	var check_result := RoomGridGenerator.validate_dungeon(dungeon, config)
+	if not check_result["valid"]:
+		problems.append_array(check_result["errors"])
+	var rooms: Array = dungeon["rooms"]
+	if rooms.size() < config["min_rooms"] or rooms.size() > config["max_rooms"]:
+		problems.append("room count %d outside limits" % rooms.size())
+	# No overlap: every slot used once, and rects never intersect.
+	for i in rooms.size():
+		for j in range(i + 1, rooms.size()):
+			if Rect2i(rooms[i]["position"], rooms[i]["size"]).intersects(Rect2i(rooms[j]["position"], rooms[j]["size"])):
+				problems.append("rooms %d and %d overlap" % [i, j])
+	# Connected room graph from the start room.
+	var distance: Array = dungeon["room_distance"]
+	for i in rooms.size():
+		if distance[i] < 0:
+			problems.append("room %d unreachable" % i)
+	# Exactly one start and one boss room; boss is a dead end.
+	var start_rooms := 0
+	var boss_rooms := 0
+	for i in rooms.size():
+		var rect := Rect2i(rooms[i]["position"], rooms[i]["size"])
+		if rect.has_point(dungeon["start_cell"]):
+			start_rooms += 1
+		if rect.has_point(dungeon["boss_cell"]):
+			boss_rooms += 1
+	if start_rooms != 1 or boss_rooms != 1:
+		problems.append("start rooms %d, boss rooms %d" % [start_rooms, boss_rooms])
+	if dungeon["room_neighbors"][dungeon["boss_room"]].size() != 1:
+		problems.append("boss room is not a dead end")
+	# Doors: one per adjacent pair, each between grid neighbours.
+	var edges := 0
+	for list in dungeon["room_neighbors"]:
+		edges += list.size()
+	if dungeon["doors"].size() * 2 != edges:
+		problems.append("door count %d does not match adjacency" % dungeon["doors"].size())
+	return problems
+
+
+func test_invalid_config_returns_invalid_config() -> void:
+	var bad := CONFIG.duplicate()
+	bad.erase("room_width")
+	var result := RoomGridGenerator.generate_dungeon(1, bad)
+	check(not result["ok"], "missing key must fail")
+	check_eq(result["error"], RoomGridGenerator.ERR_INVALID_CONFIG, "error code")
+
+	var swapped := CONFIG.duplicate()
+	swapped["min_rooms"] = 10
+	swapped["max_rooms"] = 9
+	check_eq(RoomGridGenerator.generate_dungeon(1, swapped)["error"], RoomGridGenerator.ERR_INVALID_CONFIG,
+		"min_rooms > max_rooms")
+
+	var too_many := SMALL_CONFIG.duplicate()
+	too_many["max_rooms"] = 26
+	check_eq(RoomGridGenerator.generate_dungeon(1, too_many)["error"], RoomGridGenerator.ERR_INVALID_CONFIG,
+		"more rooms than slots")
+
+
+func test_impossible_config_returns_explicit_failure() -> void:
+	# A 3x3 grid cannot hold 9 rooms as a tree (the centre would need 4+ links).
+	var impossible := {
+		"layout": "room_grid", "grid_cols": 3, "grid_rows": 3, "room_width": 5, "room_height": 5,
+		"min_rooms": 9, "max_rooms": 9, "max_attempts": 3,
+	}
+	var result := RoomGridGenerator.generate_dungeon(1, impossible)
+	check(not result["ok"], "impossible config must fail")
+	check_eq(result["error"], RoomGridGenerator.ERR_GENERATION_FAILED, "error code")
+	check(result["tiles"].is_empty(), "failed result has no layout")
+
+
+func test_validator_rejects_door_between_distant_rooms() -> void:
+	var dungeon := RoomGridGenerator.generate_dungeon(3, CONFIG)
+	var broken := dungeon.duplicate(true)
+	var far: int = broken["rooms"].size() - 1
+	broken["doors"].append({"cell": broken["start_cell"], "rooms": [0, far]})
+	var slot_a: Vector2i = broken["rooms"][0]["slot"]
+	var slot_b: Vector2i = broken["rooms"][far]["slot"]
+	if absi(slot_a.x - slot_b.x) + absi(slot_a.y - slot_b.y) == 1:
+		return
+	check(not RoomGridGenerator.validate_dungeon(broken, CONFIG)["valid"], "validator must reject the door")
+
+
+func test_default_config_gives_four_to_five_rooms() -> void:
+	var counts := {}
+	for seed_value in 200:
+		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		check(dungeon["ok"], "default config seed %d should generate" % seed_value)
+		if dungeon["ok"]:
+			counts[dungeon["rooms"].size()] = true
+			check(RoomGridGenerator.validate_dungeon(dungeon, RoomGridGenerator.DEFAULT_CONFIG)["valid"],
+				"default config seed %d should be valid" % seed_value)
+	for count in counts:
+		check(count >= 4 and count <= 5, "room count %d outside 4-5" % count)

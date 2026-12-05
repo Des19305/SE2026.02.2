@@ -9,6 +9,7 @@ signal run_started(seed: int, dungeon: Dictionary)
 signal run_ended(won: bool, reason: String)
 
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
@@ -85,10 +86,19 @@ func _with_defaults(config: Dictionary) -> Dictionary:
 
 ## Returns {"dungeon": Dictionary, "error": String}; error is empty on success.
 func _generate_valid_dungeon(run_seed: int, run_config: Dictionary) -> Dictionary:
-	var dungeon := DungeonGenerator.generate_dungeon(run_seed, run_config)
+	var room_grid: bool = run_config.get("layout", "") == RoomGridGenerator.LAYOUT
+	var dungeon: Dictionary
+	if room_grid:
+		dungeon = RoomGridGenerator.generate_dungeon(run_seed, run_config)
+	else:
+		dungeon = DungeonGenerator.generate_dungeon(run_seed, run_config)
 	if not dungeon["ok"]:
 		return {"dungeon": {}, "error": "Generation failed: %s" % dungeon["error_message"]}
-	var check := DungeonGenerator.validate_dungeon(dungeon, run_config)
+	var check: Dictionary
+	if room_grid:
+		check = RoomGridGenerator.validate_dungeon(dungeon, run_config)
+	else:
+		check = DungeonGenerator.validate_dungeon(dungeon, run_config)
 	if not check["valid"]:
 		return {"dungeon": {}, "error": "Generated dungeon is invalid: %s" % ", ".join(check["errors"])}
 	return {"dungeon": dungeon, "error": ""}
@@ -99,13 +109,20 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"run_id": "%d_%d" % [now, run_seed],
 		"seed": run_seed,
 		"config": run_config,
-		"generation_version": GENERATION_VERSION,
+		"generation_version": _generation_version(run_config),
 		"created_at": now,
 		"expires_at": now + RECORD_RETENTION_DAYS * SECONDS_PER_DAY,
 		"status": "in_progress",
 		"won": false,
 		"reason": "",
 	}
+
+
+## Version of the generator that the config selects (BSP or room-grid).
+func _generation_version(run_config: Dictionary) -> int:
+	if run_config.get("layout", "") == RoomGridGenerator.LAYOUT:
+		return RoomGridGenerator.GENERATOR_VERSION
+	return GENERATION_VERSION
 
 
 func _repository() -> RunRecordRepository:
