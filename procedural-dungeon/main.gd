@@ -742,6 +742,10 @@ func _get_archetype_initial_hp(
 			base_hp = 2
 		EnemyScript.Archetype.RUSHER:
 			base_hp = 4
+		EnemyScript.Archetype.POISON_SLIME:
+			base_hp = 20
+		EnemyScript.Archetype.EXPLODER:
+			base_hp = 20
 		_:
 			base_hp = EnemyScript.DEFAULT_MAX_HP
 	if boss_adjacent:

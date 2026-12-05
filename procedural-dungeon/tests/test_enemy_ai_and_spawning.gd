@@ -215,6 +215,10 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	enemy.setup(grid, Vector2i(9, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
+	check(enemy.get_attack_speed() == 0.5,
+		"Spitter should retain a 0.50 AS attack speed")
+	check(enemy.get_attack_interval() == 2.0,
+		"0.50 AS should derive the existing 1-AS-per-second interval convention")
 
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.AGGRO,
@@ -234,7 +238,7 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 
 	enemy.step_ai(1.0)
 	check(player.get_current_hp() == 99,
-		"Spitter 0.50 AS should block a hit before 2.0 seconds")
+		"Spitter should block a hit before 0.50 AS interval elapses")
 
 	enemy.step_ai(1.0)
 	check(player.get_current_hp() == 98,
@@ -677,6 +681,10 @@ func test_seeded_enemy_type_selection() -> void:
 		"Spitter should use approved Issue #38 HP baseline")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 4,
 		"Rusher should use approved Issue #38 HP baseline")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 20,
+		"Poison Slime should use approved HP 20")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 20,
+		"Exploder should use approved HP 20")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 37,
 		"Boss-adjacent Crawler HP should use the approved 25% floor scaling")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 5,

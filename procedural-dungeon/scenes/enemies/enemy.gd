@@ -19,7 +19,6 @@ const ATTACK_RANGE: int = 1
 const BASE_ATTACK_DAMAGE: int = 10
 const MOVE_INTERVAL: float = 0.5
 const ATTACK_INTERVAL: float = 1.0
-const SPITTER_ATTACK_INTERVAL: float = 2.0
 const RUSHER_TELEGRAPH_DURATION: float = 0.6
 const RUSHER_STUN_DURATION: float = 1.0
 const EXPLODER_WARNING_DURATION: float = 1.5
@@ -57,6 +56,7 @@ var _archetype: Archetype = Archetype.CRAWLER
 var _move_cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_damage: int = BASE_ATTACK_DAMAGE
+var _attack_speed: float = 1.0
 var _move_interval: float = MOVE_INTERVAL
 var _attack_interval: float = ATTACK_INTERVAL
 var _player: Node = null
@@ -109,6 +109,7 @@ func setup(
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_damage = BASE_ATTACK_DAMAGE
+	_attack_speed = 1.0
 	_move_interval = MOVE_INTERVAL
 	_attack_interval = ATTACK_INTERVAL
 	position = grid.cell_center(cell)
@@ -132,24 +133,32 @@ func _set_archetype(archetype: Archetype) -> void:
 	match _archetype:
 		Archetype.CRAWLER:
 			_attack_damage = BASE_ATTACK_DAMAGE
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.SPITTER:
 			_attack_damage = 1
+			_set_attack_speed(0.5)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = SPITTER_ATTACK_INTERVAL
 		Archetype.RUSHER:
 			_attack_damage = 2
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.POISON_SLIME:
 			_attack_damage = 0
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.EXPLODER:
 			_attack_damage = 0
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
+
+
+func _set_attack_speed(new_attack_speed: float) -> void:
+	_attack_speed = new_attack_speed
+	if _attack_speed > 0.0:
+		_attack_interval = 1.0 / _attack_speed
+	else:
+		_attack_interval = ATTACK_INTERVAL
 
 
 func get_current_hp() -> int:
@@ -194,6 +203,14 @@ func is_attack_target_in_range(target: Node) -> bool:
 
 func get_attack_cooldown() -> float:
 	return _attack_cooldown
+
+
+func get_attack_speed() -> float:
+	return _attack_speed
+
+
+func get_attack_interval() -> float:
+	return _attack_interval
 
 
 func get_move_cooldown() -> float:
