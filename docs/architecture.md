@@ -435,6 +435,14 @@ Entity signals:
 Player signal:
 
 - `max_hp_changed(max_hp: int)`
+- `cell_changed(old_cell: Vector2i, new_cell: Vector2i)` — emitted whenever the player moves to a new grid cell (in addition to `moved(cell)`).
+
+Player 8-directional movement & projectile attack:
+
+- `try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary` and `try_move_8dir(direction: Vector2i) -> Dictionary`: support 8-directional grid movement (combining WASD/arrow inputs) while preserving 4-directional default behavior for `try_move(direction)`. Diagonal movement checks both orthogonal neighbor cells to prevent corner-cutting through walls or locked doors.
+- `set_facing_direction(direction: Vector2i) -> bool`: accepts any non-zero 8-directional unit vector.
+- `set_cell_blocked_checker(checker: Callable)` / `set_locked_doors(cells: Array)`: allow Room logic to block cells (e.g., locked doors) for both Player movement and projectile flight.
+- `fire_projectile(...) -> Dictionary` (`scenes/combat/projectile.gd`, `Projectile`): fires an 8-directional projectile along `facing_direction` at `15.0` cells/sec (`480.0` px/s) using normalized velocity and `<= 0.25 * CELL_SIZE` sub-stepping, with `PROJECTILE_RANGE = 8.0` cells, respecting `get_attack_cooldown()`, and resolving hits via `CombatManager.resolve_attack(...)` with `get_attack_damage()`.
 
 Combat signal:
 
@@ -678,10 +686,10 @@ Connection points (wired in `main.gd`):
 
 | From | To | Mechanism |
 |---|---|---|
-| Player | Room | `Player.moved(cell)` -> `RoomController.on_player_moved(cell)` |
+| Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`); `is_walkable()` returns false on them, so movement is blocked without Player or Enemy knowing about rooms |
+| Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
 

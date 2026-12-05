@@ -235,10 +235,16 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
 	room_controller = RoomControllerScript.new()
 	room_controller.setup(dungeon, grid, room_types)
+	if player != null:
+		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	room_controller.room_entered.connect(_on_room_entered)
 	room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
 	room_controller.room_cleared.connect(func(_room_index: int) -> void: dungeon_renderer.queue_redraw())
+
+
+func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
+	return room_controller != null and room_controller.is_cell_locked(target_cell)
 
 
 ## True when the current run uses the room-by-room layout.
