@@ -22,10 +22,14 @@ const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
 var facing_direction: Vector2i = Vector2i.DOWN
+var player_class: String = "ranger"
+var _sprite_texture: AtlasTexture = null
+var _sprite_flip_h: bool = false
 var _cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_flash_timer: float = 0.0
@@ -91,7 +95,23 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
 	facing_direction = direction
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
+	queue_redraw()
 	return true
+
+
+func has_sprite_texture() -> bool:
+	return _sprite_texture != null
+
+
+func is_sprite_flipped_h() -> bool:
+	return _sprite_flip_h
+
+
+func _refresh_sprite_texture() -> void:
+	RoguesSpriteAtlasScript.apply_nearest_filter(self)
+	_sprite_texture = RoguesSpriteAtlasScript.get_player_atlas(player_class)
 
 
 func set_cell_blocked_checker(checker: Callable) -> void:
@@ -296,6 +316,8 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "start cell is not walkable"}
 	grid = new_grid
 	cell = grid.start_cell
+	_sprite_flip_h = false
+	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	queue_redraw()
 	return {"ok": true, "error": ""}
@@ -317,6 +339,8 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 		if absi(direction.x) + absi(direction.y) != 1:
 			return {"ok": false, "cell": cell, "error": "direction must be one orthogonal step"}
 	facing_direction = direction
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -493,9 +517,22 @@ static func combine_direction_inputs(
 	return Vector2i(dx, dy)
 
 
+func _ready() -> void:
+	_refresh_sprite_texture()
+
+
 func _draw() -> void:
-	var side := DungeonGrid.CELL_SIZE * 0.6
-	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if _sprite_texture != null:
+		var sprite_size := float(DungeonGrid.CELL_SIZE)
+		var rect := Rect2(Vector2.ONE * (-sprite_size * 0.5), Vector2.ONE * sprite_size)
+		if _sprite_flip_h:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+		draw_texture_rect(_sprite_texture, rect, false)
+		if _sprite_flip_h:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		var side := DungeonGrid.CELL_SIZE * 0.6
+		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8

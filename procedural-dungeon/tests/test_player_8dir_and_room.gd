@@ -6,6 +6,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const MainScript := preload("res://main.gd")
+const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
 
 
 func _open_grid(w: int = 14, h: int = 7, walls: Array = []) -> DungeonGrid:
@@ -285,4 +286,66 @@ func test_player_hp_heal_and_death_triggers_game_over() -> String:
 
 	tree.root.remove_child(main)
 	main.free()
+	return message
+
+
+func test_ranger_default_class_and_atlas_regions() -> String:
+	var grid := _open_grid()
+	var player := PlayerScript.new()
+	player.setup(grid)
+
+	var message := ""
+	if player.player_class != "ranger":
+		message = "Player.player_class should default to 'ranger', got '%s'" % player.player_class
+	elif RoguesSpriteAtlasScript.RANGER_REGION != Rect2(64, 0, 32, 32):
+		message = "Ranger region should be Rect2(64, 0, 32, 32), got %s" % str(RoguesSpriteAtlasScript.RANGER_REGION)
+	elif RoguesSpriteAtlasScript.ARROW_REGION != Rect2(0, 736, 32, 32):
+		message = "Arrow region should be Rect2(0, 736, 32, 32), got %s" % str(RoguesSpriteAtlasScript.ARROW_REGION)
+	elif RoguesSpriteAtlasScript.ORC_WARCHIEF_REGION != Rect2(128, 0, 32, 32):
+		message = "Orc Warchief region should be Rect2(128, 0, 32, 32), got %s" % str(RoguesSpriteAtlasScript.ORC_WARCHIEF_REGION)
+	elif RoguesSpriteAtlasScript.get_region_for_player_class("ranger") != Rect2(64, 0, 32, 32):
+		message = "get_region_for_player_class('ranger') should return RANGER_REGION"
+	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i(1, -1)), 0.0):
+		message = "Up-right arrow rotation should be 0.0"
+	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.25):
+		message = "Right arrow rotation should be PI/4"
+	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i.UP), -PI * 0.25):
+		message = "Up arrow rotation should be -PI/4"
+	elif player.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
+		message = "Player should use TEXTURE_FILTER_NEAREST"
+
+	player.free()
+	return message
+
+
+func test_missing_sprite_sheets_fall_back_gracefully_and_flip_h() -> String:
+	var missing_sheet := RoguesSpriteAtlasScript.load_sheet("res://assets/32rogues/__nonexistent__.png")
+	var missing_atlas := RoguesSpriteAtlasScript.create_atlas_texture(
+		"res://assets/32rogues/__nonexistent__.png",
+		RoguesSpriteAtlasScript.RANGER_REGION
+	)
+
+	var grid := _open_grid()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.try_move_8dir(Vector2i.LEFT)
+	var flipped_left: bool = player.is_sprite_flipped_h()
+	player.try_move_8dir(Vector2i.RIGHT)
+	var flipped_right: bool = player.is_sprite_flipped_h()
+
+	var proj := ProjectileScript.new()
+	proj.setup(player, Vector2i(1, -1), grid)
+
+	var message := ""
+	if missing_sheet != null:
+		message = "Missing sprite sheet should return null"
+	elif missing_atlas != null:
+		message = "Missing atlas texture should return null"
+	elif not flipped_left or flipped_right:
+		message = "Player sprite flip_h should be true when facing left and false when facing right"
+	elif proj.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
+		message = "Projectile should use TEXTURE_FILTER_NEAREST"
+
+	proj.free()
+	player.free()
 	return message
