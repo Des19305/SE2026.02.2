@@ -349,3 +349,39 @@ func test_missing_sprite_sheets_fall_back_gracefully_and_flip_h() -> String:
 	proj.free()
 	player.free()
 	return message
+
+
+func test_facing_indicator_points_update_across_all_8_directions() -> String:
+	var grid := _open_grid()
+	var player := PlayerScript.new()
+	player.setup(grid)
+
+	var dirs: Array[Vector2i] = [
+		Vector2i.UP,
+		Vector2i(1, -1),
+		Vector2i.RIGHT,
+		Vector2i(1, 1),
+		Vector2i.DOWN,
+		Vector2i(-1, 1),
+		Vector2i.LEFT,
+		Vector2i(-1, -1),
+	]
+	var expected_tip_len: float = (
+		PlayerScript.FACING_INDICATOR_DISTANCE + PlayerScript.FACING_INDICATOR_LENGTH * 0.5
+	)
+	var message := ""
+	for dir in dirs:
+		if not player.set_facing_direction(dir):
+			message = "set_facing_direction(%s) failed" % str(dir)
+			break
+		var pts: PackedVector2Array = player.get_facing_indicator_points()
+		if pts.size() != 3:
+			message = "Facing indicator must return 3 triangle vertices for %s" % str(dir)
+			break
+		var expected_tip := Vector2(dir).normalized() * expected_tip_len
+		if not pts[0].is_equal_approx(expected_tip):
+			message = "Facing indicator tip mismatch for %s: expected %s, got %s" % [str(dir), str(expected_tip), str(pts[0])]
+			break
+
+	player.free()
+	return message

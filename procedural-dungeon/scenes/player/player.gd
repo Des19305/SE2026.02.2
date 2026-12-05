@@ -20,6 +20,11 @@ const ATTACK_RANGE: int = 1
 const PROJECTILE_RANGE: float = 8.0
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
+const FACING_INDICATOR_DISTANCE: float = 18.0
+const FACING_INDICATOR_LENGTH: float = 6.0
+const FACING_INDICATOR_HALF_WIDTH: float = 4.5
+const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
+const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
@@ -316,7 +321,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "start cell is not walkable"}
 	grid = new_grid
 	cell = grid.start_cell
-	_sprite_flip_h = false
+	_sprite_flip_h = facing_direction.x < 0
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	queue_redraw()
@@ -341,6 +346,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
+	queue_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -521,6 +527,27 @@ func _ready() -> void:
 	_refresh_sprite_texture()
 
 
+func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVector2Array:
+	if dir == Vector2i.ZERO:
+		return PackedVector2Array()
+	var forward := Vector2(dir).normalized()
+	var right := Vector2(-forward.y, forward.x)
+	var tip := forward * (FACING_INDICATOR_DISTANCE + FACING_INDICATOR_LENGTH * 0.5)
+	var base_center := forward * (FACING_INDICATOR_DISTANCE - FACING_INDICATOR_LENGTH * 0.5)
+	var left_pt := base_center - right * FACING_INDICATOR_HALF_WIDTH
+	var right_pt := base_center + right * FACING_INDICATOR_HALF_WIDTH
+	return PackedVector2Array([tip, right_pt, left_pt])
+
+
+func _draw_facing_indicator() -> void:
+	var points := get_facing_indicator_points()
+	if points.size() != 3:
+		return
+	draw_colored_polygon(points, FACING_INDICATOR_COLOR)
+	var outline := PackedVector2Array([points[0], points[1], points[2], points[0]])
+	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
+
+
 func _draw() -> void:
 	if _sprite_texture != null:
 		var sprite_size := float(DungeonGrid.CELL_SIZE)
@@ -533,6 +560,7 @@ func _draw() -> void:
 	else:
 		var side := DungeonGrid.CELL_SIZE * 0.6
 		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	_draw_facing_indicator()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8
