@@ -95,7 +95,7 @@ Responsibilities:
 - Create rooms and connect them with corridors.
 - Determine valid starting and boss positions.
 - Validate generated dungeon data.
-- Report generation failure when a valid dungeon cannot be produced within the configured retry limit.
+- Report generation failure when the configured attempt limit is exhausted.
 
 The generator should not depend on visual rendering in order to generate and validate dungeon data.
 
@@ -217,7 +217,7 @@ A 30 × 30 map may be used for early development and debugging. Room side length
 
 All configuration values must be positive integers. `min_rooms <= max_rooms` and `min_room_size <= max_room_size`.
 
-The retry limit is provisional. The implementation must use a clearly defined limit and report failure when it is reached. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
+The generator accepts an optional positive integer `max_attempts` and defaults to 10 total attempts. See §6.4 for the current retry behavior and pending decision. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
 
 ### 5.3. Dungeon Validity Requirements
 
@@ -247,9 +247,9 @@ A change to the generation algorithm may change the resulting layout for an exis
 
 The generator must validate its output before the game uses it.
 
-If a generated dungeon is invalid, the generator may retry using the configured retry limit. Each attempt must follow the documented seed-handling strategy so that failures and results can be reproduced.
+After a failed layout build or validation check, the generator retries if an attempt remains, using the deterministic seed strategy in §6.4.
 
-If a valid configuration cannot produce a compliant dungeon within the retry limit, return an explicit failure; do not silently return invalid data or a dungeon with too few rooms, and do not start gameplay.
+If a valid configuration produces no compliant dungeon within the attempt limit, the generator returns `GENERATION_FAILED` and the caller must stop run initialization.
 
 The caller must check the generation result before initializing the dungeon scene or placing gameplay entities.
 
@@ -293,13 +293,13 @@ Recording a `generator_version` is proposed for identifying algorithm changes, b
 
 ### 6.4. Random Number Generation and Retry Behavior
 
-The generator must follow a consistent random-number generation strategy so that generation behavior can be reproduced during debugging and testing.
+The generator creates a fresh `RandomNumberGenerator` for each attempt. Attempt `k`, counted from zero, seeds it with `seed + k * 1_000_003`. The first attempt uses the supplied seed directly.
 
-For the MVP, the generator should initialize its controlled RNG from the supplied seed. Retries must use a documented deterministic RNG strategy and must not silently switch to an unrecorded random seed. The final retry limit and exact retry/RNG strategy remain unsettled.
+`max_attempts` includes the initial attempt. The default of 10 therefore allows up to nine retries. A failed layout build or validation check advances to the next attempt when one remains. The first validated layout is returned with `attempts` set to the number of attempts taken.
 
-If generation fails and a retry is required, the retry process must follow the strategy defined in Section 5. The implementation must not introduce uncontrolled randomness between attempts.
+Exhausting the attempt limit returns `GENERATION_FAILED`. Invalid configuration returns `INVALID_CONFIG` before any attempt. Run initialization requires a successful result.
 
-A generation failure must be reported explicitly. The game must not start a run with an invalid dungeon.
+**Open question for Hiển Long.** Should the implemented 10-attempt default and deterministic seed formula become part of the agreed retry contract?
 
 ### 6.5. Testing Requirements
 
@@ -343,7 +343,7 @@ On success, the result dictionary contains `ok: bool`, `error: String`, `seed: i
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
 
-On failure, return `ok = false` and a stable `error` code: `INVALID_CONFIG`, `GENERATION_FAILED`, or `INVALID_DUNGEON`. An `error_message` field may be added for a human-readable explanation. A valid configuration that cannot produce a compliant dungeon within the retry limit must fail, not silently return a map with too few rooms. Callers must not use failed dungeon data as a valid layout.
+On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). `INVALID_DUNGEON` is defined and its use remains an open contract decision. Callers must check `ok` before using the layout.
 
 `validate_dungeon(dungeon: Dictionary) -> Dictionary`
 
@@ -760,7 +760,7 @@ The same seed set and configuration should be used when comparing different impl
 
 Every generated dungeon in the benchmark seed set must satisfy the validity requirements defined in Section 5.
 
-Report separately: 100% of successful outputs must pass validation, and the seed success rate is the percentage of tested seeds generating valid dungeons within the retry limit. Record failures; no minimum seed success-rate target is agreed.
+All successful outputs must pass validation. The seed success rate is the percentage of tested seeds generating valid dungeons within the attempt limit. Record final seed failures separately from failed attempts. The minimum seed success rate remains open.
 
 For determinism testing, repeated runs with the same seed/configuration must produce identical `tiles`, `rooms`, `start_cell`, and `boss_cell` under the same generator version and compatible Godot environment. Room ordering must be stable.
 
