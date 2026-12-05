@@ -14,6 +14,7 @@ var width: int = 0
 var height: int = 0
 var start_cell: Vector2i = Vector2i.ZERO
 var _cells: PackedByteArray = PackedByteArray()
+var _locked: Dictionary = {}
 
 
 ## Builds a grid from a dungeon dictionary returned by generate_dungeon().
@@ -64,9 +65,31 @@ func in_bounds(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < width and cell.y < height
 
 
-## Out-of-bounds cells are never walkable.
+## Out-of-bounds cells and runtime-locked cells (closed doors) are never walkable.
 func is_walkable(cell: Vector2i) -> bool:
+	return in_bounds(cell) and _cells[cell.y * width + cell.x] == FLOOR and not _locked.has(cell)
+
+
+## FLOOR/WALL from the generator data, ignoring runtime locks.
+func is_floor(cell: Vector2i) -> bool:
 	return in_bounds(cell) and _cells[cell.y * width + cell.x] == FLOOR
+
+
+## Runtime overlay used by the room logic to close doors. The tile data from the
+## generator is never changed; only FLOOR cells can be locked.
+func set_cell_locked(cell: Vector2i, locked: bool) -> void:
+	if locked and is_floor(cell):
+		_locked[cell] = true
+	else:
+		_locked.erase(cell)
+
+
+func is_cell_locked(cell: Vector2i) -> bool:
+	return _locked.has(cell)
+
+
+func clear_locks() -> void:
+	_locked.clear()
 
 
 ## Centre of a cell in the local space of the node that draws the grid.

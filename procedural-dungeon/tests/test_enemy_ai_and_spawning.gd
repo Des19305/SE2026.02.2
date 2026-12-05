@@ -1,5 +1,6 @@
 extends "res://tests/test_case.gd"
 
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const MainScene := preload("res://main.tscn")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
@@ -376,11 +377,19 @@ func test_deterministic_enemy_spawning() -> void:
 	check(positions_1.size() > 0, "valid non-start/non-boss rooms should spawn enemies")
 
 	# Verify per-room counts match 2-3 (Small), 3-4 (Medium), 4-5 (Large)
-	for r in baseline_dungeon["rooms"]:
+	var room_types: Array = RoomTypes.assign_room_types(baseline_dungeon, RoomTypes.room_rng(seed_val))
+	for room_index in baseline_dungeon["rooms"].size():
+		var r: Dictionary = baseline_dungeon["rooms"][room_index]
 		var rect := Rect2i(r["position"], r["size"])
 		if rect == start_rect or rect == boss_rect:
 			continue
 		var count_in_room := 0
+		if room_types[room_index] == RoomTypes.Type.TREASURE:
+			for c in positions_1:
+				if rect.has_point(c):
+					count_in_room += 1
+			check_eq(count_in_room, 0, "treasure room must have no spawned enemies")
+			continue
 		for c in positions_1:
 			if rect.has_point(c):
 				count_in_room += 1

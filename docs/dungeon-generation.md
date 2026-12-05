@@ -173,3 +173,84 @@ The current `.github/workflows/ci.yml` validates the Godot project in `procedura
 | Merge `tests/run_tests.gd` with the runner in PR #7 | Agreement with Duy (both PRs add this file) |
 | Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Hùng (seed utilities) / Long (Inventory/Equipment UI and HUD integration) |
 | Run record retention is finalized at 70 days (`RECORD_RETENTION_DAYS = 70`) | Nguyễn Thanh Hùng (Run Management Backend owner) |
+
+## 9. Room-grid layout (`room_grid_generator.gd`)
+
+A second, independent generator for room-by-room play. The BSP generator is
+unchanged; a run uses the room-grid generator when its config has
+`"layout": "room_grid"` (`Main.DEFAULT_RUN_CONFIG` does). `RunManager` and
+`RunConfigValidator` pick the generator from that key, and the run record keeps
+the config, so replay works for both layouts.
+
+### Algorithm
+
+1. The floor is a `grid_cols x grid_rows` grid of slots. Every room has the same
+   interior size `room_width x room_height`; neighbouring slots share one wall
+   tile, so `width = grid_cols * (room_width + 1) + 1` (same for height).
+2. Target room count = `rng.randi_range(min_rooms, max_rooms)`.
+3. Start slot = grid centre. Queue expansion: for each slot, try its neighbours
+   in the fixed order up, right, down, left. A neighbour is added when it is in
+   the grid, unused, a 50% roll passes, and it touches no other used slot. The
+   room graph is therefore a tree (no loops, no 2x2 blobs). If the queue
+   empties, expansion restarts from every room (at most 64 passes).
+4. Dead ends = rooms other than the start with exactly one neighbour. At least
+   two are needed (boss + treasure), otherwise the attempt fails.
+5. Boss room = dead end with the largest BFS room distance from the start
+   (ties: lowest index).
+6. Each pair of neighbouring rooms gets one door: a FLOOR tile in the middle of
+   the shared wall. There are no corridors.
+
+Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
+`seed + k * 1_000_003`; after `max_attempts` (default 10) the result is
+`GENERATION_FAILED`.
+
+### Config
+
+| Key | Default | Rule |
+|---|---|---|
+| `layout` | `"room_grid"` | must be `"room_grid"` |
+| `grid_cols`, `grid_rows` | 5, 5 | >= 3 (run validator: <= 15) |
+| `room_width`, `room_height` | 13, 9 | >= 3 (run validator: 5..25) |
+| `min_rooms`, `max_rooms` | 4, 5 | `3 <= min <= max <= grid_cols * grid_rows` |
+| `max_attempts` | 10 | optional, positive |
+
+### Result
+
+All BSP result keys (`ok, error, seed, width, height, tiles, rooms, start_cell,
+boss_cell, generator_version`), so `DungeonGrid`, Player and enemy spawning work
+unchanged. `rooms[0]` is the start room; each room also has `slot`. Extra keys:
+`layout`, `doors` (`[{cell, rooms: [a, b]}]`, a < b, stable order),
+`room_neighbors`, `room_distance`, `start_room`, `boss_room`.
+
+`validate_dungeon()` runs the BSP validity rules (tiles, rooms in bounds and
+non-overlapping, full connectivity) plus: room count, one slot per room, doors
+only between adjacent rooms, start and boss in different rooms, boss room is a
+dead end.
+
+### Room logic on top of the layout (`scripts/rooms/`)
+
+- `room_types.gd` — `assign_room_types(dungeon, rng)` returns START / COMBAT /
+  TREASURE / BOSS per room, for both layouts. Uses its own RNG stream
+  `room_rng(seed)` = `seed + 7_919_000`, so it never changes layouts or spawns.
+  Treasure prefers dead ends off the start-to-boss path.
+- `room_controller.gd` — runtime state UNVISITED -> IN_COMBAT -> CLEARED.
+  Entering a combat or boss room with living enemies locks its doors through the
+  `DungeonGrid` lock overlay (`set_cell_locked`); generator tiles never change.
+  The last enemy dying unlocks them. Start, treasure and empty rooms are cleared
+  on entry and never lock. BSP layouts get doors from `find_doors()`.
+- `room_decor.gd` — visual-only decorations per room type (rocks and mushrooms
+  in the start room, bones and blood in combat rooms, jars in the treasure room,
+  coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
+  next to a door or on the room centre; does not block movement.
+
+The default floor is small on purpose (4-5 rooms: start, treasure, boss and
+1-2 combat rooms) so each room can be detailed. The camera opens on the whole
+floor, zooms out over neighbouring rooms in a doorway, zooms into a room when
+the player enters it, and shows the whole floor while Tab is held.
+
+### Tests
+
+`tests/test_room_grid_generator.gd` (determinism, config, pinned seed 12345,
+1000-seed property test), `tests/test_room_types.gd` (1000 seeds on each
+layout), `tests/test_room_controller.gd` (locking, clearing, no relock),
+`tests/test_room_decor.gd` (determinism, placement rules over 300 seeds).
