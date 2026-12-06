@@ -196,9 +196,43 @@ func is_attack_target_in_range(target: Node) -> bool:
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
 	if _archetype == Archetype.SPITTER:
-		return maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+		return (
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+			and _has_line_of_sight(target_cell)
+		)
 	var distance: int = absi(target_cell.x - cell.x) + absi(target_cell.y - cell.y)
 	return distance <= get_attack_range()
+
+
+func _has_line_of_sight(target_cell: Vector2i) -> bool:
+	if grid == null:
+		return false
+
+	var dx: int = target_cell.x - cell.x
+	var dy: int = target_cell.y - cell.y
+	var abs_dx: int = absi(dx)
+	var abs_dy: int = absi(dy)
+	var sx: int = signi(dx)
+	var sy: int = signi(dy)
+	var x: int = cell.x
+	var y: int = cell.y
+	var error: int = abs_dx - abs_dy
+
+	while x != target_cell.x or y != target_cell.y:
+		var doubled_error: int = 2 * error
+		if doubled_error > -abs_dy:
+			error -= abs_dy
+			x += sx
+		if doubled_error < abs_dx:
+			error += abs_dx
+			y += sy
+
+		var step: Vector2i = Vector2i(x, y)
+		if step == target_cell:
+			return true
+		if not grid.is_walkable(step):
+			return false
+	return true
 
 
 func get_attack_cooldown() -> float:
@@ -298,7 +332,13 @@ func step_ai(
 
 	match _archetype:
 		Archetype.SPITTER:
-			_step_spitter(delta, target_player, player_cell, combat_manager_override)
+			_step_spitter(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
 			return
 		Archetype.RUSHER:
 			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
@@ -382,7 +422,8 @@ func _step_spitter(
 	delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
-	combat_manager_override: Node
+	combat_manager_override: Node,
+	occupancy_override: Callable
 ) -> void:
 	var dx: int = player_cell.x - cell.x
 	var dy: int = player_cell.y - cell.y
@@ -397,7 +438,7 @@ func _step_spitter(
 		else:
 			return
 
-	if chebyshev_distance <= 2:
+	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
 		facing_direction = _closest_eight_direction(player_cell)
 		queue_redraw()
@@ -418,7 +459,10 @@ func _step_spitter(
 
 	if _move_cooldown <= 0.0:
 		_state = State.AGGRO
-		_try_step_toward(player_cell, _occupancy_checker)
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
 
 
 func _step_rusher(

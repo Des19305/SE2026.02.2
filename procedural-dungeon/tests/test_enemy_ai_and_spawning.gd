@@ -10,6 +10,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -274,6 +275,91 @@ func test_spitter_square_range_uses_chebyshev_distance() -> void:
 	combat.free()
 
 
+func test_spitter_cannot_shoot_through_walls_or_locked_doors() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5), [Vector2i(6, 5)])
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+
+	check(not enemy.is_attack_target_in_range(player),
+		"Spitter must not shoot through a wall")
+	enemy.step_ai(0.1)
+	check(player.get_current_hp() == 100,
+		"Wall obstruction must prevent Spitter damage")
+
+	var open_grid := _create_open_grid(30, Vector2i(5, 5))
+	open_grid.set_cell_locked(Vector2i(6, 5), true)
+	var locked_player := PlayerScript.new()
+	locked_player.setup(open_grid)
+	var locked_enemy := EnemyScript.new()
+	locked_enemy.setup(open_grid, Vector2i(7, 5), 30)
+	locked_enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	locked_enemy.setup_ai(locked_player, combat)
+	check(not locked_enemy.is_attack_target_in_range(locked_player),
+		"Spitter must not shoot through a locked door")
+
+	locked_enemy.free()
+	locked_player.free()
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_locked_door_blocks_normal_movement_rusher_and_occupancy() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_locked_door/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var locked_door := Vector2i(-1, -1)
+	for i in main.room_controller.rooms.size():
+		if main.room_controller.room_doors[i].is_empty():
+			continue
+		locked_door = main.room_controller.room_doors[i][0]
+		break
+	check(locked_door != Vector2i(-1, -1),
+		"room-grid fixture should provide a door")
+	if locked_door != Vector2i(-1, -1):
+		main.dungeon_grid.set_cell_locked(locked_door, true)
+		check(main._is_cell_occupied_for_enemy(locked_door),
+			"Main occupancy callback should block locked doors")
+		check(not main.dungeon_grid.is_walkable(locked_door),
+			"locked door must remain non-walkable")
+		main.dungeon_grid.set_cell_locked(locked_door, false)
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_normal_enemy_movement_blocks_locked_door() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 5))
+	grid.set_cell_locked(Vector2i(7, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(8, 5), 30)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() != Vector2i(7, 5),
+		"normal Enemy movement must not enter a locked door")
+	check(not grid.is_walkable(Vector2i(7, 5)),
+		"locked door should remain unavailable to grid movement")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
 func test_rusher_telegraphs_charges_and_stuns() -> void:
 	var grid := _create_open_grid(30, Vector2i(3, 5))
 	var player := PlayerScript.new()
@@ -306,6 +392,34 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.IDLE,
 		"Rusher should leave stunned state after 1 second")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_charge_stops_at_locked_door() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(5, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should telegraph before charging")
+	enemy.step_ai(0.6)
+	check(enemy.get_state() == EnemyScript.State.CHARGING,
+		"Rusher should enter charge after telegraph")
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() == Vector2i(6, 5),
+		"Rusher must not enter a locked door")
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should stun when blocked by a locked door")
 
 	enemy.free()
 	player.free()
@@ -353,9 +467,9 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 	container.add_child(enemy)
 
 	enemy.take_damage(30, player)
-	var pool: PoisonPool = null
+	var pool: Node = null
 	for child in container.get_children():
-		if child is PoisonPool:
+		if child is PoisonPoolScript:
 			pool = child
 			break
 	check(pool != null, "Poison Slime should create a pool on death")
@@ -402,9 +516,9 @@ func test_run_reset_clears_poison_pool_and_slow() -> void:
 	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
 	enemy.take_damage(30, main.player)
 
-	var pool: PoisonPool = null
+	var pool: Node = null
 	for child in main.dungeon_renderer.get_children():
-		if child is PoisonPool:
+		if child is PoisonPoolScript:
 			pool = child
 			break
 	check(pool != null,

@@ -417,6 +417,8 @@ func get_combat_end_timer() -> float:
 
 
 func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
+	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
 	return _get_attack_target_at_cell(target_cell) != null
 
 
