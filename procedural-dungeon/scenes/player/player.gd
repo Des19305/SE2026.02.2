@@ -22,6 +22,9 @@ const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const ANIM_FPS := 7.0
+const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.85)
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -30,6 +33,11 @@ var _cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_flash_timer: float = 0.0
 var _attack_flash_dir: Vector2i = Vector2i.ZERO
+var _anim_time: float = 0.0
+var _anim_frame: int = 0
+var _facing_left: bool = false
+var _moving_anim_timer: float = 0.0
+var _sprite_sheet: Texture2D = null
 var _current_hp: int = _INITIAL_MAX_HP
 var _max_hp: int = _INITIAL_MAX_HP
 var _max_hp_effects: Dictionary = {}
@@ -40,6 +48,11 @@ var _attack_target_provider: Callable = Callable()
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 
 
 func get_current_hp() -> int:
@@ -115,6 +128,11 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
 	facing_direction = direction
+	if direction.x < 0:
+		_facing_left = true
+	elif direction.x > 0:
+		_facing_left = false
+	queue_redraw()
 	return true
 
 
@@ -343,6 +361,10 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 		if absi(direction.x) + absi(direction.y) != 1:
 			return {"ok": false, "cell": cell, "error": "direction must be one orthogonal step"}
 	facing_direction = direction
+	if direction.x < 0:
+		_facing_left = true
+	elif direction.x > 0:
+		_facing_left = false
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -354,6 +376,8 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	var old_cell := cell
 	cell = target
 	position = grid.cell_center(cell)
+	_moving_anim_timer = MOVE_INTERVAL * 1.4
+	queue_redraw()
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
 	return {"ok": true, "cell": cell, "error": ""}
@@ -478,6 +502,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	_moving_anim_timer = maxf(_moving_anim_timer - delta, 0.0)
+	_anim_time += delta
+	var next_frame := int(floor(_anim_time * ANIM_FPS)) % 4
+	if next_frame != _anim_frame:
+		_anim_frame = next_frame
+		queue_redraw()
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		queue_redraw()
@@ -520,8 +550,30 @@ static func combine_direction_inputs(
 
 
 func _draw() -> void:
-	var side := DungeonGrid.CELL_SIZE * 0.6
-	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	if _sprite_sheet != null:
+		var frames: Array[Rect2] = (
+			Atlas.PLAYER_RUN_FRAMES if _moving_anim_timer > 0.0 else Atlas.PLAYER_IDLE_FRAMES
+		)
+		var region: Rect2 = frames[_anim_frame % frames.size()]
+		var scale_factor := 1.45
+		var draw_size := region.size * scale_factor
+		var dst_pos := Vector2(
+			-draw_size.x * 0.5,
+			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+		)
+		var dst_rect := Rect2(dst_pos, draw_size)
+		if _facing_left:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region)
+		_draw_facing_indicator()
+	else:
+		var side := DungeonGrid.CELL_SIZE * 0.6
+		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8
@@ -529,3 +581,16 @@ func _draw() -> void:
 			Rect2(offset - Vector2.ONE * (flash_side * 0.5), Vector2.ONE * flash_side),
 			ATTACK_FLASH_COLOR
 		)
+
+
+func _draw_facing_indicator() -> void:
+	if facing_direction == Vector2i.ZERO:
+		return
+	var dir_vec := Vector2(facing_direction).normalized()
+	var tip := dir_vec * (float(DungeonGrid.CELL_SIZE) * 0.52)
+	var base := dir_vec * (float(DungeonGrid.CELL_SIZE) * 0.36)
+	var perp := Vector2(-dir_vec.y, dir_vec.x) * 3.5
+	draw_colored_polygon(
+		PackedVector2Array([tip, base + perp, base - perp]),
+		FACING_INDICATOR_COLOR
+	)

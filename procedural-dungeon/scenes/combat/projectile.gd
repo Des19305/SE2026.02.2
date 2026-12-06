@@ -11,6 +11,9 @@ const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const RADIUS: float = 5.0
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+
+var _sprite_sheet: Texture2D = null
 
 var owner_actor: Node = null
 var direction: Vector2i = Vector2i.ZERO
@@ -194,6 +197,25 @@ func _despawn() -> void:
 		queue_free()
 
 
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
+
+
 func _draw() -> void:
-	if _active:
+	if not _active:
+		return
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	if _sprite_sheet != null:
+		var region := Atlas.WEAPON_ARROW
+		var draw_size := region.size * 1.15
+		draw_set_transform(Vector2.ZERO, velocity_dir.angle() + PI * 0.5)
+		draw_texture_rect_region(
+			_sprite_sheet,
+			Rect2(-draw_size * 0.5, draw_size),
+			region
+		)
+		draw_set_transform(Vector2.ZERO, 0.0)
+	else:
 		draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)

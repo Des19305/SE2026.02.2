@@ -2,6 +2,5 @@
 .godot/
 /android/
 
-# 32rogues sprites (Seth Boyles): licence forbids redistribution, keep them local only.
-# Copy the pack into assets/32rogues/ to see sprites; without it the game uses flat colours.
+# Optional local-only third-party assets (never redistribute non-CC0 packs).
 assets/32rogues/
