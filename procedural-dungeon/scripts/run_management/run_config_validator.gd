@@ -2,6 +2,8 @@ extends RefCounted
 ## Validates the seed and generation config of a run before any generation or
 ## storage happens. Pure functions: no state, no I/O.
 
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+
 const REQUIRED_KEYS := ["width", "height", "min_rooms", "max_rooms", "min_room_size", "max_room_size"]
 const MIN_DUNGEON_SIZE := 20
 const MAX_DUNGEON_SIZE := 200
@@ -13,6 +15,8 @@ const MIN_ROOM_SIZE := 3
 static func validate(run_seed: int, config: Dictionary) -> String:
 	if run_seed < 0:
 		return "Seed must be non-negative"
+	if config.has("layout"):
+		return _validate_room_grid(config)
 	for key in REQUIRED_KEYS:
 		if not config.has(key):
 			return "Missing config key: %s" % key
@@ -31,3 +35,24 @@ static func validate(run_seed: int, config: Dictionary) -> String:
 
 static func _in_range(size: int) -> bool:
 	return size >= MIN_DUNGEON_SIZE and size <= MAX_DUNGEON_SIZE
+
+
+const MAX_GRID := 15
+const MAX_ROOM_SIDE := 25
+const MIN_ROOM_SIDE := 5
+
+
+## Room-grid runs ("layout": "room_grid") use their own keys; see
+## docs/dungeon-generation.md, Room-grid layout.
+static func _validate_room_grid(config: Dictionary) -> String:
+	if config["layout"] != RoomGridGenerator.LAYOUT:
+		return "Unknown layout: %s" % str(config["layout"])
+	var generator_error := RoomGridGenerator.check_config(config)
+	if generator_error != "":
+		return "Invalid room-grid config: %s" % generator_error
+	if config["grid_cols"] > MAX_GRID or config["grid_rows"] > MAX_GRID:
+		return "Room grid must be at most %dx%d rooms" % [MAX_GRID, MAX_GRID]
+	for key in ["room_width", "room_height"]:
+		if config[key] < MIN_ROOM_SIDE or config[key] > MAX_ROOM_SIDE:
+			return "Room size must be between %d and %d tiles" % [MIN_ROOM_SIDE, MAX_ROOM_SIDE]
+	return ""

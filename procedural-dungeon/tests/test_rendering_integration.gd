@@ -313,7 +313,9 @@ func test_player_defeat_displays_hud_when_run_save_fails() -> void:
 	await _remove_fixture(fixture)
 
 
-func test_camera_covers_dungeon_with_reasonable_padding() -> void:
+func test_camera_frames_the_current_room() -> void:
+	# The default run uses the room-grid layout: the camera shows one room
+	# (interior plus its walls) at a time, centred on the room the player is in.
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -321,38 +323,37 @@ func test_camera_covers_dungeon_with_reasonable_padding() -> void:
 		return
 	await _process_frame()
 
-	var renderer: DungeonRenderer = _find_renderer(main)
 	var camera: Camera2D = _find_camera(main)
-	if renderer == null or renderer.grid == null or camera == null:
-		check(false, "renderer and camera are required for coverage test")
+	if camera == null or main.room_controller == null:
+		check(false, "camera and room controller are required for coverage test")
 		await _remove_fixture(fixture)
 		return
+	check(main.is_room_grid_run(), "default run should use the room-grid layout")
 
-	var grid: DungeonGrid = renderer.grid
+	var room_index: int = main.room_controller.room_at(main.player.cell)
+	check(room_index != -1, "player should start inside a room")
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index).grow(1)
+	check_eq(main.get_camera_focus_rect(), rect, "camera should be heading to the start room")
+	# The run opens on the whole floor, then zooms into the start room.
+	var tree := Engine.get_main_loop() as SceneTree
+	# Another test may leave the tree paused; the camera tween only runs unpaused.
+	var was_paused := tree.paused
+	tree.paused = false
+	await tree.create_timer(main.FLOOR_INTRO_HOLD + main.ROOM_ZOOM_TIME * 2.0 + 0.3).timeout
+	var room_size := Vector2(rect.size) * DungeonGrid.CELL_SIZE
 	var viewport_size: Vector2 = main.get_viewport().get_visible_rect().size
 	var world_width: float = viewport_size.x / maxf(camera.zoom.x, 0.001)
 	var world_height: float = viewport_size.y / maxf(camera.zoom.y, 0.001)
-	var dungeon_width: float = grid.width * DungeonGrid.CELL_SIZE
-	var dungeon_height: float = grid.height * DungeonGrid.CELL_SIZE
 
+	check(world_width >= room_size.x * 0.99, "camera viewport should cover the room width")
+	check(world_height >= room_size.y * 0.99, "camera viewport should cover the room height")
+	# The room is centred in the screen area above the hotbar.
+	var room_center := Vector2(rect.position) * DungeonGrid.CELL_SIZE + room_size * 0.5 		+ Vector2(0.0, Main.HOTBAR_RESERVED_HEIGHT * 0.5 / camera.zoom.y)
 	check(
-		world_width >= dungeon_width * 1.05,
-		"camera viewport should cover dungeon width with padding"
+		camera.position.distance_to(room_center) < DungeonGrid.CELL_SIZE * 0.5,
+		"camera should be centered on the current room"
 	)
-	check(
-		world_height >= dungeon_height * 1.05,
-		"camera viewport should cover dungeon height with padding"
-	)
-
-	var dungeon_center := Vector2(
-		dungeon_width * 0.5,
-		dungeon_height * 0.5
-	)
-	check(
-		camera.position.distance_to(dungeon_center) <
-			maxf(dungeon_width, dungeon_height) * 0.05,
-		"camera should be centered on dungeon"
-	)
+	tree.paused = was_paused
 
 	await _remove_fixture(fixture)
 

@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -213,7 +214,37 @@ func test_boss_resets_and_respawns_on_replay() -> void:
 	_remove_dir(records_dir)
 
 
-func test_boss_defeat_retries_cleanly_when_end_run_fails() -> void:
+func test_boss_room_locks_on_entry_and_unlocks_on_boss_defeat() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_room_controller/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var boss_room_idx: int = main.room_controller.room_at(boss_cell)
+	check(boss_room_idx != -1, "Boss must be placed inside a valid room")
+	check_eq(main.room_controller.get_living_enemy_count(boss_room_idx), 1, "Boss must be registered with RoomController")
+	check_eq(main.room_controller.get_state(boss_room_idx), RoomControllerScript.State.UNVISITED, "Boss room starts UNVISITED")
+
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1) and main.room_controller.room_at(adj) == boss_room_idx, "Adjacent cell should be inside boss room")
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+	check_eq(main.room_controller.get_state(boss_room_idx), RoomControllerScript.State.IN_COMBAT, "Entering Boss room must lock room in IN_COMBAT")
+
+	var atk_res: Dictionary = main.combat_manager.resolve_attack(main.player, main.boss, BossScript.BOSS_MAX_HP)
+	check(atk_res.get("ok", false), "Lethal combat attack against boss should succeed")
+	check_eq(main.room_controller.get_living_enemy_count(boss_room_idx), 0, "Boss death must decrement RoomController living enemy count")
+	check_eq(main.room_controller.get_state(boss_room_idx), RoomControllerScript.State.CLEARED, "Boss death must mark Boss room CLEARED")
+	check(main.room_controller.get_locked_cells().is_empty(), "Boss death must unlock Boss room doors")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_boss_end_run_retry/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
@@ -222,37 +253,46 @@ func test_boss_defeat_retries_cleanly_when_end_run_fails() -> void:
 	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended_events.append([won, reason]))
 
 	var boss_ref: Node = main.boss
+	var boss_cell: Vector2i = boss_ref.get_cell()
+	var boss_room_idx: int = main.room_controller.room_at(boss_cell)
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Boss cell should have an adjacent walkable cell")
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+
 	var run_id: String = main.run_manager.current_run["run_id"]
 	var record_path := records_dir.path_join(run_id + ".json")
 	DirAccess.remove_absolute(record_path)
 	DirAccess.make_dir_recursive_absolute(record_path)
 
-	# First Boss defeat attempt fails during end_run persistence.
-	boss_ref.take_damage(BossScript.BOSS_MAX_HP, main.player)
+	# Boss dies through CombatManager while end_run persistence fails.
+	var atk_res: Dictionary = main.combat_manager.resolve_attack(main.player, boss_ref, BossScript.BOSS_MAX_HP)
+	check(atk_res.get("ok", false), "Combat attack defeating boss should succeed")
 	await tree.process_frame
 
-	check(is_instance_valid(boss_ref) and boss_ref.is_inside_tree(), "Boss must remain valid and in scene when end_run fails")
-	check(main.boss == boss_ref, "Main.boss reference must stay intact when end_run fails")
-	check(not main._boss_defeat_handled, "_boss_defeat_handled must remain false when end_run fails")
+	check(main._boss_defeat_handled, "_boss_defeat_handled must be true once boss dies")
+	check_eq(main.room_controller.get_state(boss_room_idx), RoomControllerScript.State.CLEARED, "Boss room must unlock on boss death even if end_run fails")
+	check(main._pending_boss_victory_retry, "_pending_boss_victory_retry must be armed when end_run fails")
+	check(not main._boss_victory_recorded, "_boss_victory_recorded must stay false when end_run fails")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
 	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
 
-	# Remove persistence blocker and retry Boss defeat.
+	# Remove persistence blocker and advance Main._process(delta) for automatic retry.
 	DirAccess.remove_absolute(record_path)
-	main._on_boss_died(main.player)
+	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
 
-	check(main._boss_defeat_handled, "_boss_defeat_handled must become true once end_run succeeds")
-	check(main.boss == null, "Main.boss reference must be cleared after end_run succeeds")
-	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on successful retry")
+	check(main._boss_victory_recorded, "_boss_victory_recorded must become true after automatic retry succeeds")
+	check(not main._pending_boss_victory_retry, "_pending_boss_victory_retry must clear after success")
+	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on automatic retry")
 	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
 	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
 
-	# Subsequent calls must be ignored so victory never fires more than once.
-	main._on_boss_died(main.player)
-	check_eq(ended_events.size(), 1, "Victory must not fire more than once")
-
-	await tree.process_frame
-	check(not is_instance_valid(boss_ref), "Boss node must be freed after successful end_run")
+	# Subsequent frames must never record duplicate run results.
+	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
+	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
+	check_eq(ended_events.size(), 1, "Subsequent frames must not emit duplicate run_ended events")
 
 	main.queue_free()
 	await tree.process_frame

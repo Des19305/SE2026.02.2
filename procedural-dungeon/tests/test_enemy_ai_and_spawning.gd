@@ -1,5 +1,7 @@
 extends "res://tests/test_case.gd"
 
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const MainScene := preload("res://main.tscn")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
@@ -7,6 +9,7 @@ const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -184,10 +187,322 @@ func test_melee_attack_cooldown_and_combat_manager_integration() -> void:
 	combat.free()
 
 
+func test_crawler_faces_player_and_attacks_forward_tile() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.facing_direction == Vector2i.LEFT, "Crawler should face toward the Player")
+	check(player.get_current_hp() == 100 - EnemyScript.BASE_ATTACK_DAMAGE,
+		"Crawler should attack the Player tile in front of it")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(9, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Spitter should aggro within detection range")
+	check(enemy.get_cell() == Vector2i(8, 5),
+		"Spitter should move closer on activation if outside shooting range")
+
+	enemy.step_ai(0.5)
+	check(enemy.get_cell() == Vector2i(7, 5),
+		"Spitter should keep moving until it reaches square shooting range")
+
+	enemy.step_ai(0.1)
+	check(player.get_current_hp() == 99,
+		"Spitter should shoot for 1 damage within 5x5 square range")
+	check(enemy.get_state() == EnemyScript.State.SHOOTING,
+		"Spitter should remain in shooting state while in range")
+
+	enemy.step_ai(1.0)
+	check(player.get_current_hp() == 99,
+		"Spitter 0.50 AS should block a hit before 2.0 seconds")
+
+	enemy.step_ai(1.0)
+	check(player.get_current_hp() == 98,
+		"Spitter should shoot again after its independent interval")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_spitter_square_range_uses_chebyshev_distance() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 7), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+
+	check(enemy.is_attack_target_in_range(player),
+		"5x5 square should include the diagonal at Chebyshev distance 2")
+	var outside_player: Player = PlayerScript.new()
+	outside_player.setup(grid)
+	outside_player.cell = Vector2i(10, 10)
+	outside_player.position = grid.cell_center(outside_player.cell)
+	check(not enemy.is_attack_target_in_range(outside_player),
+		"5x5 square should exclude Chebyshev distance 3")
+
+	enemy.free()
+	outside_player.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_telegraphs_charges_and_stuns() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should telegraph when Player is in the same row")
+
+	enemy.step_ai(0.6)
+	check(enemy.get_state() == EnemyScript.State.CHARGING,
+		"Rusher should begin charging after 0.6 seconds")
+
+	enemy.step_ai(0.1)
+	enemy.step_ai(0.05)
+	enemy.step_ai(0.05)
+	check(player.get_current_hp() == 98,
+		"Rusher charge should deal 2 damage on hitting the Player")
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should become stunned after its charge")
+
+	enemy.step_ai(0.9)
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should remain stunned for 1 second")
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.IDLE,
+		"Rusher should leave stunned state after 1 second")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_exploder_warning_and_square_explosion() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.WARNING,
+		"Exploder should begin its 1.5-second warning adjacent to the Player")
+
+	enemy.step_ai(1.5)
+	check(player.get_current_hp() == 95,
+		"Exploder should deal the base 5 damage outside lost-HP scaling")
+	check(not enemy.is_alive(),
+		"Exploder should disappear after exploding")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_poison_pool_damage_slow_leave_and_clear() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
+	enemy.setup_ai(player, combat)
+
+	var container := Node2D.new()
+	tree.root.add_child(container)
+	container.add_child(enemy)
+
+	enemy.take_damage(30, player)
+	var pool: PoisonPool = null
+	for child in container.get_children():
+		if child is PoisonPool:
+			pool = child
+			break
+	check(pool != null, "Poison Slime should create a pool on death")
+	if pool != null:
+		pool._process(1.0)
+		check(player.get_current_hp() == 95,
+			"Poison pool should deal 5 damage after one full second")
+		check(player.get_movement_speed_multiplier() == 0.7,
+			"Poison pool should apply 30% movement slow")
+
+		player.cell = Vector2i(1, 1)
+		player.position = grid.cell_center(player.cell)
+		pool._process(0.1)
+		check(player.get_movement_speed_multiplier() == 1.0,
+			"Leaving the poison pool should remove poison and slow immediately")
+
+		pool.queue_free()
+	container.queue_free()
+	await tree.process_frame
+	player.free()
+	combat.free()
+
+
+func test_run_reset_clears_poison_pool_and_slow() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_poison_reset/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var p_cell: Vector2i = main.player.cell
+	var spawn_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var candidate: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(candidate) \
+				and main._get_attack_target_at_cell(candidate) == null:
+			spawn_cell = candidate
+			break
+	check(spawn_cell != Vector2i(-1, -1),
+		"run-reset poison test should find an adjacent spawn cell")
+
+	var spawn_result: Dictionary = main.spawn_enemy(spawn_cell, 30)
+	check(spawn_result.get("ok", false),
+		"Poison Slime should spawn successfully")
+	var enemy: Enemy = spawn_result["enemy"]
+	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
+	enemy.take_damage(30, main.player)
+
+	var pool: PoisonPool = null
+	for child in main.dungeon_renderer.get_children():
+		if child is PoisonPool:
+			pool = child
+			break
+	check(pool != null,
+		"Poison Slime death should create a pool under the dungeon renderer")
+	if pool != null:
+		pool._process(1.0)
+		check(main.player.get_movement_speed_multiplier() == 0.7,
+			"Poison pool should slow the Player before run reset")
+
+	var end_result: Dictionary = main.run_manager.end_run(true, "poison_reset_test")
+	check(end_result.get("ok", false),
+		"run end should complete successfully")
+	await tree.process_frame
+	check(main.player.get_movement_speed_multiplier() == 1.0,
+		"Run reset should clear active poison slow")
+	check(pool == null or not is_instance_valid(pool),
+		"Run reset should free active poison pools")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_main_spawn_registers_enemy_with_room_and_dormant_activation() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_room_integration/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var room_index := -1
+	var spawn_cell := Vector2i(-1, -1)
+	for i in main.room_controller.rooms.size():
+		if main.room_types[i] != RoomTypes.Type.COMBAT:
+			continue
+		var rect: Rect2i = main.room_controller.get_room_rect(i)
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var candidate := Vector2i(x, y)
+				if main.dungeon_grid.is_walkable(candidate) \
+						and candidate != main.player.cell \
+						and main._get_attack_target_at_cell(candidate) == null:
+					room_index = i
+					spawn_cell = candidate
+					break
+			if room_index != -1:
+				break
+		if room_index != -1:
+			break
+
+	check(room_index != -1,
+		"room-grid fixture should provide a combat room")
+	if room_index == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var living_before: int = main.room_controller.get_living_enemy_count(room_index)
+	var spawn_result: Dictionary = main._spawn_enemy_for_archetype(
+		spawn_cell,
+		30,
+		EnemyScript.Archetype.CRAWLER,
+		room_index,
+		true
+	)
+	check(spawn_result.get("ok", false),
+		"Room-registered Enemy spawn should succeed")
+	var enemy: Enemy = spawn_result["enemy"]
+	check(main.room_controller.get_living_enemy_count(room_index) == living_before + 1,
+		"RoomController should register the spawned Enemy")
+	check(enemy.process_mode == Node.PROCESS_MODE_DISABLED,
+		"room-grid Enemy should start dormant outside the entered room")
+
+	var center: Vector2i = main.room_controller.get_room_rect(room_index).position \
+		+ main.room_controller.get_room_rect(room_index).size / 2
+	main.room_controller.on_player_moved(center)
+	main._on_room_entered(room_index)
+	check(enemy.process_mode == Node.PROCESS_MODE_INHERIT,
+		"entering the room should activate its dormant Enemy")
+
+	var hp_before := enemy.get_current_hp()
+	enemy.take_damage(hp_before, main.player)
+	await tree.process_frame
+	check(main.room_controller.get_living_enemy_count(room_index) == living_before,
+		"Enemy death should decrement the correct RoomController count")
+	if living_before == 0:
+		check(main.room_controller.get_state(room_index) == RoomController.State.CLEARED,
+			"the room should clear after its registered Enemy dies")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_combat_lifecycle_group_grace_period_and_equipment_lock() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_enemy_ai_lifecycle/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+	main._reset_combat_state()
 
 	# Register a sword item and put it in inventory to test EquipmentManager combat lock
 	var sword := ItemDataScript.new()
@@ -341,6 +656,37 @@ func test_target_registry_updates_on_movement_and_defeat_and_run_reset() -> void
 	_remove_dir(records_dir)
 
 
+func test_seeded_enemy_type_selection() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_types/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(12345, TEST_CONFIG_30X30, records_dir)
+
+	var rng_a := RandomNumberGenerator.new()
+	rng_a.seed = 12345 + Main.SPAWN_RNG_SALT * 2
+	var rng_b := RandomNumberGenerator.new()
+	rng_b.seed = 12345 + Main.SPAWN_RNG_SALT * 2
+	var sequence_a: Array = []
+	var sequence_b: Array = []
+	for i in 100:
+		sequence_a.append(main._roll_enemy_archetype(rng_a))
+		sequence_b.append(main._roll_enemy_archetype(rng_b))
+	check(sequence_a == sequence_b,
+		"identical seed and archetype stream should produce identical type sequences")
+
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.SPITTER) == 2,
+		"Spitter should use approved Issue #38 HP baseline")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 4,
+		"Rusher should use approved Issue #38 HP baseline")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 37,
+		"Boss-adjacent Crawler HP should use the approved 25% floor scaling")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 5,
+		"Boss-adjacent Rusher HP should use the approved 25% floor scaling")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_deterministic_enemy_spawning() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var seed_val := 12345
@@ -376,11 +722,19 @@ func test_deterministic_enemy_spawning() -> void:
 	check(positions_1.size() > 0, "valid non-start/non-boss rooms should spawn enemies")
 
 	# Verify per-room counts match 2-3 (Small), 3-4 (Medium), 4-5 (Large)
-	for r in baseline_dungeon["rooms"]:
+	var room_types: Array = RoomTypes.assign_room_types(baseline_dungeon, RoomTypes.room_rng(seed_val))
+	for room_index in baseline_dungeon["rooms"].size():
+		var r: Dictionary = baseline_dungeon["rooms"][room_index]
 		var rect := Rect2i(r["position"], r["size"])
 		if rect == start_rect or rect == boss_rect:
 			continue
 		var count_in_room := 0
+		if room_types[room_index] == RoomTypes.Type.TREASURE:
+			for c in positions_1:
+				if rect.has_point(c):
+					count_in_room += 1
+			check_eq(count_in_room, 0, "treasure room must have no spawned enemies")
+			continue
 		for c in positions_1:
 			if rect.has_point(c):
 				count_in_room += 1

@@ -9,6 +9,7 @@ const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
+const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
@@ -18,6 +19,12 @@ const DungeonGridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonRendererScript := preload(
 	"res://scenes/dungeon/dungeon_renderer.gd"
 )
+const RoomGridGeneratorScript := preload(
+	"res://scripts/generation/room_grid_generator.gd"
+)
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 
@@ -43,6 +50,26 @@ var ui_layer: CanvasLayer
 var boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
+var _boss_victory_recorded := false
+var _pending_boss_victory_retry := false
+var _boss_victory_retry_timer: float = 0.0
+const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
+## Room & Map state of the current run (rebuilt on every run start).
+var room_controller = null
+var room_types: Array = []
+var room_decor: Array = []
+## room index -> Array of enemies, kept dormant until the player enters the room.
+var _enemies_by_room: Dictionary = {}
+var _camera_tween: Tween = null
+var _room_grid_run := false
+## Room the camera is zoomed into; -1 while showing a doorway or the floor.
+var _camera_room := -1
+var _camera_focus_rect := Rect2i()
+var _overview_held := false
+
+const ROOM_ZOOM_TIME := 0.35
+const DOORWAY_ZOOM_TIME := 0.3
+const FLOOR_INTRO_HOLD := 0.9
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -52,6 +79,9 @@ const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
 
+## Config of the run started when the game opens: room-by-room layout.
+const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
+## BSP config kept for tests and for comparing the two layouts.
 const STARTUP_RUN_CONFIG := {
 	"width": 50,
 	"height": 50,
@@ -72,6 +102,8 @@ func _ready() -> void:
 	dungeon_renderer = DungeonRendererScript.new()
 	add_child(dungeon_renderer)
 
+	# Same colour as the renderer's void, so zooming out never shows a grey edge.
+	RenderingServer.set_default_clear_color(DungeonRendererScript.VOID_COLOR)
 	dungeon_camera = Camera2D.new()
 	add_child(dungeon_camera)
 	dungeon_camera.make_current()
@@ -105,6 +137,7 @@ func _ready() -> void:
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
 	player.died.connect(_on_player_died)
+	player.moved.connect(_on_player_moved)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -119,7 +152,7 @@ func _ready() -> void:
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 
-	start_run(42, STARTUP_RUN_CONFIG)
+	start_run(42, DEFAULT_RUN_CONFIG)
 
 
 ## Opens the Inventory with E while the game runs. InventoryUI only processes
@@ -130,6 +163,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	var key_event := event as InputEventKey
+	# Hold Tab to zoom out over the whole floor (room-grid runs).
+	if key_event.keycode == KEY_TAB and not key_event.echo and is_room_grid_run():
+		get_viewport().set_input_as_handled()
+		set_floor_overview(key_event.pressed)
+		return
 	if not key_event.pressed or key_event.echo:
 		return
 	if key_event.keycode == KEY_E:
@@ -144,6 +182,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	advance_combat_timer(delta)
+	_advance_boss_victory_retry(delta)
+
+
+func _advance_boss_victory_retry(delta: float) -> void:
+	if not _pending_boss_victory_retry or _boss_victory_recorded or _player_defeat_handled:
+		return
+	_boss_victory_retry_timer -= delta
+	if _boss_victory_retry_timer <= 0.0:
+		_try_record_boss_victory()
 
 
 func advance_combat_timer(delta: float) -> void:
@@ -169,14 +216,160 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 
 	_player_defeat_handled = false
 	_boss_defeat_handled = false
+	_boss_victory_recorded = false
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	_reset_combat_state()
 	dungeon_grid = new_grid
-	dungeon_renderer.setup(new_grid)
-	_frame_camera(new_grid)
+	_setup_rooms(run_seed, dungeon, new_grid)
+	dungeon_renderer.setup(new_grid, room_controller, room_decor)
+	if is_room_grid_run():
+		# Intro: show the whole floor, then zoom into the start room.
+		_overview_held = false
+		_focus_floor(0.0)
+		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
+	else:
+		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
 	var boss_cell_var: Variant = dungeon.get("boss_cell", Vector2i(-1, -1))
 	if boss_cell_var is Vector2i and new_grid.in_bounds(boss_cell_var):
 		spawn_boss(boss_cell_var, BossScript.BOSS_MAX_HP)
+	room_controller.on_player_moved(player.cell)
+
+
+## Zooms out over the whole floor while [param held] is true, then back in.
+func set_floor_overview(held: bool) -> void:
+	if held == _overview_held or room_controller == null:
+		return
+	_overview_held = held
+	if held:
+		_camera_room = -1
+		_focus_floor(ROOM_ZOOM_TIME)
+	elif room_controller.room_at(player.cell) != -1:
+		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME)
+	else:
+		_focus_doorway(player.cell)
+
+
+## Builds room types and the RoomController for a new run.
+func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
+	_enemies_by_room.clear()
+	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
+	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
+	room_controller = RoomControllerScript.new()
+	room_controller.setup(dungeon, grid, room_types)
+	if player != null:
+		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
+	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
+	room_controller.room_entered.connect(_on_room_entered)
+	room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
+	room_controller.room_cleared.connect(func(_room_index: int) -> void: dungeon_renderer.queue_redraw())
+
+
+func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
+	return room_controller != null and room_controller.is_cell_locked(target_cell)
+
+
+## True when the current run uses the room-by-room layout.
+func is_room_grid_run() -> bool:
+	return room_controller != null and _room_grid_run
+
+
+func _on_player_moved(cell: Vector2i) -> void:
+	if room_controller == null:
+		return
+	room_controller.on_player_moved(cell)
+	if not is_room_grid_run() or _overview_held:
+		return
+	var room_index: int = room_controller.room_at(cell)
+	if room_index != -1:
+		if room_index != _camera_room:
+			_focus_room(room_index, ROOM_ZOOM_TIME)
+	elif room_controller.is_door(cell):
+		_focus_doorway(cell)
+
+
+func _on_room_entered(room_index: int) -> void:
+	# Enemies of a room wake up only when the player walks in (room-grid runs).
+	for enemy in _enemies_by_room.get(room_index, []):
+		if is_instance_valid(enemy):
+			enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	dungeon_renderer.queue_redraw()
+
+
+## Camera for room-grid runs. Three views, all animated (zoom + slide):
+##  - room view: one room and its walls fill the screen (inside a room);
+##  - doorway view: zoomed out over the two rooms a door joins;
+##  - floor view: every room of the floor (run intro, and while Tab is held).
+func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
+	if room_controller == null or room_index < 0:
+		return
+	_camera_room = room_index
+	_focus_rect(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
+
+
+func _focus_doorway(cell: Vector2i) -> void:
+	var joined: Array = room_controller.rooms_of_door(cell)
+	if joined.is_empty():
+		return
+	# Zoom out over both rooms of the door and the rooms next to them.
+	var rect: Rect2i = room_controller.get_room_rect(joined[0]).grow(1)
+	for room_index in joined:
+		for shown in [room_index] + room_controller.get_neighbors(room_index):
+			rect = rect.merge(room_controller.get_room_rect(shown).grow(1))
+	_camera_room = -1
+	_focus_rect(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+
+
+func _focus_floor(duration: float) -> void:
+	if room_controller == null or room_controller.rooms.is_empty():
+		return
+	var rect: Rect2i = room_controller.get_room_rect(0).grow(1)
+	for room_index in room_controller.rooms.size():
+		rect = rect.merge(room_controller.get_room_rect(room_index).grow(1))
+	_focus_rect(rect, duration, 0.0, true)
+
+
+## Tiles the camera shows (or is moving to) in room-grid runs.
+func get_camera_focus_rect() -> Rect2i:
+	return _camera_focus_rect
+
+
+## Moves the camera so [param rect] (in tiles) fills the usable screen.
+## [param overview] lets the renderer show the surrounding rooms dimmed instead
+## of hiding them.
+func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
+	if dungeon_camera == null:
+		return
+	_camera_focus_rect = rect
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var world_size := Vector2(rect.size) * cell_size
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	# Only the hotbar band at the bottom is kept free, so rooms fill as much of
+	# the screen as possible; the view is centred in the area above the hotbar.
+	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
+	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
+	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var target_zoom := Vector2(zoom_scale, zoom_scale)
+	if _camera_tween != null:
+		_camera_tween.kill()
+		_camera_tween = null
+	var apply_view := func() -> void: dungeon_renderer.set_view(rect, overview)
+	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+		dungeon_camera.position = target_position
+		dungeon_camera.zoom = target_zoom
+		apply_view.call()
+		return
+	_camera_tween = create_tween()
+	if delay > 0.0:
+		_camera_tween.tween_interval(delay)
+	# Lift the fog first when zooming out, drop it last when zooming in.
+	if overview:
+		_camera_tween.tween_callback(apply_view)
+	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	if not overview:
+		_camera_tween.tween_callback(apply_view)
 
 
 func _on_run_ended(_won: bool, _reason: String) -> void:
@@ -184,27 +377,48 @@ func _on_run_ended(_won: bool, _reason: String) -> void:
 
 
 func _on_player_died(_source: Node) -> void:
-	if _player_defeat_handled or _boss_defeat_handled:
+	if _player_defeat_handled or _boss_victory_recorded:
 		return
 	_player_defeat_handled = true
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	if run_manager == null:
 		return
 	run_manager.end_run(false, "player died")
 
 
 func _on_boss_died(_source: Node) -> void:
-	if _boss_defeat_handled or _player_defeat_handled:
+	if _boss_victory_recorded or _player_defeat_handled:
 		return
+	if not _boss_defeat_handled:
+		_boss_defeat_handled = true
+		if room_controller != null and boss != null:
+			room_controller.on_enemy_died(boss.get_instance_id())
+		_remove_from_combat_group(boss)
+		if is_instance_valid(boss):
+			boss.queue_free()
+		boss = null
+	_try_record_boss_victory()
+
+
+func _try_record_boss_victory() -> bool:
+	if _boss_victory_recorded or _player_defeat_handled:
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		return false
 	if run_manager == null:
-		return
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		return false
 	var result: Dictionary = run_manager.end_run(true, "boss defeated")
-	if not bool(result.get("ok", false)):
-		return
-	_boss_defeat_handled = true
-	_remove_from_combat_group(boss)
-	if is_instance_valid(boss):
-		boss.queue_free()
-	boss = null
+	if bool(result.get("ok", false)):
+		_boss_victory_recorded = true
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		return true
+	_pending_boss_victory_retry = true
+	_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
+	return false
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
@@ -277,6 +491,22 @@ func spawn_enemy(
 	target_cell: Vector2i,
 	initial_hp: int = EnemyScript.DEFAULT_MAX_HP
 ) -> Dictionary:
+	return _spawn_enemy_for_archetype(
+		target_cell,
+		initial_hp,
+		EnemyScript.Archetype.CRAWLER,
+		-1,
+		false
+	)
+
+
+func _spawn_enemy_for_archetype(
+	target_cell: Vector2i,
+	initial_hp: int,
+	archetype: EnemyScript.Archetype,
+	room_index: int = -1,
+	dormant: bool = false
+) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
 			"ok": false,
@@ -306,6 +536,7 @@ func spawn_enemy(
 			"enemy": null,
 		}
 
+	enemy._set_archetype(archetype)
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
@@ -313,6 +544,16 @@ func spawn_enemy(
 	enemy.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	_combat_targets_by_cell[target_cell] = enemy
 	dungeon_renderer.add_child(enemy)
+	if room_index == -1 and room_controller != null:
+		room_index = room_controller.room_at(target_cell)
+	if room_index != -1 and room_controller != null:
+		room_controller.register_enemy(enemy.get_instance_id(), room_index)
+	if room_index != -1:
+		if not _enemies_by_room.has(room_index):
+			_enemies_by_room[room_index] = []
+		_enemies_by_room[room_index].append(enemy)
+	if dormant:
+		enemy.process_mode = Node.PROCESS_MODE_DISABLED
 	return {
 		"ok": true,
 		"error": "",
@@ -365,6 +606,15 @@ func spawn_boss(
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	boss = new_boss
 	dungeon_renderer.add_child(new_boss)
+	if room_controller != null:
+		var boss_room_index: int = room_controller.room_at(target_cell)
+		if boss_room_index != -1:
+			room_controller.register_enemy(new_boss.get_instance_id(), boss_room_index)
+			if not _enemies_by_room.has(boss_room_index):
+				_enemies_by_room[boss_room_index] = []
+			_enemies_by_room[boss_room_index].append(new_boss)
+			if is_room_grid_run():
+				new_boss.process_mode = Node.PROCESS_MODE_DISABLED
 	return {
 		"ok": true,
 		"error": "",
@@ -383,10 +633,18 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 
 	var start_cell: Vector2i = dungeon.get("start_cell", dungeon_grid.start_cell)
 	var boss_cell: Vector2i = dungeon.get("boss_cell", Vector2i(-1, -1))
-	var spawn_rng := RandomNumberGenerator.new()
-	spawn_rng.seed = dungeon_seed + SPAWN_RNG_SALT
+	var position_rng := RandomNumberGenerator.new()
+	position_rng.seed = dungeon_seed + SPAWN_RNG_SALT
+	var type_rng := RandomNumberGenerator.new()
+	type_rng.seed = dungeon_seed + SPAWN_RNG_SALT * 2
+	var boss_adjacent_rooms: Dictionary = _find_boss_adjacent_room_indices(
+		dungeon,
+		boss_cell
+	)
 
-	for room in rooms_var:
+	var dormant := is_room_grid_run()
+	for room_index in rooms_var.size():
+		var room: Variant = rooms_var[room_index]
 		if not (room is Dictionary):
 			continue
 		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
@@ -394,8 +652,10 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 		var rect := Rect2i(room["position"], room["size"])
 		if rect.has_point(start_cell) or rect.has_point(boss_cell):
 			continue
+		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
+			continue
 
-		var target_count: int = _roll_room_enemy_count(rect.size, spawn_rng)
+		var target_count: int = _roll_room_enemy_count(rect.size, position_rng)
 		var candidates: Array[Vector2i] = []
 		for y in range(rect.position.y, rect.end.y):
 			for x in range(rect.position.x, rect.end.x):
@@ -409,16 +669,32 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 				candidates.append(candidate)
 
 		for i in range(candidates.size() - 1, 0, -1):
-			var j: int = spawn_rng.randi_range(0, i)
+			var j: int = position_rng.randi_range(0, i)
 			var tmp: Vector2i = candidates[i]
 			candidates[i] = candidates[j]
 			candidates[j] = tmp
 
 		var count: int = mini(target_count, candidates.size())
 		for idx in count:
-			var res: Dictionary = spawn_enemy(candidates[idx], EnemyScript.DEFAULT_MAX_HP)
+			var archetype: EnemyScript.Archetype = _roll_enemy_archetype(type_rng)
+			var boss_adjacent: bool = boss_adjacent_rooms.has(room_index)
+			var initial_hp: int = _get_archetype_initial_hp(
+				archetype,
+				boss_adjacent
+			)
+			var res: Dictionary = _spawn_enemy_for_archetype(
+				candidates[idx],
+				initial_hp,
+				archetype,
+				room_index,
+				dormant
+			)
 			if res.get("ok", false) and res.get("enemy") != null:
-				spawned.append(res["enemy"])
+				var enemy: Node = res["enemy"]
+				if boss_adjacent:
+					enemy._damage_multiplier = 1.25
+					enemy._pool_damage_multiplier = 1.25
+				spawned.append(enemy)
 
 	return spawned
 
@@ -430,6 +706,175 @@ func _roll_room_enemy_count(room_size: Vector2i, rng: RandomNumberGenerator) -> 
 	if area <= 64:
 		return rng.randi_range(3, 4)
 	return rng.randi_range(4, 5)
+
+
+func _find_boss_adjacent_room_indices(
+	dungeon: Dictionary,
+	boss_cell: Vector2i
+) -> Dictionary:
+	var adjacent: Dictionary = {}
+	var rooms: Array = dungeon.get("rooms", [])
+	var tiles: Array = dungeon.get("tiles", [])
+	var room_rects: Array[Rect2i] = []
+	var boss_index: int = -1
+	for i in rooms.size():
+		var room: Variant = rooms[i]
+		if not (room is Dictionary):
+			room_rects.append(Rect2i())
+			continue
+		var rect := Rect2i(
+			room.get("position", Vector2i.ZERO),
+			room.get("size", Vector2i.ZERO)
+		)
+		room_rects.append(rect)
+		if rect.has_point(boss_cell):
+			boss_index = i
+
+	if boss_index == -1:
+		return adjacent
+
+	var room_neighbors: Variant = dungeon.get("room_neighbors")
+	if room_neighbors is Array \
+			and room_neighbors.size() == rooms.size() \
+			and boss_index >= 0 \
+			and boss_index < room_neighbors.size():
+		for neighbor_index in room_neighbors[boss_index]:
+			if typeof(neighbor_index) == TYPE_INT \
+					and neighbor_index >= 0 \
+					and neighbor_index < rooms.size():
+				adjacent[neighbor_index] = true
+		return adjacent
+
+	if room_controller != null:
+		for neighbor_index in room_controller.get_neighbors(boss_index):
+			if typeof(neighbor_index) == TYPE_INT \
+					and neighbor_index >= 0 \
+					and neighbor_index < rooms.size():
+				adjacent[neighbor_index] = true
+		if not adjacent.is_empty():
+			return adjacent
+
+	var boss_rect: Rect2i = room_rects[boss_index]
+	for candidate_index in rooms.size():
+		if candidate_index == boss_index:
+			continue
+		var candidate_rect: Rect2i = room_rects[candidate_index]
+		if _rooms_share_edge(boss_rect, candidate_rect) \
+				or _rooms_connected_by_direct_path(
+					boss_rect,
+					candidate_rect,
+					room_rects,
+					boss_index,
+					candidate_index,
+					tiles
+				):
+			adjacent[candidate_index] = true
+	return adjacent
+
+
+func _rooms_share_edge(a: Rect2i, b: Rect2i) -> bool:
+	var horizontal: bool = (
+		a.position.x == b.end.x
+		or b.position.x == a.end.x
+	) and (
+		a.position.y < b.end.y
+		and b.position.y < a.end.y
+	)
+	var vertical: bool = (
+		a.position.y == b.end.y
+		or b.position.y == a.end.y
+	) and (
+		a.position.x < b.end.x
+		and b.position.x < a.end.x
+	)
+	return horizontal or vertical
+
+
+func _rooms_connected_by_direct_path(
+	boss_rect: Rect2i,
+	candidate_rect: Rect2i,
+	room_rects: Array[Rect2i],
+	boss_index: int,
+	candidate_index: int,
+	tiles: Array
+) -> bool:
+	var boss_center: Vector2i = boss_rect.position + boss_rect.size / 2
+	var queue: Array[Dictionary] = [{"cell": boss_center, "bad": false}]
+	var head: int = 0
+	var visited_good: Dictionary = {}
+	var visited_bad: Dictionary = {}
+
+	while head < queue.size():
+		var state: Dictionary = queue[head]
+		head += 1
+		var cell: Vector2i = state["cell"]
+		var bad: bool = bool(state["bad"])
+		if bad:
+			if visited_bad.has(cell):
+				continue
+			visited_bad[cell] = true
+		else:
+			if visited_good.has(cell):
+				continue
+			visited_good[cell] = true
+
+		if candidate_rect.has_point(cell) and cell != boss_center:
+			if not bad:
+				return true
+
+		for step in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var next_cell: Vector2i = cell + step
+			if next_cell.y < 0 or next_cell.y >= tiles.size():
+				continue
+			if next_cell.x < 0 or next_cell.x >= tiles[next_cell.y].size():
+				continue
+			if tiles[next_cell.y][next_cell.x] != DungeonGrid.FLOOR:
+				continue
+			if candidate_rect.has_point(next_cell) and not bad:
+				return true
+
+			var next_bad: bool = bad
+			if not candidate_rect.has_point(next_cell) \
+					and not boss_rect.has_point(next_cell):
+				for i in room_rects.size():
+					if i == boss_index or i == candidate_index:
+						continue
+					if room_rects[i].has_point(next_cell):
+						next_bad = true
+						break
+			queue.append({"cell": next_cell, "bad": next_bad})
+	return false
+
+
+func _roll_enemy_archetype(rng: RandomNumberGenerator) -> EnemyScript.Archetype:
+	match rng.randi_range(0, 4):
+		0:
+			return EnemyScript.Archetype.CRAWLER
+		1:
+			return EnemyScript.Archetype.SPITTER
+		2:
+			return EnemyScript.Archetype.RUSHER
+		3:
+			return EnemyScript.Archetype.POISON_SLIME
+		_:
+			return EnemyScript.Archetype.EXPLODER
+
+
+func _get_archetype_initial_hp(
+	archetype: EnemyScript.Archetype,
+	boss_adjacent: bool = false
+) -> int:
+	var base_hp: int
+	match archetype:
+		EnemyScript.Archetype.SPITTER:
+			base_hp = 2
+		EnemyScript.Archetype.RUSHER:
+			base_hp = 4
+		_:
+			base_hp = EnemyScript.DEFAULT_MAX_HP
+	if boss_adjacent:
+		return int(floor(float(base_hp) * 1.25))
+	return base_hp
 
 
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
@@ -497,6 +942,8 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
 	_remove_from_combat_group(target)
+	if room_controller != null and target != null:
+		room_controller.on_enemy_died(target.get_instance_id())
 	if is_instance_valid(target):
 		target.queue_free()
 
@@ -529,9 +976,21 @@ func _reset_combat_state() -> void:
 	_combat_group.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	_clear_combat_targets()
+	_clear_poison_pools()
 	if player != null:
 		player.end_combat()
+
+
+func _clear_poison_pools() -> void:
+	if dungeon_renderer == null:
+		return
+	for child in dungeon_renderer.get_children():
+		if child != null and is_instance_valid(child) \
+				and child.has_method("clear_and_free"):
+			child.clear_and_free()
 
 
 func _clear_combat_targets() -> void:
