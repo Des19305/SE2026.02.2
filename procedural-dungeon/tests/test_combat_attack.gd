@@ -119,6 +119,7 @@ func test_successful_player_attack_applies_damage_and_emits_signals() -> String:
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var target := DummyTarget.new(25, Vector2i(2, 1))
 
 	var resolved_events: Array = []
@@ -167,6 +168,7 @@ func test_fatal_attack_clamps_hp_and_emits_died_once() -> String:
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var target := DummyTarget.new(8, Vector2i(2, 1))
 
 	var died_sources: Array = []
@@ -198,6 +200,7 @@ func test_invalid_targets_and_out_of_range_do_not_deal_damage() -> String:
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var far_target := DummyTarget.new(30, Vector2i(3, 1))
 	var valid_target := DummyTarget.new(30, Vector2i(2, 1))
 	var non_damageable := Node2D.new()
@@ -254,6 +257,7 @@ func test_empty_swing_does_not_trigger_cooldown_and_valid_hit_enforces_cooldown(
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var target := DummyTarget.new(40, Vector2i(2, 1))
 
 	player.setup_combat(combat, func(_faced_cell: Vector2i) -> Node:
@@ -291,6 +295,7 @@ func test_player_take_damage_and_defeat_blocks_actions_until_reset() -> String:
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var target := DummyTarget.new(30, Vector2i(2, 1))
 	var attacker_node := Node2D.new()
 
@@ -353,6 +358,7 @@ func test_attack_respects_combat_state_and_equipment_lock_compatibility() -> Str
 	inventory.add_item("iron_sword", 1)
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var equipment := EquipmentManagerScript.new(item_db, inventory, run_manager, player)
 	var target := DummyTarget.new(30, Vector2i(2, 1))
 
@@ -383,6 +389,7 @@ func test_attack_flash_activates_on_swing_and_decays() -> String:
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	player.setup_combat(combat, func(_c: Vector2i) -> Node: return null)
 	player.set_facing_direction(Vector2i.RIGHT)
 
@@ -411,6 +418,7 @@ func test_hud_displays_swing_and_hit_attack_status() -> String:
 	var inventory := InventoryManagerScript.new(item_db, run_manager)
 	var player: Player = PlayerScript.new()
 	player.setup(_create_grid())
+	player.set_invulnerability_duration(0.0)
 	var equipment := EquipmentManagerScript.new(item_db, inventory, run_manager, player)
 
 	var target := DummyTarget.new(30, Vector2i(2, 1))

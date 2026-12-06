@@ -107,6 +107,7 @@ func _ready() -> void:
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
 	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+	player.set_target_provider(_get_auto_target_candidates)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	equipment_manager = EquipmentManagerScript.new(
@@ -408,6 +409,17 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	if target != null and is_instance_valid(target):
 		return target
 	return null
+
+
+func _get_auto_target_candidates() -> Array:
+	var candidates: Array = []
+	for target in _combat_targets_by_cell.values():
+		if target == null or not is_instance_valid(target):
+			continue
+		if target.has_method("is_alive") and not bool(target.is_alive()):
+			continue
+		candidates.append(target)
+	return candidates
 
 
 func get_combat_group() -> Array:

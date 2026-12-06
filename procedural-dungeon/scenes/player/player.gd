@@ -20,16 +20,37 @@ const ATTACK_RANGE: int = 1
 const PROJECTILE_RANGE: float = 8.0
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
+const FACING_INDICATOR_DISTANCE: float = 18.0
+const FACING_INDICATOR_LENGTH: float = 6.0
+const FACING_INDICATOR_HALF_WIDTH: float = 4.5
+const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
+const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
+const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
+const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
 var facing_direction: Vector2i = Vector2i.DOWN
+var player_class: String = "ranger"
+var auto_target_enabled: bool = true
+var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
+var _sprite_texture: Texture2D = null
+var _idle_frames: Array[Texture2D] = []
+var _run_frames: Array[Texture2D] = []
+var _hit_frames: Array[Texture2D] = []
+var _anim_state: String = "idle"
+var _anim_time: float = 0.0
+var _anim_frame_index: int = 0
+var _move_anim_timer: float = 0.0
+var _sprite_flip_h: bool = false
 var _cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_flash_timer: float = 0.0
 var _attack_flash_dir: Vector2i = Vector2i.ZERO
+var _invulnerability_timer: float = 0.0
 var _current_hp: int = _INITIAL_MAX_HP
 var _max_hp: int = _INITIAL_MAX_HP
 var _max_hp_effects: Dictionary = {}
@@ -37,6 +58,9 @@ var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
+var _target_list_provider: Callable = Callable()
+var _locked_target: Node = null
+var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
@@ -115,7 +139,62 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
 	facing_direction = direction
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
+	queue_redraw()
 	return true
+
+
+func has_sprite_texture() -> bool:
+	return _sprite_texture != null
+
+
+func is_sprite_flipped_h() -> bool:
+	return _sprite_flip_h
+
+
+func get_animation_state() -> String:
+	return _anim_state
+
+
+func get_animation_frame_index() -> int:
+	return _anim_frame_index
+
+
+func _refresh_sprite_texture() -> void:
+	DungeonTilesetSpritesScript.apply_nearest_filter(self)
+	_idle_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "idle")
+	_run_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "run")
+	_hit_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "hit")
+	_update_active_sprite_frame()
+
+
+func _update_active_sprite_frame() -> void:
+	var next_state := "idle"
+	if _invulnerability_timer > 0.0 and not _hit_frames.is_empty():
+		next_state = "hit"
+	elif _move_anim_timer > 0.0 and not _run_frames.is_empty():
+		next_state = "run"
+
+	if next_state != _anim_state:
+		_anim_state = next_state
+		_anim_time = 0.0
+
+	var frames: Array[Texture2D] = _idle_frames
+	var fps: float = DungeonTilesetSpritesScript.PLAYER_IDLE_FPS
+	if _anim_state == "run" and not _run_frames.is_empty():
+		frames = _run_frames
+		fps = DungeonTilesetSpritesScript.PLAYER_RUN_FPS
+	elif _anim_state == "hit" and not _hit_frames.is_empty():
+		frames = _hit_frames
+
+	if frames.is_empty():
+		_anim_frame_index = 0
+		_sprite_texture = null
+		return
+
+	_anim_frame_index = int(floor(_anim_time * fps)) % frames.size()
+	_sprite_texture = frames[_anim_frame_index]
 
 
 func set_cell_blocked_checker(checker: Callable) -> void:
@@ -147,6 +226,145 @@ func setup_combat(
 	_attack_target_provider = target_provider
 
 
+func set_target_provider(provider: Callable) -> void:
+	_target_list_provider = provider
+	update_aim()
+	queue_redraw()
+
+
+func set_invulnerability_duration(duration: float) -> void:
+	invulnerability_duration = maxf(duration, 0.0)
+	if invulnerability_duration == 0.0:
+		_invulnerability_timer = 0.0
+		modulate.a = 1.0
+
+
+func is_invulnerable() -> bool:
+	return _invulnerability_timer > 0.0
+
+
+func get_invulnerability_timer() -> float:
+	return _invulnerability_timer
+
+
+func get_locked_target() -> Node:
+	return _locked_target
+
+
+func get_aim_direction() -> Vector2i:
+	return update_aim()
+
+
+static func snap_vector_to_8dir(delta: Vector2) -> Vector2i:
+	if delta == Vector2.ZERO:
+		return Vector2i.ZERO
+	var norm := delta.normalized()
+	var best_dir := Vector2i.ZERO
+	var best_dot: float = -2.0
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var candidate := Vector2i(dx, dy)
+			var dot := norm.dot(Vector2(candidate).normalized())
+			if dot > best_dot:
+				best_dot = dot
+				best_dir = candidate
+	return best_dir
+
+
+func _read_node_cell(node: Node) -> Vector2i:
+	if node.has_method("get_cell"):
+		var val: Variant = node.get_cell()
+		if val is Vector2i:
+			return val
+	if "cell" in node:
+		var prop: Variant = node.get("cell")
+		if prop is Vector2i:
+			return prop
+	return Vector2i(-1, -1)
+
+
+func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
+	if grid == null:
+		return false
+	if from_cell == to_cell:
+		return true
+	var start_pos := grid.cell_center(from_cell)
+	var end_pos := grid.cell_center(to_cell)
+	var total_dist := start_pos.distance_to(end_pos)
+	if total_dist <= 0.0:
+		return true
+	var dir_vec := (end_pos - start_pos) / total_dist
+	var max_step := 0.25 * float(DungeonGrid.CELL_SIZE)
+	var traveled := 0.0
+	var prev_cell := from_cell
+	while traveled < total_dist:
+		var step := minf(max_step, total_dist - traveled)
+		traveled += step
+		var pos := start_pos + dir_vec * traveled
+		var next_cell := Vector2i(
+			floori(pos.x / float(DungeonGrid.CELL_SIZE)),
+			floori(pos.y / float(DungeonGrid.CELL_SIZE))
+		)
+		if next_cell != prev_cell:
+			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
+				var side_x := Vector2i(next_cell.x, prev_cell.y)
+				var side_y := Vector2i(prev_cell.x, next_cell.y)
+				if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+					return false
+			if not is_cell_passable(next_cell):
+				return false
+			prev_cell = next_cell
+		if prev_cell == to_cell:
+			return true
+	return true
+
+
+func find_nearest_valid_target() -> Node:
+	if not auto_target_enabled or grid == null or not _target_list_provider.is_valid():
+		return null
+	var raw_targets: Variant = _target_list_provider.call()
+	if not (raw_targets is Array):
+		return null
+	var best_target: Node = null
+	var best_dist_sq: float = INF
+	var max_range_sq: float = PROJECTILE_RANGE * PROJECTILE_RANGE
+	for candidate in raw_targets:
+		if candidate == null or not (candidate is Node):
+			continue
+		var target := candidate as Node
+		if not is_instance_valid(target) or target == self:
+			continue
+		if target.has_method("is_alive") and not bool(target.is_alive()):
+			continue
+		var target_cell := _read_node_cell(target)
+		if target_cell == Vector2i(-1, -1) or target_cell == cell:
+			continue
+		var delta := Vector2(target_cell - cell)
+		var dist_sq := delta.length_squared()
+		if dist_sq > max_range_sq:
+			continue
+		if not _has_line_of_sight(cell, target_cell):
+			continue
+		if dist_sq < best_dist_sq:
+			best_dist_sq = dist_sq
+			best_target = target
+	return best_target
+
+
+func update_aim() -> Vector2i:
+	_locked_target = find_nearest_valid_target()
+	if _locked_target != null:
+		var target_cell := _read_node_cell(_locked_target)
+		var snapped := snap_vector_to_8dir(Vector2(target_cell - cell))
+		if snapped != Vector2i.ZERO:
+			_aim_direction = snapped
+			return _aim_direction
+	_aim_direction = facing_direction
+	return _aim_direction
+
+
 ## Applies damage to the player, clamping HP at 0 and emitting died once on defeat.
 ## Returns {"ok": bool, "hp": int, "defeated": bool, "error": String}.
 func take_damage(amount: int, source: Node = null) -> Dictionary:
@@ -164,12 +382,24 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 			"defeated": true,
 			"error": "Player is already defeated",
 		}
+	if _invulnerability_timer > 0.0:
+		return {
+			"ok": false,
+			"hp": _current_hp,
+			"defeated": _is_dead,
+			"error": "Player is invulnerable",
+		}
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
 	if _current_hp == 0:
 		_is_dead = true
+		_invulnerability_timer = 0.0
+		modulate.a = 1.0
 		died.emit(source)
+	elif invulnerability_duration > 0.0:
+		_invulnerability_timer = invulnerability_duration
+		queue_redraw()
 
 	return {
 		"ok": true,
@@ -244,6 +474,8 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
+	_invulnerability_timer = 0.0
+	modulate.a = 1.0
 	queue_redraw()
 
 	var current_hp_changed := _current_hp != previous_current_hp
@@ -322,6 +554,12 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_movement_slow_sources.clear()
 	grid = new_grid
 	cell = grid.start_cell
+	_sprite_flip_h = facing_direction.x < 0
+	_invulnerability_timer = 0.0
+	modulate.a = 1.0
+	_locked_target = null
+	_aim_direction = facing_direction
+	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	queue_redraw()
 	return {"ok": true, "error": ""}
@@ -343,6 +581,9 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 		if absi(direction.x) + absi(direction.y) != 1:
 			return {"ok": false, "cell": cell, "error": "direction must be one orthogonal step"}
 	facing_direction = direction
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
+	queue_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -353,6 +594,8 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 			return {"ok": false, "cell": cell, "error": "blocked"}
 	var old_cell := cell
 	cell = target
+	_move_anim_timer = MOVE_INTERVAL * 1.1
+	_update_active_sprite_frame()
 	position = grid.cell_center(cell)
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
@@ -430,7 +673,8 @@ func fire_projectile(
 		return {"ok": false, "error": "attack_on_cooldown", "projectile": null}
 	if grid == null:
 		return {"ok": false, "error": "player is not set up", "projectile": null}
-	if facing_direction == Vector2i.ZERO or absi(facing_direction.x) > 1 or absi(facing_direction.y) > 1:
+	var fire_dir: Vector2i = update_aim()
+	if fire_dir == Vector2i.ZERO or absi(fire_dir.x) > 1 or absi(fire_dir.y) > 1:
 		return {"ok": false, "error": "invalid_direction", "projectile": null}
 
 	var active_combat: Node = (
@@ -443,7 +687,7 @@ func fire_projectile(
 	var projectile = ProjectileScript.new()
 	var setup_res: Dictionary = projectile.setup(
 		self,
-		facing_direction,
+		fire_dir,
 		grid,
 		active_combat,
 		get_attack_damage(),
@@ -460,9 +704,9 @@ func fire_projectile(
 		parent_node.add_child(projectile)
 
 	_attack_cooldown = ATTACK_INTERVAL
-	_trigger_attack_flash(facing_direction)
-	attack_triggered.emit(facing_direction)
-	projectile_fired.emit(projectile, facing_direction)
+	_trigger_attack_flash(fire_dir)
+	attack_triggered.emit(fire_dir)
+	projectile_fired.emit(projectile, fire_dir)
 	return {"ok": true, "error": "", "projectile": projectile}
 
 
@@ -481,8 +725,24 @@ func _process(delta: float) -> void:
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		queue_redraw()
+	if _invulnerability_timer > 0.0:
+		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
+		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
+		queue_redraw()
+	if _move_anim_timer > 0.0:
+		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+	var prev_tex := _sprite_texture
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_texture != prev_tex:
+		queue_redraw()
 	if not is_alive():
 		return
+	var prev_target := _locked_target
+	var prev_aim := _aim_direction
+	update_aim()
+	if _locked_target != prev_target or _aim_direction != prev_aim:
+		queue_redraw()
 	if _cooldown > 0.0:
 		return
 	var direction := _read_direction()
@@ -519,9 +779,48 @@ static func combine_direction_inputs(
 	return Vector2i(dx, dy)
 
 
+func _ready() -> void:
+	_refresh_sprite_texture()
+
+
+func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVector2Array:
+	if dir == Vector2i.ZERO:
+		return PackedVector2Array()
+	var forward := Vector2(dir).normalized()
+	var right := Vector2(-forward.y, forward.x)
+	var tip := forward * (FACING_INDICATOR_DISTANCE + FACING_INDICATOR_LENGTH * 0.5)
+	var base_center := forward * (FACING_INDICATOR_DISTANCE - FACING_INDICATOR_LENGTH * 0.5)
+	var left_pt := base_center - right * FACING_INDICATOR_HALF_WIDTH
+	var right_pt := base_center + right * FACING_INDICATOR_HALF_WIDTH
+	return PackedVector2Array([tip, right_pt, left_pt])
+
+
+func _draw_facing_indicator() -> void:
+	var active_dir := update_aim()
+	var points := get_facing_indicator_points(active_dir)
+	if points.size() != 3:
+		return
+	var fill_color := (
+		FACING_INDICATOR_LOCKED_COLOR if _locked_target != null else FACING_INDICATOR_COLOR
+	)
+	draw_colored_polygon(points, fill_color)
+	var outline := PackedVector2Array([points[0], points[1], points[2], points[0]])
+	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
+
+
 func _draw() -> void:
-	var side := DungeonGrid.CELL_SIZE * 0.6
-	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if _sprite_texture != null:
+		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
+		var rect := Rect2(-draw_size * 0.5, draw_size)
+		if _sprite_flip_h:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+		draw_texture_rect(_sprite_texture, rect, false)
+		if _sprite_flip_h:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		var side := DungeonGrid.CELL_SIZE * 0.6
+		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	_draw_facing_indicator()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8
