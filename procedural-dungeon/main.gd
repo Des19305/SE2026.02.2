@@ -394,6 +394,8 @@ func _on_boss_died(_source: Node) -> void:
 		_boss_defeat_handled = true
 		if room_controller != null and boss != null:
 			room_controller.on_enemy_died(boss.get_instance_id())
+		if room_controller != null:
+			room_controller.unlock_all_rooms()
 		_remove_from_combat_group(boss)
 		if is_instance_valid(boss):
 			boss.queue_free()

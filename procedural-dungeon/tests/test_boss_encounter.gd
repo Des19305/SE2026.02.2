@@ -297,3 +297,70 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_post_victory_explore/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_room_idx: int = main.room_controller.room_at(main.boss.get_cell())
+	var other_room_idx: int = -1
+	for i in main.room_controller.rooms.size():
+		if i != boss_room_idx and main.room_controller.get_living_enemy_count(i) > 0 \
+				and main.room_controller.get_state(i) == RoomControllerScript.State.UNVISITED:
+			other_room_idx = i
+			break
+	check(other_room_idx != -1, "Should find an unvisited combat room with enemies")
+
+	# Defeat Boss via combat.
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Boss cell should have an adjacent walkable cell")
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+	var atk_res: Dictionary = main.combat_manager.resolve_attack(main.player, main.boss, BossScript.BOSS_MAX_HP)
+	check(atk_res.get("ok", false), "Lethal combat attack against boss should succeed")
+	check_eq(main.run_manager.last_run.get("won", false), true, "Run should end in victory")
+	await tree.process_frame
+
+	# Player remains able to move and can enter the previously unvisited combat room without locking doors.
+	check(main.player.is_alive(), "Player must remain alive after boss victory")
+	var other_rect: Rect2i = main.room_controller.get_room_rect(other_room_idx)
+	var other_center: Vector2i = other_rect.position + other_rect.size / 2
+	main.player.cell = other_center
+	main.player.position = main.dungeon_grid.cell_center(other_center)
+	main._on_player_moved(other_center)
+
+	check_eq(main.room_controller.get_state(other_room_idx), RoomControllerScript.State.CLEARED, "Other room must remain CLEARED after boss victory")
+	check(main.room_controller.get_locked_cells().is_empty(), "All doors must remain unlocked after boss victory")
+	for door_cell in main.room_controller.room_doors[other_room_idx]:
+		check(not main.room_controller.is_cell_locked(door_cell), "Door %s must not be locked after boss victory" % str(door_cell))
+
+	# Verify player can actually step through a door cell of that room with try_move.
+	var moved_out := false
+	for door_cell in main.room_controller.room_doors[other_room_idx]:
+		for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+			var inside_cell: Vector2i = door_cell - dir
+			if other_rect.has_point(inside_cell) and main.dungeon_grid.is_walkable(inside_cell):
+				main.player.cell = inside_cell
+				main.player.position = main.dungeon_grid.cell_center(inside_cell)
+				main.player._cooldown = 0.0
+				var move_res: Dictionary = main.player.try_move(dir)
+				check(move_res.get("ok", false), "Player must be able to move freely through room door %s after boss victory" % str(door_cell))
+				moved_out = true
+				break
+		if moved_out:
+			break
+	check(moved_out, "Should test stepping through at least one room door")
+
+	# Starting a new run must reset room locking back to normal.
+	var replay_res: Dictionary = main.replay_last_run()
+	check(replay_res.get("ok", false), "replay_last_run should succeed")
+	await tree.process_frame
+	check_eq(main.room_controller.get_state(other_room_idx), RoomControllerScript.State.UNVISITED, "New run must reset other room to UNVISITED")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
