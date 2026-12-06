@@ -8,6 +8,7 @@ const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manag
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
@@ -441,6 +442,22 @@ func spawn_enemy(
 	target_cell: Vector2i,
 	initial_hp: int = EnemyScript.DEFAULT_MAX_HP
 ) -> Dictionary:
+	return _spawn_enemy_for_archetype(
+		target_cell,
+		initial_hp,
+		EnemyScript.Archetype.CRAWLER,
+		-1,
+		false
+	)
+
+
+func _spawn_enemy_for_archetype(
+	target_cell: Vector2i,
+	initial_hp: int,
+	archetype: EnemyScript.Archetype,
+	room_index: int = -1,
+	dormant: bool = false
+) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
 			"ok": false,
@@ -470,6 +487,7 @@ func spawn_enemy(
 			"enemy": null,
 		}
 
+	enemy._set_archetype(archetype)
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
@@ -477,6 +495,16 @@ func spawn_enemy(
 	enemy.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	_combat_targets_by_cell[target_cell] = enemy
 	dungeon_renderer.add_child(enemy)
+	if room_index == -1 and room_controller != null:
+		room_index = room_controller.room_at(target_cell)
+	if room_index != -1 and room_controller != null:
+		room_controller.register_enemy(enemy.get_instance_id(), room_index)
+	if room_index != -1:
+		if not _enemies_by_room.has(room_index):
+			_enemies_by_room[room_index] = []
+		_enemies_by_room[room_index].append(enemy)
+	if dormant:
+		enemy.process_mode = Node.PROCESS_MODE_DISABLED
 	return {
 		"ok": true,
 		"error": "",
@@ -495,8 +523,14 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 
 	var start_cell: Vector2i = dungeon.get("start_cell", dungeon_grid.start_cell)
 	var boss_cell: Vector2i = dungeon.get("boss_cell", Vector2i(-1, -1))
-	var spawn_rng := RandomNumberGenerator.new()
-	spawn_rng.seed = dungeon_seed + SPAWN_RNG_SALT
+	var position_rng := RandomNumberGenerator.new()
+	position_rng.seed = dungeon_seed + SPAWN_RNG_SALT
+	var type_rng := RandomNumberGenerator.new()
+	type_rng.seed = dungeon_seed + SPAWN_RNG_SALT * 2
+	var boss_adjacent_rooms: Dictionary = _find_boss_adjacent_room_indices(
+		dungeon,
+		boss_cell
+	)
 
 	var dormant := is_room_grid_run()
 	for room_index in rooms_var.size():
@@ -511,7 +545,7 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
 			continue
 
-		var target_count: int = _roll_room_enemy_count(rect.size, spawn_rng)
+		var target_count: int = _roll_room_enemy_count(rect.size, position_rng)
 		var candidates: Array[Vector2i] = []
 		for y in range(rect.position.y, rect.end.y):
 			for x in range(rect.position.x, rect.end.x):
@@ -525,24 +559,32 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 				candidates.append(candidate)
 
 		for i in range(candidates.size() - 1, 0, -1):
-			var j: int = spawn_rng.randi_range(0, i)
+			var j: int = position_rng.randi_range(0, i)
 			var tmp: Vector2i = candidates[i]
 			candidates[i] = candidates[j]
 			candidates[j] = tmp
 
 		var count: int = mini(target_count, candidates.size())
 		for idx in count:
-			var res: Dictionary = spawn_enemy(candidates[idx], EnemyScript.DEFAULT_MAX_HP)
+			var archetype: EnemyScript.Archetype = _roll_enemy_archetype(type_rng)
+			var boss_adjacent: bool = boss_adjacent_rooms.has(room_index)
+			var initial_hp: int = _get_archetype_initial_hp(
+				archetype,
+				boss_adjacent
+			)
+			var res: Dictionary = _spawn_enemy_for_archetype(
+				candidates[idx],
+				initial_hp,
+				archetype,
+				room_index,
+				dormant
+			)
 			if res.get("ok", false) and res.get("enemy") != null:
 				var enemy: Node = res["enemy"]
+				if boss_adjacent:
+					enemy._damage_multiplier = 1.25
+					enemy._pool_damage_multiplier = 1.25
 				spawned.append(enemy)
-				if room_controller != null:
-					room_controller.register_enemy(enemy.get_instance_id(), room_index)
-				if not _enemies_by_room.has(room_index):
-					_enemies_by_room[room_index] = []
-				_enemies_by_room[room_index].append(enemy)
-				if dormant:
-					enemy.process_mode = Node.PROCESS_MODE_DISABLED
 
 	return spawned
 
@@ -554,6 +596,175 @@ func _roll_room_enemy_count(room_size: Vector2i, rng: RandomNumberGenerator) -> 
 	if area <= 64:
 		return rng.randi_range(3, 4)
 	return rng.randi_range(4, 5)
+
+
+func _find_boss_adjacent_room_indices(
+	dungeon: Dictionary,
+	boss_cell: Vector2i
+) -> Dictionary:
+	var adjacent: Dictionary = {}
+	var rooms: Array = dungeon.get("rooms", [])
+	var tiles: Array = dungeon.get("tiles", [])
+	var room_rects: Array[Rect2i] = []
+	var boss_index: int = -1
+	for i in rooms.size():
+		var room: Variant = rooms[i]
+		if not (room is Dictionary):
+			room_rects.append(Rect2i())
+			continue
+		var rect := Rect2i(
+			room.get("position", Vector2i.ZERO),
+			room.get("size", Vector2i.ZERO)
+		)
+		room_rects.append(rect)
+		if rect.has_point(boss_cell):
+			boss_index = i
+
+	if boss_index == -1:
+		return adjacent
+
+	var room_neighbors: Variant = dungeon.get("room_neighbors")
+	if room_neighbors is Array \
+			and room_neighbors.size() == rooms.size() \
+			and boss_index >= 0 \
+			and boss_index < room_neighbors.size():
+		for neighbor_index in room_neighbors[boss_index]:
+			if typeof(neighbor_index) == TYPE_INT \
+					and neighbor_index >= 0 \
+					and neighbor_index < rooms.size():
+				adjacent[neighbor_index] = true
+		return adjacent
+
+	if room_controller != null:
+		for neighbor_index in room_controller.get_neighbors(boss_index):
+			if typeof(neighbor_index) == TYPE_INT \
+					and neighbor_index >= 0 \
+					and neighbor_index < rooms.size():
+				adjacent[neighbor_index] = true
+		if not adjacent.is_empty():
+			return adjacent
+
+	var boss_rect: Rect2i = room_rects[boss_index]
+	for candidate_index in rooms.size():
+		if candidate_index == boss_index:
+			continue
+		var candidate_rect: Rect2i = room_rects[candidate_index]
+		if _rooms_share_edge(boss_rect, candidate_rect) \
+				or _rooms_connected_by_direct_path(
+					boss_rect,
+					candidate_rect,
+					room_rects,
+					boss_index,
+					candidate_index,
+					tiles
+				):
+			adjacent[candidate_index] = true
+	return adjacent
+
+
+func _rooms_share_edge(a: Rect2i, b: Rect2i) -> bool:
+	var horizontal: bool = (
+		a.position.x == b.end.x
+		or b.position.x == a.end.x
+	) and (
+		a.position.y < b.end.y
+		and b.position.y < a.end.y
+	)
+	var vertical: bool = (
+		a.position.y == b.end.y
+		or b.position.y == a.end.y
+	) and (
+		a.position.x < b.end.x
+		and b.position.x < a.end.x
+	)
+	return horizontal or vertical
+
+
+func _rooms_connected_by_direct_path(
+	boss_rect: Rect2i,
+	candidate_rect: Rect2i,
+	room_rects: Array[Rect2i],
+	boss_index: int,
+	candidate_index: int,
+	tiles: Array
+) -> bool:
+	var boss_center: Vector2i = boss_rect.position + boss_rect.size / 2
+	var queue: Array[Dictionary] = [{"cell": boss_center, "bad": false}]
+	var head: int = 0
+	var visited_good: Dictionary = {}
+	var visited_bad: Dictionary = {}
+
+	while head < queue.size():
+		var state: Dictionary = queue[head]
+		head += 1
+		var cell: Vector2i = state["cell"]
+		var bad: bool = bool(state["bad"])
+		if bad:
+			if visited_bad.has(cell):
+				continue
+			visited_bad[cell] = true
+		else:
+			if visited_good.has(cell):
+				continue
+			visited_good[cell] = true
+
+		if candidate_rect.has_point(cell) and cell != boss_center:
+			if not bad:
+				return true
+
+		for step in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			var next_cell: Vector2i = cell + step
+			if next_cell.y < 0 or next_cell.y >= tiles.size():
+				continue
+			if next_cell.x < 0 or next_cell.x >= tiles[next_cell.y].size():
+				continue
+			if tiles[next_cell.y][next_cell.x] != DungeonGrid.FLOOR:
+				continue
+			if candidate_rect.has_point(next_cell) and not bad:
+				return true
+
+			var next_bad: bool = bad
+			if not candidate_rect.has_point(next_cell) \
+					and not boss_rect.has_point(next_cell):
+				for i in room_rects.size():
+					if i == boss_index or i == candidate_index:
+						continue
+					if room_rects[i].has_point(next_cell):
+						next_bad = true
+						break
+			queue.append({"cell": next_cell, "bad": next_bad})
+	return false
+
+
+func _roll_enemy_archetype(rng: RandomNumberGenerator) -> EnemyScript.Archetype:
+	match rng.randi_range(0, 4):
+		0:
+			return EnemyScript.Archetype.CRAWLER
+		1:
+			return EnemyScript.Archetype.SPITTER
+		2:
+			return EnemyScript.Archetype.RUSHER
+		3:
+			return EnemyScript.Archetype.POISON_SLIME
+		_:
+			return EnemyScript.Archetype.EXPLODER
+
+
+func _get_archetype_initial_hp(
+	archetype: EnemyScript.Archetype,
+	boss_adjacent: bool = false
+) -> int:
+	var base_hp: int
+	match archetype:
+		EnemyScript.Archetype.SPITTER:
+			base_hp = 2
+		EnemyScript.Archetype.RUSHER:
+			base_hp = 4
+		_:
+			base_hp = EnemyScript.DEFAULT_MAX_HP
+	if boss_adjacent:
+		return int(floor(float(base_hp) * 1.25))
+	return base_hp
 
 
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
@@ -648,8 +859,18 @@ func _reset_combat_state() -> void:
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
 	_clear_combat_targets()
+	_clear_poison_pools()
 	if player != null:
 		player.end_combat()
+
+
+func _clear_poison_pools() -> void:
+	if dungeon_renderer == null:
+		return
+	for child in dungeon_renderer.get_children():
+		if child != null and is_instance_valid(child) \
+				and child.has_method("clear_and_free"):
+			child.clear_and_free()
 
 
 func _clear_combat_targets() -> void:
