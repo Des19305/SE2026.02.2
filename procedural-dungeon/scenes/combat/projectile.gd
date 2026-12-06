@@ -11,7 +11,7 @@ const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const RADIUS: float = 5.0
-const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
+const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
 
 var owner_actor: Node = null
 var direction: Vector2i = Vector2i.ZERO
@@ -28,7 +28,7 @@ var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
-var _sprite_texture: AtlasTexture = null
+var _sprite_texture: Texture2D = null
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -73,8 +73,8 @@ func setup(
 
 	position = new_grid.cell_center(cell)
 	_active = true
-	RoguesSpriteAtlasScript.apply_nearest_filter(self)
-	_sprite_texture = RoguesSpriteAtlasScript.get_arrow_atlas()
+	DungeonTilesetSpritesScript.apply_nearest_filter(self)
+	_sprite_texture = DungeonTilesetSpritesScript.get_arrow_texture()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -202,9 +202,9 @@ func _draw() -> void:
 	if not _active:
 		return
 	if _sprite_texture != null:
-		var sprite_size := float(DungeonGrid.CELL_SIZE)
-		var rect := Rect2(Vector2.ONE * (-sprite_size * 0.5), Vector2.ONE * sprite_size)
-		var angle := RoguesSpriteAtlasScript.arrow_rotation_for_direction(direction)
+		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
+		var rect := Rect2(-draw_size * 0.5, draw_size)
+		var angle := DungeonTilesetSpritesScript.arrow_rotation_for_direction(direction)
 		draw_set_transform(Vector2.ZERO, angle, Vector2.ONE)
 		draw_texture_rect(_sprite_texture, rect, false)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

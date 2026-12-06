@@ -6,7 +6,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const MainScript := preload("res://main.gd")
-const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
+const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
 
 
 func _open_grid(w: int = 14, h: int = 7, walls: Array = []) -> DungeonGrid:
@@ -290,28 +290,32 @@ func test_player_hp_heal_and_death_triggers_game_over() -> String:
 	return message
 
 
-func test_ranger_default_class_and_atlas_regions() -> String:
+func test_0x72_sprite_frames_and_arrow_rotation() -> String:
 	var grid := _open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
 
+	var idle_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "idle")
+	var run_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "run")
+	var hit_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "hit")
+	var boss_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_boss_frames("idle")
+	var arrow_tex: Texture2D = DungeonTilesetSpritesScript.get_arrow_texture()
+
 	var message := ""
 	if player.player_class != "ranger":
 		message = "Player.player_class should default to 'ranger', got '%s'" % player.player_class
-	elif RoguesSpriteAtlasScript.RANGER_REGION != Rect2(64, 0, 32, 32):
-		message = "Ranger region should be Rect2(64, 0, 32, 32), got %s" % str(RoguesSpriteAtlasScript.RANGER_REGION)
-	elif RoguesSpriteAtlasScript.ARROW_REGION != Rect2(0, 736, 32, 32):
-		message = "Arrow region should be Rect2(0, 736, 32, 32), got %s" % str(RoguesSpriteAtlasScript.ARROW_REGION)
-	elif RoguesSpriteAtlasScript.ORC_WARCHIEF_REGION != Rect2(128, 0, 32, 32):
-		message = "Orc Warchief region should be Rect2(128, 0, 32, 32), got %s" % str(RoguesSpriteAtlasScript.ORC_WARCHIEF_REGION)
-	elif RoguesSpriteAtlasScript.get_region_for_player_class("ranger") != Rect2(64, 0, 32, 32):
-		message = "get_region_for_player_class('ranger') should return RANGER_REGION"
-	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i(1, -1)), 0.0):
-		message = "Up-right arrow rotation should be 0.0"
-	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.25):
-		message = "Right arrow rotation should be PI/4"
-	elif not is_equal_approx(RoguesSpriteAtlasScript.arrow_rotation_for_direction(Vector2i.UP), -PI * 0.25):
-		message = "Up arrow rotation should be -PI/4"
+	elif idle_frames.size() != 4 or run_frames.size() != 4 or hit_frames.size() != 1:
+		message = "Expected 4 idle, 4 run, and 1 hit elf_m frames (got %d, %d, %d)" % [idle_frames.size(), run_frames.size(), hit_frames.size()]
+	elif boss_frames.size() != 4:
+		message = "Expected 4 big_demon idle frames, got %d" % boss_frames.size()
+	elif arrow_tex == null:
+		message = "weapon_arrow.png should load from 0x72_dungeon/frames/"
+	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.UP), 0.0):
+		message = "Up arrow rotation should be 0.0"
+	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.5):
+		message = "Right arrow rotation should be PI/2"
+	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i(1, -1)), PI * 0.25):
+		message = "Up-right arrow rotation should be PI/4"
 	elif player.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
 		message = "Player should use TEXTURE_FILTER_NEAREST"
 
@@ -319,29 +323,39 @@ func test_ranger_default_class_and_atlas_regions() -> String:
 	return message
 
 
-func test_missing_sprite_sheets_fall_back_gracefully_and_flip_h() -> String:
-	var missing_sheet := RoguesSpriteAtlasScript.load_sheet("res://assets/32rogues/__nonexistent__.png")
-	var missing_atlas := RoguesSpriteAtlasScript.create_atlas_texture(
-		"res://assets/32rogues/__nonexistent__.png",
-		RoguesSpriteAtlasScript.RANGER_REGION
-	)
+func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
+	var missing_tex := DungeonTilesetSpritesScript.load_texture("res://assets/0x72_dungeon/frames/__nonexistent__.png")
+	var missing_frames := DungeonTilesetSpritesScript.load_frames(["__nonexistent_0.png", "__nonexistent_1.png"])
 
 	var grid := _open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
+	var start_frame: int = player.get_animation_frame_index()
+	player._process(0.2)
+	var next_idle_frame: int = player.get_animation_frame_index()
+
+	player.try_move_8dir(Vector2i.RIGHT)
+	var run_state: String = player.get_animation_state()
+	var flipped_right: bool = player.is_sprite_flipped_h()
 	player.try_move_8dir(Vector2i.LEFT)
 	var flipped_left: bool = player.is_sprite_flipped_h()
-	player.try_move_8dir(Vector2i.RIGHT)
-	var flipped_right: bool = player.is_sprite_flipped_h()
+
+	player.take_damage(10)
+	player._process(0.01)
+	var hit_state: String = player.get_animation_state()
 
 	var proj := ProjectileScript.new()
 	proj.setup(player, Vector2i(1, -1), grid)
 
 	var message := ""
-	if missing_sheet != null:
-		message = "Missing sprite sheet should return null"
-	elif missing_atlas != null:
-		message = "Missing atlas texture should return null"
+	if missing_tex != null or not missing_frames.is_empty():
+		message = "Missing 0x72 textures must return null / empty array cleanly"
+	elif start_frame != 0 or next_idle_frame == start_frame:
+		message = "Idle animation should cycle frames over delta (start=%d, next=%d)" % [start_frame, next_idle_frame]
+	elif run_state != "run":
+		message = "Moving should switch animation state to 'run', got '%s'" % run_state
+	elif hit_state != "hit":
+		message = "Post-hit invulnerability should switch animation state to 'hit', got '%s'" % hit_state
 	elif not flipped_left or flipped_right:
 		message = "Player sprite flip_h should be true when facing left and false when facing right"
 	elif proj.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:

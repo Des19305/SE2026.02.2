@@ -29,7 +29,7 @@ const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
-const RoguesSpriteAtlasScript := preload("res://scripts/visuals/rogues_sprite_atlas.gd")
+const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -37,7 +37,14 @@ var facing_direction: Vector2i = Vector2i.DOWN
 var player_class: String = "ranger"
 var auto_target_enabled: bool = true
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
-var _sprite_texture: AtlasTexture = null
+var _sprite_texture: Texture2D = null
+var _idle_frames: Array[Texture2D] = []
+var _run_frames: Array[Texture2D] = []
+var _hit_frames: Array[Texture2D] = []
+var _anim_state: String = "idle"
+var _anim_time: float = 0.0
+var _anim_frame_index: int = 0
+var _move_anim_timer: float = 0.0
 var _sprite_flip_h: bool = false
 var _cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
@@ -122,9 +129,48 @@ func is_sprite_flipped_h() -> bool:
 	return _sprite_flip_h
 
 
+func get_animation_state() -> String:
+	return _anim_state
+
+
+func get_animation_frame_index() -> int:
+	return _anim_frame_index
+
+
 func _refresh_sprite_texture() -> void:
-	RoguesSpriteAtlasScript.apply_nearest_filter(self)
-	_sprite_texture = RoguesSpriteAtlasScript.get_player_atlas(player_class)
+	DungeonTilesetSpritesScript.apply_nearest_filter(self)
+	_idle_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "idle")
+	_run_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "run")
+	_hit_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "hit")
+	_update_active_sprite_frame()
+
+
+func _update_active_sprite_frame() -> void:
+	var next_state := "idle"
+	if _invulnerability_timer > 0.0 and not _hit_frames.is_empty():
+		next_state = "hit"
+	elif _move_anim_timer > 0.0 and not _run_frames.is_empty():
+		next_state = "run"
+
+	if next_state != _anim_state:
+		_anim_state = next_state
+		_anim_time = 0.0
+
+	var frames: Array[Texture2D] = _idle_frames
+	var fps: float = DungeonTilesetSpritesScript.PLAYER_IDLE_FPS
+	if _anim_state == "run" and not _run_frames.is_empty():
+		frames = _run_frames
+		fps = DungeonTilesetSpritesScript.PLAYER_RUN_FPS
+	elif _anim_state == "hit" and not _hit_frames.is_empty():
+		frames = _hit_frames
+
+	if frames.is_empty():
+		_anim_frame_index = 0
+		_sprite_texture = null
+		return
+
+	_anim_frame_index = int(floor(_anim_time * fps)) % frames.size()
+	_sprite_texture = frames[_anim_frame_index]
 
 
 func set_cell_blocked_checker(checker: Callable) -> void:
@@ -522,6 +568,8 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 			return {"ok": false, "cell": cell, "error": "blocked"}
 	var old_cell := cell
 	cell = target
+	_move_anim_timer = MOVE_INTERVAL * 1.1
+	_update_active_sprite_frame()
 	position = grid.cell_center(cell)
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
@@ -655,6 +703,13 @@ func _process(delta: float) -> void:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
 		queue_redraw()
+	if _move_anim_timer > 0.0:
+		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+	var prev_tex := _sprite_texture
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_texture != prev_tex:
+		queue_redraw()
 	if not is_alive():
 		return
 	var prev_target := _locked_target
@@ -729,8 +784,8 @@ func _draw_facing_indicator() -> void:
 
 func _draw() -> void:
 	if _sprite_texture != null:
-		var sprite_size := float(DungeonGrid.CELL_SIZE)
-		var rect := Rect2(Vector2.ONE * (-sprite_size * 0.5), Vector2.ONE * sprite_size)
+		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
+		var rect := Rect2(-draw_size * 0.5, draw_size)
 		if _sprite_flip_h:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
 		draw_texture_rect(_sprite_texture, rect, false)
