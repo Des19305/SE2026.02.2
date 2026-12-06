@@ -1,6 +1,3 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
-
-# Optional local-only third-party assets (never redistribute non-CC0 packs).
-assets/32rogues/
