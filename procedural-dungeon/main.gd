@@ -48,6 +48,7 @@ var inventory_ui
 var hotbar_ui
 var ui_layer: CanvasLayer
 var boss: Node = null
+var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
 var _boss_victory_recorded := false
@@ -398,9 +399,17 @@ func _on_boss_died(_source: Node) -> void:
 			room_controller.unlock_all_rooms()
 		_remove_from_combat_group(boss)
 		if is_instance_valid(boss):
-			boss.queue_free()
+			boss.process_mode = Node.PROCESS_MODE_DISABLED
+			boss.visible = false
+			_pending_defeated_boss = boss
 		boss = null
 	_try_record_boss_victory()
+
+
+func _free_pending_defeated_boss() -> void:
+	if is_instance_valid(_pending_defeated_boss):
+		_pending_defeated_boss.queue_free()
+	_pending_defeated_boss = null
 
 
 func _try_record_boss_victory() -> bool:
@@ -417,6 +426,7 @@ func _try_record_boss_victory() -> bool:
 		_boss_victory_recorded = true
 		_pending_boss_victory_retry = false
 		_boss_victory_retry_timer = 0.0
+		_free_pending_defeated_boss()
 		return true
 	_pending_boss_victory_retry = true
 	_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
@@ -971,6 +981,8 @@ func _on_boss_tree_exiting(target: Node) -> void:
 		return
 	if boss == target:
 		boss = null
+	if _pending_defeated_boss == target:
+		_pending_defeated_boss = null
 	_remove_from_combat_group(target)
 
 
@@ -1004,4 +1016,5 @@ func _clear_combat_targets() -> void:
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
+	_free_pending_defeated_boss()
 	_clearing_combat_targets = false

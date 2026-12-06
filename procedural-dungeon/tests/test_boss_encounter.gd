@@ -273,15 +273,19 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	await tree.process_frame
 
 	check(main._boss_defeat_handled, "_boss_defeat_handled must be true once boss dies")
+	check(is_instance_valid(boss_ref) and boss_ref.is_inside_tree(), "Defeated boss must remain valid in scene until end_run succeeds")
+	check(main._get_attack_target_at_cell(boss_cell) == null, "Defeated boss must not block or remain targetable while retry is pending")
 	check_eq(main.room_controller.get_state(boss_room_idx), RoomControllerScript.State.CLEARED, "Boss room must unlock on boss death even if end_run fails")
 	check(main._pending_boss_victory_retry, "_pending_boss_victory_retry must be armed when end_run fails")
 	check(not main._boss_victory_recorded, "_boss_victory_recorded must stay false when end_run fails")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
 	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
 
-	# Remove persistence blocker and advance Main._process(delta) for automatic retry.
+	# Remove persistence blocker and let SceneTree frames drive Main._process(delta) naturally.
 	DirAccess.remove_absolute(record_path)
-	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
+	var deadline_ms: int = Time.get_ticks_msec() + 2000
+	while not main._boss_victory_recorded and Time.get_ticks_msec() < deadline_ms:
+		await tree.process_frame
 
 	check(main._boss_victory_recorded, "_boss_victory_recorded must become true after automatic retry succeeds")
 	check(not main._pending_boss_victory_retry, "_pending_boss_victory_retry must clear after success")
@@ -289,9 +293,12 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
 	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
 
-	# Subsequent frames must never record duplicate run results.
-	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
-	main._process(Main.BOSS_VICTORY_RETRY_INTERVAL)
+	await tree.process_frame
+	check(not is_instance_valid(boss_ref), "Defeated boss must be freed once end_run succeeds")
+
+	# Subsequent natural frames must never record duplicate run results.
+	for _i in 5:
+		await tree.process_frame
 	check_eq(ended_events.size(), 1, "Subsequent frames must not emit duplicate run_ended events")
 
 	main.queue_free()
