@@ -75,6 +75,7 @@ func test_detection_boundary_and_sticky_aggro() -> void:
 	var grid := _create_open_grid(30, Vector2i(2, 2))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(8, 2), 30)  # Manhattan distance = 6 (> 5)
@@ -111,6 +112,7 @@ func test_grid_movement_pursuit_and_obstacle_avoidance() -> void:
 	var grid := _create_open_grid(30, Vector2i(2, 2), walls)
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 
 	var blocker := EnemyScript.new()
@@ -153,6 +155,7 @@ func test_melee_attack_cooldown_and_combat_manager_integration() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var resolved_hits: Array = []
 	combat.attack_resolved.connect(
@@ -211,6 +214,7 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(9, 5), 30)
