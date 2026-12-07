@@ -30,6 +30,8 @@ const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const ANIM_FPS := 7.0
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -46,6 +48,9 @@ var _anim_time: float = 0.0
 var _anim_frame_index: int = 0
 var _move_anim_timer: float = 0.0
 var _sprite_flip_h: bool = false
+var _anim_frame: int = 0
+var _facing_left: bool = false
+var _sprite_sheet: Texture2D = null
 var _cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_flash_timer: float = 0.0
@@ -64,6 +69,12 @@ var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
+	_refresh_sprite_texture()
 
 
 func get_current_hp() -> int:
@@ -141,6 +152,7 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
+		_facing_left = _sprite_flip_h
 	queue_redraw()
 	return true
 
@@ -475,6 +487,12 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
+	_move_anim_timer = 0.0
+	_anim_time = 0.0
+	_anim_frame = 0
+	_anim_state = "idle"
+	_anim_frame_index = 0
+	_update_active_sprite_frame()
 	modulate.a = 1.0
 	queue_redraw()
 
@@ -555,10 +573,12 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	grid = new_grid
 	cell = grid.start_cell
 	_sprite_flip_h = facing_direction.x < 0
+	_facing_left = _sprite_flip_h
 	_invulnerability_timer = 0.0
 	modulate.a = 1.0
 	_locked_target = null
 	_aim_direction = facing_direction
+	_sprite_sheet = Atlas.get_texture()
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	queue_redraw()
@@ -583,6 +603,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
+		_facing_left = _sprite_flip_h
 	queue_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
@@ -597,6 +618,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	_move_anim_timer = MOVE_INTERVAL * 1.1
 	_update_active_sprite_frame()
 	position = grid.cell_center(cell)
+	queue_redraw()
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
 	return {"ok": true, "cell": cell, "error": ""}
@@ -722,6 +744,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	_anim_time += delta
+	var next_frame := int(floor(_anim_time * ANIM_FPS)) % 4
+	if next_frame != _anim_frame:
+		_anim_frame = next_frame
+		queue_redraw()
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		queue_redraw()
@@ -732,7 +759,6 @@ func _process(delta: float) -> void:
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 	var prev_tex := _sprite_texture
-	_anim_time += delta
 	_update_active_sprite_frame()
 	if _sprite_texture != prev_tex:
 		queue_redraw()
@@ -779,10 +805,6 @@ static func combine_direction_inputs(
 	return Vector2i(dx, dy)
 
 
-func _ready() -> void:
-	_refresh_sprite_texture()
-
-
 func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVector2Array:
 	if dir == Vector2i.ZERO:
 		return PackedVector2Array()
@@ -809,7 +831,28 @@ func _draw_facing_indicator() -> void:
 
 
 func _draw() -> void:
-	if _sprite_texture != null:
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	if _sprite_sheet != null:
+		var frames: Array[Rect2] = (
+			Atlas.PLAYER_RUN_FRAMES if _move_anim_timer > 0.0 else Atlas.PLAYER_IDLE_FRAMES
+		)
+		var region: Rect2 = frames[_anim_frame % frames.size()]
+		var scale_factor := 1.45
+		var draw_size := region.size * scale_factor
+		var dst_pos := Vector2(
+			-draw_size.x * 0.5,
+			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+		)
+		var dst_rect := Rect2(dst_pos, draw_size)
+		if _facing_left:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region)
+		_draw_facing_indicator()
+	elif _sprite_texture != null:
 		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
 		var rect := Rect2(-draw_size * 0.5, draw_size)
 		if _sprite_flip_h:
@@ -817,10 +860,11 @@ func _draw() -> void:
 		draw_texture_rect(_sprite_texture, rect, false)
 		if _sprite_flip_h:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_draw_facing_indicator()
 	else:
 		var side := DungeonGrid.CELL_SIZE * 0.6
 		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
-	_draw_facing_indicator()
+		_draw_facing_indicator()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8

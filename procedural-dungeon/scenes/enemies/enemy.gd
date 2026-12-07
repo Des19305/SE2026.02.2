@@ -3,6 +3,8 @@ extends Node2D
 ## Reusable grid-based enemy actor (docs/architecture.md, section 7.4).
 
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
 signal died(source: Node)
@@ -70,6 +72,15 @@ var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
 var _damage_multiplier: float = 1.0
 var _pool_damage_multiplier: float = 1.0
+var _anim_time: float = 0.0
+var _anim_frame: int = 0
+var _facing_left: bool = false
+var _sprite_sheet: Texture2D = null
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -305,6 +316,11 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 func _process(delta: float) -> void:
 	if not _initialized or _is_dead or _player == null:
 		return
+	_anim_time += delta
+	var next_frame := int(floor(_anim_time * ANIM_FPS)) % 4
+	if next_frame != _anim_frame:
+		_anim_frame = next_frame
+		queue_redraw()
 	step_ai(delta)
 
 
@@ -686,6 +702,10 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 		var old_cell := cell
 		cell = next_cell
 		facing_direction = dir
+		if dir.x < 0:
+			_facing_left = true
+		elif dir.x > 0:
+			_facing_left = false
 		position = grid.cell_center(cell)
 		_move_cooldown = _move_interval
 		queue_redraw()
@@ -698,6 +718,10 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 func _update_facing(target_cell: Vector2i) -> void:
 	var dx: int = target_cell.x - cell.x
 	var dy: int = target_cell.y - cell.y
+	if dx < 0:
+		_facing_left = true
+	elif dx > 0:
+		_facing_left = false
 	if absi(dx) >= absi(dy) and dx != 0:
 		facing_direction = Vector2i(signi(dx), 0)
 	elif dy != 0:
@@ -715,24 +739,67 @@ func _read_entity_cell(entity: Node) -> Vector2i:
 	return Vector2i.ZERO
 
 
+func _get_archetype_frames() -> Array[Rect2]:
+	var moving := _state == State.AGGRO or _state == State.CHARGING
+	match _archetype:
+		Archetype.SPITTER:
+			return Atlas.NECROMANCER_FRAMES
+		Archetype.RUSHER:
+			return Atlas.WOGOL_RUN_FRAMES if moving else Atlas.WOGOL_IDLE_FRAMES
+		Archetype.POISON_SLIME:
+			return Atlas.SWAMPY_FRAMES
+		Archetype.EXPLODER:
+			return Atlas.CHORT_RUN_FRAMES if moving else Atlas.CHORT_IDLE_FRAMES
+		_:
+			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
-	var side := DungeonGrid.CELL_SIZE * 0.6
-	var fill_color: Color = BODY_COLOR
-	if _state == State.AGGRO or _state == State.SHOOTING or _state == State.CHARGING:
-		fill_color = AGGRO_COLOR
-	elif _state == State.WARNING:
-		fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
-	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), fill_color)
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	var hp_y: float
+	if _sprite_sheet != null:
+		var frames := _get_archetype_frames()
+		var region: Rect2 = frames[_anim_frame % frames.size()]
+		var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
+		var draw_size := region.size * scale_factor
+		var dst_pos := Vector2(
+			-draw_size.x * 0.5,
+			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+		)
+		var dst_rect := Rect2(dst_pos, draw_size)
+		var mod := Color.WHITE
+		if _state == State.WARNING and _exploder_warning_flash_visible:
+			mod = Color(1.6, 0.7, 1.6, 1.0)
+		elif _state == State.TELEGRAPH:
+			mod = Color(1.4, 0.75, 0.55, 1.0)
+		if _facing_left:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region, mod)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			draw_texture_rect_region(_sprite_sheet, dst_rect, region, mod)
+		hp_y = dst_pos.y - 3.0
+	else:
+		var side := DungeonGrid.CELL_SIZE * 0.6
+		var fill_color: Color = BODY_COLOR
+		if _state == State.AGGRO or _state == State.SHOOTING or _state == State.CHARGING:
+			fill_color = AGGRO_COLOR
+		elif _state == State.WARNING:
+			fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
+		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), fill_color)
+		hp_y = -side * 0.65
 	var font := ThemeDB.fallback_font
 	if font != null:
+		var label_width := float(DungeonGrid.CELL_SIZE)
 		draw_string(
 			font,
-			Vector2(-side * 0.5, -side * 0.65),
+			Vector2(-label_width * 0.5, hp_y),
 			"%d" % _current_hp,
 			HORIZONTAL_ALIGNMENT_CENTER,
-			side,
+			label_width,
 			12,
 			TEXT_COLOR
 		)
