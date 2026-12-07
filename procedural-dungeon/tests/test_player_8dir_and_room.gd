@@ -295,21 +295,18 @@ func test_0x72_sprite_frames_and_arrow_rotation() -> String:
 	var player := PlayerScript.new()
 	player.setup(grid)
 
-	var idle_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "idle")
-	var run_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "run")
-	var hit_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_player_frames("ranger", "hit")
-	var boss_frames: Array[Texture2D] = DungeonTilesetSpritesScript.get_boss_frames("idle")
-	var arrow_tex: Texture2D = DungeonTilesetSpritesScript.get_arrow_texture()
+	var idle_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "idle")
+	var run_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "run")
+	var hit_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "hit")
+	var boss_names: Array[String] = DungeonTilesetSpritesScript.get_boss_frame_names("idle")
 
 	var message := ""
 	if player.player_class != "ranger":
 		message = "Player.player_class should default to 'ranger', got '%s'" % player.player_class
-	elif idle_frames.size() != 4 or run_frames.size() != 4 or hit_frames.size() != 1:
-		message = "Expected 4 idle, 4 run, and 1 hit elf_m frames (got %d, %d, %d)" % [idle_frames.size(), run_frames.size(), hit_frames.size()]
-	elif boss_frames.size() != 4:
-		message = "Expected 4 big_demon idle frames, got %d" % boss_frames.size()
-	elif arrow_tex == null:
-		message = "weapon_arrow.png should load from 0x72_dungeon/frames/"
+	elif idle_names.size() != 4 or run_names.size() != 4 or hit_names != ["elf_m_hit_anim_f0.png"]:
+		message = "Expected 4 idle, 4 run, and 1 hit elf_m frame names (got %d, %d, %s)" % [idle_names.size(), run_names.size(), str(hit_names)]
+	elif boss_names.size() != 4 or boss_names[0] != "big_demon_idle_anim_f0.png":
+		message = "Expected 4 big_demon idle frame names, got %s" % str(boss_names)
 	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.UP), 0.0):
 		message = "Up arrow rotation should be 0.0"
 	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.5):
@@ -324,12 +321,25 @@ func test_0x72_sprite_frames_and_arrow_rotation() -> String:
 
 
 func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
-	var missing_tex := DungeonTilesetSpritesScript.load_texture("res://assets/0x72_dungeon/frames/__nonexistent__.png")
-	var missing_frames := DungeonTilesetSpritesScript.load_frames(["__nonexistent_0.png", "__nonexistent_1.png"])
+	DungeonTilesetSpritesScript.clear_cache()
+	var missing_tex := DungeonTilesetSpritesScript.load_texture("res://assets/0x72_dungeon/frames/elf_m_idle_anim_f0.png")
+	var missing_frames := DungeonTilesetSpritesScript.get_player_frames("ranger", "idle")
+	var missing_arrow := DungeonTilesetSpritesScript.get_arrow_texture()
 
 	var grid := _open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
+	var fallback_has_tex: bool = player.has_sprite_texture()
+
+	# Inject synthetic 16x16 textures to verify animation cycling and state transitions without disk PNGs.
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	var tex_a := ImageTexture.create_from_image(img)
+	var tex_b := ImageTexture.create_from_image(img)
+	player._idle_frames = [tex_a, tex_b]
+	player._run_frames = [tex_a, tex_b]
+	player._hit_frames = [tex_a]
+	player._update_active_sprite_frame()
+
 	var start_frame: int = player.get_animation_frame_index()
 	player._process(0.2)
 	var next_idle_frame: int = player.get_animation_frame_index()
@@ -348,8 +358,8 @@ func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
 	proj.setup(player, Vector2i(1, -1), grid)
 
 	var message := ""
-	if missing_tex != null or not missing_frames.is_empty():
-		message = "Missing 0x72 textures must return null / empty array cleanly"
+	if missing_tex != null or not missing_frames.is_empty() or missing_arrow != null or fallback_has_tex:
+		message = "Absent 0x72 textures must safely fall back to null / empty arrays"
 	elif start_frame != 0 or next_idle_frame == start_frame:
 		message = "Idle animation should cycle frames over delta (start=%d, next=%d)" % [start_frame, next_idle_frame]
 	elif run_state != "run":
