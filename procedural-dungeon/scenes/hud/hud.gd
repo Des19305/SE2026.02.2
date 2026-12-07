@@ -10,6 +10,7 @@ var _run_manager: Node
 var _combat_manager: Node
 var _current_hp: int = 100
 var _max_hp: int = 100
+var _speed_multiplier: float = 1.0
 var _seed: String = "—"
 var _inventory_used: int = 0
 var _inventory_capacity: int = 12
@@ -40,6 +41,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Slow effects change without a signal, so poll the multiplier.
+	if _player != null and is_instance_valid(_player):
+		var speed_multiplier: float = _player.get_movement_speed_multiplier()
+		if not is_equal_approx(speed_multiplier, _speed_multiplier):
+			_speed_multiplier = speed_multiplier
+			_refresh_ui()
 	if _attack_status_timer <= 0.0:
 		return
 	_attack_status_timer = maxf(_attack_status_timer - delta, 0.0)
@@ -164,6 +171,10 @@ func _refresh_ui() -> void:
 	var hp_label := get_node_or_null("MarginContainer/VBoxContainer/HPLabel")
 	if hp_label != null:
 		hp_label.text = "HP: %d / %d" % [_current_hp, _max_hp]
+
+	var speed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedLabel")
+	if speed_label != null:
+		speed_label.text = "Speed: %d%%" % roundi(_speed_multiplier * 100.0)
 
 	var seed_label := get_node_or_null("MarginContainer/VBoxContainer/SeedLabel")
 	if seed_label != null:
