@@ -8,6 +8,7 @@ const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manag
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
@@ -46,7 +47,14 @@ var dungeon_camera: Camera2D
 var inventory_ui
 var hotbar_ui
 var ui_layer: CanvasLayer
+var boss: Node = null
+var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
+var _boss_defeat_handled := false
+var _boss_victory_recorded := false
+var _pending_boss_victory_retry := false
+var _boss_victory_retry_timer: float = 0.0
+const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
 ## Room & Map state of the current run (rebuilt on every run start).
 var room_controller = null
 var room_types: Array = []
@@ -175,6 +183,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	advance_combat_timer(delta)
+	_advance_boss_victory_retry(delta)
+
+
+func _advance_boss_victory_retry(delta: float) -> void:
+	if not _pending_boss_victory_retry or _boss_victory_recorded or _player_defeat_handled:
+		return
+	_boss_victory_retry_timer -= delta
+	if _boss_victory_retry_timer <= 0.0:
+		_try_record_boss_victory()
 
 
 func advance_combat_timer(delta: float) -> void:
@@ -199,6 +216,10 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 		return
 
 	_player_defeat_handled = false
+	_boss_defeat_handled = false
+	_boss_victory_recorded = false
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	_reset_combat_state()
 	dungeon_grid = new_grid
 	_setup_rooms(run_seed, dungeon, new_grid)
@@ -211,6 +232,9 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	else:
 		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
+	var boss_cell_var: Variant = dungeon.get("boss_cell", Vector2i(-1, -1))
+	if boss_cell_var is Vector2i and new_grid.in_bounds(boss_cell_var):
+		spawn_boss(boss_cell_var, BossScript.BOSS_MAX_HP)
 	room_controller.on_player_moved(player.cell)
 
 
@@ -354,12 +378,59 @@ func _on_run_ended(_won: bool, _reason: String) -> void:
 
 
 func _on_player_died(_source: Node) -> void:
-	if _player_defeat_handled:
+	if _player_defeat_handled or _boss_victory_recorded:
 		return
 	_player_defeat_handled = true
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	if run_manager == null:
 		return
 	run_manager.end_run(false, "player died")
+
+
+func _on_boss_died(_source: Node) -> void:
+	if _boss_victory_recorded or _player_defeat_handled:
+		return
+	if not _boss_defeat_handled:
+		_boss_defeat_handled = true
+		if room_controller != null and boss != null:
+			room_controller.on_enemy_died(boss.get_instance_id())
+		if room_controller != null:
+			room_controller.unlock_all_rooms()
+		_remove_from_combat_group(boss)
+		if is_instance_valid(boss):
+			boss.process_mode = Node.PROCESS_MODE_DISABLED
+			boss.visible = false
+			_pending_defeated_boss = boss
+		boss = null
+	_try_record_boss_victory()
+
+
+func _free_pending_defeated_boss() -> void:
+	if is_instance_valid(_pending_defeated_boss):
+		_pending_defeated_boss.queue_free()
+	_pending_defeated_boss = null
+
+
+func _try_record_boss_victory() -> bool:
+	if _boss_victory_recorded or _player_defeat_handled:
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		return false
+	if run_manager == null:
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		return false
+	var result: Dictionary = run_manager.end_run(true, "boss defeated")
+	if bool(result.get("ok", false)):
+		_boss_victory_recorded = true
+		_pending_boss_victory_retry = false
+		_boss_victory_retry_timer = 0.0
+		_free_pending_defeated_boss()
+		return true
+	_pending_boss_victory_retry = true
+	_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
+	return false
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
@@ -407,6 +478,8 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
 	if target != null and is_instance_valid(target):
 		return target
+	if boss != null and is_instance_valid(boss) and boss.is_alive() and boss.get_cell() == target_cell:
+		return boss
 	return null
 
 
@@ -497,6 +570,67 @@ func _spawn_enemy_for_archetype(
 		"ok": true,
 		"error": "",
 		"enemy": enemy,
+	}
+
+
+func spawn_boss(
+	target_cell: Vector2i,
+	initial_hp: int = BossScript.BOSS_MAX_HP
+) -> Dictionary:
+	if dungeon_grid == null or dungeon_renderer == null:
+		return {
+			"ok": false,
+			"error": "Production composition is not ready",
+			"boss": null,
+		}
+	if boss != null and is_instance_valid(boss) and boss.is_alive():
+		return {
+			"ok": false,
+			"error": "boss_already_spawned",
+			"boss": null,
+		}
+	if player != null and target_cell == player.cell:
+		return {
+			"ok": false,
+			"error": "cell_occupied_by_player",
+			"boss": null,
+		}
+	if _get_attack_target_at_cell(target_cell) != null:
+		return {
+			"ok": false,
+			"error": "cell_already_occupied",
+			"boss": null,
+		}
+
+	var new_boss := BossScript.new()
+	var setup_result: Dictionary = new_boss.setup(dungeon_grid, target_cell, initial_hp)
+	if not setup_result.get("ok", false):
+		new_boss.free()
+		return {
+			"ok": false,
+			"error": str(setup_result.get("error", "Boss setup failed")),
+			"boss": null,
+		}
+
+	new_boss.died.connect(_on_boss_died)
+	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
+	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
+	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
+	boss = new_boss
+	dungeon_renderer.add_child(new_boss)
+	if room_controller != null:
+		var boss_room_index: int = room_controller.room_at(target_cell)
+		if boss_room_index != -1:
+			room_controller.register_enemy(new_boss.get_instance_id(), boss_room_index)
+			if not _enemies_by_room.has(boss_room_index):
+				_enemies_by_room[boss_room_index] = []
+			_enemies_by_room[boss_room_index].append(new_boss)
+			if is_room_grid_run():
+				new_boss.process_mode = Node.PROCESS_MODE_DISABLED
+	return {
+		"ok": true,
+		"error": "",
+		"boss": new_boss,
 	}
 
 
@@ -842,10 +976,22 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 	_remove_from_combat_group(target)
 
 
+func _on_boss_tree_exiting(target: Node) -> void:
+	if _clearing_combat_targets:
+		return
+	if boss == target:
+		boss = null
+	if _pending_defeated_boss == target:
+		_pending_defeated_boss = null
+	_remove_from_combat_group(target)
+
+
 func _reset_combat_state() -> void:
 	_combat_group.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
+	_pending_boss_victory_retry = false
+	_boss_victory_retry_timer = 0.0
 	_clear_combat_targets()
 	_clear_poison_pools()
 	if player != null:
@@ -867,4 +1013,8 @@ func _clear_combat_targets() -> void:
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()
+	if is_instance_valid(boss):
+		boss.queue_free()
+	boss = null
+	_free_pending_defeated_boss()
 	_clearing_combat_targets = false
