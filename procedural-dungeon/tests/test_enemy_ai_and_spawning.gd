@@ -497,6 +497,30 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 	combat.free()
 
 
+func test_poison_pool_only_draws_walkable_cells() -> void:
+	var walls: Array[Vector2i] = [Vector2i(6, 5), Vector2i(4, 4)]
+	var grid := _create_open_grid(30, Vector2i(5, 5), walls)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var pool := PoisonPoolScript.new()
+	var result: Dictionary = pool.setup(grid, Vector2i(5, 5), player, "test_pool")
+	check(result.get("ok", false), "pool setup should succeed on a walkable center")
+	var cells: Array[Vector2i] = pool.get_visible_cells()
+	check(cells.size() == 7, "pool should skip the 2 wall cells in its 3x3 area")
+	check(not cells.has(Vector2i(6, 5)) and not cells.has(Vector2i(4, 4)),
+		"pool should not cover wall cells")
+
+	# Pool at the map edge must not cover the border walls.
+	var edge_pool := PoisonPoolScript.new()
+	edge_pool.setup(grid, Vector2i(1, 1), player, "test_edge_pool")
+	check(edge_pool.get_visible_cells().size() == 4,
+		"pool next to the border should only cover the 2x2 walkable corner")
+
+	pool.free()
+	edge_pool.free()
+	player.free()
+
+
 func test_run_reset_clears_poison_pool_and_slow() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_poison_reset/%d" % Time.get_ticks_usec()

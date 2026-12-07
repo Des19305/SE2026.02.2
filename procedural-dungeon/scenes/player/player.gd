@@ -112,6 +112,10 @@ func clear_movement_slow(source_id: String) -> Dictionary:
 	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
 
 
+func clear_all_movement_slows() -> void:
+	_movement_slow_sources.clear()
+
+
 func get_movement_speed_multiplier() -> float:
 	var speed_multiplier: float = 1.0
 	for value in _movement_slow_sources.values():
