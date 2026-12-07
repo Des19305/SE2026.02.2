@@ -70,6 +70,55 @@ func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	_remove_dir(records_dir)
 
 
+func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_auto_target/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Boss cell should have an adjacent walkable cell")
+	if adj == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+
+	var expected_aim: Vector2i = main.player.snap_vector_to_8dir(
+		Vector2(boss_cell - adj)
+	)
+	var fallback_aim: Vector2i = Vector2i.DOWN
+	if expected_aim == fallback_aim:
+		fallback_aim = Vector2i.UP
+	main.player.set_facing_direction(fallback_aim)
+
+	var candidates: Array = main._get_auto_target_candidates()
+	check(candidates.has(main.boss), "Boss must be included in auto-target candidates")
+
+	var aim: Vector2i = main.player.get_aim_direction()
+	check(main.player.get_locked_target() == main.boss, "Player must lock onto the Boss")
+	check_eq(aim, expected_aim, "Player aim must point toward the Boss")
+
+	var hp_before: int = main.boss.get_current_hp()
+	var fire_result: Dictionary = main.player.fire_projectile()
+	check(fire_result.get("ok", false), "Projectile should fire toward the Boss")
+	var projectile: Node2D = fire_result.get("projectile", null)
+	if projectile != null:
+		check_eq(projectile.direction, expected_aim, "Projectile must use the auto-target direction")
+		projectile.advance(0.5)
+		if is_instance_valid(projectile):
+			projectile.free()
+	check(main.boss.get_current_hp() < hp_before, "Auto-targeted projectile must damage the Boss")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_reaching_boss_cell_while_boss_alive_does_not_win() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_boss_no_premature_win/%d" % Time.get_ticks_usec()

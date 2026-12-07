@@ -492,6 +492,8 @@ func _get_auto_target_candidates() -> Array:
 		if target.has_method("is_alive") and not bool(target.is_alive()):
 			continue
 		candidates.append(target)
+	if boss != null and is_instance_valid(boss) and boss.is_alive():
+		candidates.append(boss)
 	return candidates
 
 
