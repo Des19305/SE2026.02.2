@@ -474,6 +474,13 @@ func _step_rusher(
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
 	if not aligned:
+		if _state == State.AGGRO:
+			if _move_cooldown <= 0.0:
+				var occ_checker: Callable = (
+					occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+				)
+				_try_step_toward(player_cell, occ_checker)
+			return
 		_state = State.IDLE
 		return
 
