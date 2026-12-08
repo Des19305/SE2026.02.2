@@ -22,6 +22,7 @@ const DungeonRendererScript := preload(
 const RoomGridGeneratorScript := preload(
 	"res://scripts/generation/room_grid_generator.gd"
 )
+const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
@@ -79,6 +80,7 @@ var records_dir := "user://runs"
 const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
+const DEFAULT_STARTUP_SEED: int = 42
 
 ## Config of the run started when the game opens: room-by-room layout.
 const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
@@ -154,7 +156,26 @@ func _ready() -> void:
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 
-	start_run(42, DEFAULT_RUN_CONFIG)
+	start_run(_get_startup_seed(), DEFAULT_RUN_CONFIG)
+
+
+## Seed of the run started when the game opens: 42 unless a command-line arg
+## overrides it, e.g. `--seed=123` or `--seed=random` (editor: Debug > Customize
+## Run Instances > Main Run Args). Both engine args and user args (after `--`)
+## are checked, since the editor does not document where it puts them.
+func _get_startup_seed() -> int:
+	var args: PackedStringArray = OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	for arg in args:
+		if not arg.begins_with("--seed="):
+			continue
+		var value: String = arg.trim_prefix("--seed=")
+		if value == "random":
+			return SeedUtilsScript.new_seed()
+		var parsed: Dictionary = SeedUtilsScript.parse_seed(value)
+		if parsed.get("ok", false):
+			return int(parsed["seed"])
+		push_warning("Ignoring invalid --seed: %s" % parsed.get("error", value))
+	return DEFAULT_STARTUP_SEED
 
 
 ## Opens the Inventory with E while the game runs. InventoryUI only processes
@@ -1039,3 +1060,6 @@ func _clear_combat_targets() -> void:
 	boss = null
 	_free_pending_defeated_boss()
 	_clearing_combat_targets = false
+	if is_inside_tree():
+		for projectile in get_tree().get_nodes_in_group(EnemyScript.ENEMY_PROJECTILE_GROUP):
+			projectile.queue_free()
