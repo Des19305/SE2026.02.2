@@ -200,6 +200,10 @@ func is_attack_target_in_range(target: Node) -> bool:
 			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
 			and _has_line_of_sight(target_cell)
 		)
+	if _archetype == Archetype.EXPLODER:
+		return (
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 1
+		)
 	var distance: int = absi(target_cell.x - cell.x) + absi(target_cell.y - cell.y)
 	return distance <= get_attack_range()
 
@@ -347,7 +351,13 @@ func step_ai(
 			_step_crawler(target_player, player_cell, occupancy_override)
 			return
 		Archetype.EXPLODER:
-			_step_exploder(delta, target_player, player_cell, occupancy_override)
+			_step_exploder(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
 			return
 
 	if _state == State.IDLE:
@@ -399,16 +409,21 @@ func _step_crawler(
 
 	if distance == ATTACK_RANGE:
 		_update_facing(player_cell)
-		if player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
+		var attack_damage: int = get_attack_damage()
+		if (
+			attack_damage > 0
+			and player_cell == cell + facing_direction
+			and _attack_cooldown <= 0.0
+		):
 			if _combat_manager != null and _combat_manager.has_method("resolve_attack"):
 				var res: Dictionary = _combat_manager.resolve_attack(
 					self,
 					_target_player,
-					get_attack_damage()
+					attack_damage
 				)
 				if res.get("ok", false):
 					_attack_cooldown = _attack_interval
-					attacked.emit(_target_player, int(res.get("damage", get_attack_damage())))
+					attacked.emit(_target_player, int(res.get("damage", attack_damage)))
 		return
 
 	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
@@ -527,15 +542,30 @@ func _step_rusher(
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
 	if not aligned:
-		_state = State.IDLE
+		if _state == State.IDLE:
+			var distance: int = absi(player_cell.x - cell.x) + absi(player_cell.y - cell.y)
+			if distance <= DETECTION_RANGE:
+				_state = State.AGGRO
+				queue_redraw()
+				aggro_entered.emit(self)
+			else:
+				return
+
+		if _move_cooldown <= 0.0:
+			var occ_checker: Callable = (
+				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+			)
+			_try_step_toward(player_cell, occ_checker)
 		return
 
-	if _state == State.IDLE:
+	if _state == State.IDLE or _state == State.AGGRO:
+		var entering_aggro: bool = _state == State.IDLE
 		_rusher_charge_direction = _direction_toward(player_cell)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
-		aggro_entered.emit(self)
+		if entering_aggro:
+			aggro_entered.emit(self)
 
 
 func _begin_rusher_stun() -> void:
@@ -576,6 +606,7 @@ func _step_exploder(
 	delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
+	combat_manager_override: Node,
 	occupancy_override: Callable
 ) -> void:
 	if _state == State.WARNING:
@@ -590,9 +621,13 @@ func _step_exploder(
 
 		_exploder_warning_timer = maxf(_exploder_warning_timer - delta, 0.0)
 		if _exploder_warning_timer <= 0.0:
-			_explode(target_player)
+			_explode(target_player, combat_manager_override)
 		return
 
+	var chebyshev_distance: int = maxi(
+		absi(cell.x - player_cell.x),
+		absi(cell.y - player_cell.y)
+	)
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 	if _state == State.IDLE:
 		if distance <= DETECTION_RANGE:
@@ -602,7 +637,7 @@ func _step_exploder(
 		else:
 			return
 
-	if distance <= ATTACK_RANGE:
+	if chebyshev_distance <= 1:
 		_exploder_warning_timer = EXPLODER_WARNING_DURATION
 		_exploder_warning_flash_timer = 0.15
 		_exploder_warning_flash_visible = true
@@ -617,7 +652,7 @@ func _step_exploder(
 		_try_step_toward(player_cell, occ_checker)
 
 
-func _explode(target_player: Node) -> void:
+func _explode(target_player: Node, combat_manager_override: Node = null) -> void:
 	if not is_alive():
 		return
 
@@ -631,8 +666,15 @@ func _explode(target_player: Node) -> void:
 				and target_player.has_method("get_max_hp"):
 			var hp_lost: int = int(target_player.get_max_hp()) - int(target_player.get_current_hp())
 			var damage: int = int(floor((5.0 + 0.25 * hp_lost) * _damage_multiplier))
-			if target_player.has_method("take_damage"):
-				target_player.take_damage(damage, self)
+			var active_combat: Node = (
+				combat_manager_override if combat_manager_override != null else _combat_manager
+			)
+			if active_combat != null and active_combat.has_method("resolve_attack"):
+				active_combat.resolve_attack(
+					self,
+					target_player,
+					damage
+				)
 
 	_is_dead = true
 	_state = State.DEAD
