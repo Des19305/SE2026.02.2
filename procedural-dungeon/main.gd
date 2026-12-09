@@ -989,8 +989,13 @@ func toggle_test_target_in_front() -> Node:
 func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> void:
 	if _combat_targets_by_cell.get(old_cell, null) == enemy:
 		_combat_targets_by_cell.erase(old_cell)
-	if is_instance_valid(enemy):
-		_combat_targets_by_cell[new_cell] = enemy
+	if not is_instance_valid(enemy):
+		return
+	# A charging Rusher can pass through another entity; keep that entity registered.
+	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
+	if occupant != null and occupant != enemy and is_instance_valid(occupant):
+		return
+	_combat_targets_by_cell[new_cell] = enemy
 
 
 func _on_enemy_aggro_entered(enemy: Node) -> void:

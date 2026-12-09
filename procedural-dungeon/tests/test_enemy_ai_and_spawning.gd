@@ -600,6 +600,80 @@ func test_rusher_telegraph_path_stops_at_blocked_cell() -> void:
 	combat.free()
 
 
+func test_rusher_telegraph_path_stops_before_player() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	var path: Array[Vector2i] = enemy.get_rusher_charge_path()
+	check(path == [Vector2i(6, 5), Vector2i(5, 5), Vector2i(4, 5)],
+		"Telegraph path should stop on the cell before the Player, not run past them")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_charge_passes_through_other_enemies_and_stops_at_wall() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(4, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var occupied := func(target_cell: Vector2i) -> bool:
+		return target_cell == Vector2i(6, 5) or target_cell == Vector2i(5, 5)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(8, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat, occupied)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_rusher_charge_path() == [Vector2i(7, 5), Vector2i(6, 5), Vector2i(5, 5)],
+		"Telegraph path should cross other entities and stop only at the locked door")
+	enemy.step_ai(0.6)
+	enemy.step_ai(0.1)
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() == Vector2i(6, 5) and enemy.get_state() == EnemyScript.State.CHARGING,
+		"Charge should pass through an occupied cell without stopping")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(4, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var occupied := func(target_cell: Vector2i) -> bool:
+		return target_cell == Vector2i(5, 5)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat, occupied)
+
+	enemy.step_ai(0.1)
+	enemy.step_ai(0.6)
+	for _i in 4:
+		enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should stun when it reaches the locked door")
+	check(enemy.get_cell() == Vector2i(6, 5),
+		"Rusher should not stay stacked on another entity after the charge ends")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
 func test_exploder_warning_and_square_explosion() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()

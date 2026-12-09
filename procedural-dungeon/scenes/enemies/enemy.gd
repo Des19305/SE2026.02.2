@@ -78,6 +78,7 @@ var _occupancy_checker: Callable = Callable()
 var _rusher_telegraph_timer: float = 0.0
 var _rusher_stun_timer: float = 0.0
 var _rusher_charge_direction: Vector2i = Vector2i.ZERO
+var _rusher_overlapping: bool = false
 var _exploder_warning_timer: float = 0.0
 var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
@@ -558,6 +559,9 @@ func _step_rusher(
 
 	if _state == State.CHARGING:
 		if _move_cooldown <= 0.0:
+			var occ_checker: Callable = (
+				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+			)
 			var next_cell: Vector2i = cell + _rusher_charge_direction
 			if target_player != null and is_instance_valid(target_player):
 				var target_cell: Vector2i = _read_entity_cell(target_player)
@@ -571,20 +575,15 @@ func _step_rusher(
 							target_player,
 							get_attack_damage()
 						)
-					_begin_rusher_stun()
+					_end_rusher_charge(occ_checker)
 					return
 
 			if not grid.is_walkable(next_cell):
-				_begin_rusher_stun()
+				_end_rusher_charge(occ_checker)
 				return
 
-			var occ_checker: Callable = (
-				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
-			)
-			if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
-				_begin_rusher_stun()
-				return
-
+			# Other entities do not block a charge; the rusher passes through them.
+			_rusher_overlapping = _is_cell_occupied(next_cell, occ_checker)
 			var old_cell := cell
 			cell = next_cell
 			facing_direction = _rusher_charge_direction
@@ -616,6 +615,7 @@ func _step_rusher(
 		if entering_aggro:
 			_enter_aggro()
 		_rusher_charge_direction = _direction_toward(player_cell)
+		_rusher_overlapping = false
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
@@ -808,17 +808,50 @@ func _read_entity_cell(entity: Node) -> Vector2i:
 	return Vector2i.ZERO
 
 
-## Cells a rusher's charge will cross, starting next to it and stopping at the
-## first non-walkable cell (or after TELEGRAPH_MAX_CELLS).
-func get_rusher_charge_path() -> Array[Vector2i]:
+## Cells a rusher's charge will cross, starting next to it. Only the Player and
+## non-walkable cells (walls, locked doors) stop a charge; other entities are
+## passed through. Capped at TELEGRAPH_MAX_CELLS.
+func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 	var path: Array[Vector2i] = []
 	if grid == null or _rusher_charge_direction == Vector2i.ZERO:
 		return path
+	var target_player: Node = player_override if player_override != null else _player
+	var has_target: bool = target_player != null and is_instance_valid(target_player)
+	var target_cell: Vector2i = _read_entity_cell(target_player) if has_target else Vector2i.ZERO
 	var next_cell: Vector2i = cell + _rusher_charge_direction
-	while path.size() < TELEGRAPH_MAX_CELLS and grid.is_walkable(next_cell):
+	while path.size() < TELEGRAPH_MAX_CELLS:
+		if has_target and next_cell == target_cell:
+			break
+		if not grid.is_walkable(next_cell):
+			break
 		path.append(next_cell)
 		next_cell += _rusher_charge_direction
 	return path
+
+
+## Ends a charge. If the rusher stopped on a cell shared with another entity, it
+## settles back along its charge line onto the nearest free cell so that no two
+## entities stay stacked.
+func _end_rusher_charge(occ_checker: Callable) -> void:
+	if _rusher_overlapping:
+		var back: Vector2i = -_rusher_charge_direction
+		var candidate: Vector2i = cell + back
+		for _step in TELEGRAPH_MAX_CELLS:
+			if not grid.is_walkable(candidate):
+				break
+			if not _is_cell_occupied(candidate, occ_checker):
+				var old_cell := cell
+				cell = candidate
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				break
+			candidate += back
+	_rusher_overlapping = false
+	_begin_rusher_stun()
+
+
+func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:
+	return occ_checker.is_valid() and bool(occ_checker.call(target_cell))
 
 
 func _draw_rusher_telegraph() -> void:
