@@ -768,6 +768,19 @@ func _get_archetype_frames() -> Array[Rect2]:
 			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
 
 
+func _draw_atlas_sprite(region: Rect2, draw_size: Vector2, tint: Color = Color.WHITE) -> float:
+	var draw_position := Vector2(
+		-draw_size.x * 0.5,
+		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+	)
+	if _facing_left:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+	draw_texture_rect_region(_sprite_sheet, Rect2(draw_position, draw_size), region, tint)
+	if _facing_left:
+		draw_set_transform(Vector2.ZERO)
+	return draw_position.y
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -778,24 +791,12 @@ func _draw() -> void:
 		var frames := _get_archetype_frames()
 		var region: Rect2 = frames[_anim_frame % frames.size()]
 		var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
-		var draw_size := region.size * scale_factor
-		var dst_pos := Vector2(
-			-draw_size.x * 0.5,
-			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
-		)
-		var dst_rect := Rect2(dst_pos, draw_size)
 		var mod := Color.WHITE
 		if _state == State.WARNING and _exploder_warning_flash_visible:
 			mod = Color(1.6, 0.7, 1.6, 1.0)
 		elif _state == State.TELEGRAPH:
 			mod = Color(1.4, 0.75, 0.55, 1.0)
-		if _facing_left:
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
-			draw_texture_rect_region(_sprite_sheet, dst_rect, region, mod)
-			draw_set_transform(Vector2.ZERO)
-		else:
-			draw_texture_rect_region(_sprite_sheet, dst_rect, region, mod)
-		hp_y = dst_pos.y - 3.0
+		hp_y = _draw_atlas_sprite(region, region.size * scale_factor, mod) - 3.0
 	else:
 		var side := DungeonGrid.CELL_SIZE * 0.6
 		var fill_color: Color = BODY_COLOR

@@ -125,7 +125,7 @@ const CHORT_RUN_FRAMES: Array[Rect2] = [
 	Rect2(480, 273, 16, 23),
 ]
 
-# BOSS (ready for Boss Encounter integration) -> Big Demon (32x36)
+# BOSS -> Big Demon (32x36)
 const BIG_DEMON_IDLE_FRAMES: Array[Rect2] = [
 	Rect2(16, 428, 32, 36),
 	Rect2(48, 428, 32, 36),
