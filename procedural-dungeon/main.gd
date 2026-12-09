@@ -453,9 +453,10 @@ func _on_player_moved(cell: Vector2i) -> void:
 
 
 func _on_room_entered(room_index: int) -> void:
-	# Enemies of a room wake up only when the player walks in (room-grid runs).
+	# Reveal living enemies alongside their activation.
 	for enemy in _enemies_by_room.get(room_index, []):
-		if is_instance_valid(enemy):
+		if is_instance_valid(enemy) and enemy.is_alive():
+			enemy.show()
 			enemy.process_mode = Node.PROCESS_MODE_INHERIT
 	dungeon_renderer.queue_redraw()
 
@@ -715,21 +716,14 @@ func spawn_enemy(
 	target_cell: Vector2i,
 	initial_hp: int = EnemyScript.DEFAULT_MAX_HP
 ) -> Dictionary:
-	return _spawn_enemy_for_archetype(
-		target_cell,
-		initial_hp,
-		EnemyScript.Archetype.CRAWLER,
-		-1,
-		false
-	)
+	return _spawn_enemy_for_archetype(target_cell, initial_hp, EnemyScript.Archetype.CRAWLER)
 
 
 func _spawn_enemy_for_archetype(
 	target_cell: Vector2i,
 	initial_hp: int,
 	archetype: EnemyScript.Archetype,
-	room_index: int = -1,
-	dormant: bool = false
+	room_index: int = -1
 ) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
@@ -768,22 +762,30 @@ func _spawn_enemy_for_archetype(
 	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
 	enemy.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	_combat_targets_by_cell[target_cell] = enemy
+	_register_room_enemy(enemy, room_index)
 	dungeon_renderer.add_child(enemy)
-	if room_index == -1 and room_controller != null:
-		room_index = room_controller.room_at(target_cell)
-	if room_index != -1 and room_controller != null:
-		room_controller.register_enemy(enemy.get_instance_id(), room_index)
-	if room_index != -1:
-		if not _enemies_by_room.has(room_index):
-			_enemies_by_room[room_index] = []
-		_enemies_by_room[room_index].append(enemy)
-	if dormant:
-		enemy.process_mode = Node.PROCESS_MODE_DISABLED
 	return {
 		"ok": true,
 		"error": "",
 		"enemy": enemy,
 	}
+
+
+func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
+	if room_controller == null:
+		return
+	if room_index == -1:
+		room_index = room_controller.room_at(enemy.get_cell())
+	if room_index < 0 or room_index >= room_controller.rooms.size():
+		return
+
+	room_controller.register_enemy(enemy.get_instance_id(), room_index)
+	if not _enemies_by_room.has(room_index):
+		_enemies_by_room[room_index] = []
+	_enemies_by_room[room_index].append(enemy)
+	if is_room_grid_run() and room_controller.get_state(room_index) == RoomControllerScript.State.UNVISITED:
+		enemy.hide()
+		enemy.process_mode = Node.PROCESS_MODE_DISABLED
 
 
 func spawn_boss(
@@ -831,16 +833,8 @@ func spawn_boss(
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	boss = new_boss
+	_register_room_enemy(new_boss)
 	dungeon_renderer.add_child(new_boss)
-	if room_controller != null:
-		var boss_room_index: int = room_controller.room_at(target_cell)
-		if boss_room_index != -1:
-			room_controller.register_enemy(new_boss.get_instance_id(), boss_room_index)
-			if not _enemies_by_room.has(boss_room_index):
-				_enemies_by_room[boss_room_index] = []
-			_enemies_by_room[boss_room_index].append(new_boss)
-			if is_room_grid_run():
-				new_boss.process_mode = Node.PROCESS_MODE_DISABLED
 	return {
 		"ok": true,
 		"error": "",
@@ -868,7 +862,6 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 		boss_cell
 	)
 
-	var dormant := is_room_grid_run()
 	for room_index in rooms_var.size():
 		var room: Variant = rooms_var[room_index]
 		if not (room is Dictionary):
@@ -912,8 +905,7 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 				candidates[idx],
 				initial_hp,
 				archetype,
-				room_index,
-				dormant
+				room_index
 			)
 			if res.get("ok", false) and res.get("enemy") != null:
 				var enemy: Node = res["enemy"]
