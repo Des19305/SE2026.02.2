@@ -21,7 +21,6 @@ const ATTACK_RANGE: int = 1
 const BASE_ATTACK_DAMAGE: int = 10
 const MOVE_INTERVAL: float = 0.5
 const ATTACK_INTERVAL: float = 1.0
-const SPITTER_ATTACK_INTERVAL: float = 2.0
 const RUSHER_TELEGRAPH_DURATION: float = 0.6
 const RUSHER_STUN_DURATION: float = 1.0
 const EXPLODER_WARNING_DURATION: float = 1.5
@@ -59,6 +58,7 @@ var _archetype: Archetype = Archetype.CRAWLER
 var _move_cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_damage: int = BASE_ATTACK_DAMAGE
+var _attack_speed: float = 1.0
 var _move_interval: float = MOVE_INTERVAL
 var _attack_interval: float = ATTACK_INTERVAL
 var _player: Node = null
@@ -120,6 +120,7 @@ func setup(
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_damage = BASE_ATTACK_DAMAGE
+	_attack_speed = 1.0
 	_move_interval = MOVE_INTERVAL
 	_attack_interval = ATTACK_INTERVAL
 	position = grid.cell_center(cell)
@@ -143,24 +144,32 @@ func _set_archetype(archetype: Archetype) -> void:
 	match _archetype:
 		Archetype.CRAWLER:
 			_attack_damage = BASE_ATTACK_DAMAGE
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.SPITTER:
 			_attack_damage = 1
+			_set_attack_speed(0.5)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = SPITTER_ATTACK_INTERVAL
 		Archetype.RUSHER:
 			_attack_damage = 2
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.POISON_SLIME:
 			_attack_damage = 0
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
 		Archetype.EXPLODER:
 			_attack_damage = 0
+			_set_attack_speed(1.0)
 			_move_interval = MOVE_INTERVAL
-			_attack_interval = ATTACK_INTERVAL
+
+
+func _set_attack_speed(new_attack_speed: float) -> void:
+	_attack_speed = new_attack_speed
+	if _attack_speed > 0.0:
+		_attack_interval = 1.0 / _attack_speed
+	else:
+		_attack_interval = ATTACK_INTERVAL
 
 
 func get_current_hp() -> int:
@@ -193,18 +202,72 @@ func get_attack_range() -> int:
 	return ATTACK_RANGE
 
 
+func get_detection_range() -> int:
+	return DETECTION_RANGE
+
+
+func _enter_aggro() -> void:
+	if _state != State.IDLE:
+		return
+	_state = State.AGGRO
+	queue_redraw()
+	aggro_entered.emit(self)
+
+
 func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
 	if _archetype == Archetype.SPITTER:
-		return maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+		return (
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+			and _has_line_of_sight(target_cell)
+		)
 	var distance: int = absi(target_cell.x - cell.x) + absi(target_cell.y - cell.y)
 	return distance <= get_attack_range()
 
 
+func _has_line_of_sight(target_cell: Vector2i) -> bool:
+	if grid == null:
+		return false
+
+	var dx: int = target_cell.x - cell.x
+	var dy: int = target_cell.y - cell.y
+	var abs_dx: int = absi(dx)
+	var abs_dy: int = absi(dy)
+	var sx: int = signi(dx)
+	var sy: int = signi(dy)
+	var x: int = cell.x
+	var y: int = cell.y
+	var error: int = abs_dx - abs_dy
+
+	while x != target_cell.x or y != target_cell.y:
+		var doubled_error: int = 2 * error
+		if doubled_error > -abs_dy:
+			error -= abs_dy
+			x += sx
+		if doubled_error < abs_dx:
+			error += abs_dx
+			y += sy
+
+		var step: Vector2i = Vector2i(x, y)
+		if step == target_cell:
+			return true
+		if not grid.is_walkable(step):
+			return false
+	return true
+
+
 func get_attack_cooldown() -> float:
 	return _attack_cooldown
+
+
+func get_attack_speed() -> float:
+	return _attack_speed
+
+
+func get_attack_interval() -> float:
+	return _attack_interval
 
 
 func get_move_cooldown() -> float:
@@ -252,6 +315,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		if _archetype == Archetype.POISON_SLIME:
 			_spawn_poison_pool()
 		died.emit(source)
+	elif _state == State.IDLE:
+		_enter_aggro()
 	queue_redraw()
 
 	return {
@@ -297,7 +362,13 @@ func step_ai(
 
 	match _archetype:
 		Archetype.SPITTER:
-			_step_spitter(delta, target_player, player_cell, combat_manager_override)
+			_step_spitter(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
 			return
 		Archetype.RUSHER:
 			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
@@ -310,10 +381,8 @@ func step_ai(
 			return
 
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
@@ -349,10 +418,8 @@ func _step_crawler(
 ) -> void:
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
@@ -381,7 +448,8 @@ func _step_spitter(
 	delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
-	combat_manager_override: Node
+	combat_manager_override: Node,
+	occupancy_override: Callable
 ) -> void:
 	var dx: int = player_cell.x - cell.x
 	var dy: int = player_cell.y - cell.y
@@ -389,14 +457,12 @@ func _step_spitter(
 
 	if _state == State.IDLE:
 		var manhattan_distance: int = absi(dx) + absi(dy)
-		if manhattan_distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
-	if chebyshev_distance <= 2:
+	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
 		facing_direction = _closest_eight_direction(player_cell)
 		queue_redraw()
@@ -417,7 +483,10 @@ func _step_spitter(
 
 	if _move_cooldown <= 0.0:
 		_state = State.AGGRO
-		_try_step_toward(player_cell, _occupancy_checker)
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
 
 
 func _step_rusher(
@@ -482,15 +551,24 @@ func _step_rusher(
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
 	if not aligned:
+		if _state == State.AGGRO:
+			if _move_cooldown <= 0.0:
+				var occ_checker: Callable = (
+					occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+				)
+				_try_step_toward(player_cell, occ_checker)
+			return
 		_state = State.IDLE
 		return
 
-	if _state == State.IDLE:
+	if _state == State.IDLE or _state == State.AGGRO:
+		var was_idle: bool = _state == State.IDLE
 		_rusher_charge_direction = _direction_toward(player_cell)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
-		aggro_entered.emit(self)
+		if was_idle:
+			aggro_entered.emit(self)
 
 
 func _begin_rusher_stun() -> void:
@@ -550,10 +628,8 @@ func _step_exploder(
 
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 

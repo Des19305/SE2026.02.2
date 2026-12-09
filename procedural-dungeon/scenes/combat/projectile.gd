@@ -13,8 +13,6 @@ const BODY_COLOR := Color("#88c0d0")
 const RADIUS: float = 5.0
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
-var _sprite_sheet: Texture2D = null
-
 var owner_actor: Node = null
 var direction: Vector2i = Vector2i.ZERO
 var velocity_dir: Vector2 = Vector2.ZERO
@@ -30,6 +28,7 @@ var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
+var _sprite_sheet: Texture2D = null
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -74,6 +73,8 @@ func setup(
 
 	position = new_grid.cell_center(cell)
 	_active = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -197,25 +198,19 @@ func _despawn() -> void:
 		queue_free()
 
 
-func _ready() -> void:
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_sprite_sheet = Atlas.get_texture()
+func _get_sprite_rotation() -> float:
+	return velocity_dir.angle() + PI * 0.5
 
 
 func _draw() -> void:
 	if not _active:
 		return
-	if _sprite_sheet == null:
-		_sprite_sheet = Atlas.get_texture()
 	if _sprite_sheet != null:
 		var region := Atlas.WEAPON_ARROW
 		var draw_size := region.size * 1.15
-		draw_set_transform(Vector2.ZERO, velocity_dir.angle() + PI * 0.5)
-		draw_texture_rect_region(
-			_sprite_sheet,
-			Rect2(-draw_size * 0.5, draw_size),
-			region
-		)
-		draw_set_transform(Vector2.ZERO, 0.0)
+		var rect := Rect2(-draw_size * 0.5, draw_size)
+		draw_set_transform(Vector2.ZERO, _get_sprite_rotation(), Vector2.ONE)
+		draw_texture_rect_region(_sprite_sheet, rect, region)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
 		draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)

@@ -10,6 +10,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -74,6 +75,7 @@ func test_detection_boundary_and_sticky_aggro() -> void:
 	var grid := _create_open_grid(30, Vector2i(2, 2))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(8, 2), 30)  # Manhattan distance = 6 (> 5)
@@ -110,6 +112,7 @@ func test_grid_movement_pursuit_and_obstacle_avoidance() -> void:
 	var grid := _create_open_grid(30, Vector2i(2, 2), walls)
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 
 	var blocker := EnemyScript.new()
@@ -152,6 +155,7 @@ func test_melee_attack_cooldown_and_combat_manager_integration() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var resolved_hits: Array = []
 	combat.attack_resolved.connect(
@@ -210,11 +214,16 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(9, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
+	check(enemy.get_attack_speed() == 0.5,
+		"Spitter should retain a 0.50 AS attack speed")
+	check(enemy.get_attack_interval() == 2.0,
+		"0.50 AS should derive the existing 1-AS-per-second interval convention")
 
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.AGGRO,
@@ -234,7 +243,7 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 
 	enemy.step_ai(1.0)
 	check(player.get_current_hp() == 99,
-		"Spitter 0.50 AS should block a hit before 2.0 seconds")
+		"Spitter should block a hit before 0.50 AS interval elapses")
 
 	enemy.step_ai(1.0)
 	check(player.get_current_hp() == 98,
@@ -266,6 +275,91 @@ func test_spitter_square_range_uses_chebyshev_distance() -> void:
 
 	enemy.free()
 	outside_player.free()
+	player.free()
+	combat.free()
+
+
+func test_spitter_cannot_shoot_through_walls_or_locked_doors() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5), [Vector2i(6, 5)])
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+
+	check(not enemy.is_attack_target_in_range(player),
+		"Spitter must not shoot through a wall")
+	enemy.step_ai(0.1)
+	check(player.get_current_hp() == 100,
+		"Wall obstruction must prevent Spitter damage")
+
+	var open_grid := _create_open_grid(30, Vector2i(5, 5))
+	open_grid.set_cell_locked(Vector2i(6, 5), true)
+	var locked_player := PlayerScript.new()
+	locked_player.setup(open_grid)
+	var locked_enemy := EnemyScript.new()
+	locked_enemy.setup(open_grid, Vector2i(7, 5), 30)
+	locked_enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	locked_enemy.setup_ai(locked_player, combat)
+	check(not locked_enemy.is_attack_target_in_range(locked_player),
+		"Spitter must not shoot through a locked door")
+
+	locked_enemy.free()
+	locked_player.free()
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_locked_door_blocks_normal_movement_rusher_and_occupancy() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_locked_door/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var locked_door := Vector2i(-1, -1)
+	for i in main.room_controller.rooms.size():
+		if main.room_controller.room_doors[i].is_empty():
+			continue
+		locked_door = main.room_controller.room_doors[i][0]
+		break
+	check(locked_door != Vector2i(-1, -1),
+		"room-grid fixture should provide a door")
+	if locked_door != Vector2i(-1, -1):
+		main.dungeon_grid.set_cell_locked(locked_door, true)
+		check(main._is_cell_occupied_for_enemy(locked_door),
+			"Main occupancy callback should block locked doors")
+		check(not main.dungeon_grid.is_walkable(locked_door),
+			"locked door must remain non-walkable")
+		main.dungeon_grid.set_cell_locked(locked_door, false)
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_normal_enemy_movement_blocks_locked_door() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 5))
+	grid.set_cell_locked(Vector2i(7, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(8, 5), 30)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() != Vector2i(7, 5),
+		"normal Enemy movement must not enter a locked door")
+	check(not grid.is_walkable(Vector2i(7, 5)),
+		"locked door should remain unavailable to grid movement")
+
+	enemy.free()
 	player.free()
 	combat.free()
 
@@ -302,6 +396,34 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.IDLE,
 		"Rusher should leave stunned state after 1 second")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_charge_stops_at_locked_door() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(5, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should telegraph before charging")
+	enemy.step_ai(0.6)
+	check(enemy.get_state() == EnemyScript.State.CHARGING,
+		"Rusher should enter charge after telegraph")
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() == Vector2i(6, 5),
+		"Rusher must not enter a locked door")
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should stun when blocked by a locked door")
 
 	enemy.free()
 	player.free()
@@ -349,9 +471,9 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 	container.add_child(enemy)
 
 	enemy.take_damage(30, player)
-	var pool: PoisonPool = null
+	var pool: Node = null
 	for child in container.get_children():
-		if child is PoisonPool:
+		if child is PoisonPoolScript:
 			pool = child
 			break
 	check(pool != null, "Poison Slime should create a pool on death")
@@ -398,9 +520,9 @@ func test_run_reset_clears_poison_pool_and_slow() -> void:
 	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
 	enemy.take_damage(30, main.player)
 
-	var pool: PoisonPool = null
+	var pool: Node = null
 	for child in main.dungeon_renderer.get_children():
-		if child is PoisonPool:
+		if child is PoisonPoolScript:
 			pool = child
 			break
 	check(pool != null,
@@ -677,6 +799,10 @@ func test_seeded_enemy_type_selection() -> void:
 		"Spitter should use approved Issue #38 HP baseline")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 4,
 		"Rusher should use approved Issue #38 HP baseline")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 20,
+		"Poison Slime should use approved HP 20")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 20,
+		"Exploder should use approved HP 20")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 37,
 		"Boss-adjacent Crawler HP should use the approved 25% floor scaling")
 	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 5,
@@ -829,3 +955,87 @@ func test_simultaneous_detection_on_spawn_via_process_frame() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_ranged_damage_triggers_aggro_beyond_detection_range() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 2))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(10, 2), 30)  # Manhattan distance = 8 (> DETECTION_RANGE = 5)
+	enemy.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	enemy.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.IDLE, "distance 8 should start IDLE")
+	check(aggro_events.is_empty(), "distance 8 must not emit aggro_entered before damage")
+
+	var dmg_res: Dictionary = enemy.take_damage(5, player)
+	check(dmg_res.get("ok", false), "ranged damage should succeed")
+	check(enemy.get_state() == EnemyScript.State.AGGRO, "surviving ranged damage while IDLE must transition to AGGRO")
+	check(enemy.is_aggro(), "is_aggro() should be true after taking ranged damage")
+	check(aggro_events == [enemy], "aggro_entered should emit once when damaged from range")
+
+	enemy.step_ai(0.5)
+	check(enemy.get_cell().x < 10, "aggroed enemy must pursue player even from 8 cells away")
+	check_eq(aggro_events.size(), 1, "aggro_entered must not re-emit on subsequent AI step")
+
+	# Lethal hit on an IDLE enemy must transition to DEAD without emitting aggro_entered.
+	var lethal_enemy := EnemyScript.new()
+	lethal_enemy.setup(grid, Vector2i(9, 2), 10)
+	lethal_enemy.setup_ai(player, combat)
+	var lethal_aggro: Array = []
+	lethal_enemy.aggro_entered.connect(func(e: Node) -> void: lethal_aggro.append(e))
+	var lethal_res: Dictionary = lethal_enemy.take_damage(10, player)
+	check(lethal_res.get("defeated", false), "lethal hit should defeat enemy")
+	check(lethal_enemy.get_state() == EnemyScript.State.DEAD, "lethal hit must leave enemy DEAD")
+	check(lethal_aggro.is_empty(), "lethal hit must not emit aggro_entered")
+
+	lethal_enemy.free()
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_off_axis_ranged_damage_emits_aggro_once() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 2))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var rusher := EnemyScript.new()
+	rusher.setup(grid, Vector2i(8, 4), 10)  # Off-axis (dx=-6, dy=-2), Manhattan distance = 8
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	rusher.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	rusher.step_ai(0.5)
+	check(rusher.get_state() == EnemyScript.State.IDLE, "off-axis Rusher should start IDLE")
+	check_eq(aggro_events.size(), 0, "off-axis IDLE Rusher must not emit aggro_entered")
+
+	var dmg_res: Dictionary = rusher.take_damage(1, player)
+	check(dmg_res.get("ok", false), "ranged damage on Rusher should succeed")
+	check(rusher.get_state() == EnemyScript.State.AGGRO, "surviving ranged damage must transition Rusher to AGGRO")
+	check_eq(aggro_events.size(), 1, "ranged damage must emit aggro_entered exactly once")
+
+	var reached_telegraph := false
+	for _i in 12:
+		rusher.step_ai(0.5)
+		check(rusher.get_state() != EnemyScript.State.IDLE, "AGGRO Rusher must never drop back to IDLE while aligning")
+		check_eq(aggro_events.size(), 1, "aggro_entered must remain strictly 1 during off-axis pursuit and alignment")
+		if rusher.get_state() == EnemyScript.State.TELEGRAPH:
+			reached_telegraph = true
+			break
+
+	check(reached_telegraph, "AGGRO Rusher should align with player and enter TELEGRAPH")
+	check_eq(aggro_events.size(), 1, "total aggro_entered emissions must remain strictly 1")
+
+	rusher.free()
+	player.free()
+	combat.free()

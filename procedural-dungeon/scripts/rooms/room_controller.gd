@@ -197,3 +197,14 @@ func _clear_room(room_index: int) -> void:
 		grid.set_cell_locked(door, false)
 	room_cleared.emit(room_index)
 	doors_changed.emit()
+
+
+## Marks all non-cleared rooms as CLEARED and clears all door locks (e.g. after Boss defeat).
+func unlock_all_rooms() -> void:
+	if grid != null:
+		grid.clear_locks()
+	for i in rooms.size():
+		if _states[i] != State.CLEARED:
+			_states[i] = State.CLEARED
+			room_cleared.emit(i)
+	doors_changed.emit()

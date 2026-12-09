@@ -61,6 +61,7 @@ const PLAYER_RUN_FRAMES: Array[Rect2] = [
 	Rect2(224, 36, 16, 28),
 	Rect2(240, 36, 16, 28),
 ]
+const PLAYER_HIT_FRAMES: Array[Rect2] = [Rect2(256, 36, 16, 28)]
 
 # --- Projectile: Arrow (7x21 source pixels, pointing UP) ---
 const WEAPON_ARROW := Rect2(324, 202, 7, 21)
