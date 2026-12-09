@@ -4,7 +4,7 @@ extends Enemy
 
 const BOSS_MAX_HP: int = 100
 const BOSS_ATTACK_DAMAGE: int = 15
-const BOSS_DETECTION_RANGE: int = 5
+const BOSS_DETECTION_RANGE: int = 16
 const BOSS_BODY_COLOR := Color("#ebcb8b")
 const BOSS_AGGRO_COLOR := Color("#bf616a")
 const BOSS_BORDER_COLOR := Color("#eceff4")
@@ -23,6 +23,10 @@ func setup(
 	if result.get("ok", false):
 		_attack_damage = BOSS_ATTACK_DAMAGE
 	return result
+
+
+func get_detection_range() -> int:
+	return BOSS_DETECTION_RANGE
 
 
 func _draw() -> void:

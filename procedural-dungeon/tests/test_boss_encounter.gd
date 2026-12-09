@@ -420,3 +420,88 @@ func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func _create_open_boss_test_grid(width: int, height: int, start_cell: Vector2i, boss_cell: Vector2i) -> DungeonGrid:
+	var tiles := []
+	for y in height:
+		var row := []
+		for x in width:
+			var is_border: bool = (x == 0 or y == 0 or x == width - 1 or y == height - 1)
+			row.append(0 if is_border else 1)
+		tiles.append(row)
+	var dungeon := {
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": width,
+		"height": height,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": start_cell,
+		"boss_cell": boss_cell,
+	}
+	return GridScript.from_dungeon(dungeon)["grid"]
+
+
+func test_boss_detects_player_from_boss_room_entrance() -> void:
+	const PlayerScript := preload("res://scenes/player/player.gd")
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+
+	check(BossScript.BOSS_DETECTION_RANGE >= 16, "BOSS_DETECTION_RANGE must cover full 13x9 Boss Room")
+
+	# Boss at center of a 13x9 room (offset +1 border): center (7, 5), far entrance/corner at (1, 1) (distance = 10).
+	var grid := _create_open_boss_test_grid(15, 11, Vector2i(1, 1), Vector2i(7, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(7, 5))
+	boss.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	boss.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	check_eq(boss.get_detection_range(), BossScript.BOSS_DETECTION_RANGE, "Boss must use BOSS_DETECTION_RANGE")
+	boss.step_ai(0.5)
+	check(boss.get_state() == BossScript.State.AGGRO, "Boss must enter AGGRO when player is at 13x9 Boss Room entrance (distance 10)")
+	check(aggro_events == [boss], "Boss must emit aggro_entered on detection")
+
+	boss.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_aggros_when_damaged_from_range() -> void:
+	const PlayerScript := preload("res://scenes/player/player.gd")
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+
+	# Place player 18 cells away (> BOSS_DETECTION_RANGE = 16) so Boss starts IDLE.
+	var grid := _create_open_boss_test_grid(24, 11, Vector2i(2, 5), Vector2i(20, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(20, 5))
+	boss.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	boss.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	boss.step_ai(0.5)
+	check(boss.get_state() == BossScript.State.IDLE, "Boss beyond BOSS_DETECTION_RANGE should start IDLE")
+	check(aggro_events.is_empty(), "IDLE boss must not emit aggro_entered before damage")
+
+	var dmg_res: Dictionary = boss.take_damage(10, player)
+	check(dmg_res.get("ok", false), "Ranged damage against Boss should succeed")
+	check(boss.get_state() == BossScript.State.AGGRO, "Boss must transition to AGGRO when damaged while IDLE")
+	check(boss.is_aggro(), "Boss is_aggro() should be true after ranged hit")
+	check(aggro_events == [boss], "Boss must emit aggro_entered when damaged from range")
+
+	boss.step_ai(0.5)
+	check(boss.get_cell().x < 20, "Aggroed Boss must pursue player after taking ranged damage")
+	check_eq(aggro_events.size(), 1, "aggro_entered must not re-emit on subsequent AI step")
+
+	boss.free()
+	player.free()
+	combat.free()

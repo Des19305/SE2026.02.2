@@ -955,3 +955,87 @@ func test_simultaneous_detection_on_spawn_via_process_frame() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_ranged_damage_triggers_aggro_beyond_detection_range() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 2))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(10, 2), 30)  # Manhattan distance = 8 (> DETECTION_RANGE = 5)
+	enemy.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	enemy.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.IDLE, "distance 8 should start IDLE")
+	check(aggro_events.is_empty(), "distance 8 must not emit aggro_entered before damage")
+
+	var dmg_res: Dictionary = enemy.take_damage(5, player)
+	check(dmg_res.get("ok", false), "ranged damage should succeed")
+	check(enemy.get_state() == EnemyScript.State.AGGRO, "surviving ranged damage while IDLE must transition to AGGRO")
+	check(enemy.is_aggro(), "is_aggro() should be true after taking ranged damage")
+	check(aggro_events == [enemy], "aggro_entered should emit once when damaged from range")
+
+	enemy.step_ai(0.5)
+	check(enemy.get_cell().x < 10, "aggroed enemy must pursue player even from 8 cells away")
+	check_eq(aggro_events.size(), 1, "aggro_entered must not re-emit on subsequent AI step")
+
+	# Lethal hit on an IDLE enemy must transition to DEAD without emitting aggro_entered.
+	var lethal_enemy := EnemyScript.new()
+	lethal_enemy.setup(grid, Vector2i(9, 2), 10)
+	lethal_enemy.setup_ai(player, combat)
+	var lethal_aggro: Array = []
+	lethal_enemy.aggro_entered.connect(func(e: Node) -> void: lethal_aggro.append(e))
+	var lethal_res: Dictionary = lethal_enemy.take_damage(10, player)
+	check(lethal_res.get("defeated", false), "lethal hit should defeat enemy")
+	check(lethal_enemy.get_state() == EnemyScript.State.DEAD, "lethal hit must leave enemy DEAD")
+	check(lethal_aggro.is_empty(), "lethal hit must not emit aggro_entered")
+
+	lethal_enemy.free()
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_off_axis_ranged_damage_emits_aggro_once() -> void:
+	var grid := _create_open_grid(30, Vector2i(2, 2))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var rusher := EnemyScript.new()
+	rusher.setup(grid, Vector2i(8, 4), 10)  # Off-axis (dx=-6, dy=-2), Manhattan distance = 8
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	rusher.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	rusher.step_ai(0.5)
+	check(rusher.get_state() == EnemyScript.State.IDLE, "off-axis Rusher should start IDLE")
+	check_eq(aggro_events.size(), 0, "off-axis IDLE Rusher must not emit aggro_entered")
+
+	var dmg_res: Dictionary = rusher.take_damage(1, player)
+	check(dmg_res.get("ok", false), "ranged damage on Rusher should succeed")
+	check(rusher.get_state() == EnemyScript.State.AGGRO, "surviving ranged damage must transition Rusher to AGGRO")
+	check_eq(aggro_events.size(), 1, "ranged damage must emit aggro_entered exactly once")
+
+	var reached_telegraph := false
+	for _i in 12:
+		rusher.step_ai(0.5)
+		check(rusher.get_state() != EnemyScript.State.IDLE, "AGGRO Rusher must never drop back to IDLE while aligning")
+		check_eq(aggro_events.size(), 1, "aggro_entered must remain strictly 1 during off-axis pursuit and alignment")
+		if rusher.get_state() == EnemyScript.State.TELEGRAPH:
+			reached_telegraph = true
+			break
+
+	check(reached_telegraph, "AGGRO Rusher should align with player and enter TELEGRAPH")
+	check_eq(aggro_events.size(), 1, "total aggro_entered emissions must remain strictly 1")
+
+	rusher.free()
+	player.free()
+	combat.free()

@@ -191,6 +191,18 @@ func get_attack_range() -> int:
 	return ATTACK_RANGE
 
 
+func get_detection_range() -> int:
+	return DETECTION_RANGE
+
+
+func _enter_aggro() -> void:
+	if _state != State.IDLE:
+		return
+	_state = State.AGGRO
+	queue_redraw()
+	aggro_entered.emit(self)
+
+
 func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
@@ -292,6 +304,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		if _archetype == Archetype.POISON_SLIME:
 			_spawn_poison_pool()
 		died.emit(source)
+	elif _state == State.IDLE:
+		_enter_aggro()
 	queue_redraw()
 
 	return {
@@ -351,10 +365,8 @@ func step_ai(
 			return
 
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
@@ -390,10 +402,8 @@ func _step_crawler(
 ) -> void:
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
@@ -431,10 +441,8 @@ func _step_spitter(
 
 	if _state == State.IDLE:
 		var manhattan_distance: int = absi(dx) + absi(dy)
-		if manhattan_distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
@@ -527,15 +535,24 @@ func _step_rusher(
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
 	if not aligned:
+		if _state == State.AGGRO:
+			if _move_cooldown <= 0.0:
+				var occ_checker: Callable = (
+					occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+				)
+				_try_step_toward(player_cell, occ_checker)
+			return
 		_state = State.IDLE
 		return
 
-	if _state == State.IDLE:
+	if _state == State.IDLE or _state == State.AGGRO:
+		var was_idle: bool = _state == State.IDLE
 		_rusher_charge_direction = _direction_toward(player_cell)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
-		aggro_entered.emit(self)
+		if was_idle:
+			aggro_entered.emit(self)
 
 
 func _begin_rusher_stun() -> void:
@@ -595,10 +612,8 @@ func _step_exploder(
 
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 	if _state == State.IDLE:
-		if distance <= DETECTION_RANGE:
-			_state = State.AGGRO
-			queue_redraw()
-			aggro_entered.emit(self)
+		if distance <= get_detection_range():
+			_enter_aggro()
 		else:
 			return
 
