@@ -254,6 +254,28 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	combat.free()
 
 
+func test_spitter_flips_sprite_when_shooting_left() -> void:
+	var grid := _create_open_grid(10, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+
+	check(not enemy._facing_left, "Spitter should start with an unflipped sprite")
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.SHOOTING, "Spitter should shoot in place")
+	check(player.get_current_hp() == 99, "Spitter should hit the Player to its left")
+	check(enemy.facing_direction == Vector2i.LEFT, "Spitter should aim left")
+	check(enemy._facing_left, "A leftward shot should flip the Spitter sprite")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
 func test_spitter_square_range_uses_chebyshev_distance() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
@@ -400,6 +422,29 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	enemy.free()
 	player.free()
 	combat.free()
+
+
+func test_rusher_flips_sprite_when_charging_left() -> void:
+	var grid := _create_open_grid(10, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, null)
+
+	check(not enemy._facing_left, "Rusher should start with an unflipped sprite")
+	enemy.step_ai(0.1)
+	check(enemy._facing_left, "A leftward telegraph should flip the Rusher sprite")
+	enemy.step_ai(EnemyScript.RUSHER_TELEGRAPH_DURATION)
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.CHARGING, "Rusher should be charging")
+	check(enemy.get_cell() == Vector2i(5, 5), "Rusher should have charged one cell left")
+	check(enemy.facing_direction == Vector2i.LEFT, "Rusher should face left")
+	check(enemy._facing_left, "Charging left should keep the Rusher sprite flipped")
+
+	enemy.free()
+	player.free()
 
 
 func test_rusher_charge_stops_at_locked_door() -> void:

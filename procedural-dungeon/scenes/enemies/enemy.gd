@@ -116,7 +116,7 @@ func setup(
 	_exploder_warning_flash_visible = false
 	_damage_multiplier = 1.0
 	_pool_damage_multiplier = 1.0
-	facing_direction = Vector2i.DOWN
+	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_damage = BASE_ATTACK_DAMAGE
@@ -464,7 +464,7 @@ func _step_spitter(
 
 	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
-		facing_direction = _closest_eight_direction(player_cell)
+		_set_facing(_closest_eight_direction(player_cell))
 		queue_redraw()
 		if _attack_cooldown <= 0.0:
 			var active_combat: Node = (
@@ -542,7 +542,7 @@ func _step_rusher(
 
 			var old_cell := cell
 			cell = next_cell
-			facing_direction = _rusher_charge_direction
+			_set_facing(_rusher_charge_direction)
 			position = grid.cell_center(cell)
 			_move_cooldown = 0.05
 			queue_redraw()
@@ -564,6 +564,7 @@ func _step_rusher(
 	if _state == State.IDLE or _state == State.AGGRO:
 		var was_idle: bool = _state == State.IDLE
 		_rusher_charge_direction = _direction_toward(player_cell)
+		_set_facing(_rusher_charge_direction)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
@@ -716,11 +717,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 
 		var old_cell := cell
 		cell = next_cell
-		facing_direction = dir
-		if dir.x < 0:
-			_facing_left = true
-		elif dir.x > 0:
-			_facing_left = false
+		_set_facing(dir)
 		position = grid.cell_center(cell)
 		_move_cooldown = _move_interval
 		queue_redraw()
@@ -730,17 +727,19 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 	return false
 
 
+func _set_facing(dir: Vector2i) -> void:
+	facing_direction = dir
+	if dir.x != 0:
+		_facing_left = dir.x < 0
+
+
 func _update_facing(target_cell: Vector2i) -> void:
 	var dx: int = target_cell.x - cell.x
 	var dy: int = target_cell.y - cell.y
-	if dx < 0:
-		_facing_left = true
-	elif dx > 0:
-		_facing_left = false
 	if absi(dx) >= absi(dy) and dx != 0:
-		facing_direction = Vector2i(signi(dx), 0)
+		_set_facing(Vector2i(signi(dx), 0))
 	elif dy != 0:
-		facing_direction = Vector2i(0, signi(dy))
+		_set_facing(Vector2i(0, signi(dy)))
 
 
 func _read_entity_cell(entity: Node) -> Vector2i:
