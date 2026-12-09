@@ -520,3 +520,175 @@ func test_boss_aggros_when_damaged_from_range() -> void:
 	boss.free()
 	player.free()
 	combat.free()
+
+
+func test_boss_ranged_spread_attack_respects_iframes() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	var PlayerScript := preload("res://scenes/player/player.gd")
+
+	var tiles: Array = []
+	for y in range(11):
+		var row: Array = []
+		for x in range(11):
+			row.append(0 if (x == 0 or y == 0 or x == 10 or y == 10) else 1)
+		tiles.append(row)
+	var grid: DungeonGrid = GridScript.from_dungeon({
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": 11,
+		"height": 11,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(1, 5),
+		"boss_cell": Vector2i(6, 5),
+	})["grid"]
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(2, 5)
+	player.position = grid.cell_center(player.cell)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(6, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+
+	var fired_batches: Array = []
+	boss_actor.ranged_attack_fired.connect(func(projs: Array) -> void: fired_batches.append(projs))
+	var telegraphed := [false]
+	boss_actor.ranged_telegraph_started.connect(func(_c: Vector2i) -> void: telegraphed[0] = true)
+
+	# Step 1: Aggro & start telegraph (distance = 4, clear LOS).
+	boss_actor.step_ai(0.05)
+	check(boss_actor.is_aggro(), "Boss must enter AGGRO within BOSS_DETECTION_RANGE")
+	check(telegraphed[0] and boss_actor.is_ranged_telegraphing(), "Boss must start ranged telegraph at range 4 with LOS")
+
+	# Step 2: Finish telegraph -> fires 3-way fan spread.
+	boss_actor.step_ai(BossScript.BOSS_RANGED_TELEGRAPH_DURATION + 0.05)
+	check(not boss_actor.is_ranged_telegraphing(), "Boss telegraph must complete")
+	check_eq(fired_batches.size(), 1, "Boss should fire one 3-way spread batch")
+	var projs: Array = fired_batches[0]
+	check_eq(projs.size(), 3, "Boss ranged attack must spawn 3 spread projectiles")
+
+	var hp_before: int = player.get_current_hp()
+	for p in projs:
+		if is_instance_valid(p):
+			p.advance(0.6)
+	check_eq(player.get_current_hp(), hp_before - BossScript.BOSS_RANGED_DAMAGE, "Center projectile must hit player via CombatManager")
+	check(player.is_invulnerable(), "Player must gain 0.5s i-frames after Boss projectile hit")
+
+	# Second hit during i-frames must be blocked.
+	var hp_after_first: int = player.get_current_hp()
+	var extra_res: Dictionary = combat.resolve_attack(boss_actor, player, BossScript.BOSS_RANGED_DAMAGE)
+	check(not extra_res.get("ok", true), "Damage during i-frames must be rejected by CombatManager")
+	check_eq(player.get_current_hp(), hp_after_first, "Player HP must not drop during i-frames")
+
+	for p in projs:
+		if is_instance_valid(p):
+			p.free()
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_and_health_bar_lifecycle() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_phase2_hud/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_ref: Node = main.boss
+	var banner: Control = main.hud.get_node("BossHealthBanner")
+	var bar: ProgressBar = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPBar")
+	var hp_label: Label = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPLabel")
+
+	check(not banner.visible, "BossHealthBanner must start hidden before Boss aggro")
+	check(not boss_ref.is_phase_two(), "Boss must start in Phase 1")
+	var p1_move: float = boss_ref.get_effective_move_interval()
+	var p1_atk: float = boss_ref.get_effective_attack_interval()
+
+	# Trigger Boss aggro.
+	boss_ref._state = boss_ref.State.AGGRO
+	boss_ref.aggro_entered.emit(boss_ref)
+	check(banner.visible, "BossHealthBanner must appear when Boss enters AGGRO")
+	check_eq(hp_label.text, "%d / %d" % [BossScript.BOSS_MAX_HP, BossScript.BOSS_MAX_HP], "BossHPLabel must show full HP")
+
+	# At exactly 50% HP (50/100), Boss must remain in Phase 1.
+	var phase_events: Array = []
+	boss_ref.phase_changed.connect(func(p: int) -> void: phase_events.append(p))
+	var exact_half_dmg: int = BossScript.BOSS_MAX_HP / 2
+	boss_ref.take_damage(exact_half_dmg, main.player)
+	check_eq(boss_ref.get_current_hp(), 50, "Boss HP should be 50 after 50 damage")
+	check(not boss_ref.is_phase_two(), "Boss must stay in Phase 1 at exactly 50% HP (50/100)")
+	check(phase_events.is_empty(), "phase_changed must not emit at 50/100 HP")
+
+	# Drop Boss strictly below 50% HP (49/100) -> Phase 2 + HUD update.
+	boss_ref.take_damage(1, main.player)
+	var expected_hp: int = 49
+
+	check(boss_ref.is_phase_two(), "Boss must enter Phase 2 strictly below 50% HP (49/100)")
+	check_eq(phase_events, [2], "phase_changed(2) must emit once")
+	check(boss_ref.get_effective_move_interval() < p1_move * 0.8, "Phase 2 move interval must be reduced by ~25-30%")
+	check(boss_ref.get_effective_attack_interval() < p1_atk * 0.8, "Phase 2 attack interval must be reduced by ~25-30%")
+	check_eq(int(bar.value), expected_hp, "BossHPBar value must update on health_changed")
+	check_eq(hp_label.text, "%d / %d" % [expected_hp, BossScript.BOSS_MAX_HP], "BossHPLabel must update on health_changed")
+
+	# Defeat Boss -> BossHealthBanner hides.
+	boss_ref.take_damage(expected_hp, main.player)
+	check(not banner.visible, "BossHealthBanner must hide when Boss dies")
+
+	# Replay -> BossHealthBanner remains hidden until aggro again.
+	var replay_res: Dictionary = main.replay_last_run()
+	check(replay_res.get("ok", false), "replay_last_run should succeed")
+	await tree.process_frame
+	check(not banner.visible, "BossHealthBanner must stay hidden after run replay until aggro")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_boss_diagonal_corner_walls_block_los_and_ranged_attack() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var tiles := []
+	for y in 9:
+		var row := []
+		for x in 9:
+			var is_border: bool = (x == 0 or y == 0 or x == 8 or y == 8)
+			row.append(0 if is_border else 1)
+		tiles.append(row)
+	# Place a single wall on one orthogonal corner cell (4, 5) between (5, 5) and (4, 4).
+	tiles[5][4] = 0
+	var grid: DungeonGrid = GridScript.from_dungeon({
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": 9,
+		"height": 9,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(3, 3),
+		"boss_cell": Vector2i(5, 5),
+	})["grid"]
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(5, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+
+	var telegraphed := [false]
+	boss_actor.ranged_telegraph_started.connect(func(_c: Vector2i) -> void: telegraphed[0] = true)
+
+	check(not boss_actor._has_line_of_sight(player.cell), "Diagonal corner wall at (4, 5) must block Boss LOS to (3, 3)")
+	boss_actor.step_ai(0.05)
+	check(boss_actor.is_aggro(), "Boss should still aggro within BOSS_DETECTION_RANGE")
+	check(not telegraphed[0] and not boss_actor.is_ranged_telegraphing(), "Boss must not start ranged telegraph when diagonal corner wall blocks LOS")
+
+	boss_actor.free()
+	player.free()
+	combat.free()

@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scenes/hud/hud.gd" id="1_hud"]
 
@@ -12,6 +12,20 @@ expand_margin_left = 8.0
 expand_margin_top = 8.0
 expand_margin_right = 8.0
 expand_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_boss_bar_bg"]
+bg_color = Color(0.14, 0.14, 0.18, 0.9)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_boss_bar_fill"]
+bg_color = Color(0.75, 0.24, 0.29, 1.0)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
 
 [node name="HUD" type="CanvasLayer" unique_id=1791590247]
 script = ExtResource("1_hud")
@@ -54,3 +68,45 @@ text = "Equipment:"
 layout_mode = 2
 visible = false
 text = ""
+
+[node name="BossHealthBanner" type="MarginContainer" parent="."]
+visible = false
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -180.0
+offset_top = 16.0
+offset_right = 180.0
+offset_bottom = 92.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="Background" type="Panel" parent="BossHealthBanner"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_hud")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="BossHealthBanner"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BossTitleLabel" type="Label" parent="BossHealthBanner/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+text = "BOSS"
+horizontal_alignment = 1
+
+[node name="BossHPBar" type="ProgressBar" parent="BossHealthBanner/VBoxContainer"]
+custom_minimum_size = Vector2(320, 18)
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_boss_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_boss_bar_fill")
+value = 100.0
+show_percentage = false
+
+[node name="BossHPLabel" type="Label" parent="BossHealthBanner/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+text = "100 / 100"
+horizontal_alignment = 1
