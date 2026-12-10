@@ -15,6 +15,7 @@ const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
 )
 const HUDScene := preload("res://scenes/hud/hud.tscn")
+const MinimapScript := preload("res://scenes/ui/minimap.gd")
 const DungeonGridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonRendererScript := preload(
 	"res://scenes/dungeon/dungeon_renderer.gd"
@@ -50,6 +51,7 @@ var inventory_ui
 var hotbar_ui
 var result_popup
 var ui_layer: CanvasLayer
+var minimap: MinimapScript
 var boss: Node = null
 var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
@@ -161,6 +163,10 @@ func _ready() -> void:
 	ui_layer.name = "InventoryAndHotbarUI"
 	add_child(ui_layer)
 
+	minimap = MinimapScript.new()
+	minimap.name = "Minimap"
+	ui_layer.add_child(minimap)
+
 	inventory_ui = InventoryUIScene.instantiate()
 	ui_layer.add_child(inventory_ui)
 	inventory_ui.setup(inventory_manager, item_database, player, equipment_manager)
@@ -176,6 +182,13 @@ func _ready() -> void:
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
 	start_run(42, DEFAULT_RUN_CONFIG)
+
+
+func _input(event: InputEvent) -> void:
+	# M toggles the minimap (room-grid runs).
+	if minimap != null and is_room_grid_run() and event.is_action_pressed("toggle_minimap"):
+		get_viewport().set_input_as_handled()
+		minimap.visible = not minimap.visible
 
 
 ## Opens the Inventory with E while the game runs. InventoryUI only processes
@@ -425,8 +438,14 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	room_controller.room_entered.connect(_on_room_entered)
-	room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
-	room_controller.room_cleared.connect(func(_room_index: int) -> void: dungeon_renderer.queue_redraw())
+	if dungeon_renderer != null:
+		room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
+	room_controller.room_cleared.connect(_on_room_cleared)
+	if minimap != null:
+		if is_room_grid_run():
+			minimap.setup(room_controller, Vector2i(grid.width, grid.height))
+		else:
+			minimap.setup(null, Vector2i.ZERO)
 
 
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
@@ -442,6 +461,8 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if room_controller == null:
 		return
 	room_controller.on_player_moved(cell)
+	if minimap != null and is_room_grid_run():
+		minimap.refresh()
 	if not is_room_grid_run() or _overview_held:
 		return
 	var room_index: int = room_controller.room_at(cell)
@@ -458,7 +479,17 @@ func _on_room_entered(room_index: int) -> void:
 		if is_instance_valid(enemy) and enemy.is_alive():
 			enemy.show()
 			enemy.process_mode = Node.PROCESS_MODE_INHERIT
-	dungeon_renderer.queue_redraw()
+	if dungeon_renderer != null:
+		dungeon_renderer.queue_redraw()
+	if minimap != null and is_room_grid_run():
+		minimap.refresh()
+
+
+func _on_room_cleared(_room_index: int) -> void:
+	if dungeon_renderer != null:
+		dungeon_renderer.queue_redraw()
+	if minimap != null and is_room_grid_run():
+		minimap.refresh()
 
 
 ## Camera for room-grid runs. Three views, all animated (zoom + slide):
