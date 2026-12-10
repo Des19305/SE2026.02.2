@@ -69,24 +69,24 @@ func test_m_key_toggles_the_minimap_only_during_room_grid_runs() -> void:
 	event.keycode = KEY_M
 	event.physical_keycode = KEY_M
 	event.pressed = true
-	tree.root.push_input(event)
+	main._input(event)
 	check(not main.minimap.visible, "M hides the minimap")
 	event.echo = true
-	tree.root.push_input(event)
+	main._input(event)
 	check(not main.minimap.visible, "holding M leaves the minimap hidden")
 	event.echo = false
 	event.pressed = false
-	tree.root.push_input(event)
+	main._input(event)
 	check(not main.minimap.visible, "releasing M leaves the minimap hidden")
 	event.pressed = true
-	tree.root.push_input(event)
+	main._input(event)
 	check(main.minimap.visible, "pressing M again shows the minimap")
 
 	main.run_manager.end_run(false, "switch layout")
 	var result := main.start_run(42, Main.STARTUP_RUN_CONFIG)
 	check(result["ok"], "BSP run should start: %s" % result["error"])
 	check(not main.minimap.visible, "minimap is hidden during BSP runs")
-	tree.root.push_input(event)
+	main._input(event)
 	check(not main.minimap.visible, "M leaves the minimap hidden during BSP runs")
 
 	main.free()
