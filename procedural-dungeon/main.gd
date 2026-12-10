@@ -1019,12 +1019,13 @@ func _reset_combat_state() -> void:
 
 
 func _clear_poison_pools() -> void:
-	if dungeon_renderer == null:
-		return
-	for child in dungeon_renderer.get_children():
-		if child != null and is_instance_valid(child) \
-				and child.has_method("clear_and_free"):
-			child.clear_and_free()
+	# Pools live under whatever node their enemy had, so find them by group, not by parent.
+	if is_inside_tree():
+		for pool in get_tree().get_nodes_in_group(PoisonPoolScript.GROUP_NAME):
+			if is_instance_valid(pool) and pool.has_method("clear_and_free"):
+				pool.clear_and_free()
+	if player != null and is_instance_valid(player):
+		player.clear_all_movement_slows()
 
 
 func _clear_combat_targets() -> void:
