@@ -2,6 +2,9 @@
 .godot/
 /android/
 
+# Local export output (CI builds into build/ and attaches zips to GitHub Releases)
+build/
+
 # 32rogues sprites (Seth Boyles): licence forbids redistribution, keep them local only.
 # Copy the pack into assets/32rogues/ to see sprites; without it the game uses flat colours.
 assets/32rogues/
