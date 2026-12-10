@@ -84,11 +84,8 @@ func is_active() -> bool:
 
 
 func is_alive() -> bool:
-	if not _active:
-		return false
-	if owner_actor != null and owner_actor.has_method("is_alive"):
-		return bool(owner_actor.is_alive())
-	return true
+	# An in-flight shot stays live after its owner dies or is freed.
+	return _active
 
 
 func get_cell() -> Vector2i:

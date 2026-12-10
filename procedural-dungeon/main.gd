@@ -22,13 +22,13 @@ const DungeonRendererScript := preload(
 const RoomGridGeneratorScript := preload(
 	"res://scripts/generation/room_grid_generator.gd"
 )
+const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
-const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 
 var run_manager
 var item_database: ItemDatabase
@@ -82,6 +82,7 @@ var records_dir := "user://runs"
 const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
+const DEFAULT_STARTUP_SEED: int = 42
 
 ## Config of the run started when the game opens: room-by-room layout.
 const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
@@ -162,7 +163,26 @@ func _ready() -> void:
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
-	start_run(42, DEFAULT_RUN_CONFIG)
+	start_run(_get_startup_seed(), DEFAULT_RUN_CONFIG)
+
+
+## Seed of the run started when the game opens: 42 unless a command-line arg
+## overrides it, e.g. `--seed=123` or `--seed=random` (editor: Debug > Customize
+## Run Instances > Main Run Args). Both engine args and user args (after `--`)
+## are checked, since the editor does not document where it puts them.
+func _get_startup_seed() -> int:
+	var args: PackedStringArray = OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	for arg in args:
+		if not arg.begins_with("--seed="):
+			continue
+		var value: String = arg.trim_prefix("--seed=")
+		if value == "random":
+			return SeedUtilsScript.new_seed()
+		var parsed: Dictionary = SeedUtilsScript.parse_seed(value)
+		if parsed.get("ok", false):
+			return int(parsed["seed"])
+		push_warning("Ignoring invalid --seed: %s" % parsed.get("error", value))
+	return DEFAULT_STARTUP_SEED
 
 
 ## Opens the Inventory with E while the game runs. InventoryUI only processes
@@ -969,8 +989,13 @@ func toggle_test_target_in_front() -> Node:
 func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> void:
 	if _combat_targets_by_cell.get(old_cell, null) == enemy:
 		_combat_targets_by_cell.erase(old_cell)
-	if is_instance_valid(enemy):
-		_combat_targets_by_cell[new_cell] = enemy
+	if not is_instance_valid(enemy):
+		return
+	# A charging Rusher can pass through another entity; keep that entity registered.
+	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
+	if occupant != null and occupant != enemy and is_instance_valid(occupant):
+		return
+	_combat_targets_by_cell[new_cell] = enemy
 
 
 func _on_enemy_aggro_entered(enemy: Node) -> void:
@@ -1071,3 +1096,6 @@ func _clear_combat_targets() -> void:
 	boss = null
 	_free_pending_defeated_boss()
 	_clearing_combat_targets = false
+	if is_inside_tree():
+		for projectile in get_tree().get_nodes_in_group(EnemyScript.ENEMY_PROJECTILE_GROUP):
+			projectile.queue_free()

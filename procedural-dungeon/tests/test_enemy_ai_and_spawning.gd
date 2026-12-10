@@ -210,16 +210,26 @@ func test_crawler_faces_player_and_attacks_forward_tile() -> void:
 	combat.free()
 
 
+func _active_projectiles(parent: Node) -> Array:
+	var active: Array = []
+	for child in parent.get_children():
+		if child is Projectile and child.is_active():
+			active.append(child)
+	return active
+
+
 func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
 	player.set_invulnerability_duration(0.0)
 	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(9, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
 	check(enemy.get_attack_speed() == 0.5,
 		"Spitter should retain a 0.50 AS attack speed")
 	check(enemy.get_attack_interval() == 2.0,
@@ -236,20 +246,98 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 		"Spitter should keep moving until it reaches square shooting range")
 
 	enemy.step_ai(0.1)
-	check(player.get_current_hp() == 99,
-		"Spitter should shoot for 1 damage within 5x5 square range")
 	check(enemy.get_state() == EnemyScript.State.SHOOTING,
 		"Spitter should remain in shooting state while in range")
-
-	enemy.step_ai(1.0)
+	check(player.get_current_hp() == 100,
+		"Spitter shot must not damage the Player instantly")
+	var shots: Array = _active_projectiles(parent)
+	check(shots.size() == 1, "Spitter should fire one projectile within 5x5 square range")
+	if shots.size() == 1:
+		check(shots[0].direction == Vector2i.LEFT,
+			"Spitter projectile should fly toward the Player")
+		shots[0].advance(0.5)
 	check(player.get_current_hp() == 99,
-		"Spitter should block a hit before 0.50 AS interval elapses")
+		"Spitter projectile should deal 1 damage when it reaches the Player")
 
 	enemy.step_ai(1.0)
-	check(player.get_current_hp() == 98,
-		"Spitter should shoot again after its independent interval")
+	check(_active_projectiles(parent).is_empty(),
+		"Spitter should not fire again before the 0.50 AS interval elapses")
 
-	enemy.free()
+	enemy.step_ai(1.0)
+	shots = _active_projectiles(parent)
+	check(shots.size() == 1,
+		"Spitter should shoot again after its independent interval")
+	if shots.size() == 1:
+		shots[0].advance(0.5)
+	check(player.get_current_hp() == 98,
+		"Second Spitter projectile should also deal 1 damage")
+
+	parent.free()
+	player.free()
+	combat.free()
+
+
+func test_spitter_projectile_can_be_dodged() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
+	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
+
+	enemy.step_ai(0.1)
+	var shots: Array = _active_projectiles(parent)
+	check(shots.size() == 1, "Spitter should fire a projectile at an aligned Player")
+	if shots.size() == 1:
+		var projectile: Projectile = shots[0]
+		check(projectile.speed < Projectile.SPEED,
+			"Spitter projectile should be slower than the Player's")
+		projectile.advance(0.1)
+		check(projectile.is_active(),
+			"Spitter projectile should still be in flight after 0.1s")
+		player.cell = Vector2i(5, 4)
+		projectile.advance(1.0)
+		check(player.get_current_hp() == 100,
+			"Player who stepped out of the line of fire should not be hit")
+		check(not projectile.is_active(),
+			"Dodged projectile should expire at the end of its range")
+
+	parent.free()
+	player.free()
+	combat.free()
+
+
+func test_spitter_projectile_stops_at_wall() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
+	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
+
+	enemy.step_ai(0.1)
+	var shots: Array = _active_projectiles(parent)
+	check(shots.size() == 1, "Spitter should fire a projectile at an aligned Player")
+	if shots.size() == 1:
+		# Wall appears between the Spitter and the Player after the shot leaves.
+		grid.set_cell_locked(Vector2i(6, 5), true)
+		shots[0].advance(1.0)
+		check(player.get_current_hp() == 100,
+			"Projectile must be blocked by a locked door in its path")
+		check(not shots[0].is_active(),
+			"Projectile blocked by a locked door should despawn")
+
+	parent.free()
 	player.free()
 	combat.free()
 
@@ -480,6 +568,106 @@ func test_rusher_pursues_diagonally_aligns_and_charges() -> void:
 		"Aligned Rusher charge should deal 2 damage")
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Aligned Rusher charge should preserve stun behavior")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_telegraph_path_stops_at_blocked_cell() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(4, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	check(enemy.get_rusher_charge_path().is_empty(),
+		"Rusher should have no telegraph path before it telegraphs")
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should telegraph when Player is in the same row")
+	var path: Array[Vector2i] = enemy.get_rusher_charge_path()
+	check(path == [Vector2i(6, 5), Vector2i(5, 5)],
+		"Telegraph path should run toward the Player and stop before the locked door")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_telegraph_path_stops_before_player() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	var path: Array[Vector2i] = enemy.get_rusher_charge_path()
+	check(path == [Vector2i(6, 5), Vector2i(5, 5), Vector2i(4, 5)],
+		"Telegraph path should stop on the cell before the Player, not run past them")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_charge_passes_through_other_enemies_and_stops_at_wall() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(4, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var occupied := func(target_cell: Vector2i) -> bool:
+		return target_cell == Vector2i(6, 5) or target_cell == Vector2i(5, 5)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(8, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat, occupied)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_rusher_charge_path() == [Vector2i(7, 5), Vector2i(6, 5), Vector2i(5, 5)],
+		"Telegraph path should cross other entities and stop only at the locked door")
+	enemy.step_ai(0.6)
+	enemy.step_ai(0.1)
+	enemy.step_ai(0.1)
+	check(enemy.get_cell() == Vector2i(6, 5) and enemy.get_state() == EnemyScript.State.CHARGING,
+		"Charge should pass through an occupied cell without stopping")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(4, 5), true)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var occupied := func(target_cell: Vector2i) -> bool:
+		return target_cell == Vector2i(5, 5)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat, occupied)
+
+	enemy.step_ai(0.1)
+	enemy.step_ai(0.6)
+	for _i in 4:
+		enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should stun when it reaches the locked door")
+	check(enemy.get_cell() == Vector2i(6, 5),
+		"Rusher should not stay stacked on another entity after the charge ends")
 
 	enemy.free()
 	player.free()

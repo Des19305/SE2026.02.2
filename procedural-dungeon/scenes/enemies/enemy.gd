@@ -3,6 +3,7 @@ extends Node2D
 ## Reusable grid-based enemy actor (docs/architecture.md, section 7.4).
 
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 
 signal health_changed(current_hp: int, max_hp: int)
 signal died(source: Node)
@@ -23,10 +24,22 @@ const RUSHER_TELEGRAPH_DURATION: float = 0.6
 const RUSHER_STUN_DURATION: float = 1.0
 const EXPLODER_WARNING_DURATION: float = 1.5
 const POISON_POOL_DURATION: float = 5.0
+## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
+const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
+const SPITTER_PROJECTILE_RANGE_CELLS: float = 4.0
+const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
+const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
 const TEXT_COLOR := Color("#eceff4")
+const TELEGRAPH_COLOR := Color("#bf616a")
+const STUN_COLOR := Color("#ebcb8b")
+const STUNNED_BODY_COLOR := Color("#7b6a6d")
+const EXPLOSION_AREA_COLOR := Color("#d8a6ff")
+const TELEGRAPH_MAX_CELLS: int = 12
+const STUN_STAR_COUNT: int = 3
+const STUN_STAR_SPIN_SPEED: float = 6.0
 const EIGHT_DIRECTIONS: Array[Vector2i] = [
 	Vector2i.UP,
 	Vector2i.UP + Vector2i.RIGHT,
@@ -65,6 +78,7 @@ var _occupancy_checker: Callable = Callable()
 var _rusher_telegraph_timer: float = 0.0
 var _rusher_stun_timer: float = 0.0
 var _rusher_charge_direction: Vector2i = Vector2i.ZERO
+var _rusher_overlapping: bool = false
 var _exploder_warning_timer: float = 0.0
 var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
@@ -465,19 +479,8 @@ func _step_spitter(
 		_state = State.SHOOTING
 		facing_direction = _closest_eight_direction(player_cell)
 		queue_redraw()
-		if _attack_cooldown <= 0.0:
-			var active_combat: Node = (
-				combat_manager_override if combat_manager_override != null else _combat_manager
-			)
-			if active_combat != null and active_combat.has_method("resolve_attack"):
-				var res: Dictionary = active_combat.resolve_attack(
-					self,
-					target_player,
-					get_attack_damage()
-				)
-				if res.get("ok", false):
-					_attack_cooldown = _attack_interval
-					attacked.emit(target_player, int(res.get("damage", get_attack_damage())))
+		if _attack_cooldown <= 0.0 and _fire_spitter_projectile(target_player, combat_manager_override):
+			_attack_cooldown = _attack_interval
 		return
 
 	if _move_cooldown <= 0.0:
@@ -486,6 +489,50 @@ func _step_spitter(
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
 		_try_step_toward(player_cell, occ_checker)
+
+
+## Launches a visible, dodgeable projectile along facing_direction. The shot
+## only damages the Player; it flies on if the Player has stepped aside.
+## Returns false when nothing was fired (no parent node to hold the projectile).
+func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node) -> bool:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return false
+	var active_combat: Node = (
+		combat_manager_override if combat_manager_override != null else _combat_manager
+	)
+	var projectile: Projectile = ProjectileScript.new()
+	var setup_result: Dictionary = projectile.setup(
+		self,
+		facing_direction,
+		grid,
+		active_combat,
+		get_attack_damage(),
+		SPITTER_PROJECTILE_RANGE_CELLS,
+		Callable(self, "_projectile_target_at").bind(target_player)
+	)
+	if not setup_result.get("ok", false):
+		projectile.free()
+		return false
+	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.modulate = ENEMY_PROJECTILE_COLOR
+	projectile.hit_target.connect(_on_projectile_hit_target)
+	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
+	parent_node.add_child(projectile)
+	return true
+
+
+func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
+	if target_player == null or not is_instance_valid(target_player):
+		return null
+	if _read_entity_cell(target_player) != target_cell:
+		return null
+	return target_player
+
+
+func _on_projectile_hit_target(target: Node, result: Dictionary) -> void:
+	if result.get("ok", false):
+		attacked.emit(target, int(result.get("damage", 0)))
 
 
 func _step_rusher(
@@ -497,9 +544,9 @@ func _step_rusher(
 ) -> void:
 	if _state == State.STUNNED:
 		_rusher_stun_timer = maxf(_rusher_stun_timer - delta, 0.0)
+		queue_redraw()
 		if _rusher_stun_timer <= 0.0:
 			_state = State.IDLE
-			queue_redraw()
 		return
 
 	if _state == State.TELEGRAPH:
@@ -512,6 +559,9 @@ func _step_rusher(
 
 	if _state == State.CHARGING:
 		if _move_cooldown <= 0.0:
+			var occ_checker: Callable = (
+				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+			)
 			var next_cell: Vector2i = cell + _rusher_charge_direction
 			if target_player != null and is_instance_valid(target_player):
 				var target_cell: Vector2i = _read_entity_cell(target_player)
@@ -525,20 +575,15 @@ func _step_rusher(
 							target_player,
 							get_attack_damage()
 						)
-					_begin_rusher_stun()
+					_end_rusher_charge(occ_checker)
 					return
 
 			if not grid.is_walkable(next_cell):
-				_begin_rusher_stun()
+				_end_rusher_charge(occ_checker)
 				return
 
-			var occ_checker: Callable = (
-				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
-			)
-			if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
-				_begin_rusher_stun()
-				return
-
+			# Other entities do not block a charge; the rusher passes through them.
+			_rusher_overlapping = _is_cell_occupied(next_cell, occ_checker)
 			var old_cell := cell
 			cell = next_cell
 			facing_direction = _rusher_charge_direction
@@ -570,6 +615,7 @@ func _step_rusher(
 		if entering_aggro:
 			_enter_aggro()
 		_rusher_charge_direction = _direction_toward(player_cell)
+		_rusher_overlapping = false
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
@@ -762,6 +808,104 @@ func _read_entity_cell(entity: Node) -> Vector2i:
 	return Vector2i.ZERO
 
 
+## Cells a rusher's charge will cross, starting next to it. Only the Player and
+## non-walkable cells (walls, locked doors) stop a charge; other entities are
+## passed through. Capped at TELEGRAPH_MAX_CELLS.
+func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
+	var path: Array[Vector2i] = []
+	if grid == null or _rusher_charge_direction == Vector2i.ZERO:
+		return path
+	var target_player: Node = player_override if player_override != null else _player
+	var has_target: bool = target_player != null and is_instance_valid(target_player)
+	var target_cell: Vector2i = _read_entity_cell(target_player) if has_target else Vector2i.ZERO
+	var next_cell: Vector2i = cell + _rusher_charge_direction
+	while path.size() < TELEGRAPH_MAX_CELLS:
+		if has_target and next_cell == target_cell:
+			break
+		if not grid.is_walkable(next_cell):
+			break
+		path.append(next_cell)
+		next_cell += _rusher_charge_direction
+	return path
+
+
+## Ends a charge. If the rusher stopped on a cell shared with another entity, it
+## settles back along its charge line onto the nearest free cell so that no two
+## entities stay stacked.
+func _end_rusher_charge(occ_checker: Callable) -> void:
+	if _rusher_overlapping:
+		var back: Vector2i = -_rusher_charge_direction
+		var candidate: Vector2i = cell + back
+		for _step in TELEGRAPH_MAX_CELLS:
+			if not grid.is_walkable(candidate):
+				break
+			if not _is_cell_occupied(candidate, occ_checker):
+				var old_cell := cell
+				cell = candidate
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				break
+			candidate += back
+	_rusher_overlapping = false
+	_begin_rusher_stun()
+
+
+func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:
+	return occ_checker.is_valid() and bool(occ_checker.call(target_cell))
+
+
+func _draw_rusher_telegraph() -> void:
+	var path: Array[Vector2i] = get_rusher_charge_path()
+	if path.is_empty():
+		return
+	var progress: float = 1.0 - _rusher_telegraph_timer / RUSHER_TELEGRAPH_DURATION
+	var alpha: float = lerpf(0.25, 0.7, progress)
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var direction := Vector2(_rusher_charge_direction)
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var lane_color := Color(TELEGRAPH_COLOR, alpha * 0.4)
+	for path_cell in path:
+		var center: Vector2 = Vector2(path_cell - cell) * cell_size
+		draw_rect(
+			Rect2(center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size),
+			lane_color
+		)
+	var line_color := Color(TELEGRAPH_COLOR, alpha)
+	var tip: Vector2 = Vector2(path[path.size() - 1] - cell) * cell_size
+	draw_line(direction * (cell_size * 0.5), tip, line_color, 3.0)
+	var head_size: float = cell_size * 0.35
+	draw_colored_polygon(
+		PackedVector2Array([
+			tip + direction * (head_size * 0.5),
+			tip - direction * head_size + perpendicular * head_size * 0.7,
+			tip - direction * head_size - perpendicular * head_size * 0.7,
+		]),
+		line_color
+	)
+
+
+func _draw_stun_effect(side: float) -> void:
+	var radius: float = side * 0.45
+	var base_angle: float = (RUSHER_STUN_DURATION - _rusher_stun_timer) * STUN_STAR_SPIN_SPEED
+	var orbit_center := Vector2(0.0, -side * 0.65 - 14.0)
+	for i in STUN_STAR_COUNT:
+		var angle: float = base_angle + TAU * float(i) / float(STUN_STAR_COUNT)
+		var star_pos: Vector2 = orbit_center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.35)
+		draw_circle(star_pos, 3.0, STUN_COLOR)
+
+
+func _draw_explosion_warning() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var area := Rect2(Vector2.ONE * (-cell_size * 1.5), Vector2.ONE * (cell_size * 3.0))
+	var progress: float = 1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION
+	var fill_alpha: float = lerpf(0.12, 0.35, progress)
+	if _exploder_warning_flash_visible:
+		fill_alpha += 0.15
+	draw_rect(area, Color(EXPLOSION_AREA_COLOR, fill_alpha))
+	draw_rect(area, Color(EXPLOSION_AREA_COLOR, 0.9), false, 2.0)
+	draw_arc(Vector2.ZERO, cell_size * 1.5 * progress, 0.0, TAU, 32, Color(EXPLOSION_AREA_COLOR, 0.8), 2.0)
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -771,7 +915,15 @@ func _draw() -> void:
 		fill_color = AGGRO_COLOR
 	elif _state == State.WARNING:
 		fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
+	elif _state == State.STUNNED:
+		fill_color = STUNNED_BODY_COLOR
+	if _state == State.TELEGRAPH:
+		_draw_rusher_telegraph()
+	elif _state == State.WARNING:
+		_draw_explosion_warning()
 	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), fill_color)
+	if _state == State.STUNNED:
+		_draw_stun_effect(side)
 	var font := ThemeDB.fallback_font
 	if font != null:
 		draw_string(
