@@ -31,3 +31,80 @@ jobs:
       - name: Run automated test suite
         run: godot --headless --path . -s res://tests/run_tests.gd
         working-directory: procedural-dungeon
+
+  export:
+    name: Export ${{ matrix.name }}
+    needs: validate-project
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            preset: Windows Desktop
+            output: build/windows/ProceduralDungeon.exe
+            artifact: ProceduralDungeon-windows
+          - name: Web
+            preset: Web
+            output: build/web/index.html
+            artifact: ProceduralDungeon-web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot with export templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+          include-templates: true
+
+      - name: Import project resources
+        run: godot --headless --import --path .
+        working-directory: procedural-dungeon
+
+      - name: Export ${{ matrix.name }} build
+        run: |
+          mkdir -p "$(dirname "${{ matrix.output }}")"
+          godot --headless --path . --export-release "${{ matrix.preset }}" "${{ matrix.output }}"
+          test -f "${{ matrix.output }}"
+        working-directory: procedural-dungeon
+
+      - name: Package build
+        run: |
+          cd "$(dirname "${{ matrix.output }}")"
+          zip -r "$GITHUB_WORKSPACE/${{ matrix.artifact }}.zip" .
+        working-directory: procedural-dungeon
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: export
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ProceduralDungeon-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/*.zip \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes
