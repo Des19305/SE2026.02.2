@@ -152,6 +152,17 @@ Equip, unequip và replace phải đảm bảo atomicity.
 - Nếu không thể hoàn tất transfer hoặc replace an toàn, thao tác phải thất bại và state trước đó được giữ nguyên.
 - Equipment Manager và Inventory Manager phải phối hợp qua shared API/contracts; không truy cập hoặc sửa trực tiếp state nội bộ của module còn lại trái với ownership.
 
+Với Option A đã thống nhất, khi `set_max_hp_effects()` từ chối update sau khi Inventory batch đã được commit:
+
+- Không bổ sung public API hoặc transaction API.
+- Equipment Manager snapshot Inventory quantities, Equipment state, effect-source mappings và `_next_effect_source_id` trước khi commit.
+- Inventory được khôi phục bằng các compensating batch operations thông qua `preflight_transfer_batch()` và `commit_transfer_batch()`.
+- Equipment Manager khôi phục Equipment item mapping, effect-source mappings và `_next_effect_source_id`.
+- `_inventory_mutation_version` có thể tăng do rollback; không cần khôi phục chính xác giá trị private này.
+- Thao tác thất bại không được phát Inventory success mutation signal, `equipment_changed`, `equipment_slots_changed` hoặc Player HP success signal.
+- Sau compensation phải kiểm tra lại quantity của mọi item xuất hiện trong snapshot trước/sau operation.
+- Nếu không thể hoàn tất hoặc xác minh Inventory compensation, Equipment Manager phải trả `rollback_failed` và báo rõ rollback chưa hoàn tất; không được báo success hoặc xem operation đã được rollback an toàn.
+
 ---
 
 ## 5. Equipment Effects & Module Ownership
@@ -160,28 +171,31 @@ Equip, unequip và replace phải đảm bảo atomicity.
 
 Item Definition có thể lưu danh sách `effects` mô tả passive/stat effects của equipment.
 
-Format đề xuất:
+Format chính thức:
 
 ```json
 {
   "effects": [
     {
-      "type": "stat_modifier",
-      "stat": "defense",
+      "type": "stat",
+      "stat": "max_hp",
       "operation": "add",
-      "value": 5
+      "value": 20,
+      "hp_behavior": "increase_max_and_current"
     }
   ]
 }
 ```
 
-Các field cơ bản:
+Các field chính thức:
 
-- `type`: loại effect.
-- `stat`: stat chịu ảnh hưởng, khi áp dụng.
-- `operation`: cách tính modifier, ví dụ `add`, `multiply`.
-- `value`: giá trị effect.
-- Các field bổ sung chỉ được sử dụng khi effect yêu cầu, ví dụ `hp_behavior` cho Max HP effects.
+- `type`: `stat`.
+- `stat`: `max_hp`.
+- `operation`: `add`.
+- `value`: số nguyên dương.
+- `hp_behavior`: `increase_max_only` hoặc `increase_max_and_current`.
+
+Phạm vi hiện tại chỉ hỗ trợ `max_hp` với operation `add`. Không hỗ trợ defense-stat hoặc modifier operation ngoài phạm vi đã thống nhất.
 
 Item Database lưu metadata; không trực tiếp tính toán hoặc apply effect.
 
@@ -205,7 +219,12 @@ Effects phải được đồng bộ chính xác theo equipment state hiện hà
 
 Ưu tiên tính toán lại tổng effects từ toàn bộ equipment đang có hiệu lực để đảm bảo stat state chính xác sau các thao tác equip, unequip hoặc replace.
 
-Interface cụ thể giữa Equipment Manager và Player/Stat handling sẽ được xác định khi đối chiếu Architecture hiện tại, tránh tạo API trùng hoặc xung đột.
+Interface Player/Equipment đã được thống nhất:
+
+- `validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+- `set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+
+Equipment Manager dùng hai API này để validate và đồng bộ active Max HP effects lên Player/Stat handling. Player/Stat handling không được trực tiếp sửa bởi Equipment Manager.
 
 ---
 

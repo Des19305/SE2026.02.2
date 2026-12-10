@@ -475,11 +475,72 @@ func test_rusher_charge_stops_at_locked_door() -> void:
 	combat.free()
 
 
+func test_rusher_pursues_diagonally_aligns_and_charges() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 7))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	var aggro_events: Array = []
+	enemy.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	enemy.step_ai(0.5)
+	check(enemy.get_cell() == Vector2i(5, 5),
+		"Rusher should pursue diagonally instead of remaining idle")
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Rusher should use AGGRO while pursuing alignment")
+	check(aggro_events == [enemy],
+		"Rusher should emit aggro_entered once when pursuit begins")
+
+	for _i in 5:
+		if enemy.get_cell().x == player.cell.x or enemy.get_cell().y == player.cell.y:
+			break
+		enemy.step_ai(0.5)
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Rusher should remain in pursuit until alignment")
+	check(
+		enemy.get_cell().x == player.cell.x or enemy.get_cell().y == player.cell.y,
+		"Rusher should align on the Player row or column"
+	)
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should telegraph after alignment")
+	check(aggro_events.size() == 1,
+		"Alignment should not re-emit aggro_entered")
+
+	enemy.step_ai(0.6)
+	check(
+		enemy.get_state() == EnemyScript.State.CHARGING
+			or enemy.get_state() == EnemyScript.State.STUNNED,
+		"Rusher should begin charging after the alignment telegraph")
+
+	if enemy.get_state() == EnemyScript.State.CHARGING:
+		enemy.step_ai(0.05)
+	check(player.get_current_hp() == 98,
+		"Aligned Rusher charge should deal 2 damage")
+	check(enemy.get_state() == EnemyScript.State.STUNNED,
+		"Aligned Rusher charge should preserve stun behavior")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
 func test_exploder_warning_and_square_explosion() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
 	player.setup(grid)
 	var combat := CombatManagerScript.new()
+	var resolved_hits: Array = []
+	combat.attack_resolved.connect(
+		func(attacker: Node, target: Node, dmg: int) -> void:
+			resolved_hits.append([attacker, target, dmg])
+	)
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(6, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
@@ -492,8 +553,118 @@ func test_exploder_warning_and_square_explosion() -> void:
 	enemy.step_ai(1.5)
 	check(player.get_current_hp() == 95,
 		"Exploder should deal the base 5 damage outside lost-HP scaling")
+	check(resolved_hits.size() == 1,
+		"Exploder damage should resolve through CombatManager")
+	check(resolved_hits[0] == [enemy, player, 5],
+		"Exploder CombatManager hit should report the enemy, Player, and 5 damage")
 	check(not enemy.is_alive(),
 		"Exploder should disappear after exploding")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_exploder_chebyshev_range_and_player_iframes() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var resolved_hits: Array = []
+	combat.attack_resolved.connect(
+		func(attacker: Node, target: Node, dmg: int) -> void:
+			resolved_hits.append([attacker, target, dmg])
+	)
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 6), 30)
+	enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
+	enemy.setup_ai(player, combat)
+
+	check(enemy.is_attack_target_in_range(player),
+		"Exploder should include a diagonal target in its 3x3 explosion radius")
+
+	enemy.step_ai(0.1)
+	check(enemy.get_state() == EnemyScript.State.WARNING,
+		"Exploder should begin warning on diagonal adjacency")
+
+	enemy._explode(player)
+	check(player.get_current_hp() == 95,
+		"Exploder should deal 5 damage on the first diagonal explosion")
+	check(resolved_hits.size() == 1,
+		"First explosion should emit one CombatManager attack_resolved hit")
+
+	var invulnerable_enemy := EnemyScript.new()
+	invulnerable_enemy.setup(grid, Vector2i(6, 6), 30)
+	invulnerable_enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
+	invulnerable_enemy.setup_ai(player, combat)
+	invulnerable_enemy._explode(player)
+	check(player.get_current_hp() == 95,
+		"Repeated explosion damage during Player i-frames should be ignored")
+	check(resolved_hits.size() == 1,
+		"Invulnerable repeated damage should not emit attack_resolved")
+
+	player._process(0.6)
+	check(not player.is_invulnerable(),
+		"Player invulnerability should expire after 0.6 seconds")
+
+	var post_iframe_enemy := EnemyScript.new()
+	post_iframe_enemy.setup(grid, Vector2i(6, 6), 30)
+	post_iframe_enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
+	post_iframe_enemy.setup_ai(player, combat)
+	post_iframe_enemy._explode(player)
+	check(player.get_current_hp() == 89,
+		"Explosion should deal lost-HP-scaled damage after i-frames expire")
+	check(resolved_hits.size() == 2,
+		"Post-iframe explosion should emit a second CombatManager attack_resolved hit")
+
+	player.cell = Vector2i(8, 8)
+	player.position = grid.cell_center(player.cell)
+	check(not enemy.is_attack_target_in_range(player),
+		"Exploder should exclude targets outside the 3x3 explosion radius")
+
+	var out_of_range_enemy := EnemyScript.new()
+	out_of_range_enemy.setup(grid, Vector2i(5, 5), 30)
+	out_of_range_enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
+	out_of_range_enemy.setup_ai(player, combat)
+	out_of_range_enemy._explode(player)
+	check(resolved_hits.size() == 2,
+		"Out-of-range explosion should not emit CombatManager attack_resolved")
+
+	enemy.free()
+	invulnerable_enemy.free()
+	post_iframe_enemy.free()
+	out_of_range_enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_poison_slime_does_not_resolve_zero_damage_attack() -> void:
+	var grid := _create_open_grid(30, Vector2i(5, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var resolved_hits: Array = []
+	combat.attack_resolved.connect(
+		func(attacker: Node, target: Node, dmg: int) -> void:
+			resolved_hits.append([attacker, target, dmg])
+	)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
+	enemy.setup_ai(player, combat)
+
+	enemy.step_ai(0.1)
+	check(player.get_current_hp() == 100,
+		"Poison Slime should not deal melee damage")
+	check(resolved_hits.is_empty(),
+		"Poison Slime should not resolve a zero-damage melee attack")
+
+	enemy.step_ai(1.0)
+	check(player.get_current_hp() == 100,
+		"Repeated Poison Slime melee ticks should not resolve damage")
+	check(resolved_hits.is_empty(),
+		"Repeated Poison Slime melee ticks should not emit attack_resolved")
 
 	enemy.free()
 	player.free()
