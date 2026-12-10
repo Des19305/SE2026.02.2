@@ -79,20 +79,21 @@ GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kí
 
 ## 5. Benchmark
 
-Script benchmark được bổ sung trong [PR #40](https://github.com/Des19305/SE2026.02.2/pull/40).
-Bản script hiện có trên nhánh PR đo thời gian sinh dungeon BSP và báo cáo trung bình, P95, số lần thử lại và số lần thất bại.
+Benchmark đo thời gian và bộ nhớ sinh map ở 3 kích thước (nhỏ/vừa/lớn) cho cả generator room-grid (game đang dùng) và BSP.
 
 ```powershell
-godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd
+godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd -- --generator=all --seeds=1000
 ```
 
-Chạy lệnh sau khi bản benchmark hỗ trợ tùy chọn `--size=all`.
+Kết quả đo (1000 seed mỗi preset, 0 lỗi), room-grid:
 
-```powershell
-godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd -- --size=all
-```
+| Kích thước | Map (ô) | TB (ms) | P95 (ms) | Bộ nhớ TB (KB) |
+| --- | --- | ---: | ---: | ---: |
+| Nhỏ | 71×51 | 1.27 | 1.60 | 98.7 |
+| Vừa | 99×71 | 2.72 | 3.64 | 189.3 |
+| Lớn | 141×101 | 6.38 | 7.93 | 384.8 |
 
-Hướng dẫn và kết quả đo sẽ được cập nhật tại [`docs/benchmark.md`](docs/benchmark.md) trong PR #40.
+Bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh: [`docs/benchmark.md`](docs/benchmark.md). CI chạy benchmark mỗi push và đính kèm artifact `dungeon-generation-benchmark`.
 
 ## 6. Tài liệu
 
@@ -107,7 +108,7 @@ Hướng dẫn và kết quả đo sẽ được cập nhật tại [`docs/bench
 | [`docs/reading-guide.md`](docs/reading-guide.md) | Hướng dẫn đọc tài liệu theo vai trò trong nhóm. |
 | [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
 | [`docs/equipment_contract_decisions.md`](docs/equipment_contract_decisions.md) | Quy ước về ô trang bị, chuyển vật phẩm và hiệu ứng lên chỉ số. |
-| [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark, được bổ sung trong PR #40. |
+| [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark thời gian/bộ nhớ ở 3 kích thước. |
 
 ## 7. Cấu trúc thư mục
 
