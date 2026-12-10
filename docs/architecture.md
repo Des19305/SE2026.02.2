@@ -299,13 +299,13 @@ Recording a `generator_version` is proposed for identifying algorithm changes, b
 
 ### 6.4. Random Number Generation and Retry Behavior
 
+**ACCEPTED.** The default retry budget is 10 total attempts, including the first.
+
 The generator creates a fresh `RandomNumberGenerator` for each attempt. Attempt `k`, counted from zero, seeds it with `seed + k * 1_000_003`. The first attempt uses the supplied seed directly.
 
-`max_attempts` includes the initial attempt. The default of 10 therefore allows up to nine retries. A failed layout build or validation check advances to the next attempt when one remains. The first validated layout is returned with `attempts` set to the number of attempts taken.
+`max_attempts` includes the initial attempt. A failed layout build or validation check advances to the next attempt when one remains. The first validated layout is returned with `attempts` set to the number of attempts taken.
 
 Exhausting the attempt limit returns `GENERATION_FAILED`. Invalid configuration returns `INVALID_CONFIG` before any attempt. Run initialization requires a successful result.
-
-**Open question for Hiển Long.** Should the implemented 10-attempt default and deterministic seed formula become part of the agreed retry contract?
 
 ### 6.5. Testing Requirements
 
@@ -350,7 +350,7 @@ On success, the result dictionary contains `ok: bool`, `error: String`, `seed: i
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
 
-On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). `INVALID_DUNGEON` is defined and its use remains an open contract decision. Callers must check `ok` before using the layout.
+On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). Callers must check `ok` before using the layout.
 
 `validate_dungeon(dungeon: Dictionary) -> Dictionary`
 

@@ -49,7 +49,6 @@ Failure results contain `ok = false`, empty `tiles` and `rooms`, `start_cell = b
 |---|---|---|
 | `INVALID_CONFIG` | `check_config()` rejected the config | `missing config key: height` |
 | `GENERATION_FAILED` | Config is valid but no attempt produced a valid dungeon | `No valid dungeon after 10 attempts (attempt 0: only 4 rooms fit, need at least 12 \| ...)` |
-| `INVALID_DUNGEON` | Defined as a constant and reserved for a future contract decision (see §8) | |
 
 Callers must check `ok` before using any layout field. `error` is meant for code (`match`, tests); `error_message` is meant for logs and bug reports and its wording may change.
 
@@ -87,7 +86,7 @@ The optional `config` parameter is an addition to the §7.2 signature. Existing 
 - A failed layout build or validation check advances to the next attempt when one remains. The first validated layout ends generation. Exhausting the attempt limit returns `GENERATION_FAILED`. Config rejection returns `INVALID_CONFIG` before any attempt.
 - The same seed, config and `GENERATOR_VERSION` give the same `tiles`, `rooms` (same order), `start_cell` and `boss_cell` in a compatible Godot environment.
 
-**Open question for Hiển Long.** Should the current defaults and seed formula in `architecture.md` §6.4 become the agreed retry contract? The default allows 10 attempts, including the first (up to 9 retries).
+**ACCEPTED.** The default budget in `architecture.md` §6.4 is 10 total attempts, including the attempt at `k = 0`, with up to 9 retries using the seed formula above.
 
 ### Creating and reading seeds (`seed_utils.gd`)
 
@@ -153,29 +152,9 @@ On 2026-11-05, commit `4f92e44` averaged 1.0 ms with a P95 of 1.2 ms across 1,00
 
 ### Benchmark
 
-Run this command from the repository root to benchmark seeds 1 through 1,000 with the default config.
+The headless BSP benchmark measures timing, memory deltas, retries, and validation across three size presets. See the [benchmark guide and results](benchmark.md).
 
-```bash
-godot --headless --path procedural-dungeon --script res://tests/benchmark_dungeon_generation.gd
-```
-
-Use `--seeds=N` and `--start=S` after `--` to change the seed count and starting seed. Add `--out=PATH` to save the report as JSON. This example writes the report to Godot’s user data directory.
-
-```bash
-godot --headless --path procedural-dungeon --script res://tests/benchmark_dungeon_generation.gd -- --seeds=100 --start=2000 --out=user://dungeon-generation-benchmark.json
-```
-
-The report includes the Godot version, OS, processor name and logical core count, generator version, seed range, and effective config. Each timing sample measures one generator call, including validation, any retries, and final failure handling. The sample excludes scene setup and rendering. The existing tests cover layout determinism separately.
-
-| Metric | Meaning | Benchmark result |
-|---|---|---|
-| Average (ms) | Mean wall time across all measured seeds | 1.254 |
-| P95 (ms) | Wall time at rank `ceil(0.95 × N)` in the sorted sample | 1.494 |
-| Total generation attempts | Sum of the initial attempts and all retries | 1,000 |
-| Total retries | Attempts after the first for each seed, including retries on seeds that ultimately fail | 0 |
-| Final failures | Seeds that returned `GENERATION_FAILED` after using the full attempt budget | 0 |
-
-Measured on 2026-11-29: seeds 1–1,000, default config (`width` 50, `height` 50, `min_rooms` 8, `max_rooms` 12, `min_room_size` 5, `max_room_size` 10, `max_attempts` 10), Godot 4.7.2-stable (official, ed1daf0bf), Windows, Intel Core i5-11400H @ 2.70GHz (12 logical cores), generator version 1. A second run gave 1.236 ms average and 1.479 ms P95. Timings depend on the machine; attempt, retry and failure counts depend only on the seed range and config.
+On 2026-11-29, the previous benchmark measured seeds 1–1,000 with the medium config and generator version 1. The first run averaged 1.254 ms with a P95 of 1.494 ms, and a second run averaged 1.236 ms with a P95 of 1.479 ms. All seeds in the first run succeeded on their first attempt. The runs used Godot 4.7.2-stable (official, ed1daf0bf) on Windows with an Intel Core i5-11400H @ 2.70GHz (12 logical cores).
 
 ## 7. Running the tests
 
@@ -189,7 +168,7 @@ At `e6bf4d7`: 39 tests, 39 passed (19 generator tests, 20 Run Management tests).
 
 The checks were confirmed to catch real faults: disabling `check_config()` or the overlap check makes three tests fail.
 
-The current `.github/workflows/ci.yml` validates the Godot project in `procedural-dungeon/` and runs the shared automated test suite with `godot --headless --path . -s res://tests/run_tests.gd`. The runner automatically discovers `test_*.gd` scripts in `procedural-dungeon/tests/`, including Dungeon Generation and Run Management tests, and exits nonzero on failures or unexpected script errors. The benchmark is not a `test_*.gd` file, so CI does not run it; run it separately using the command above.
+The current `.github/workflows/ci.yml` validates the Godot project in `procedural-dungeon/` and runs the shared automated test suite with `godot --headless --path . -s res://tests/run_tests.gd`. The runner automatically discovers `test_*.gd` scripts in `procedural-dungeon/tests/`, including Dungeon Generation and Run Management tests, and exits nonzero on failures or unexpected script errors. CI runs the separate benchmark after the suite and uploads its log and JSON report.
 
 ## 8. Open items
 
@@ -197,7 +176,6 @@ The current `.github/workflows/ci.yml` validates the Godot project in `procedura
 |---|---|
 | Accept the optional `config` parameter of `validate_dungeon` | Agreement from Long (shared API) |
 | Agree on a debug config for 30 × 30 | Team decision; tests currently use 2–4 rooms, side 3–6 |
-| Return `INVALID_DUNGEON` somewhere, or remove the constant | Team decision; today only Run Management re-validates and it reports a text message |
 | Merge `tests/run_tests.gd` with the runner in PR #7 | Agreement with Duy (both PRs add this file) |
 | Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Hùng (seed utilities) / Long (Inventory/Equipment UI and HUD integration) |
 | Run record retention is finalized at 70 days (`RECORD_RETENTION_DAYS = 70`) | Nguyễn Thanh Hùng (Run Management Backend owner) |
