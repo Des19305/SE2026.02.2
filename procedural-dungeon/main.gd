@@ -27,6 +27,8 @@ const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
+const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
+const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 
 var run_manager
 var item_database: ItemDatabase
@@ -46,6 +48,7 @@ var dungeon_renderer: DungeonRenderer
 var dungeon_camera: Camera2D
 var inventory_ui
 var hotbar_ui
+var result_popup
 var ui_layer: CanvasLayer
 var boss: Node = null
 var _pending_defeated_boss: Node = null
@@ -154,6 +157,11 @@ func _ready() -> void:
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 
+	result_popup = ResultPopupScene.instantiate()
+	ui_layer.add_child(result_popup)
+	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
+	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
+
 	start_run(42, DEFAULT_RUN_CONFIG)
 
 
@@ -207,6 +215,9 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	if is_instance_valid(result_popup):
+		result_popup.hide_result()
+
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -374,8 +385,12 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 		_camera_tween.tween_callback(apply_view)
 
 
-func _on_run_ended(_won: bool, _reason: String) -> void:
+func _on_run_ended(won: bool, reason: String) -> void:
 	_reset_combat_state()
+	if not is_instance_valid(result_popup) or run_manager == null:
+		return
+	var run_seed := int(run_manager.last_run.get("seed", 0))
+	result_popup.show_result(won, reason, run_seed)
 
 
 func _on_player_died(_source: Node) -> void:
@@ -467,6 +482,23 @@ func replay_last_run() -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
 	return run_manager.replay_last_run()
+
+
+func _on_result_popup_replay_requested() -> void:
+	if not is_instance_valid(result_popup):
+		return
+	var replay_result: Dictionary = replay_last_run()
+	if not bool(replay_result.get("ok", false)):
+		result_popup.set_error(String(replay_result.get("error", "Replay failed")))
+
+
+func _on_result_popup_new_run_requested() -> void:
+	if not is_instance_valid(result_popup):
+		return
+	var new_seed := SeedUtilsScript.new_seed()
+	var new_run_result: Dictionary = start_run(new_seed, DEFAULT_RUN_CONFIG)
+	if not bool(new_run_result.get("ok", false)):
+		result_popup.set_error(String(new_run_result.get("error", "New run failed")))
 
 
 func register_item_definition(definition: ItemData) -> Dictionary:
@@ -1019,12 +1051,13 @@ func _reset_combat_state() -> void:
 
 
 func _clear_poison_pools() -> void:
-	if dungeon_renderer == null:
-		return
-	for child in dungeon_renderer.get_children():
-		if child != null and is_instance_valid(child) \
-				and child.has_method("clear_and_free"):
-			child.clear_and_free()
+	# Pools live under whatever node their enemy had, so find them by group, not by parent.
+	if is_inside_tree():
+		for pool in get_tree().get_nodes_in_group(PoisonPoolScript.GROUP_NAME):
+			if is_instance_valid(pool) and pool.has_method("clear_and_free"):
+				pool.clear_and_free()
+	if player != null and is_instance_valid(player):
+		player.clear_all_movement_slows()
 
 
 func _clear_combat_targets() -> void:

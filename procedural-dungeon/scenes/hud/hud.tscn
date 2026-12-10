@@ -34,6 +34,10 @@ mouse_filter = 2
 layout_mode = 2
 text = "HP: 100 / 100"
 
+[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+text = "Speed: 100%"
+
 [node name="SeedLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1870798838]
 layout_mode = 2
 text = "Seed: —"
@@ -47,11 +51,6 @@ layout_mode = 2
 text = "Equipment:"
 
 [node name="AttackLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587848]
-layout_mode = 2
-visible = false
-text = ""
-
-[node name="RunStatusLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587849]
 layout_mode = 2
 visible = false
 text = ""
