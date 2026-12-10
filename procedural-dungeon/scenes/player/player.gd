@@ -64,6 +64,7 @@ var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+var _fixed_tick_managed: bool = false
 
 
 func get_current_hp() -> int:
@@ -556,6 +557,14 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	if not new_grid.is_walkable(new_grid.start_cell):
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
+	_cooldown = 0.0
+	_attack_cooldown = 0.0
+	_attack_flash_timer = 0.0
+	_attack_flash_dir = Vector2i.ZERO
+	_invulnerability_timer = 0.0
+	_move_anim_timer = 0.0
+	_anim_time = 0.0
+	_anim_frame_index = 0
 	grid = new_grid
 	cell = grid.start_cell
 	_sprite_flip_h = facing_direction.x < 0
@@ -703,6 +712,7 @@ func fire_projectile(
 		projectile.free()
 		return {"ok": false, "error": str(setup_res.get("error", "projectile_setup_failed")), "projectile": null}
 
+	projectile.set_fixed_tick_managed(true)
 	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
 	if parent_node != null:
 		parent_node.add_child(projectile)
@@ -714,16 +724,48 @@ func fire_projectile(
 	return {"ok": true, "error": "", "projectile": projectile}
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if not is_alive():
-		return
-	if event.is_action_pressed("attack") and not event.is_echo():
-		var result: Dictionary = fire_projectile()
-		if result.get("ok", false):
-			get_viewport().set_input_as_handled()
-
-
 func _process(delta: float) -> void:
+	if not _fixed_tick_managed:
+		_cooldown = maxf(_cooldown - delta, 0.0)
+		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+		if _attack_flash_timer > 0.0:
+			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
+		if _invulnerability_timer > 0.0:
+			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
+			modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
+		else:
+			modulate.a = 1.0
+		if _move_anim_timer > 0.0:
+			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+
+	# Gameplay timers and movement run from Main.fixed ticks. This callback is visual-only.
+	var prev_tex := _sprite_texture
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_texture != prev_tex:
+		queue_redraw()
+	var prev_target := _locked_target
+	var prev_aim := _aim_direction
+	update_aim()
+	if _locked_target != prev_target or _aim_direction != prev_aim:
+		queue_redraw()
+	if not _fixed_tick_managed and _cooldown <= 0.0 and is_alive():
+		var direction := _read_direction()
+		if direction != Vector2i.ZERO:
+			try_move(direction, true)
+			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
+
+
+## Advances gameplay state once for a fixed tick.
+func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed: bool = false) -> Dictionary:
+	if delta <= 0.0:
+		return {"ok": false, "error": "invalid_tick_delta"}
+
+	_fixed_tick_managed = true
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 	if _attack_flash_timer > 0.0:
@@ -735,24 +777,33 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
-	var prev_tex := _sprite_texture
-	_anim_time += delta
-	_update_active_sprite_frame()
-	if _sprite_texture != prev_tex:
-		queue_redraw()
+
 	if not is_alive():
-		return
+		return {"ok": false, "error": "player is defeated"}
+
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
 		queue_redraw()
-	if _cooldown > 0.0:
-		return
-	var direction := _read_direction()
-	if direction != Vector2i.ZERO:
-		try_move(direction, true)
-		_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+
+	var moved := false
+	if _cooldown <= 0.0 and direction != Vector2i.ZERO:
+		var move_result: Dictionary = try_move(direction, true)
+		moved = bool(move_result.get("ok", false))
+		if moved:
+			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+
+	var attack_result: Dictionary = {}
+	if attack_pressed:
+		attack_result = fire_projectile()
+
+	return {
+		"ok": true,
+		"error": "",
+		"moved": moved,
+		"attack": attack_result,
+	}
 
 
 func _read_direction() -> Vector2i:

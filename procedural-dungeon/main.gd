@@ -82,6 +82,19 @@ var records_dir := "user://runs"
 const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
+const FIXED_TICK_HZ: float = 60.0
+const FIXED_TICK_SECONDS: float = 1.0 / FIXED_TICK_HZ
+const MAX_FIXED_STEPS_PER_FRAME: int = 10
+
+var tick_counter: int = 0
+var current_tick: int = 0
+var _tick_accumulator: float = 0.0
+var _tick_lagging: bool = false
+var _replay_mode: bool = false
+var _replay_inputs_by_tick: Array = []
+var _attack_pressed_pending: bool = false
+var _live_input_override_active: bool = false
+var _live_input_override_direction: Vector2i = Vector2i.ZERO
 
 ## Config of the run started when the game opens: room-by-room layout.
 const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
@@ -170,9 +183,16 @@ func _ready() -> void:
 ## closing E itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
+		if event.is_action_pressed("attack") and not _replay_mode:
+			_attack_pressed_pending = true
+			get_viewport().set_input_as_handled()
 		return
 
 	var key_event := event as InputEventKey
+	if key_event.is_action_pressed("attack") and not key_event.echo and not _replay_mode:
+		_attack_pressed_pending = true
+		get_viewport().set_input_as_handled()
+		return
 	# Hold Tab to zoom out over the whole floor (room-grid runs).
 	if key_event.keycode == KEY_TAB and not key_event.echo and is_room_grid_run():
 		get_viewport().set_input_as_handled()
@@ -191,8 +211,131 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	advance_combat_timer(delta)
-	_advance_boss_victory_retry(delta)
+	_tick_accumulator += maxf(delta, 0.0)
+	var steps_this_frame: int = 0
+	var hit_budget: bool = false
+	while _tick_accumulator + 0.0000001 >= FIXED_TICK_SECONDS:
+		if steps_this_frame >= MAX_FIXED_STEPS_PER_FRAME:
+			_tick_lagging = true
+			hit_budget = true
+			break
+		_tick_accumulator -= FIXED_TICK_SECONDS
+		advance_fixed_tick()
+		steps_this_frame += 1
+	_tick_lagging = hit_budget
+
+
+## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
+func advance_fixed_tick() -> void:
+	var movement := Vector2i.ZERO
+	var attack_pressed := false
+
+	if _replay_mode:
+		if current_tick >= 0 and current_tick < _replay_inputs_by_tick.size():
+			var recorded: Variant = _replay_inputs_by_tick[current_tick]
+			if recorded is Dictionary:
+				var move_value: Variant = recorded.get("move", {})
+				if move_value is Dictionary:
+					movement = Vector2i(
+						int(move_value.get("x", 0)),
+						int(move_value.get("y", 0))
+					)
+				elif move_value is Vector2i:
+					movement = move_value as Vector2i
+				attack_pressed = bool(recorded.get("attack", false))
+	else:
+		if _live_input_override_active:
+			movement = _live_input_override_direction
+		else:
+			var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
+			var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
+			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
+			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
+			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
+		attack_pressed = _attack_pressed_pending
+		_attack_pressed_pending = false
+
+	if run_manager != null:
+		run_manager.record_input(
+			current_tick,
+			{
+				"move": {"x": movement.x, "y": movement.y},
+				"attack": attack_pressed,
+			}
+		)
+
+	if player != null and is_instance_valid(player):
+		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
+
+	if is_inside_tree():
+		for projectile in get_tree().get_nodes_in_group("projectiles"):
+			if is_instance_valid(projectile) and projectile.has_method("step_tick"):
+				projectile.step_tick(FIXED_TICK_SECONDS)
+
+	if is_inside_tree():
+		for pool in get_tree().get_nodes_in_group(PoisonPoolScript.GROUP_NAME):
+			if is_instance_valid(pool) and pool.has_method("step_tick"):
+				pool.step_tick(FIXED_TICK_SECONDS)
+
+	var enemy_targets: Array = _combat_targets_by_cell.values().duplicate()
+	for enemy_target in enemy_targets:
+		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
+			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
+				enemy_target.step_tick(FIXED_TICK_SECONDS)
+	if is_instance_valid(boss) and boss.has_method("step_tick"):
+		if boss.process_mode != Node.PROCESS_MODE_DISABLED:
+			boss.step_tick(FIXED_TICK_SECONDS)
+
+	advance_combat_timer(FIXED_TICK_SECONDS)
+	_advance_boss_victory_retry(FIXED_TICK_SECONDS)
+
+	tick_counter += 1
+	current_tick = tick_counter
+
+
+## Compatibility aliases for fixed-tick callers and tests.
+func step_fixed_tick(delta: float = FIXED_TICK_SECONDS) -> void:
+	if delta <= 0.0:
+		return
+	var count := maxi(1, int(round(delta / FIXED_TICK_SECONDS)))
+	for _i in range(count):
+		advance_fixed_tick()
+
+
+func advance_fixed_ticks(count: int) -> void:
+	for _i in range(maxi(count, 0)):
+		advance_fixed_tick()
+
+
+func get_fixed_tick_count() -> int:
+	return tick_counter
+
+
+func get_fixed_tick_state() -> Dictionary:
+	return {
+		"tick": tick_counter,
+		"accumulator": _tick_accumulator,
+		"lagging": _tick_lagging,
+		"replay": _replay_mode,
+	}
+
+
+## Scripted input helper used by tests and replay setup.
+func set_tick_input(direction: Vector2i, attack_pressed: bool = false) -> void:
+	_live_input_override_active = true
+	_live_input_override_direction = direction
+	_attack_pressed_pending = attack_pressed
+
+
+func clear_tick_input() -> void:
+	_live_input_override_active = false
+	_live_input_override_direction = Vector2i.ZERO
+	_attack_pressed_pending = false
+
+
+func set_replay_input_sequence(inputs_by_tick: Array) -> void:
+	_replay_mode = true
+	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -218,6 +361,12 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	if is_instance_valid(result_popup):
 		result_popup.hide_result()
 
+	tick_counter = 0
+	current_tick = 0
+	_tick_accumulator = 0.0
+	_tick_lagging = false
+	_attack_pressed_pending = false
+
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -226,6 +375,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	var player_setup: Dictionary = player.setup(new_grid)
 	if not player_setup["ok"]:
 		return
+	player.set_fixed_tick_managed(true)
 
 	_player_defeat_handled = false
 	_boss_defeat_handled = false
@@ -475,13 +625,27 @@ func _frame_camera(grid: DungeonGrid) -> void:
 func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
+	_replay_mode = false
+	_replay_inputs_by_tick.clear()
+	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
 
 func replay_last_run() -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
-	return run_manager.replay_last_run()
+	var source: Dictionary = run_manager.last_run.duplicate(true)
+	if source.is_empty():
+		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
+	clear_tick_input()
+	var replay_result: Dictionary = run_manager.replay_last_run()
+	if bool(replay_result.get("ok", false)):
+		_replay_mode = true
+		_replay_inputs_by_tick = run_manager.get_replay_inputs()
+	else:
+		_replay_mode = false
+		_replay_inputs_by_tick.clear()
+	return replay_result
 
 
 func _on_result_popup_replay_requested() -> void:
@@ -597,6 +761,7 @@ func _spawn_enemy_for_archetype(
 		}
 
 	enemy._set_archetype(archetype)
+	enemy.set_fixed_tick_managed(true)
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
@@ -660,6 +825,7 @@ func spawn_boss(
 			"boss": null,
 		}
 
+	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_boss_died)
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))

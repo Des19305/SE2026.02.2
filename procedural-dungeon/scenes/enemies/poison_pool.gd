@@ -13,6 +13,7 @@ var _remaining: float = POOL_DURATION
 var _inside: bool = false
 var _damage_elapsed: float = 0.0
 var _damage_multiplier: float = 1.0
+var _fixed_tick_managed: bool = false
 
 
 func setup(
@@ -53,6 +54,21 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	# Preserve direct-characterization behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		_step(delta)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
+	_step(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
+
+
+func _step(delta: float) -> void:
 	if grid == null or player == null or not is_instance_valid(player):
 		_clear_slow()
 		queue_free()

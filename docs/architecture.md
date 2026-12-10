@@ -270,20 +270,22 @@ The same seed, equivalent generation configuration, and same generation algorith
 The generation configuration must retain the complete effective configuration used for the run, including the agreed width, height, room-count, and room-size keys.
 
 ### 6.2. Replay
-
-For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It does not restore the previous gameplay state.
+For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It also records and injects the movement held-state and attack press-edge inputs for each fixed tick.
 
 The replay process consists of:
 
 1. Retaining the seed used by the original run.
 2. Retaining the generation configuration used by the original run.
-3. Passing the retained seed and configuration to the generator.
-4. Generating and validating the dungeon.
-5. Starting a new run only if generation and validation succeed.
+3. Retaining `tick_rate`, `tick_count`, and `inputs_by_tick` in the completed RunRecord.
+4. Passing the retained seed and configuration to the generator.
+5. Generating and validating the dungeon.
+6. Starting a new run only if generation, replay metadata, and input validation succeed.
+7. Injecting recorded movement and attack inputs instead of live keyboard input.
 
 The project must make the current run's seed available for inspection and debugging. The seed and complete effective generation configuration must be retained for as long as they are needed to support replay.
 
-Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+Replay does not record inventory, Hotbar, consumable, equipment, camera, or other UI actions. Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+The replay RunRecord uses 60 fixed ticks per second. Each input entry represents held movement and an attack press edge for one tick.
 
 ### 6.3. Configuration and Compatibility
 
@@ -313,6 +315,7 @@ The following tests should be included as the generator and replay functionality
 - **Configuration test:** Verify that the generator respects the supplied configuration.
 - **Multiple-seed validity test:** Generate dungeons using multiple seeds and verify that they satisfy the dungeon validity requirements.
 - **Replay test:** Verify that replay uses the original seed and configuration and produces the same layout while starting a fresh run.
+- **Input replay test:** Verify that replay validation accepts a 60 Hz record and that a completed combat run reproduces fixed-tick Player/Boss state and the final result under different frame schedules.
 
 These tests should be automated where practical and included in the project's verification workflow.
 
@@ -372,7 +375,15 @@ Requests dungeon generation and validation. Returns a result containing `ok: boo
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run using the previous run's seed and complete effective generation configuration. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, or combat progress.
+Starts a fresh run using the previous completed run's seed and complete effective generation configuration. Replay validates and injects its tick-indexed movement and attack inputs. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, combat progress, or UI/action state.
+
+Completed RunRecords contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
+`tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
+`inputs_by_tick` must contain exactly one dictionary per tick. Each entry contains
+integer `move.x`/`move.y` values in the range `-1..1` and a Boolean `attack` press edge.
+Invalid replay metadata or input entries must reject replay without starting or resetting a run.
+Starting replay must not replace `last_run.json`; `last_run.json` is updated only when
+the replay run ends and `end_run` persistence succeeds.
 
 `end_run(won: bool, reason: String) -> Dictionary`
 

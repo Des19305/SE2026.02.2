@@ -210,6 +210,69 @@ func test_replay_without_previous_run_fails() -> void:
 	check_eq(result["error"], "No previous run to replay", "error")
 
 
+func test_replay_record_validation_rejects_invalid_metadata_and_inputs() -> void:
+	manager.start_new_run(42, CONFIG)
+	manager.record_tick_input(0, Vector2i.RIGHT, true)
+	manager.end_run(false, "validation test")
+
+	var missing_tick_rate: Dictionary = manager.last_run.duplicate(true)
+	missing_tick_rate.erase("tick_rate")
+	manager.last_run = missing_tick_rate
+	var missing_rate_result: Dictionary = manager.replay_last_run()
+	check(not missing_rate_result["ok"], "missing tick_rate should reject replay")
+	check(missing_rate_result["error"].begins_with("Invalid replay record"), "missing tick_rate should report replay validation")
+
+	var bad_count: Dictionary = manager.last_run.duplicate(true)
+	bad_count["tick_rate"] = 60
+	bad_count["tick_count"] = 2
+	bad_count["inputs_by_tick"] = [{"move": {"x": 1, "y": 0}, "attack": false}]
+	manager.last_run = bad_count
+	var bad_count_result: Dictionary = manager.replay_last_run()
+	check(not bad_count_result["ok"], "tick_count mismatch should reject replay")
+
+	var bad_move: Dictionary = manager.last_run.duplicate(true)
+	bad_move["tick_count"] = 1
+	bad_move["inputs_by_tick"] = [{"move": {"x": 2, "y": 0}, "attack": false}]
+	manager.last_run = bad_move
+	var bad_move_result: Dictionary = manager.replay_last_run()
+	check(not bad_move_result["ok"], "out-of-range move should reject replay")
+
+	var bad_attack: Dictionary = manager.last_run.duplicate(true)
+	bad_attack["inputs_by_tick"] = [{"move": {"x": 0, "y": 0}, "attack": 1}]
+	manager.last_run = bad_attack
+	var bad_attack_result: Dictionary = manager.replay_last_run()
+	check(not bad_attack_result["ok"], "non-boolean attack should reject replay")
+
+	var missing_move: Dictionary = manager.last_run.duplicate(true)
+	missing_move["inputs_by_tick"] = [{"attack": false}]
+	missing_move["tick_count"] = 1
+	manager.last_run = missing_move
+	var missing_move_result: Dictionary = manager.replay_last_run()
+	check(not missing_move_result["ok"], "missing move should reject replay")
+
+
+func test_replay_start_preserves_completed_last_run_and_end_updates_it() -> void:
+	manager.start_new_run(42, CONFIG)
+	manager.record_tick_input(0, Vector2i.RIGHT, true)
+	manager.end_run(false, "original completed")
+	var original_run_id: String = manager.last_run["run_id"]
+	var last_run_path: String = records_dir.path_join("last_run.json")
+	var original_last_run: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(last_run_path))
+	check_eq(original_last_run["run_id"], original_run_id, "completed source is initially last_run")
+
+	var replay: Dictionary = manager.replay_last_run()
+	check(replay["ok"], "valid replay should start")
+	check_eq(manager.last_run["run_id"], original_run_id, "in-progress replay must preserve source last_run in memory")
+	var replay_last_run: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(last_run_path))
+	check_eq(replay_last_run["run_id"], original_run_id, "active replay must preserve disk last_run")
+	check_eq(replay_last_run["status"], "completed", "disk last_run must remain completed")
+
+	manager.end_run(false, "replay completed")
+	var completed_last_run: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(last_run_path))
+	check_eq(completed_last_run["status"], "completed", "completed replay is stored as last_run")
+	check_eq(completed_last_run["reason"], "replay completed", "completed replay replaces source after end")
+
+
 func test_end_run_updates_record_and_emits_signal() -> void:
 	manager.start_new_run(5, CONFIG)
 	var run_id: String = manager.current_run["run_id"]

@@ -6,6 +6,8 @@ signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
 signal expired()
 
+const GROUP_NAME: StringName = &"projectiles"
+
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
@@ -29,6 +31,7 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
 var _sprite_texture: Texture2D = null
+var _fixed_tick_managed: bool = false
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -104,8 +107,28 @@ func get_attack_range() -> int:
 
 
 func _process(delta: float) -> void:
+	# Preserve direct-characterization behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		if _active:
+			advance(delta)
+
+
+func _enter_tree() -> void:
+	add_to_group(GROUP_NAME)
+
+
+func _exit_tree() -> void:
+	remove_from_group(GROUP_NAME)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
 	if _active:
 		advance(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
 
 
 ## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds

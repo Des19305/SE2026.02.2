@@ -70,6 +70,7 @@ var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
 var _damage_multiplier: float = 1.0
 var _pool_damage_multiplier: float = 1.0
+var _fixed_tick_managed: bool = false
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -321,9 +322,20 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	# Preserve direct step behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		step_ai(delta)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
 	if not _initialized or _is_dead or _player == null:
 		return
 	step_ai(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
 
 
 ## Advances enemy AI by delta seconds: detection, sticky aggro, grid pursuit, and melee attack.
@@ -698,6 +710,7 @@ func _spawn_poison_pool() -> void:
 		"poison_pool_%d" % get_instance_id(),
 		_pool_damage_multiplier
 	)
+	pool.set_fixed_tick_managed(true)
 	get_parent().add_child(pool)
 
 

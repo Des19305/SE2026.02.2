@@ -649,7 +649,7 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 			break
 	check(pool != null, "Poison Slime should create a pool on death")
 	if pool != null:
-		pool._process(1.0)
+		pool.step_tick(1.0)
 		check(player.get_current_hp() == 95,
 			"Poison pool should deal 5 damage after one full second")
 		check(player.get_movement_speed_multiplier() == 0.7,
@@ -657,7 +657,7 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 
 		player.cell = Vector2i(1, 1)
 		player.position = grid.cell_center(player.cell)
-		pool._process(0.1)
+		pool.step_tick(0.1)
 		check(player.get_movement_speed_multiplier() == 1.0,
 			"Leaving the poison pool should remove poison and slow immediately")
 
@@ -724,6 +724,9 @@ func test_run_reset_clears_poison_pool_and_slow() -> void:
 		"Poison Slime death should create a pool under the dungeon renderer")
 	if pool != null:
 		pool._process(1.0)
+		check(main.player.get_movement_speed_multiplier() == 1.0,
+			"Fixed-tick poison pool must not advance through legacy _process")
+		pool.step_tick(1.0)
 		check(main.player.get_movement_speed_multiplier() == 0.7,
 			"Poison pool should slow the Player before run reset")
 
