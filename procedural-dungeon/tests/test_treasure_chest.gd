@@ -119,6 +119,16 @@ func test_chest_rejects_far_player_and_opens_when_adjacent_via_key_f() -> void:
 	main.player.moved.emit(far_cell)
 	check(not chest.can_interact(main.player.cell), "Far player cannot interact with chest")
 	check_eq(main.hud.get_interaction_prompt(), "", "HUD prompt should be empty when far")
+	check(
+		main.hud.get_node_or_null("MarginContainer/VBoxContainer/ControlsLabel") == null,
+		"HUD should not contain static ControlsLabel"
+	)
+	var hud_box: Node = main.hud.get_node("MarginContainer/VBoxContainer")
+	var visible_lines := 0
+	for child in hud_box.get_children():
+		if child is Control and (child as Control).visible:
+			visible_lines += 1
+	check_eq(visible_lines, 3, "Default HUD should show only 3 compact lines")
 
 	_push_key(main, KEY_F)
 	await _process_frame()
@@ -129,10 +139,13 @@ func test_chest_rejects_far_player_and_opens_when_adjacent_via_key_f() -> void:
 	main.player.cell = adj_cell
 	main.player.moved.emit(adj_cell)
 	check(chest.can_interact(main.player.cell), "Adjacent player (Chebyshev <= 1) can interact")
-	check(
-		not main.hud.get_interaction_prompt().is_empty(),
-		"HUD prompt should appear when adjacent to closed chest"
+	check_eq(
+		main.hud.get_interaction_prompt(),
+		"[F] Open Chest",
+		"HUD prompt should show [F] Open Chest when adjacent to closed chest"
 	)
+	var prompt_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/PromptLabel")
+	check(prompt_label.visible, "PromptLabel should be visible when adjacent to closed chest")
 
 	_push_key(main, KEY_F)
 	await _process_frame()

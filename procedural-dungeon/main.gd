@@ -1178,7 +1178,7 @@ func _update_chest_prompt() -> void:
 		return
 	var chest := get_adjacent_unopened_chest()
 	if chest != null:
-		hud.set_interaction_prompt("Press [F] to open Treasure Chest")
+		hud.set_interaction_prompt("[F] Open Chest")
 	else:
 		hud.set_interaction_prompt("")
 
