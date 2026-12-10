@@ -1,6 +1,153 @@
-# SE2026.02.2
-## Sprites
+# Procedural Dungeon — SE2026.02.2
 
-Map tiles, characters, projectiles, and bosses use **DungeonTileset II v1.7** by **0x72** (https://0x72.itch.io/dungeontileset-ii), licensed under **CC0 1.0 Universal (Public Domain)**.
-The sprite assets are included in `procedural-dungeon/assets/0x72_dungeon/`.
-If sprite files are unavailable, the game falls back to flat geometric shapes; tests and CI work with or without assets.
+## 1. Giới thiệu
+
+**GAME-2D-02** là đề tài roguelike 2D với dungeon được sinh thủ tục theo seed.
+Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố cục dungeon.
+
+- Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
+- Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng.
+- Người chơi di chuyển theo tám hướng, bắn đạn, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
+- Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss.
+- HUD hiển thị seed. Seed và cấu hình được lưu trong run record dưới `user://runs/`.
+- Popup hiện kết quả thắng hoặc thua và cho phép bắt đầu lại với cùng seed hoặc tạo lượt mới.
+
+## 2. Yêu cầu
+
+- **Godot 4.7.2 Stable** bản thường, không dùng bản .NET. [Tải Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/)
+- Các ví dụ PowerShell chạy từ thư mục gốc của repo và dùng lệnh `godot` có trong `PATH`.
+
+## 3. Cách chạy game
+
+### Trong Godot Editor
+
+1. Mở Godot Project Manager và chọn **Import**.
+2. Chọn tệp [`procedural-dungeon/project.godot`](procedural-dungeon/project.godot) rồi mở dự án.
+3. Nhấn `F5` để chạy scene chính `res://main.tscn`.
+
+### Từ PowerShell
+
+```powershell
+godot --path procedural-dungeon
+```
+
+### Điều khiển
+
+| Phím | Thao tác |
+| --- | --- |
+| `W`, `A`, `S`, `D` hoặc các phím mũi tên | Di chuyển. Giữ hai hướng vuông góc để đi chéo. |
+| `J` hoặc chuột trái | Bắn đạn (`attack`). |
+| `E` | Mở hoặc đóng túi đồ. |
+| `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
+| Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
+| `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
+| `M` | Bật hoặc tắt minimap (room-grid, PR #60). |
+
+### Seed và cấu hình mặc định
+
+Khi mở game, `main.gd` gọi `start_run(42, DEFAULT_RUN_CONFIG)`.
+`DEFAULT_RUN_CONFIG` lấy từ `RoomGridGenerator.DEFAULT_CONFIG`.
+
+| Tham số | Giá trị |
+| --- | --- |
+| `layout` | `room_grid` |
+| `grid_cols`, `grid_rows` | `5`, `5` |
+| `room_width`, `room_height` | `13`, `9` ô |
+| `min_rooms`, `max_rooms` | `4`, `5` |
+
+Khi hạ Boss hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
+**Replay Same Seed** bắt đầu một lượt mới với seed và cấu hình vừa chơi.
+**New Run** tạo seed mới tự động.
+
+## 4. Cách chạy test
+
+Chạy hai bước headless như trong [workflow CI](.github/workflows/ci.yml).
+Lệnh đầu nhập tài nguyên và kiểm tra dự án. Lệnh sau chạy bộ test tự động.
+
+```powershell
+Push-Location procedural-dungeon
+godot --headless --editor --path . --quit
+godot --headless --path . -s res://tests/run_tests.gd
+Pop-Location
+```
+
+`run_tests.gd` tự tìm các tệp `test_*.gd` và trả mã thoát `1` nếu có test thất bại.
+GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kích hoạt workflow thủ công.
+
+- [`test_dungeon_generator.gd`](procedural-dungeon/tests/test_dungeon_generator.gd) kiểm tra BSP với 200 seed cho cấu hình chuẩn, 100 seed cho cấu hình debug nhỏ và có test riêng về tính tất định.
+- [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd) chạy property test trên 1.000 seed, kiểm tra tính hợp lệ, khả năng đi tới các phòng, vị trí phòng Boss và quan hệ giữa cửa với các phòng kề nhau.
+
+## 5. Benchmark
+
+Script benchmark được bổ sung trong [PR #40](https://github.com/Des19305/SE2026.02.2/pull/40).
+Bản script hiện có trên nhánh PR đo thời gian sinh dungeon BSP và báo cáo trung bình, P95, số lần thử lại và số lần thất bại.
+
+```powershell
+godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd
+```
+
+Chạy lệnh sau khi bản benchmark hỗ trợ tùy chọn `--size=all`.
+
+```powershell
+godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd -- --size=all
+```
+
+Hướng dẫn và kết quả đo sẽ được cập nhật tại [`docs/benchmark.md`](docs/benchmark.md) trong PR #40.
+
+## 6. Tài liệu
+
+| Tệp | Nội dung |
+| --- | --- |
+| [`docs/dungeon-generation.md`](docs/dungeon-generation.md) | Thuật toán sinh map BSP và room-grid, cấu hình, kiểm tra tính hợp lệ và cơ chế thử lại. |
+| [`docs/architecture.md`](docs/architecture.md) | Kiến trúc, trách nhiệm và giao diện của các mô-đun. |
+| [`docs/requirements.md`](docs/requirements.md) | Yêu cầu chức năng, yêu cầu phi chức năng và ràng buộc của đề tài. |
+| [`docs/mvp-scope.md`](docs/mvp-scope.md) | Phạm vi MVP và mức ưu tiên của các hạng mục. |
+| [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) | Tiêu chí nghiệm thu cho gameplay, tái tạo dungeon và kiểm thử. |
+| [`docs/workflow.md`](docs/workflow.md) | Phân công, quy trình làm việc với branch, pull request và CI. |
+| [`docs/reading-guide.md`](docs/reading-guide.md) | Hướng dẫn đọc tài liệu theo vai trò trong nhóm. |
+| [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
+| [`docs/equipment_contract_decisions.md`](docs/equipment_contract_decisions.md) | Quy ước về ô trang bị, chuyển vật phẩm và hiệu ứng lên chỉ số. |
+| [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark, được bổ sung trong PR #40. |
+
+## 7. Cấu trúc thư mục
+
+```text
+.
+├── .github/workflows/     # Cấu hình GitHub Actions
+├── docs/                  # Tài liệu dự án
+└── procedural-dungeon/    # Dự án Godot
+    ├── project.godot      # Cấu hình và scene khởi động
+    ├── main.gd            # Khởi tạo và điều phối lượt chơi
+    ├── scenes/            # Map, nhân vật, quái và giao diện
+    ├── scripts/           # Generation, room, combat, inventory và run management
+    └── tests/             # Test runner và các bộ test
+```
+
+## 8. Báo lỗi
+
+Mỗi báo cáo lỗi trên GitHub Issues cần có đủ các mục sau.
+
+1. **Seed** hiển thị trên HUD hoặc popup kết quả.
+2. **Commit hoặc phiên bản game** gặp lỗi. Dùng `git rev-parse --short HEAD` nếu chạy từ mã nguồn.
+3. **Cấu hình sinh dungeon**, gồm `layout` và thông số áp dụng. Có thể lấy trường `config` từ `user://runs/last_run.json` nếu đó là lượt gặp lỗi.
+4. **Các bước tái hiện**, gồm các thao tác dẫn tới lỗi.
+5. **Kết quả mong đợi** và **kết quả thực tế**.
+
+Mẫu `.github/ISSUE_TEMPLATE/bug_report.md` đang được bổ sung.
+
+## 9. Bảng phân công
+
+Phân công theo [quy trình nhóm](docs/workflow.md) và [đầu việc giai đoạn cuối trong issue #58](https://github.com/Des19305/SE2026.02.2/issues/58).
+
+| Thành viên | Mảng phụ trách | Đầu việc giai đoạn cuối |
+| --- | --- | --- |
+| Hiển Long (@Des19305) | Trưởng nhóm, điều phối kiến trúc, tích hợp, CI và review. Phụ trách Inventory Manager, Equipment Manager và giao diện túi đồ/trang bị. | Hành vi cốt lõi của quái, màn kết quả thắng/thua (#36), tick cố định và replay theo input. |
+| Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room và mẫu báo lỗi. |
+| Chí Kiên (@presence17) | Kiểm thử và phát hành theo phân công giai đoạn cuối. | Hiệu ứng và đạn địch, cân bằng quái, smoke test E2E (#37), bản build Windows/Web và GitHub Release. |
+| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Tích hợp sprite DungeonTileset II, fog-of-war, benchmark (#40), README và minimap. |
+
+## 10. Giấy phép tài nguyên
+
+- **DungeonTileset II v1.7** của **0x72** dùng giấy phép **CC0 1.0 Universal**. [Trang tài nguyên](https://0x72.itch.io/dungeontileset-ii)
+- Sprite sheet nằm tại `procedural-dungeon/assets/dungeontileset_ii/` (kèm `LICENSE.txt`).
+- Khi thiếu tài nguyên đồ họa, game dùng hình khối đơn giản để hiển thị.
