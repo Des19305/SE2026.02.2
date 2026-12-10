@@ -135,10 +135,6 @@ func advance(delta: float) -> void:
 					_despawn()
 					return
 			cell = next_cell
-			if not _is_cell_passable(cell):
-				hit_obstacle.emit(cell)
-				_despawn()
-				return
 
 		if cell != start_cell:
 			var target: Node = _find_target_at_cell(cell)
@@ -146,6 +142,11 @@ func advance(delta: float) -> void:
 				_resolve_hit(target)
 				_despawn()
 				return
+
+		if cell != prev_cell and not _is_cell_passable(cell):
+			hit_obstacle.emit(cell)
+			_despawn()
+			return
 
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
