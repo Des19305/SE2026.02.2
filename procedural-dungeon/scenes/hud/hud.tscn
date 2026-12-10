@@ -54,8 +54,3 @@ text = "Equipment:"
 layout_mode = 2
 visible = false
 text = ""
-
-[node name="RunStatusLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587849]
-layout_mode = 2
-visible = false
-text = ""

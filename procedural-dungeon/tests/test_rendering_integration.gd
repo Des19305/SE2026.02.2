@@ -46,6 +46,7 @@ func test_startup_rendering_sets_valid_grid_and_player_spawn() -> void:
 	check(_find_camera(main) != null, "Main should own a Camera2D")
 	check(main.inventory_ui != null, "Main should own one Inventory UI")
 	check(main.hotbar_ui != null, "Main should own one Hotbar UI")
+	check(main.result_popup != null, "Main should own one ResultPopup")
 	check(main.ui_layer != null, "Main should own the production UI CanvasLayer")
 	if main.inventory_ui != null:
 		check(
@@ -79,11 +80,13 @@ func test_startup_rendering_sets_valid_grid_and_player_spawn() -> void:
 		)
 	check_eq(
 		main.ui_layer.get_child_count(),
-		2,
-		"Main UI layer should contain exactly Inventory and Hotbar instances"
+		3,
+		"Main UI layer should contain Inventory, Hotbar, and ResultPopup instances"
 	)
 	check(main.ui_layer.get_children().has(main.inventory_ui), "UI layer should own Inventory UI")
 	check(main.ui_layer.get_children().has(main.hotbar_ui), "UI layer should own Hotbar UI")
+	check(main.ui_layer.get_children().has(main.result_popup), "UI layer should own ResultPopup")
+	check(not main.result_popup.visible, "ResultPopup should start hidden")
 
 	await _remove_fixture(fixture)
 
@@ -215,7 +218,7 @@ func test_replay_replaces_grid_and_resets_player_spawn() -> void:
 	await _remove_fixture(fixture)
 
 
-func test_player_defeat_ends_run_once_and_updates_hud() -> void:
+func test_player_defeat_ends_run_once_without_hud_result_text() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -247,18 +250,16 @@ func test_player_defeat_ends_run_once_and_updates_hud() -> void:
 	await _process_frame()
 	check_eq(ended_events, [[false, "player died"]], "duplicate player death handling must not end the run again")
 
-	if main.hud != null:
-		var run_status_label: Label = main.hud.get_node(
-			"MarginContainer/VBoxContainer/RunStatusLabel"
-		)
-		check(run_status_label.visible, "HUD should display the defeat outcome")
-		check_eq(run_status_label.text, "Defeat: player died", "HUD defeat text")
+	check(main.hud == null or not main.hud.has_node("MarginContainer/VBoxContainer/RunStatusLabel"), "HUD should not contain obsolete run result text")
+	check(main.result_popup.visible, "ResultPopup should display defeat outcome")
+	check_eq(main.result_popup.get_display_state()["outcome"], "Defeat", "popup defeat outcome")
+	check_eq(main.result_popup.get_display_state()["reason"], "player died", "popup defeat reason")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)
 
 
-func test_player_defeat_displays_hud_when_run_save_fails() -> void:
+func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -302,12 +303,8 @@ func test_player_defeat_displays_hud_when_run_save_fails() -> void:
 	check_eq(ended_events, [], "duplicate player death must not emit run_ended")
 	check(main._player_defeat_handled, "duplicate player death must remain protected")
 
-	if main.hud != null:
-		var run_status_label: Label = main.hud.get_node(
-			"MarginContainer/VBoxContainer/RunStatusLabel"
-		)
-		check(run_status_label.visible, "HUD should display defeat despite save failure")
-		check_eq(run_status_label.text, "Defeat: player died", "HUD save-failure defeat text")
+	check(main.hud == null or not main.hud.has_node("MarginContainer/VBoxContainer/RunStatusLabel"), "HUD should not contain obsolete save-failure result text")
+	check(not main.result_popup.visible, "save failure should not show the ResultPopup")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)
