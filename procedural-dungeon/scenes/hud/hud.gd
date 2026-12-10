@@ -190,34 +190,28 @@ func _refresh_ui() -> void:
 	if hp_label != null:
 		hp_label.text = "HP: %d / %d" % [_current_hp, _max_hp]
 
-	var speed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedLabel")
-	if speed_label != null:
-		speed_label.text = "Speed: %d%%" % roundi(_speed_multiplier * 100.0)
-
-	var seed_label := get_node_or_null("MarginContainer/VBoxContainer/SeedLabel")
-	if seed_label != null:
-		seed_label.text = "Seed: %s" % _seed
-
-	var inventory_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/InventoryLabel"
-	)
-	if inventory_label != null:
-		inventory_label.text = "Inventory: %d / %d" % [
-			_inventory_used,
-			_inventory_capacity,
+	var speed_seed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedSeedLabel")
+	if speed_seed_label != null:
+		speed_seed_label.text = "Speed: %d%% | Seed: %s" % [
+			roundi(_speed_multiplier * 100.0),
+			_seed,
 		]
 
-	var equipment_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/EquipmentLabel"
-	)
-	if equipment_label != null:
-		var lines: Array[String] = []
+	var bag_gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearLabel")
+	if bag_gear_label != null:
+		var equipped_items: Array[String] = []
 		var slot_ids: Array = _equipment.keys()
 		slot_ids.sort()
 		for slot_id in slot_ids:
-			var item_id: String = _equipment[slot_id]
-			lines.append("%s: %s" % [slot_id, item_id if item_id != "" else "—"])
-		equipment_label.text = "Equipment:\n" + "\n".join(lines)
+			var item_id: String = str(_equipment[slot_id])
+			if item_id != "" and not equipped_items.has(item_id):
+				equipped_items.append(item_id)
+		var gear_text := "0" if equipped_items.is_empty() else ", ".join(equipped_items)
+		bag_gear_label.text = "Bag: %d/%d | Gear: %s" % [
+			_inventory_used,
+			_inventory_capacity,
+			gear_text,
+		]
 
 	var attack_label := get_node_or_null(
 		"MarginContainer/VBoxContainer/AttackLabel"
