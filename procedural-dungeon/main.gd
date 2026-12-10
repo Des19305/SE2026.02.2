@@ -25,6 +25,8 @@ const RoomGridGeneratorScript := preload(
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
+const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
+const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
@@ -62,6 +64,7 @@ const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
 var room_controller = null
 var room_types: Array = []
 var room_decor: Array = []
+var treasure_chests: Array[TreasureChest] = []
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
 var _camera_tween: Tween = null
@@ -102,6 +105,8 @@ func _ready() -> void:
 	add_child(run_manager)
 
 	item_database = ItemDatabaseScript.new()
+	TreasureLootScript.register_default_items(item_database)
+	_ensure_interact_input_action()
 
 	dungeon_renderer = DungeonRendererScript.new()
 	add_child(dungeon_renderer)
@@ -185,6 +190,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		get_viewport().set_input_as_handled()
 		inventory_ui.toggle_inventory()
+	elif event.is_action_pressed("interact") or key_event.keycode == KEY_F:
+		get_viewport().set_input_as_handled()
+		try_interact_with_chest()
 	elif key_event.keycode == KEY_T:
 		get_viewport().set_input_as_handled()
 		toggle_test_target_in_front()
@@ -236,6 +244,8 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	dungeon_grid = new_grid
 	_setup_rooms(run_seed, dungeon, new_grid)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor)
+	_spawn_treasure_chests(run_seed, dungeon, new_grid)
+	_update_chest_prompt()
 	if is_room_grid_run():
 		# Intro: show the whole floor, then zoom into the start room.
 		_overview_held = false
@@ -289,6 +299,7 @@ func is_room_grid_run() -> bool:
 
 
 func _on_player_moved(cell: Vector2i) -> void:
+	_update_chest_prompt()
 	if room_controller == null:
 		return
 	room_controller.on_player_moved(cell)
@@ -1071,3 +1082,118 @@ func _clear_combat_targets() -> void:
 	boss = null
 	_free_pending_defeated_boss()
 	_clearing_combat_targets = false
+
+
+func _ensure_interact_input_action() -> void:
+	if not InputMap.has_action("interact"):
+		InputMap.add_action("interact")
+	for existing in InputMap.action_get_events("interact"):
+		if existing is InputEventKey:
+			var key_ev := existing as InputEventKey
+			if key_ev.keycode == KEY_F or key_ev.physical_keycode == KEY_F:
+				return
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F
+	ev.physical_keycode = KEY_F
+	InputMap.action_add_event("interact", ev)
+
+
+func _clear_treasure_chests() -> void:
+	for chest in treasure_chests:
+		if is_instance_valid(chest):
+			if chest.get_parent() != null:
+				chest.get_parent().remove_child(chest)
+			chest.queue_free()
+	treasure_chests.clear()
+	if dungeon_renderer != null:
+		dungeon_renderer.managed_chest_cells.clear()
+
+
+func _spawn_treasure_chests(
+	run_seed: int,
+	dungeon: Dictionary,
+	grid: DungeonGrid
+) -> void:
+	_clear_treasure_chests()
+	if dungeon_renderer == null or grid == null:
+		return
+	var rooms_var: Variant = dungeon.get("rooms", [])
+	if not (rooms_var is Array):
+		return
+	for room_index in rooms_var.size():
+		if room_index >= room_types.size() or room_types[room_index] != RoomTypesScript.Type.TREASURE:
+			continue
+		var room: Variant = rooms_var[room_index]
+		if not (room is Dictionary):
+			continue
+		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
+			continue
+		var rect := Rect2i(room["position"], room["size"])
+		var chest_cell: Vector2i = TreasureChestScript.get_chest_cell_for_room(rect, grid)
+		var chest := TreasureChestScript.new()
+		chest.name = "TreasureChest_%d" % room_index
+		dungeon_renderer.add_child(chest)
+		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset)
+		dungeon_renderer.managed_chest_cells[chest_cell] = true
+		treasure_chests.append(chest)
+	dungeon_renderer.queue_redraw()
+
+
+func get_treasure_chests() -> Array[TreasureChest]:
+	return treasure_chests.duplicate()
+
+
+func get_adjacent_unopened_chest() -> TreasureChest:
+	if player == null or not is_instance_valid(player):
+		return null
+	for chest in treasure_chests:
+		if is_instance_valid(chest) and chest.can_interact(player.cell):
+			return chest
+	return null
+
+
+func try_interact_with_chest() -> Dictionary:
+	if player == null or not is_instance_valid(player) or not player.is_alive():
+		return {"ok": false, "error": "player_unavailable", "items": []}
+	if is_inside_tree() and get_tree().paused:
+		return {"ok": false, "error": "paused", "items": []}
+
+	var chest := get_adjacent_unopened_chest()
+	if chest == null:
+		return {"ok": false, "error": "no_chest_in_range", "items": []}
+
+	var result: Dictionary = chest.try_open(player.cell, inventory_manager)
+	if bool(result.get("ok", false)):
+		if hud != null and hud.has_method("show_loot_status"):
+			hud.show_loot_status(_format_loot_status(result.get("items", [])))
+		_update_chest_prompt()
+	elif str(result.get("error", "")) == "inventory_full":
+		if hud != null and hud.has_method("show_loot_status"):
+			hud.show_loot_status("Inventory full — cannot loot chest.")
+	return result
+
+
+func _update_chest_prompt() -> void:
+	if hud == null or not hud.has_method("set_interaction_prompt"):
+		return
+	var chest := get_adjacent_unopened_chest()
+	if chest != null:
+		hud.set_interaction_prompt("Press [F] to open Treasure Chest")
+	else:
+		hud.set_interaction_prompt("")
+
+
+func _format_loot_status(items: Array) -> String:
+	var parts: Array[String] = []
+	for entry in items:
+		var item_id: String = str(entry.get("item_id", ""))
+		var amount: int = int(entry.get("amount", 0))
+		var display_name := item_id
+		if item_database != null:
+			var lookup: Dictionary = item_database.get_item_definition(item_id)
+			if bool(lookup.get("ok", false)) and lookup.get("definition") != null:
+				display_name = str(lookup["definition"].name)
+		parts.append("+%d %s" % [amount, display_name])
+	if parts.is_empty():
+		return "Chest opened!"
+	return "Looted: %s" % ", ".join(parts)

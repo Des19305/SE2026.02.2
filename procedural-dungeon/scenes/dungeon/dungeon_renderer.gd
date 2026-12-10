@@ -30,6 +30,7 @@ var grid: DungeonGrid = null
 var rooms = null
 var tileset: Texture2D = null
 var decor: Array = []
+var managed_chest_cells: Dictionary = {}
 ## Tiles the camera shows. In room view everything outside is covered by fog;
 ## in overview the rooms around stay visible, unvisited ones dimmed.
 ## An empty rect means no fog (BSP runs).
@@ -85,6 +86,7 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 	grid = new_grid
 	rooms = room_controller
 	decor = room_decor
+	managed_chest_cells.clear()
 	view_rect = Rect2i()
 	view_is_overview = false
 	if _fog != null:
@@ -229,7 +231,9 @@ func _draw_room_props() -> void:
 				# Ladder sits above the spawn cell so the player is not drawn over it.
 				_draw_prop(center + Vector2i(0, -2), Atlas.FLOOR_LADDER, START_COLOR)
 			RoomTypes.Type.TREASURE:
-				_draw_prop(center + Vector2i(0, -2), Atlas.CHEST_CLOSED, Color("#ebcb8b"))
+				var chest_cell := center + Vector2i(0, -2)
+				if not managed_chest_cells.has(chest_cell):
+					_draw_prop(chest_cell, Atlas.CHEST_CLOSED, Color("#ebcb8b"))
 			RoomTypes.Type.BOSS:
 				var cell_rect := _cell_rect(center)
 				if tileset != null:

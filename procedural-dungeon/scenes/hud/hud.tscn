@@ -54,3 +54,17 @@ text = "Equipment:"
 layout_mode = 2
 visible = false
 text = ""
+
+[node name="ControlsLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+text = "Controls: WASD Move | J/Click Attack | E Inventory | F Open Chest"
+
+[node name="PromptLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+visible = false
+text = ""
+
+[node name="LootLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+visible = false
+text = ""
