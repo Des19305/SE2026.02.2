@@ -1,6 +1,7 @@
 extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
@@ -20,6 +21,8 @@ func _spawn_main(run_seed: int, records_dir: String) -> Main:
 
 func _cleanup_main(main: Main) -> void:
 	if is_instance_valid(main):
+		if main.is_inside_tree():
+			main.get_tree().paused = false
 		main.queue_free()
 		var tree := Engine.get_main_loop() as SceneTree
 		await tree.process_frame
@@ -73,16 +76,8 @@ func test_treasure_room_spawns_closed_chest_aligned_with_room_center() -> void:
 	var chest: TreasureChest = chests[0]
 	check(not chest.is_opened(), "Chest should start closed")
 	check_eq(chest.get_sprite_state(), "closed", "Initial sprite state should be closed")
-	check_eq(
-		chest.get_sprite_frame_name(),
-		"chest_full_open_anim_f0.png",
-		"Initial 0x72 frame should be closed chest"
-	)
-	check_eq(
-		chest.get_sheet_cell(),
-		Vector2i(0, 17),
-		"Initial 32rogues sheet cell should be closed chest"
-	)
+	check_eq(chest.get_atlas_region(), Atlas.CHEST_CLOSED, "Initial atlas region should be CHEST_CLOSED")
+	check(not chest.is_empty(), "Chest should start with rolled loot")
 	check(
 		main.dungeon_renderer.managed_chest_cells.has(chest.cell),
 		"DungeonRenderer should know chest cell is managed by TreasureChest"
@@ -102,8 +97,30 @@ func test_treasure_room_spawns_closed_chest_aligned_with_room_center() -> void:
 	await _cleanup_main(main)
 
 
-func test_chest_rejects_far_player_and_opens_when_adjacent_via_key_f() -> void:
-	var records_dir := "user://test_treasure_chest/%d" % Time.get_ticks_usec()
+func test_consumable_stacking_max_3_and_equipment_never_stacks() -> void:
+	var records_dir := "user://test_treasure_chest_stack/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var add_4: Dictionary = main.inventory_manager.add_item_with_remainder("healing_potion", 4)
+	check(add_4.get("ok", false), "Adding 4 healing potions should succeed")
+	check_eq(add_4.get("added", 0), 4, "All 4 potions should fit")
+	check_eq(add_4.get("remainder", -1), 0, "Remainder should be 0")
+	check_eq(main.inventory_manager.get_used_slots(), 2, "4 potions (max stack 3) should use 2 slots")
+
+	var items_after_potions: Array = main.inventory_manager.get_items()
+	check_eq(items_after_potions.size(), 2, "get_items() should return 2 potion stacks")
+	check_eq(items_after_potions[0]["amount"], 3, "First stack should be 3")
+	check_eq(items_after_potions[1]["amount"], 1, "Second stack should be 1")
+
+	check(main.inventory_manager.add_item("vital_helm", 1), "First vital_helm should fit")
+	check(main.inventory_manager.add_item("vital_helm", 1), "Second vital_helm should fit")
+	check_eq(main.inventory_manager.get_used_slots(), 4, "2 identical equipment items must use 2 separate slots")
+
+	await _cleanup_main(main)
+
+
+func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
+	var records_dir := "user://test_treasure_chest_ui/%d" % Time.get_ticks_usec()
 	var main := await _spawn_main(42, records_dir)
 
 	var chests: Array[TreasureChest] = main.get_treasure_chests()
@@ -123,93 +140,130 @@ func test_chest_rejects_far_player_and_opens_when_adjacent_via_key_f() -> void:
 		main.hud.get_node_or_null("MarginContainer/VBoxContainer/ControlsLabel") == null,
 		"HUD should not contain static ControlsLabel"
 	)
-	var hud_box: Node = main.hud.get_node("MarginContainer/VBoxContainer")
-	var visible_lines := 0
-	for child in hud_box.get_children():
-		if child is Control and (child as Control).visible:
-			visible_lines += 1
-	check_eq(visible_lines, 3, "Default HUD should show only 3 compact lines")
 
 	_push_key(main, KEY_F)
 	await _process_frame()
 	check(not chest.is_opened(), "Pressing F far from chest should not open it")
+	check(not main.chest_loot_ui.is_chest_open(), "ChestLootUI should stay closed when far")
 
 	var adj_cell := _find_adjacent_walkable_cell(main.dungeon_grid, chest.cell)
 	check(adj_cell != Vector2i(-1, -1), "Should find adjacent walkable cell")
 	main.player.cell = adj_cell
 	main.player.moved.emit(adj_cell)
 	check(chest.can_interact(main.player.cell), "Adjacent player (Chebyshev <= 1) can interact")
-	check_eq(
-		main.hud.get_interaction_prompt(),
-		"[F] Open Chest",
-		"HUD prompt should show [F] Open Chest when adjacent to closed chest"
-	)
-	var prompt_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/PromptLabel")
-	check(prompt_label.visible, "PromptLabel should be visible when adjacent to closed chest")
+	check_eq(main.hud.get_interaction_prompt(), "[F] Open Chest", "HUD prompt should show [F] Open Chest")
 
 	_push_key(main, KEY_F)
 	await _process_frame()
 
-	check(chest.is_opened(), "Pressing F adjacent to chest should open it")
+	check(chest.is_opened(), "Pressing F adjacent to chest should switch it to open")
 	check_eq(chest.get_sprite_state(), "open", "Opened chest sprite state should be open")
-	check_eq(
-		chest.get_sprite_frame_name(),
-		"chest_full_open_anim_f2.png",
-		"Opened 0x72 frame should be open chest"
-	)
-	check_eq(
-		chest.get_sheet_cell(),
-		Vector2i(1, 17),
-		"Opened 32rogues sheet cell should be open chest"
-	)
-	check_eq(main.hud.get_interaction_prompt(), "", "HUD prompt should clear after opening")
+	check_eq(chest.get_atlas_region(), Atlas.CHEST_OPEN, "Opened atlas region should be CHEST_OPEN")
+	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should open on F")
+	check(main.get_tree().paused, "Opening ChestLootUI should pause gameplay in background")
+
+	var ui_state: Dictionary = main.chest_loot_ui.get_ui_state()
+	check_eq(ui_state["chest_items"].size(), 2, "Chest UI should show 2 loot entries initially")
+	check_eq(ui_state["bag_used"], 0, "Player bag should start at 0 used slots")
+	check_eq(ui_state["bag_capacity"], 12, "Player bag capacity should be 12")
+
+	var take_first: Dictionary = main.chest_loot_ui.take_item_at(0)
+	check(take_first.get("ok", false), "Taking first item from chest should succeed")
+	var equip_id: String = str(take_first.get("item_id", ""))
 	check(
-		main.hud.get_loot_status().begins_with("Looted:"),
-		"HUD should show looted item feedback"
+		TreasureLootScript.EQUIPMENT_LOOT_IDS.has(equip_id),
+		"First item should be +Max HP equipment"
+	)
+	check_eq(main.inventory_manager.get_item_count(equip_id), 1, "Equipment should be in InventoryManager")
+	check_eq(chest.get_loot_items().size(), 1, "Remaining item should persist in chest")
+
+	var close_btn := main.chest_loot_ui.get_node(
+		"CenterContainer/PanelContainer/VBoxContainer/Actions/CloseButton"
+	) as Button
+	close_btn.pressed.emit()
+	await _process_frame()
+	check(not main.chest_loot_ui.is_chest_open(), "Close button should close ChestLootUI")
+	check(not main.get_tree().paused, "Closing ChestLootUI should unpause gameplay")
+	check_eq(chest.get_loot_items().size(), 1, "Uncollected item should remain in chest after closing")
+
+	_push_key(main, KEY_F)
+	await _process_frame()
+	check(main.chest_loot_ui.is_chest_open(), "Pressing F again should reopen ChestLootUI")
+	check_eq(
+		main.chest_loot_ui.get_ui_state()["chest_items"].size(),
+		1,
+		"Reopened ChestLootUI should show exact remaining item"
 	)
 
-	var potion_count: int = main.inventory_manager.get_item_count("healing_potion")
-	check(potion_count >= 1, "Inventory should receive healing_potion")
+	var take_second: Dictionary = main.chest_loot_ui.take_item_at(0)
+	check(take_second.get("ok", false), "Taking remaining potion stack should succeed")
+	check(chest.is_empty(), "Chest should now be empty")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Chest is empty.", "UI should show Chest is empty.")
 
-	var found_equip_id := ""
-	for equip_id in TreasureLootScript.EQUIPMENT_LOOT_IDS:
-		if main.inventory_manager.get_item_count(equip_id) >= 1:
-			found_equip_id = equip_id
-			break
-	check(not found_equip_id.is_empty(), "Inventory should receive +Max HP equipment")
+	main.chest_loot_ui.close_chest()
+	await _process_frame()
 
-	if not found_equip_id.is_empty():
-		var def_res: Dictionary = main.item_database.get_item_definition(found_equip_id)
-		var slot_type: String = def_res["definition"].allowed_slot_types[0]
-		var target_slot := "accessory_1" if slot_type == "accessory" else slot_type
-		var equip_res: Dictionary = main.equipment_manager.equip_item(found_equip_id, target_slot)
-		check(equip_res.get("ok", false), "Looted +Max HP equipment should equip cleanly")
-		check(
-			main.player.get_max_hp() > 100,
-			"Equipping looted +Max HP gear should increase player max HP"
-		)
+	var def_res: Dictionary = main.item_database.get_item_definition(equip_id)
+	var slot_type: String = def_res["definition"].allowed_slot_types[0]
+	var target_slot := "accessory_1" if slot_type == "accessory" else slot_type
+	var equip_res: Dictionary = main.equipment_manager.equip_item(equip_id, target_slot)
+	check(equip_res.get("ok", false), "Looted +Max HP equipment should equip cleanly")
+	check(main.player.get_max_hp() > 100, "Equipping +Max HP gear should increase player max HP")
 
 	main.player.take_damage(20)
-	var hp_before_potion: int = main.player.get_current_hp()
+	var hp_before: int = main.player.get_current_hp()
 	var use_res: Dictionary = main.inventory_manager.use_item("healing_potion", main.player)
 	check(use_res.get("ok", false), "Looted healing_potion should be usable")
-	check(
-		main.player.get_current_hp() > hp_before_potion,
-		"Using healing_potion should restore player HP"
-	)
+	check(main.player.get_current_hp() > hp_before, "Using healing_potion should restore HP")
 
-	var count_before_dup: int = main.inventory_manager.get_item_count("healing_potion")
-	_push_key(main, KEY_F)
+	await _cleanup_main(main)
+
+
+func test_inventory_full_and_partial_stack_transfer_atomic() -> void:
+	var records_dir := "user://test_treasure_chest_full/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+
+	# Fill 11 slots with unstackable equipment + 1 slot with 2/3 potions = 12/12 slots full.
+	for _i in range(11):
+		check(main.inventory_manager.add_item("vital_charm", 1), "Should fill equipment slot")
+	check(main.inventory_manager.add_item("healing_potion", 2), "Should fill 12th slot with 2/3 potions")
+	check_eq(main.inventory_manager.get_used_slots(), 12, "Inventory should be full (12/12)")
+
+	chest.loot_items = [
+		{"item_id": "vital_armor", "amount": 1},
+		{"item_id": "healing_potion", "amount": 3},
+	]
+	var adj_cell := _find_adjacent_walkable_cell(main.dungeon_grid, chest.cell)
+	main.player.cell = adj_cell
+	main.try_interact_with_chest()
 	await _process_frame()
-	var dup_res: Dictionary = chest.try_open(main.player.cell, main.inventory_manager)
-	check(not dup_res.get("ok", false), "Opening an already opened chest should fail")
-	check_eq(dup_res.get("error", ""), "already_opened", "Should report already_opened")
-	check_eq(
-		main.inventory_manager.get_item_count("healing_potion"),
-		count_before_dup,
-		"Duplicate open attempt should not grant extra items"
-	)
+	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should open")
 
+	# Taking equipment when 12/12 full must transfer 0 and keep it in chest.
+	var equip_attempt: Dictionary = main.chest_loot_ui.take_item_at(0)
+	check(not equip_attempt.get("ok", false), "Taking equipment when 12/12 full should fail")
+	check_eq(equip_attempt.get("added", 0), 0, "Should transfer 0 equipment")
+	check_eq(main.inventory_manager.get_item_count("vital_armor"), 0, "Bag should not receive vital_armor")
+	check_eq(chest.loot_items[0]["item_id"], "vital_armor", "vital_armor should remain in chest")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full!")
+
+	# Taking 3 potions when bag has 2/3 potions at 12/12 should transfer 1 (completing 3/3) and leave 2 in chest.
+	var potion_attempt: Dictionary = main.chest_loot_ui.take_item_at(1)
+	check(potion_attempt.get("ok", false), "Partial stack transfer should succeed")
+	check_eq(potion_attempt.get("added", 0), 1, "Should transfer 1 potion to complete stack of 3")
+	check_eq(potion_attempt.get("remainder", 0), 2, "Should leave 2 potions in chest")
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 3, "Bag potion stack should be 3/3")
+	check_eq(chest.loot_items[1]["amount"], 2, "Chest should safely retain 2 remaining potions")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full! for remainder")
+
+	main.chest_loot_ui.close_chest()
 	await _cleanup_main(main)
 
 
@@ -250,8 +304,8 @@ func test_same_seed_deterministic_loot_and_replay_resets_chest_state() -> void:
 	if chests_a.size() >= 1 and chests_b.size() >= 1:
 		check_eq(chests_a[0].cell, chests_b[0].cell, "Same seed should place chest at same cell")
 		check_eq(
-			chests_a[0].get_planned_loot(),
-			chests_b[0].get_planned_loot(),
+			chests_a[0].get_loot_items(),
+			chests_b[0].get_loot_items(),
 			"Same seed should roll identical chest loot"
 		)
 
@@ -261,6 +315,7 @@ func test_same_seed_deterministic_loot_and_replay_resets_chest_state() -> void:
 		var open_res: Dictionary = main_a.try_interact_with_chest()
 		check(open_res.get("ok", false), "Should open chest before replay")
 		check(chests_a[0].is_opened(), "Chest should be opened before replay")
+		main_a.chest_loot_ui.take_all()
 		check(not main_a.inventory_manager.get_items().is_empty(), "Inventory should have loot before replay")
 
 		var end_res: Dictionary = main_a.run_manager.end_run(true, "victory")
@@ -269,13 +324,14 @@ func test_same_seed_deterministic_loot_and_replay_resets_chest_state() -> void:
 		check(replay_res.get("ok", false), "Replay should succeed")
 		await _process_frame()
 
+		check(not main_a.chest_loot_ui.is_chest_open(), "ChestLootUI should close on replay")
 		var chests_after: Array[TreasureChest] = main_a.get_treasure_chests()
 		check(chests_after.size() >= 1, "Replay should respawn chest")
 		if chests_after.size() >= 1:
 			check(not chests_after[0].is_opened(), "Chest should be closed again after replay")
 			check_eq(chests_after[0].get_sprite_state(), "closed", "Sprite state should reset to closed")
+			check(not chests_after[0].is_empty(), "Chest loot should be restored on replay")
 		check(main_a.inventory_manager.get_items().is_empty(), "Inventory should reset on replay")
-		check_eq(main_a.hud.get_loot_status(), "", "HUD loot status should clear on replay")
 
 	await _cleanup_main(main_a)
 	await _cleanup_main(main_b)

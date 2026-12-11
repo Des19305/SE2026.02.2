@@ -35,6 +35,7 @@ const DOOR_OPEN := Rect2(80, 240, 32, 32)    # doors_leaf_open
 const FLOOR_LADDER := Rect2(48, 96, 16, 16)
 const FLOOR_STAIRS := Rect2(80, 192, 16, 16)
 const CHEST_CLOSED := Rect2(304, 416, 16, 16)  # chest_full_open_anim_f0
+const CHEST_OPEN := Rect2(336, 416, 16, 16)    # chest_full_open_anim_f2
 const SKULL := Rect2(288, 432, 16, 16)
 const CRATE := Rect2(288, 408, 16, 24)
 const FLOOR_SPIKES_IDLE := Rect2(16, 192, 16, 16)

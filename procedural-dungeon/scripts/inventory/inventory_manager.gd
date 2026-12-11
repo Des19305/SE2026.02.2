@@ -7,6 +7,7 @@ signal deferred_effect_applied(request_id: int, item_id: String, result: Diction
 signal deferred_effect_failed(request_id: int, item_id: String, result: Dictionary)
 
 const _INITIAL_CAPACITY := 12
+const MAX_CONSUMABLE_STACK := 3
 const _UPGRADE_AMOUNT := 2
 const _MAX_CAPACITY_UPGRADES := 2
 
@@ -54,6 +55,45 @@ func add_item(item_id: String, amount: int = 1) -> bool:
 	_inventory_mutation_version += 1
 	_emit_inventory_changed()
 	return true
+
+
+## Adds up to [param amount] of [param item_id], filling existing stacks up to
+## max_stack before using empty slots. Returns {"ok": bool, "error": String,
+## "added": int, "remainder": int}.
+func add_item_with_remainder(item_id: String, amount: int = 1) -> Dictionary:
+	if amount <= 0:
+		return {"ok": false, "error": "invalid_amount", "added": 0, "remainder": maxi(amount, 0)}
+
+	var lookup: Dictionary = _item_database.get_item_definition(item_id)
+	if not lookup["ok"]:
+		return {"ok": false, "error": "invalid_item", "added": 0, "remainder": amount}
+
+	var definition: ItemData = lookup["definition"]
+	var effective_max_stack: int = _effective_max_stack(definition)
+	var current_amount: int = get_item_count(item_id)
+	var remainder_in_current_stack: int = 0
+	if current_amount > 0 and (current_amount % effective_max_stack) != 0:
+		remainder_in_current_stack = effective_max_stack - (current_amount % effective_max_stack)
+
+	var free_slots: int = maxi(_max_slots - get_used_slots(), 0)
+	var max_addable: int = remainder_in_current_stack + free_slots * effective_max_stack
+	var added: int = mini(amount, max_addable)
+	var remainder: int = amount - added
+	if added <= 0:
+		return {"ok": false, "error": "inventory_full", "added": 0, "remainder": amount}
+
+	_item_counts[item_id] = current_amount + added
+	_inventory_mutation_version += 1
+	_emit_inventory_changed()
+	return {"ok": true, "error": "", "added": added, "remainder": remainder}
+
+
+func _effective_max_stack(definition: ItemData) -> int:
+	if not definition.stackable:
+		return 1
+	if definition.item_type == "consumable":
+		return mini(definition.max_stack, MAX_CONSUMABLE_STACK)
+	return maxi(definition.max_stack, 1)
 
 
 func remove_item(item_id: String, amount: int = 1) -> bool:
@@ -365,8 +405,9 @@ func get_items() -> Array:
 		var definition: ItemData = lookup["definition"]
 		var remaining_amount: int = _item_counts[item_id]
 
+		var effective_max_stack: int = _effective_max_stack(definition)
 		while remaining_amount > 0:
-			var stack_amount: int = min(remaining_amount, definition.max_stack)
+			var stack_amount: int = min(remaining_amount, effective_max_stack)
 			snapshot.append({
 				"item_id": item_id,
 				"amount": stack_amount,
@@ -518,7 +559,7 @@ func _slots_for_amount(amount: int, definition: ItemData) -> int:
 	if amount <= 0:
 		return 0
 
-	var slots := ceili(float(amount) / float(definition.max_stack))
+	var slots := ceili(float(amount) / float(_effective_max_stack(definition)))
 	return slots
 
 
