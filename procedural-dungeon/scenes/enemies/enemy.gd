@@ -22,7 +22,17 @@ const ATTACK_INTERVAL: float = 1.0
 const RUSHER_TELEGRAPH_DURATION: float = 0.6
 const RUSHER_STUN_DURATION: float = 1.0
 const EXPLODER_WARNING_DURATION: float = 1.5
+const EXPLODER_BASE_DAMAGE: float = 10.0
 const POISON_POOL_DURATION: float = 5.0
+## Per-archetype balance. Player reference: 100 HP, 10 damage per hit, 0.35 s attack
+## interval, 0.12 s move interval. "attack_speed" is attacks per second.
+const ARCHETYPE_STATS: Dictionary = {
+	Archetype.CRAWLER: {"hp": 30, "damage": 10, "attack_speed": 1.0, "move_interval": 0.5},
+	Archetype.SPITTER: {"hp": 20, "damage": 8, "attack_speed": 0.5, "move_interval": 0.6},
+	Archetype.RUSHER: {"hp": 20, "damage": 15, "attack_speed": 1.0, "move_interval": 0.4},
+	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
+	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
+}
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
@@ -130,27 +140,15 @@ func setup_ai(
 
 func _set_archetype(archetype: Archetype) -> void:
 	_archetype = archetype
-	match _archetype:
-		Archetype.CRAWLER:
-			_attack_damage = BASE_ATTACK_DAMAGE
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.SPITTER:
-			_attack_damage = 1
-			_set_attack_speed(0.5)
-			_move_interval = MOVE_INTERVAL
-		Archetype.RUSHER:
-			_attack_damage = 2
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.POISON_SLIME:
-			_attack_damage = 0
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.EXPLODER:
-			_attack_damage = 0
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
+	var stats: Dictionary = ARCHETYPE_STATS[_archetype]
+	_attack_damage = int(stats["damage"])
+	_set_attack_speed(float(stats["attack_speed"]))
+	_move_interval = float(stats["move_interval"])
+
+
+## Spawn HP for an archetype before any room-based scaling.
+static func get_archetype_base_hp(archetype: Archetype) -> int:
+	return int(ARCHETYPE_STATS[archetype]["hp"])
 
 
 func _set_attack_speed(new_attack_speed: float) -> void:
@@ -670,7 +668,7 @@ func _explode(target_player: Node, combat_manager_override: Node = null) -> void
 		if chebyshev_distance <= 1 and target_player.has_method("get_current_hp") \
 				and target_player.has_method("get_max_hp"):
 			var hp_lost: int = int(target_player.get_max_hp()) - int(target_player.get_current_hp())
-			var damage: int = int(floor((5.0 + 0.25 * hp_lost) * _damage_multiplier))
+			var damage: int = int(floor((EXPLODER_BASE_DAMAGE + 0.25 * hp_lost) * _damage_multiplier))
 			var active_combat: Node = (
 				combat_manager_override if combat_manager_override != null else _combat_manager
 			)

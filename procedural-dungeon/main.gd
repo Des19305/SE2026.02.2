@@ -924,18 +924,7 @@ func _get_archetype_initial_hp(
 	archetype: EnemyScript.Archetype,
 	boss_adjacent: bool = false
 ) -> int:
-	var base_hp: int
-	match archetype:
-		EnemyScript.Archetype.SPITTER:
-			base_hp = 2
-		EnemyScript.Archetype.RUSHER:
-			base_hp = 4
-		EnemyScript.Archetype.POISON_SLIME:
-			base_hp = 20
-		EnemyScript.Archetype.EXPLODER:
-			base_hp = 20
-		_:
-			base_hp = EnemyScript.DEFAULT_MAX_HP
+	var base_hp: int = EnemyScript.get_archetype_base_hp(archetype)
 	if boss_adjacent:
 		return int(floor(float(base_hp) * 1.25))
 	return base_hp
