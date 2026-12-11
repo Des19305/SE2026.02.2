@@ -76,6 +76,7 @@ var _anim_time: float = 0.0
 var _anim_frame: int = 0
 var _facing_left: bool = false
 var _sprite_sheet: Texture2D = null
+var _fixed_tick_managed: bool = false
 
 
 func _ready() -> void:
@@ -332,6 +333,13 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	# Preserve direct step behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		step_ai(delta)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
 	if not _initialized or _is_dead or _player == null:
 		return
 	_anim_time += delta
@@ -340,6 +348,10 @@ func _process(delta: float) -> void:
 		_anim_frame = next_frame
 		queue_redraw()
 	step_ai(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
 
 
 ## Advances enemy AI by delta seconds: detection, sticky aggro, grid pursuit, and melee attack.
@@ -715,6 +727,7 @@ func _spawn_poison_pool() -> void:
 		"poison_pool_%d" % get_instance_id(),
 		_pool_damage_multiplier
 	)
+	pool.set_fixed_tick_managed(true)
 	get_parent().add_child(pool)
 
 

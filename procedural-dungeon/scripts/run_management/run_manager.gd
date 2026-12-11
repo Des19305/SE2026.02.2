@@ -24,6 +24,12 @@ var records_dir := "user://runs"
 var clock: Callable = func() -> int: return int(Time.get_unix_time_from_system())
 var current_run := {}
 var last_run := {}
+var replay_source_record := {}
+var _replay_source_override := {}
+
+
+func _ready() -> void:
+	load_last_run()
 
 
 func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
@@ -39,12 +45,14 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return _rejected(run_seed, generated["error"])
 
 	var record := _new_record(run_seed, run_config, clock.call())
-	var save_error := _repository().save_new_run(record)
+	var is_replay_start: bool = not _replay_source_override.is_empty()
+	var save_error := _repository().save_new_run(record, not is_replay_start)
 	if save_error != "":
 		return _rejected(run_seed, save_error)
 
 	current_run = record
-	last_run = record
+	if not is_replay_start:
+		last_run = record
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}
 
@@ -54,7 +62,137 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 func replay_last_run() -> Dictionary:
 	if last_run.is_empty():
 		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
-	return start_new_run(last_run["seed"], last_run["config"])
+	var validation: Dictionary = validate_replay_record(last_run)
+	if not bool(validation.get("ok", false)):
+		return {
+			"ok": false,
+			"error": str(validation.get("error", "Invalid replay record")),
+			"seed": int(last_run.get("seed", 0)),
+			"dungeon": {},
+		}
+	replay_source_record = last_run.duplicate(true)
+	_replay_source_override = replay_source_record
+	var replay_result: Dictionary = start_new_run(last_run["seed"], last_run["config"])
+	_replay_source_override = {}
+	if bool(replay_result.get("ok", false)):
+		replay_result["replay"] = true
+		replay_result["replay_source_run_id"] = replay_source_record.get("run_id", "")
+	return replay_result
+
+
+## Validates the completed record fields required to replay movement and attack inputs.
+func validate_replay_record(record: Dictionary) -> Dictionary:
+	if typeof(record) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "Invalid replay record: record must be a dictionary"}
+	if record.get("status", "") != "completed":
+		return {"ok": false, "error": "Invalid replay record: source run is not completed"}
+	if typeof(record.get("tick_rate")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: tick_rate must be an integer"}
+	if int(record["tick_rate"]) != 60:
+		return {"ok": false, "error": "Invalid replay record: tick_rate must be 60"}
+	if typeof(record.get("tick_count")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: tick_count must be an integer"}
+	var tick_count: int = int(record["tick_count"])
+	if tick_count < 0:
+		return {"ok": false, "error": "Invalid replay record: tick_count must not be negative"}
+	if not (record.get("inputs_by_tick") is Array):
+		return {"ok": false, "error": "Invalid replay record: inputs_by_tick must be an array"}
+	var inputs: Array = record["inputs_by_tick"]
+	if inputs.size() != tick_count:
+		return {"ok": false, "error": "Invalid replay record: inputs_by_tick length does not match tick_count"}
+
+	for tick in range(tick_count):
+		var entry: Variant = inputs[tick]
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "Invalid replay record: input at tick %d must be a dictionary" % tick}
+		var move: Variant = entry.get("move")
+		if not (move is Dictionary):
+			return {"ok": false, "error": "Invalid replay record: move at tick %d must be a dictionary" % tick}
+		if typeof(move.get("x")) != TYPE_INT or typeof(move.get("y")) != TYPE_INT:
+			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be integers" % tick}
+		var move_x: int = int(move["x"])
+		var move_y: int = int(move["y"])
+		if absi(move_x) > 1 or absi(move_y) > 1:
+			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be in range -1..1" % tick}
+		if typeof(entry.get("attack")) != TYPE_BOOL:
+			return {"ok": false, "error": "Invalid replay record: attack at tick %d must be a boolean" % tick}
+
+	return {"ok": true, "error": ""}
+
+
+## Records one normalized live/replay input snapshot at a fixed tick.
+## Returns false and leaves the run unchanged when no run is in progress or the
+## tick/input shape is invalid.
+func record_input(tick: int, input: Dictionary) -> bool:
+	if current_run.is_empty():
+		return false
+	if tick < 0 or not input is Dictionary:
+		return false
+
+	var movement: Variant = input.get("move", {})
+	var normalized_move := {"x": 0, "y": 0}
+	if movement is Dictionary:
+		normalized_move = {
+			"x": int(movement.get("x", 0)),
+			"y": int(movement.get("y", 0)),
+		}
+	elif movement is Vector2i:
+		normalized_move = {
+			"x": int((movement as Vector2i).x),
+			"y": int((movement as Vector2i).y),
+		}
+
+	var normalized := {
+		"move": normalized_move,
+		"attack": bool(input.get("attack", false)),
+	}
+	var inputs: Array = current_run.get("inputs_by_tick", []).duplicate(true)
+	if inputs.size() <= tick:
+		inputs.resize(tick + 1)
+		for index in range(tick + 1):
+			if index >= inputs.size():
+				continue
+			if not (inputs[index] is Dictionary):
+				inputs[index] = {
+					"move": {"x": 0, "y": 0},
+					"attack": false,
+				}
+	inputs[tick] = normalized
+	current_run["inputs_by_tick"] = inputs
+	current_run["tick_count"] = tick + 1
+	return true
+
+
+## Convenience API for callers that already have movement and attack-edge values.
+func record_tick_input(tick: int, movement: Vector2i, attack_pressed: bool = false) -> bool:
+	return record_input(
+		tick,
+		{
+			"move": {"x": movement.x, "y": movement.y},
+			"attack": attack_pressed,
+		}
+	)
+
+
+func get_replay_inputs() -> Array:
+	if not replay_source_record.is_empty():
+		return replay_source_record.get("inputs_by_tick", []).duplicate(true)
+	return last_run.get("inputs_by_tick", []).duplicate(true)
+
+
+func get_replay_source_record() -> Dictionary:
+	return replay_source_record.duplicate(true)
+
+
+func load_last_run() -> Dictionary:
+	if records_dir.is_empty():
+		return {"ok": false, "error": "Records directory is empty"}
+	var loaded: Dictionary = _repository().load_last_run()
+	if loaded.is_empty():
+		return {"ok": false, "error": "No saved run"}
+	if loaded.get("status", "") == "completed":
+		last_run = loaded
+	return {"ok": true, "error": "", "record": loaded}
 
 
 ## Marks the current run as completed. The run is only cleared and run_ended
@@ -105,8 +243,9 @@ func _generate_valid_dungeon(run_seed: int, run_config: Dictionary) -> Dictionar
 
 
 func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
-	return {
-		"run_id": "%d_%d" % [now, run_seed],
+	var run_id := "%d_%d" % [now, run_seed]
+	var record := {
+		"run_id": run_id,
 		"seed": run_seed,
 		"config": run_config,
 		"generation_version": _generation_version(run_config),
@@ -115,7 +254,21 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"status": "in_progress",
 		"won": false,
 		"reason": "",
+		"tick_rate": 60,
+		"tick_count": 0,
+		"inputs_by_tick": [],
+		"replay_source_run_id": "",
 	}
+	if not _replay_source_override.is_empty():
+		record["run_id"] = "%s_replay_%s" % [
+			run_id,
+			str(_replay_source_override.get("run_id", "source")),
+		]
+		record["tick_rate"] = int(_replay_source_override.get("tick_rate", 60))
+		record["tick_count"] = int(_replay_source_override.get("tick_count", 0))
+		record["inputs_by_tick"] = _replay_source_override.get("inputs_by_tick", []).duplicate(true)
+		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
+	return record
 
 
 ## Version of the generator that the config selects (BSP or room-grid).
