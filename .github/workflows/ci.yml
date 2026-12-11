@@ -38,6 +38,7 @@ jobs:
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/benchmark-data
         run: |
+          set -euo pipefail
           mkdir -p "$XDG_DATA_HOME"
           godot --headless --path . -s res://tests/benchmark_dungeon_generation.gd -- --generator=all --seeds=200 --out=user://benchmark.json 2>&1 | tee "$XDG_DATA_HOME/benchmark.log"
         working-directory: procedural-dungeon

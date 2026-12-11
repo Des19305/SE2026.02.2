@@ -26,7 +26,7 @@ The benchmark prints a Markdown table. Pass script options after `--`.
 | `--start=S` | `1` | First seed. The inclusive range must fit in `0..2147483647`. |
 | `--out=PATH` | Omitted | Write a JSON report. `user://` points to the project's Godot user data directory. |
 
-The JSON report groups results under `sizes` for a single generator. With `--generator=all`, each generator has a `sizes` object under `generators`. Each preset includes its effective config, Godot version, and inclusive seed range. The report also records the generator version, OS, processor name, and logical processor count. CI uploads `benchmark.log` and `benchmark.json` in the `dungeon-generation-benchmark` artifact. A final generation failure, a validation failure, or a report write error causes a nonzero exit.
+The JSON report groups results under `sizes` for a single generator. With `--generator=all`, each generator has a `sizes` object under `generators`. Each preset includes its effective config, Godot version, and inclusive seed range. The report also records the generator version, OS, processor name, and logical processor count. CI uploads `benchmark.log` and `benchmark.json` in the `dungeon-generation-benchmark` artifact. A final generation failure, a validation failure, or a report write error causes Godot to exit with a nonzero status and fails the CI workflow. CI still uploads the log and any JSON report written before the failure.
 
 ## BSP presets
 
