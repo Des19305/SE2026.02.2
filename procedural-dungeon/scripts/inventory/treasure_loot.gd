@@ -37,7 +37,7 @@ static func build_default_definitions() -> Array[ItemData]:
 	potion.slots_required = 0
 	potion.effects = [{"type": "heal", "value": 35}]
 	potion.stackable = true
-	potion.max_stack = 5
+	potion.max_stack = 3
 	items.append(potion)
 
 	items.append(_make_max_hp_equipment(

@@ -30,6 +30,7 @@ const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
+const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
 const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 
 var run_manager
@@ -51,6 +52,7 @@ var dungeon_camera: Camera2D
 var inventory_ui
 var hotbar_ui
 var result_popup
+var chest_loot_ui
 var ui_layer: CanvasLayer
 var boss: Node = null
 var _pending_defeated_boss: Node = null
@@ -167,6 +169,15 @@ func _ready() -> void:
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
+	var chest_ui_layer := CanvasLayer.new()
+	chest_ui_layer.name = "ChestLootUILayer"
+	chest_ui_layer.layer = 15
+	add_child(chest_ui_layer)
+	chest_loot_ui = ChestLootUIScene.instantiate()
+	chest_ui_layer.add_child(chest_loot_ui)
+	chest_loot_ui.setup(inventory_manager, item_database)
+	chest_loot_ui.closed_ui.connect(_update_chest_prompt)
+
 	start_run(42, DEFAULT_RUN_CONFIG)
 
 
@@ -223,6 +234,8 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+		chest_loot_ui.close_chest()
 	if is_instance_valid(result_popup):
 		result_popup.hide_result()
 
@@ -1147,6 +1160,15 @@ func get_adjacent_unopened_chest() -> TreasureChest:
 	if player == null or not is_instance_valid(player):
 		return null
 	for chest in treasure_chests:
+		if is_instance_valid(chest) and not chest.is_opened() and chest.can_interact(player.cell):
+			return chest
+	return null
+
+
+func get_adjacent_chest() -> TreasureChest:
+	if player == null or not is_instance_valid(player):
+		return null
+	for chest in treasure_chests:
 		if is_instance_valid(chest) and chest.can_interact(player.cell):
 			return chest
 	return null
@@ -1158,27 +1180,27 @@ func try_interact_with_chest() -> Dictionary:
 	if is_inside_tree() and get_tree().paused:
 		return {"ok": false, "error": "paused", "items": []}
 
-	var chest := get_adjacent_unopened_chest()
+	var chest := get_adjacent_chest()
 	if chest == null:
 		return {"ok": false, "error": "no_chest_in_range", "items": []}
 
-	var result: Dictionary = chest.try_open(player.cell, inventory_manager)
+	var result: Dictionary = chest.open_chest(player.cell)
 	if bool(result.get("ok", false)):
-		if hud != null and hud.has_method("show_loot_status"):
-			hud.show_loot_status(_format_loot_status(result.get("items", [])))
+		if is_instance_valid(chest_loot_ui):
+			chest_loot_ui.open_chest(chest)
 		_update_chest_prompt()
-	elif str(result.get("error", "")) == "inventory_full":
-		if hud != null and hud.has_method("show_loot_status"):
-			hud.show_loot_status("Inventory full — cannot loot chest.")
 	return result
 
 
 func _update_chest_prompt() -> void:
 	if hud == null or not hud.has_method("set_interaction_prompt"):
 		return
-	var chest := get_adjacent_unopened_chest()
+	var chest := get_adjacent_chest()
 	if chest != null:
-		hud.set_interaction_prompt("[F] Open Chest")
+		if not chest.is_opened() or not chest.is_empty():
+			hud.set_interaction_prompt("[F] Open Chest")
+		else:
+			hud.set_interaction_prompt("[F] Inspect Chest (Empty)")
 	else:
 		hud.set_interaction_prompt("")
 
