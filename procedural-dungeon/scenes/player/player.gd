@@ -26,6 +26,8 @@ const FACING_INDICATOR_HALF_WIDTH: float = 4.5
 const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
 const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
+const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
+const INVULNERABILITY_BLINK_ALPHA: float = 0.25
 const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
@@ -60,6 +62,7 @@ var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
 var _target_list_provider: Callable = Callable()
 var _locked_target: Node = null
+var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
 var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
@@ -248,6 +251,55 @@ func get_locked_target() -> Node:
 	return _locked_target
 
 
+func has_lock_on_reticle() -> bool:
+	if not is_alive() or grid == null or _locked_target == null:
+		return false
+	if not is_instance_valid(_locked_target):
+		return false
+	if _locked_target.has_method("is_alive") and not bool(_locked_target.is_alive()):
+		return false
+	var target_cell := _read_node_cell(_locked_target)
+	return target_cell != Vector2i(-1, -1)
+
+
+func get_lock_on_reticle_cell() -> Vector2i:
+	if not has_lock_on_reticle():
+		return Vector2i(-1, -1)
+	return _read_node_cell(_locked_target)
+
+
+static func ensure_attack_input_action() -> void:
+	if not InputMap.has_action("attack"):
+		InputMap.add_action("attack", 0.2)
+	var events: Array[InputEvent] = InputMap.action_get_events("attack")
+	var has_left_click := false
+	var has_j_key := false
+	var has_space_key := false
+	for event in events:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			has_left_click = true
+		elif event is InputEventKey:
+			var key_event := event as InputEventKey
+			if key_event.physical_keycode == KEY_J or key_event.keycode == KEY_J:
+				has_j_key = true
+			if key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
+				has_space_key = true
+	if not has_left_click:
+		var mouse_ev := InputEventMouseButton.new()
+		mouse_ev.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("attack", mouse_ev)
+	if not has_j_key:
+		var j_ev := InputEventKey.new()
+		j_ev.physical_keycode = KEY_J
+		j_ev.keycode = KEY_J
+		InputMap.action_add_event("attack", j_ev)
+	if not has_space_key:
+		var space_ev := InputEventKey.new()
+		space_ev.physical_keycode = KEY_SPACE
+		space_ev.keycode = KEY_SPACE
+		InputMap.action_add_event("attack", space_ev)
+
+
 func get_aim_direction() -> Vector2i:
 	return update_aim()
 
@@ -396,6 +448,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif invulnerability_duration > 0.0:
 		_invulnerability_timer = invulnerability_duration
+		modulate.a = INVULNERABILITY_BLINK_ALPHA
 		queue_redraw()
 
 	return {
@@ -701,7 +754,6 @@ func fire_projectile(
 		parent_node.add_child(projectile)
 
 	_attack_cooldown = ATTACK_INTERVAL
-	_trigger_attack_flash(fire_dir)
 	attack_triggered.emit(fire_dir)
 	projectile_fired.emit(projectile, fire_dir)
 	return {"ok": true, "error": "", "projectile": projectile}
@@ -724,7 +776,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
+		modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
 		queue_redraw()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
@@ -736,9 +788,12 @@ func _process(delta: float) -> void:
 	if not is_alive():
 		return
 	var prev_target := _locked_target
+	var prev_target_cell := _last_locked_target_cell
 	var prev_aim := _aim_direction
 	update_aim()
-	if _locked_target != prev_target or _aim_direction != prev_aim:
+	var current_target_cell := get_lock_on_reticle_cell()
+	_last_locked_target_cell = current_target_cell
+	if _locked_target != prev_target or _aim_direction != prev_aim or current_target_cell != prev_target_cell:
 		queue_redraw()
 	if _cooldown > 0.0:
 		return
@@ -777,6 +832,7 @@ static func combine_direction_inputs(
 
 
 func _ready() -> void:
+	ensure_attack_input_action()
 	_refresh_sprite_texture()
 
 
@@ -805,6 +861,19 @@ func _draw_facing_indicator() -> void:
 	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
 
 
+func _draw_lock_on_reticle() -> void:
+	if not has_lock_on_reticle():
+		return
+	var target_cell := get_lock_on_reticle_cell()
+	var offset := grid.cell_center(target_cell) - position
+	var radius := float(DungeonGrid.CELL_SIZE) * 0.46
+	draw_arc(offset, radius, 0.0, TAU, 32, LOCK_RETICLE_COLOR, 2.0, true)
+	var tick_inner := radius - 3.0
+	var tick_outer := radius + 4.0
+	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		draw_line(offset + dir * tick_inner, offset + dir * tick_outer, LOCK_RETICLE_COLOR, 2.0, true)
+
+
 func _draw() -> void:
 	if _sprite_sheet != null:
 		var draw_size := _sprite_region.size * 1.45
@@ -822,6 +891,7 @@ func _draw() -> void:
 		var side := DungeonGrid.CELL_SIZE * 0.6
 		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	_draw_facing_indicator()
+	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8

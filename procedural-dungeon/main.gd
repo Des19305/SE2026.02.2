@@ -97,6 +97,7 @@ const STARTUP_RUN_CONFIG := {
 
 
 func _ready() -> void:
+	PlayerScript.ensure_attack_input_action()
 	run_manager = RunManagerScript.new()
 	run_manager.records_dir = records_dir
 	add_child(run_manager)
@@ -307,6 +308,15 @@ func _on_room_entered(room_index: int) -> void:
 	for enemy in _enemies_by_room.get(room_index, []):
 		if is_instance_valid(enemy):
 			enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	if (
+		boss != null
+		and is_instance_valid(boss)
+		and boss.is_alive()
+		and room_controller != null
+		and room_controller.room_at(boss.get_cell()) == room_index
+	):
+		if hud != null and hud.has_method("show_boss_health_bar"):
+			hud.show_boss_health_bar()
 	dungeon_renderer.queue_redraw()
 
 
@@ -414,6 +424,8 @@ func _on_boss_died(_source: Node) -> void:
 		if room_controller != null:
 			room_controller.unlock_all_rooms()
 		_remove_from_combat_group(boss)
+		if hud != null and hud.has_method("hide_boss_health_bar"):
+			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
@@ -666,6 +678,8 @@ func spawn_boss(
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	boss = new_boss
 	dungeon_renderer.add_child(new_boss)
+	if hud != null and hud.has_method("bind_boss"):
+		hud.bind_boss(new_boss)
 	if room_controller != null:
 		var boss_room_index: int = room_controller.room_at(target_cell)
 		if boss_room_index != -1:
@@ -1069,5 +1083,7 @@ func _clear_combat_targets() -> void:
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
+	if hud != null and hud.has_method("hide_boss_health_bar"):
+		hud.hide_boss_health_bar()
 	_free_pending_defeated_boss()
 	_clearing_combat_targets = false

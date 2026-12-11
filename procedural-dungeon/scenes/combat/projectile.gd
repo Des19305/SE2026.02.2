@@ -10,6 +10,7 @@ const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
+const ENEMY_BODY_COLOR := Color("#ff6b6b")
 const RADIUS: float = 5.0
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
@@ -29,6 +30,7 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
+var is_enemy_projectile: bool = false
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -204,6 +206,10 @@ func _get_sprite_rotation() -> float:
 
 func _draw() -> void:
 	if not _active:
+		return
+	if is_enemy_projectile:
+		draw_circle(Vector2.ZERO, RADIUS + 1.5, ENEMY_BODY_COLOR)
+		draw_circle(Vector2.ZERO, RADIUS * 0.55, Color("#ffd166"))
 		return
 	if _sprite_sheet != null:
 		var region := Atlas.WEAPON_ARROW
