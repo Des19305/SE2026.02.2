@@ -11,7 +11,7 @@ const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const RADIUS: float = 5.0
-const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 var owner_actor: Node = null
 var direction: Vector2i = Vector2i.ZERO
@@ -28,7 +28,7 @@ var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
-var _sprite_texture: Texture2D = null
+var _sprite_sheet: Texture2D = null
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -73,8 +73,8 @@ func setup(
 
 	position = new_grid.cell_center(cell)
 	_active = true
-	DungeonTilesetSpritesScript.apply_nearest_filter(self)
-	_sprite_texture = DungeonTilesetSpritesScript.get_arrow_texture()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -198,15 +198,19 @@ func _despawn() -> void:
 		queue_free()
 
 
+func _get_sprite_rotation() -> float:
+	return velocity_dir.angle() + PI * 0.5
+
+
 func _draw() -> void:
 	if not _active:
 		return
-	if _sprite_texture != null:
-		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
+	if _sprite_sheet != null:
+		var region := Atlas.WEAPON_ARROW
+		var draw_size := region.size * 1.15
 		var rect := Rect2(-draw_size * 0.5, draw_size)
-		var angle := DungeonTilesetSpritesScript.arrow_rotation_for_direction(direction)
-		draw_set_transform(Vector2.ZERO, angle, Vector2.ONE)
-		draw_texture_rect(_sprite_texture, rect, false)
+		draw_set_transform(Vector2.ZERO, _get_sprite_rotation(), Vector2.ONE)
+		draw_texture_rect_region(_sprite_sheet, rect, region)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
 		draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)

@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -45,6 +46,20 @@ func _find_adjacent_walkable(grid: DungeonGrid, origin: Vector2i) -> Vector2i:
 		if grid.is_walkable(candidate):
 			return candidate
 	return Vector2i(-1, -1)
+
+
+func test_boss_uses_big_demon_atlas_frames() -> void:
+	var boss := BossScript.new()
+	boss._ready()
+	check_eq(boss._sprite_sheet, Atlas.get_texture(), "Boss should load the shared atlas")
+	check_eq(boss.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "Boss should use nearest filtering")
+	check_eq(boss._get_archetype_frames(), Atlas.BIG_DEMON_IDLE_FRAMES, "A stationary Boss should use big demon idle frames")
+
+	boss._move_cooldown = Enemy.MOVE_INTERVAL
+	check_eq(boss._get_archetype_frames(), Atlas.BIG_DEMON_RUN_FRAMES, "A moving Boss should use big demon run frames")
+	boss._set_facing(Vector2i.LEFT)
+	check(boss._facing_left, "Boss should flip its sprite when facing left")
+	boss.free()
 
 
 func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:

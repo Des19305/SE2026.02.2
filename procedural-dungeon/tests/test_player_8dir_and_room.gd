@@ -6,7 +6,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const MainScript := preload("res://main.gd")
-const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 
 func _open_grid(w: int = 14, h: int = 7, walls: Array = []) -> DungeonGrid:
@@ -290,55 +290,53 @@ func test_player_hp_heal_and_death_triggers_game_over() -> String:
 	return message
 
 
-func test_0x72_sprite_frames_and_arrow_rotation() -> String:
+func test_atlas_player_frames_and_arrow_rotation() -> String:
 	var grid := _open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
-
-	var idle_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "idle")
-	var run_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "run")
-	var hit_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "hit")
-	var boss_names: Array[String] = DungeonTilesetSpritesScript.get_boss_frame_names("idle")
+	var projectile := ProjectileScript.new()
+	projectile.setup(player, Vector2i.UP, grid)
+	var up_rotation := projectile._get_sprite_rotation()
+	projectile.setup(player, Vector2i.RIGHT, grid)
+	var right_rotation := projectile._get_sprite_rotation()
+	projectile.setup(player, Vector2i(1, -1), grid)
+	var diagonal_rotation := projectile._get_sprite_rotation()
 
 	var message := ""
 	if player.player_class != "ranger":
 		message = "Player.player_class should default to 'ranger', got '%s'" % player.player_class
-	elif idle_names.size() != 4 or run_names.size() != 4 or hit_names != ["elf_m_hit_anim_f0.png"]:
-		message = "Expected 4 idle, 4 run, and 1 hit elf_m frame names (got %d, %d, %s)" % [idle_names.size(), run_names.size(), str(hit_names)]
-	elif boss_names.size() != 4 or boss_names[0] != "big_demon_idle_anim_f0.png":
-		message = "Expected 4 big_demon idle frame names, got %s" % str(boss_names)
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.UP), 0.0):
+	elif Atlas.PLAYER_IDLE_FRAMES.size() != 4 or Atlas.PLAYER_RUN_FRAMES.size() != 4:
+		message = "Expected four elf_m frames each for idle and run"
+	elif Atlas.PLAYER_HIT_FRAMES != [Rect2(256, 36, 16, 28)]:
+		message = "Expected the elf_m hit frame from the atlas"
+	elif player.has_sprite_texture() != (Atlas.get_texture() != null):
+		message = "Player should use the shared atlas texture when it is available"
+	elif not is_equal_approx(up_rotation, 0.0):
 		message = "Up arrow rotation should be 0.0"
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.5):
+	elif not is_equal_approx(right_rotation, PI * 0.5):
 		message = "Right arrow rotation should be PI/2"
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i(1, -1)), PI * 0.25):
+	elif not is_equal_approx(diagonal_rotation, PI * 0.25):
 		message = "Up-right arrow rotation should be PI/4"
 	elif player.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
 		message = "Player should use TEXTURE_FILTER_NEAREST"
 
+	projectile.free()
 	player.free()
 	return message
 
 
-func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
-	DungeonTilesetSpritesScript.clear_cache()
-	var missing_tex := DungeonTilesetSpritesScript.load_texture("res://assets/0x72_dungeon/frames/elf_m_idle_anim_f0.png")
-	var missing_frames := DungeonTilesetSpritesScript.get_player_frames("ranger", "idle")
-	var missing_arrow := DungeonTilesetSpritesScript.get_arrow_texture()
-
+func test_atlas_animation_cycling_flip_h_and_missing_fallback() -> String:
 	var grid := _open_grid()
+	# Simulate an unavailable atlas without changing the assets on disk.
+	Atlas.clear_cache()
+	Atlas._load_attempted = true
 	var player := PlayerScript.new()
 	player.setup(grid)
 	var fallback_has_tex: bool = player.has_sprite_texture()
-
-	# Inject synthetic 16x16 textures to verify animation cycling and state transitions without disk PNGs.
-	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
-	var tex_a := ImageTexture.create_from_image(img)
-	var tex_b := ImageTexture.create_from_image(img)
-	player._idle_frames = [tex_a, tex_b]
-	player._run_frames = [tex_a, tex_b]
-	player._hit_frames = [tex_a]
-	player._update_active_sprite_frame()
+	var proj := ProjectileScript.new()
+	proj.setup(player, Vector2i(1, -1), grid)
+	var fallback_arrow: Texture2D = proj._sprite_sheet
+	Atlas.clear_cache()
 
 	var start_frame: int = player.get_animation_frame_index()
 	player._process(0.2)
@@ -354,12 +352,9 @@ func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
 	player._process(0.01)
 	var hit_state: String = player.get_animation_state()
 
-	var proj := ProjectileScript.new()
-	proj.setup(player, Vector2i(1, -1), grid)
-
 	var message := ""
-	if missing_tex != null or not missing_frames.is_empty() or missing_arrow != null or fallback_has_tex:
-		message = "Absent 0x72 textures must safely fall back to null / empty arrays"
+	if fallback_has_tex or fallback_arrow != null:
+		message = "Player and projectile should fall back when the atlas is unavailable"
 	elif start_frame != 0 or next_idle_frame == start_frame:
 		message = "Idle animation should cycle frames over delta (start=%d, next=%d)" % [start_frame, next_idle_frame]
 	elif run_state != "run":
