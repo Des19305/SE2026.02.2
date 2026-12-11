@@ -11,7 +11,6 @@ var item_database: ItemDatabase
 
 var _current_chest: TreasureChest = null
 var _status_message: String = ""
-var _hovered_item_id: String = ""
 var _paused_before_open := false
 var _wired := false
 
@@ -81,13 +80,11 @@ func open_chest(chest: TreasureChest) -> void:
 		return
 	_current_chest = chest
 	_status_message = "Chest is empty." if chest.is_empty() else ""
-	_hovered_item_id = ""
 	if not visible and is_inside_tree():
 		_paused_before_open = get_tree().paused
 		get_tree().paused = true
 	visible = true
 	_refresh()
-	clear_item_hover()
 	opened_ui.emit(chest)
 
 
@@ -96,7 +93,6 @@ func close_chest() -> void:
 	visible = false
 	_current_chest = null
 	_status_message = ""
-	clear_item_hover()
 	if was_open and is_inside_tree():
 		get_tree().paused = _paused_before_open
 		_paused_before_open = false
@@ -116,7 +112,6 @@ func take_item_at(index: int) -> Dictionary:
 		_status_message = "Inventory Full!"
 	elif _current_chest.is_empty():
 		_status_message = "Chest is empty."
-		clear_item_hover()
 	else:
 		_status_message = "Looted: +%d %s" % [added, _display_name(item_id)]
 	_refresh()
@@ -132,67 +127,10 @@ func take_all() -> Dictionary:
 		_status_message = "Inventory Full!"
 	elif _current_chest.is_empty():
 		_status_message = "Chest is empty."
-		clear_item_hover()
 	else:
 		_status_message = ""
 	_refresh()
 	return res
-
-
-func show_item_hover(item_id: String) -> void:
-	_hovered_item_id = item_id
-	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
-	var title_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
-	) as Label
-	var body_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
-	) as Label
-	if item_id.is_empty():
-		if tooltip_panel != null:
-			tooltip_panel.visible = false
-		return
-
-	var info: Dictionary = _build_item_tooltip_info(item_id)
-	if title_label != null:
-		title_label.text = str(info.get("title", item_id))
-	if body_label != null:
-		body_label.text = str(info.get("body", ""))
-	if tooltip_panel != null:
-		tooltip_panel.visible = true
-
-
-func clear_item_hover() -> void:
-	_hovered_item_id = ""
-	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
-	var title_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
-	) as Label
-	var body_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
-	) as Label
-	if title_label != null:
-		title_label.text = ""
-	if body_label != null:
-		body_label.text = ""
-	if tooltip_panel != null:
-		tooltip_panel.visible = false
-
-
-func get_hover_tooltip_state() -> Dictionary:
-	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
-	var title_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
-	) as Label
-	var body_label := get_node_or_null(
-		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
-	) as Label
-	return {
-		"visible": tooltip_panel != null and tooltip_panel.visible,
-		"item_id": _hovered_item_id,
-		"title": title_label.text if title_label != null else "",
-		"body": body_label.text if body_label != null else "",
-	}
 
 
 func get_ui_state() -> Dictionary:
@@ -247,8 +185,6 @@ func _refresh() -> void:
 				bag_btn.text = "%s x%d" % [_display_name(item_id), amount]
 				bag_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				bag_btn.tooltip_text = _format_tooltip_text(item_id)
-				bag_btn.mouse_entered.connect(func() -> void: show_item_hover(item_id))
-				bag_btn.mouse_exited.connect(clear_item_hover)
 				bag_box.add_child(bag_btn)
 
 	var chest_box := get_node_or_null(
@@ -273,8 +209,6 @@ func _refresh() -> void:
 				btn.tooltip_text = _format_tooltip_text(item_id)
 				var idx := i
 				btn.pressed.connect(func() -> void: take_item_at(idx))
-				btn.mouse_entered.connect(func() -> void: show_item_hover(item_id))
-				btn.mouse_exited.connect(clear_item_hover)
 				chest_box.add_child(btn)
 
 	var take_all_btn := get_node_or_null(
