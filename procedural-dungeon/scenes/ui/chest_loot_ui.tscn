@@ -1,6 +1,22 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scenes/ui/chest_loot_ui.gd" id="1_chest_ui"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bag_panel"]
+bg_color = Color(0.08, 0.09, 0.12, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.53, 0.75, 0.82, 0.85)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 16.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_chest_panel"]
 bg_color = Color(0.08, 0.09, 0.12, 0.94)
@@ -46,80 +62,96 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="PanelContainer" type="PanelContainer" parent="CenterContainer"]
-custom_minimum_size = Vector2(620, 360)
+[node name="MainLayout" type="VBoxContainer" parent="CenterContainer"]
 layout_mode = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_chest_panel")
-
-[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="HeaderLabel" type="Label" parent="CenterContainer/PanelContainer/VBoxContainer"]
-layout_mode = 2
-text = "Treasure Chest"
-horizontal_alignment = 1
-
-[node name="DualPanels" type="HBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer"]
-layout_mode = 2
-size_flags_vertical = 3
 theme_override_constants/separation = 16
 
-[node name="ChestPanel" type="VBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels"]
+[node name="DualPanels" type="HBoxContainer" parent="CenterContainer/MainLayout"]
 layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 6
+theme_override_constants/separation = 28
 
-[node name="ChestTitleLabel" type="Label" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/ChestPanel"]
+[node name="PlayerInventoryPanel" type="PanelContainer" parent="CenterContainer/MainLayout/DualPanels"]
+custom_minimum_size = Vector2(300, 340)
 layout_mode = 2
-text = "Chest Loot"
+theme_override_styles/panel = SubResource("StyleBoxFlat_bag_panel")
 
-[node name="ChestScroll" type="ScrollContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/ChestPanel"]
-custom_minimum_size = Vector2(260, 200)
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel"]
 layout_mode = 2
-size_flags_vertical = 3
+theme_override_constants/separation = 8
 
-[node name="ChestItemsContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/ChestPanel/ChestScroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 4
-
-[node name="BagPanel" type="VBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 6
-
-[node name="BagTitleLabel" type="Label" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/BagPanel"]
+[node name="BagTitleLabel" type="Label" parent="CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer"]
 layout_mode = 2
 text = "Your Bag (0 / 12)"
 
-[node name="BagScroll" type="ScrollContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/BagPanel"]
-custom_minimum_size = Vector2(260, 200)
+[node name="BagScroll" type="ScrollContainer" parent="CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer"]
+custom_minimum_size = Vector2(268, 250)
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="BagItemsContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer/DualPanels/BagPanel/BagScroll"]
+[node name="BagItemsContainer" type="VBoxContainer" parent="CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 4
 
-[node name="StatusLabel" type="Label" parent="CenterContainer/PanelContainer/VBoxContainer"]
+[node name="ChestLootPanel" type="PanelContainer" parent="CenterContainer/MainLayout/DualPanels"]
+custom_minimum_size = Vector2(320, 340)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_chest_panel")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ChestTitleLabel" type="Label" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer"]
+layout_mode = 2
+text = "Chest Loot"
+
+[node name="ChestScroll" type="ScrollContainer" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer"]
+custom_minimum_size = Vector2(288, 190)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="ChestItemsContainer" type="VBoxContainer" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="StatusLabel" type="Label" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer"]
 layout_mode = 2
 visible = false
 text = ""
 horizontal_alignment = 1
 
-[node name="Actions" type="HBoxContainer" parent="CenterContainer/PanelContainer/VBoxContainer"]
+[node name="Actions" type="HBoxContainer" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer"]
 layout_mode = 2
 alignment = 1
 theme_override_constants/separation = 12
 
-[node name="TakeAllButton" type="Button" parent="CenterContainer/PanelContainer/VBoxContainer/Actions"]
-custom_minimum_size = Vector2(120, 34)
+[node name="TakeAllButton" type="Button" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions"]
+custom_minimum_size = Vector2(115, 34)
 layout_mode = 2
 text = "Take All"
 
-[node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/VBoxContainer/Actions"]
-custom_minimum_size = Vector2(140, 34)
+[node name="CloseButton" type="Button" parent="CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions"]
+custom_minimum_size = Vector2(135, 34)
 layout_mode = 2
 text = "Close (F / Esc)"
+
+[node name="HoverTooltipPanel" type="PanelContainer" parent="CenterContainer/MainLayout"]
+visible = false
+custom_minimum_size = Vector2(648, 84)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_chest_panel")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/MainLayout/HoverTooltipPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="TooltipTitleLabel" type="Label" parent="CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer"]
+layout_mode = 2
+text = ""
+
+[node name="TooltipBodyLabel" type="Label" parent="CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer"]
+layout_mode = 2
+autowrap_mode = 2
+text = ""

@@ -1,7 +1,7 @@
 class_name ChestLootUI
 extends Control
-## Dual-Inventory Chest Loot UI: displays Chest Loot alongside Your Bag,
-## allowing atomic item/stack transfers without losing uncollected items.
+## Dual-Inventory Chest Loot UI: physically separate Player Inventory (left) and
+## Chest Loot (right) panels with hover item stats/effect tooltips.
 
 signal opened_ui(chest: TreasureChest)
 signal closed_ui()
@@ -11,6 +11,7 @@ var item_database: ItemDatabase
 
 var _current_chest: TreasureChest = null
 var _status_message: String = ""
+var _hovered_item_id: String = ""
 var _paused_before_open := false
 var _wired := false
 
@@ -31,13 +32,13 @@ func _ready() -> void:
 	visible = false
 
 	var take_all_btn := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/Actions/TakeAllButton"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/TakeAllButton"
 	) as Button
 	if take_all_btn != null:
 		take_all_btn.pressed.connect(take_all)
 
 	var close_btn := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/Actions/CloseButton"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/CloseButton"
 	) as Button
 	if close_btn != null:
 		close_btn.pressed.connect(close_chest)
@@ -80,11 +81,13 @@ func open_chest(chest: TreasureChest) -> void:
 		return
 	_current_chest = chest
 	_status_message = "Chest is empty." if chest.is_empty() else ""
+	_hovered_item_id = ""
 	if not visible and is_inside_tree():
 		_paused_before_open = get_tree().paused
 		get_tree().paused = true
 	visible = true
 	_refresh()
+	clear_item_hover()
 	opened_ui.emit(chest)
 
 
@@ -93,6 +96,7 @@ func close_chest() -> void:
 	visible = false
 	_current_chest = null
 	_status_message = ""
+	clear_item_hover()
 	if was_open and is_inside_tree():
 		get_tree().paused = _paused_before_open
 		_paused_before_open = false
@@ -112,6 +116,7 @@ func take_item_at(index: int) -> Dictionary:
 		_status_message = "Inventory Full!"
 	elif _current_chest.is_empty():
 		_status_message = "Chest is empty."
+		clear_item_hover()
 	else:
 		_status_message = "Looted: +%d %s" % [added, _display_name(item_id)]
 	_refresh()
@@ -127,10 +132,67 @@ func take_all() -> Dictionary:
 		_status_message = "Inventory Full!"
 	elif _current_chest.is_empty():
 		_status_message = "Chest is empty."
+		clear_item_hover()
 	else:
 		_status_message = ""
 	_refresh()
 	return res
+
+
+func show_item_hover(item_id: String) -> void:
+	_hovered_item_id = item_id
+	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
+	var title_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
+	) as Label
+	var body_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
+	) as Label
+	if item_id.is_empty():
+		if tooltip_panel != null:
+			tooltip_panel.visible = false
+		return
+
+	var info: Dictionary = _build_item_tooltip_info(item_id)
+	if title_label != null:
+		title_label.text = str(info.get("title", item_id))
+	if body_label != null:
+		body_label.text = str(info.get("body", ""))
+	if tooltip_panel != null:
+		tooltip_panel.visible = true
+
+
+func clear_item_hover() -> void:
+	_hovered_item_id = ""
+	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
+	var title_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
+	) as Label
+	var body_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
+	) as Label
+	if title_label != null:
+		title_label.text = ""
+	if body_label != null:
+		body_label.text = ""
+	if tooltip_panel != null:
+		tooltip_panel.visible = false
+
+
+func get_hover_tooltip_state() -> Dictionary:
+	var tooltip_panel := get_node_or_null("CenterContainer/MainLayout/HoverTooltipPanel") as Control
+	var title_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipTitleLabel"
+	) as Label
+	var body_label := get_node_or_null(
+		"CenterContainer/MainLayout/HoverTooltipPanel/VBoxContainer/TooltipBodyLabel"
+	) as Label
+	return {
+		"visible": tooltip_panel != null and tooltip_panel.visible,
+		"item_id": _hovered_item_id,
+		"title": title_label.text if title_label != null else "",
+		"body": body_label.text if body_label != null else "",
+	}
 
 
 func get_ui_state() -> Dictionary:
@@ -161,13 +223,36 @@ func _refresh() -> void:
 	var bag_capacity := inventory_manager.get_max_slots() if is_instance_valid(inventory_manager) else 0
 
 	var bag_title := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/DualPanels/BagPanel/BagTitleLabel"
+		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagTitleLabel"
 	) as Label
 	if bag_title != null:
 		bag_title.text = "Your Bag (%d / %d)" % [bag_used, bag_capacity]
 
+	var bag_box := get_node_or_null(
+		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
+	)
+	if bag_box != null:
+		for child in bag_box.get_children():
+			bag_box.remove_child(child)
+			child.queue_free()
+		if bag_items.is_empty():
+			var empty_bag := Label.new()
+			empty_bag.text = "Bag is empty."
+			bag_box.add_child(empty_bag)
+		else:
+			for entry in bag_items:
+				var item_id: String = str(entry.get("item_id", ""))
+				var amount: int = int(entry.get("amount", 0))
+				var bag_btn := Button.new()
+				bag_btn.text = "%s x%d" % [_display_name(item_id), amount]
+				bag_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				bag_btn.tooltip_text = _format_tooltip_text(item_id)
+				bag_btn.mouse_entered.connect(func() -> void: show_item_hover(item_id))
+				bag_btn.mouse_exited.connect(clear_item_hover)
+				bag_box.add_child(bag_btn)
+
 	var chest_box := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/DualPanels/ChestPanel/ChestScroll/ChestItemsContainer"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestScroll/ChestItemsContainer"
 	)
 	if chest_box != null:
 		for child in chest_box.get_children():
@@ -185,41 +270,68 @@ func _refresh() -> void:
 				var btn := Button.new()
 				btn.text = "%s x%d  [Take]" % [_display_name(item_id), amount]
 				btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				btn.tooltip_text = _format_tooltip_text(item_id)
 				var idx := i
 				btn.pressed.connect(func() -> void: take_item_at(idx))
+				btn.mouse_entered.connect(func() -> void: show_item_hover(item_id))
+				btn.mouse_exited.connect(clear_item_hover)
 				chest_box.add_child(btn)
 
-	var bag_box := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/DualPanels/BagPanel/BagScroll/BagItemsContainer"
-	)
-	if bag_box != null:
-		for child in bag_box.get_children():
-			bag_box.remove_child(child)
-			child.queue_free()
-		if bag_items.is_empty():
-			var empty_bag := Label.new()
-			empty_bag.text = "Bag is empty."
-			bag_box.add_child(empty_bag)
-		else:
-			for entry in bag_items:
-				var item_id: String = str(entry.get("item_id", ""))
-				var amount: int = int(entry.get("amount", 0))
-				var lbl := Label.new()
-				lbl.text = "%s x%d" % [_display_name(item_id), amount]
-				bag_box.add_child(lbl)
-
 	var take_all_btn := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/Actions/TakeAllButton"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/TakeAllButton"
 	) as Button
 	if take_all_btn != null:
 		take_all_btn.disabled = chest_items.is_empty()
 
 	var status_label := get_node_or_null(
-		"CenterContainer/PanelContainer/VBoxContainer/StatusLabel"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"
 	) as Label
 	if status_label != null:
 		status_label.visible = not _status_message.is_empty()
 		status_label.text = _status_message
+
+
+func _build_item_tooltip_info(item_id: String) -> Dictionary:
+	if not is_instance_valid(item_database):
+		return {"title": item_id, "body": "(testing)"}
+	var lookup: Dictionary = item_database.get_item_definition(item_id)
+	if not bool(lookup.get("ok", false)) or lookup.get("definition") == null:
+		return {"title": item_id, "body": "(testing)"}
+
+	var def: ItemData = lookup["definition"]
+	var category_line := ""
+	if def.item_type == "consumable":
+		var max_stack: int = mini(def.max_stack, InventoryManager.MAX_CONSUMABLE_STACK)
+		category_line = "Consumable — Max Stack: %d" % max_stack
+	elif def.item_type == "equipment":
+		var slot_text: String = ", ".join(def.allowed_slot_types) if not def.allowed_slot_types.is_empty() else "any"
+		category_line = "Equipment — Non-stackable (Slot: %s)" % slot_text
+	else:
+		category_line = "%s" % def.category
+
+	var effects_parts: Array[String] = []
+	for eff in def.effects:
+		if not (eff is Dictionary):
+			continue
+		var eff_dict: Dictionary = eff
+		var eff_type: String = str(eff_dict.get("type", ""))
+		if eff_type == "stat" and str(eff_dict.get("stat", "")) == "max_hp":
+			effects_parts.append("+%d Max HP (testing)" % int(eff_dict.get("value", 0)))
+		elif eff_type == "heal":
+			effects_parts.append("+%d HP heal (testing)" % int(eff_dict.get("value", 0)))
+		else:
+			effects_parts.append("%s (testing)" % str(eff_dict))
+
+	var effect_text := ", ".join(effects_parts) if not effects_parts.is_empty() else "%s (testing)" % def.description
+	return {
+		"title": "%s — %s" % [def.name, category_line],
+		"body": "Effect: %s" % effect_text,
+	}
+
+
+func _format_tooltip_text(item_id: String) -> String:
+	var info: Dictionary = _build_item_tooltip_info(item_id)
+	return "%s\n%s" % [str(info.get("title", "")), str(info.get("body", ""))]
 
 
 func _display_name(item_id: String) -> String:

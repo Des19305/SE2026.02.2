@@ -167,6 +167,33 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check_eq(ui_state["bag_used"], 0, "Player bag should start at 0 used slots")
 	check_eq(ui_state["bag_capacity"], 12, "Player bag capacity should be 12")
 
+	var player_panel := main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel"
+	) as PanelContainer
+	var chest_panel := main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel"
+	) as PanelContainer
+	check(player_panel != null and chest_panel != null, "Both separate PanelContainers should exist")
+	check(player_panel != chest_panel, "Player and Chest panels must be separate nodes")
+	check(
+		player_panel.global_position.x < chest_panel.global_position.x,
+		"Player Inventory panel should be on the left of Chest Loot panel"
+	)
+
+	var chest_box: Node = main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestScroll/ChestItemsContainer"
+	)
+	check(chest_box.get_child_count() >= 1, "ChestItemsContainer should have item buttons")
+	var first_chest_btn := chest_box.get_child(0) as Button
+	check(first_chest_btn != null, "Chest item row should be a Button")
+	check(first_chest_btn.tooltip_text.contains("(testing)"), "Button tooltip_text should include (testing)")
+	first_chest_btn.mouse_entered.emit()
+	var hover_state: Dictionary = main.chest_loot_ui.get_hover_tooltip_state()
+	check(hover_state["visible"], "Hover tooltip panel should become visible on mouse_entered")
+	check(str(hover_state["body"]).contains("(testing)"), "Hover tooltip body should include (testing)")
+	first_chest_btn.mouse_exited.emit()
+	check(not main.chest_loot_ui.get_hover_tooltip_state()["visible"], "Hover tooltip should hide on mouse_exited")
+
 	var take_first: Dictionary = main.chest_loot_ui.take_item_at(0)
 	check(take_first.get("ok", false), "Taking first item from chest should succeed")
 	var equip_id: String = str(take_first.get("item_id", ""))
@@ -177,12 +204,23 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check_eq(main.inventory_manager.get_item_count(equip_id), 1, "Equipment should be in InventoryManager")
 	check_eq(chest.get_loot_items().size(), 1, "Remaining item should persist in chest")
 
+	var bag_box: Node = main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
+	)
+	var bag_btn := bag_box.get_child(0) as Button
+	check(bag_btn != null, "Bag item row should be a Button")
+	bag_btn.mouse_entered.emit()
+	var bag_hover: Dictionary = main.chest_loot_ui.get_hover_tooltip_state()
+	check(bag_hover["visible"], "Hovering bag item should show tooltip")
+	check(str(bag_hover["body"]).contains("(testing)"), "Bag item tooltip should include (testing)")
+
 	var close_btn := main.chest_loot_ui.get_node(
-		"CenterContainer/PanelContainer/VBoxContainer/Actions/CloseButton"
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/CloseButton"
 	) as Button
 	close_btn.pressed.emit()
 	await _process_frame()
 	check(not main.chest_loot_ui.is_chest_open(), "Close button should close ChestLootUI")
+	check(not main.chest_loot_ui.get_hover_tooltip_state()["visible"], "Hover tooltip should clear when UI closes")
 	check(not main.get_tree().paused, "Closing ChestLootUI should unpause gameplay")
 	check_eq(chest.get_loot_items().size(), 1, "Uncollected item should remain in chest after closing")
 
