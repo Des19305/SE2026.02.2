@@ -26,6 +26,8 @@ var room_types: Array = []
 var room_doors: Array = []
 var _states: Array = []
 var _current_room := -1
+var _player_cell := Vector2i(-1, -1)
+var _visited_rooms: Dictionary = {}
 var _enemy_room := {}
 var _living_by_room: Array = []
 
@@ -59,6 +61,8 @@ func setup(dungeon: Dictionary, new_grid: DungeonGrid, types: Array) -> Dictiona
 			if not room_doors[room_index].has(door["cell"]):
 				room_doors[room_index].append(door["cell"])
 	_current_room = -1
+	_player_cell = Vector2i(-1, -1)
+	_visited_rooms.clear()
 	_enemy_room.clear()
 	return {"ok": true, "error": ""}
 
@@ -101,6 +105,14 @@ func get_state(room_index: int) -> State:
 
 func get_current_room() -> int:
 	return _current_room
+
+
+func get_player_cell() -> Vector2i:
+	return _player_cell
+
+
+func has_visited_room(room_index: int) -> bool:
+	return _visited_rooms.has(room_index)
 
 
 func get_room_rect(room_index: int) -> Rect2i:
@@ -170,10 +182,12 @@ func on_enemy_died(enemy_id: int) -> void:
 
 
 func on_player_moved(cell: Vector2i) -> void:
+	_player_cell = cell
 	var room_index := room_at(cell)
 	if room_index == -1 or room_index == _current_room:
 		return
 	_current_room = room_index
+	_visited_rooms[room_index] = true
 	room_entered.emit(room_index)
 	if _states[room_index] != State.UNVISITED:
 		return

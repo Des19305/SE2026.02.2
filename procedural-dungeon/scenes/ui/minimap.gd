@@ -1,0 +1,91 @@
+class_name Minimap
+extends Control
+
+const RoomController := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+
+const PANEL_SIZE := Vector2(160.0, 120.0)
+const PANEL_MARGIN := Vector2(12.0, 10.0)
+const MAP_PADDING := 8.0
+const ROOM_COLORS := {
+	RoomTypes.Type.START: Color(0.31, 0.66, 0.50),
+	RoomTypes.Type.COMBAT: Color(0.36, 0.49, 0.69),
+	RoomTypes.Type.TREASURE: Color(0.80, 0.62, 0.26),
+	RoomTypes.Type.BOSS: Color(0.75, 0.32, 0.35),
+}
+
+var _room_controller: RoomController
+var _grid_size := Vector2i.ZERO
+var _background := StyleBoxFlat.new()
+
+
+func _init() -> void:
+	hide()
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_background.bg_color = Color(0.06, 0.07, 0.09, 0.72)
+	_background.set_corner_radius_all(6)
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	offset_left = -PANEL_MARGIN.x - PANEL_SIZE.x
+	offset_top = PANEL_MARGIN.y
+	offset_right = -PANEL_MARGIN.x
+	offset_bottom = PANEL_MARGIN.y + PANEL_SIZE.y
+
+
+func setup(room_controller: RoomController, grid_size: Vector2i) -> void:
+	_room_controller = room_controller
+	_grid_size = grid_size
+	visible = _room_controller != null
+	refresh()
+
+
+func refresh() -> void:
+	queue_redraw()
+
+
+## Snapshot of rooms the player has entered, in dungeon order.
+func get_room_display_states() -> Array[Dictionary]:
+	var rooms: Array[Dictionary] = []
+	if _room_controller == null:
+		return rooms
+	var current_room := _room_controller.room_at(_room_controller.get_player_cell())
+	for room_index in _room_controller.rooms.size():
+		if not _room_controller.has_visited_room(room_index):
+			continue
+		rooms.append({
+			"room_index": room_index,
+			"rect": _room_controller.get_room_rect(room_index),
+			"type": _room_controller.room_types[room_index],
+			"state": _room_controller.get_state(room_index),
+			"is_current": room_index == current_room,
+		})
+	return rooms
+
+
+func _draw() -> void:
+	if _room_controller == null or _grid_size.x <= 0 or _grid_size.y <= 0:
+		return
+	draw_style_box(_background, Rect2(Vector2.ZERO, size))
+	var available_size := size - Vector2.ONE * MAP_PADDING * 2.0
+	var cell_scale := minf(available_size.x / _grid_size.x, available_size.y / _grid_size.y)
+	var origin := (size - Vector2(_grid_size) * cell_scale) * 0.5
+	for room in get_room_display_states():
+		var rect: Rect2i = room["rect"]
+		var map_rect := Rect2(
+			origin + Vector2(rect.position) * cell_scale,
+			Vector2(rect.size) * cell_scale
+		)
+		var fill: Color = ROOM_COLORS[room["type"]]
+		if room["state"] == RoomController.State.CLEARED:
+			fill = fill.lightened(0.25)
+		draw_rect(map_rect, fill)
+		if room["is_current"]:
+			draw_rect(map_rect, Color.WHITE, false, 1.0)
+
+	var player_cell := _room_controller.get_player_cell()
+	if Rect2i(Vector2i.ZERO, _grid_size).has_point(player_cell):
+		var dot_position := origin + (Vector2(player_cell) + Vector2(0.5, 0.5)) * cell_scale
+		draw_circle(dot_position, 3.5, _background.bg_color.darkened(0.2))
+		draw_circle(dot_position, 2.5, Color.WHITE)

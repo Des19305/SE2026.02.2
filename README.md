@@ -6,7 +6,7 @@
 Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố cục dungeon.
 
 - Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
-- Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng.
+- Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng. Quái và thanh máu ở phòng chưa kích hoạt bị ẩn cho tới khi người chơi bước vào.
 - Người chơi di chuyển theo tám hướng, bắn đạn, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss.
 - HUD hiển thị seed. Seed và cấu hình được lưu trong run record dưới `user://runs/`.
@@ -41,7 +41,7 @@ godot --path procedural-dungeon
 | `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
 | `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
-| `M` | Bật hoặc tắt minimap (room-grid, PR #60). |
+| `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
 
 ### Seed và cấu hình mặc định
 

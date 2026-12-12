@@ -80,9 +80,10 @@ func test_startup_rendering_sets_valid_grid_and_player_spawn() -> void:
 		)
 	check_eq(
 		main.ui_layer.get_child_count(),
-		3,
-		"Main UI layer should contain Inventory, Hotbar, and ResultPopup instances"
+		4,
+		"Main UI layer should contain Minimap, Inventory, Hotbar, and ResultPopup instances"
 	)
+	check(main.ui_layer.get_children().has(main.minimap), "UI layer should own the Minimap")
 	check(main.ui_layer.get_children().has(main.inventory_ui), "UI layer should own Inventory UI")
 	check(main.ui_layer.get_children().has(main.hotbar_ui), "UI layer should own Hotbar UI")
 	check(main.ui_layer.get_children().has(main.result_popup), "UI layer should own ResultPopup")
