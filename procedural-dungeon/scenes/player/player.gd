@@ -266,6 +266,16 @@ func is_cell_passable(target_cell: Vector2i) -> bool:
 	return true
 
 
+## Line-of-sight passability only blocks on static terrain (walls and locked doors),
+## not living entity occupancy, so adjacent enemies do not block diagonal auto-target LOS.
+func _is_cell_los_passable(target_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(target_cell):
+		return false
+	if _locked_doors.has(target_cell):
+		return false
+	return true
+
+
 func setup_combat(
 	combat_manager: Node,
 	target_provider: Callable = Callable()
@@ -359,11 +369,9 @@ func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+				if not _is_cell_los_passable(side_x) or not _is_cell_los_passable(side_y):
 					return false
-			if next_cell != to_cell and not is_cell_passable(next_cell):
-				return false
-			if next_cell == to_cell and (grid == null or not grid.is_walkable(next_cell) or _locked_doors.has(next_cell)):
+			if not _is_cell_los_passable(next_cell):
 				return false
 			prev_cell = next_cell
 		if prev_cell == to_cell:

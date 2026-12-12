@@ -598,11 +598,20 @@ func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
 	var grid := _open_grid(6, 6)
 	grid.set_cell_locked(Vector2i(2, 1), true)
 	var player: Player = PlayerScript.new()
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(player)
 	player.setup(grid)
+	await tree.process_frame
+
+	var draw_count := 0
+	player.draw.connect(func() -> void: draw_count += 1)
+	var has_renderer := DisplayServer.get_name() != "headless"
 
 	# Blocked by border wall at (0, 1) while facing LEFT
+	draw_count = 0
 	var redraws_before_wall: int = player.get_redraw_request_count()
 	var wall_res: Dictionary = player.try_move(Vector2i.LEFT)
+	await tree.process_frame
 	var left_points := player.get_facing_indicator_points()
 
 	var message := ""
@@ -616,12 +625,16 @@ func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
 		message = "Blocked move LEFT must update aim direction immediately"
 	elif player.get_redraw_request_count() <= redraws_before_wall:
 		message = "try_move() must schedule queue_redraw() immediately when blocked by a wall"
+	elif has_renderer and draw_count < 1:
+		message = "CanvasItem.draw must fire on next frame after blocked move LEFT"
 	elif left_points != player.get_facing_indicator_points(Vector2i.LEFT) or left_points[0].x >= 0.0:
 		message = "Blocked move LEFT must orient facing indicator geometry toward (-1, 0)"
 	else:
 		# Blocked by locked door at (2, 1) while facing RIGHT
+		draw_count = 0
 		var redraws_before_door: int = player.get_redraw_request_count()
 		var door_res: Dictionary = player.try_move(Vector2i.RIGHT)
+		await tree.process_frame
 		var right_points := player.get_facing_indicator_points()
 		if door_res.get("ok", true):
 			message = "Moving into locked door (2, 1) must be blocked"
@@ -633,10 +646,83 @@ func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
 			message = "Blocked move RIGHT must update aim direction immediately"
 		elif player.get_redraw_request_count() <= redraws_before_door:
 			message = "try_move() must schedule queue_redraw() immediately when blocked by a locked door"
+		elif has_renderer and draw_count < 1:
+			message = "CanvasItem.draw must fire on next frame after blocked move RIGHT"
 		elif right_points != player.get_facing_indicator_points(Vector2i.RIGHT) or right_points[0].x <= 0.0 or right_points == left_points:
 			message = "Blocked move RIGHT must orient facing indicator geometry toward (1, 0) distinct from LEFT"
 
+	player.queue_free()
+	await tree.process_frame
+	return message
+
+
+func test_diagonal_los_ignores_occupied_side_enemy_but_blocks_on_wall_and_locked_door() -> String:
+	# Living enemy on adjacent orthogonal cell (2, 1) must NOT block diagonal LOS to (2, 2).
+	var open_grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(open_grid)
+	player.set_facing_direction(Vector2i.UP)
+
+	var side_enemy := CombatDummyScript.new()
+	side_enemy.setup(Vector2i(2, 1), open_grid, 20)
+	var diag_target := CombatDummyScript.new()
+	diag_target.setup(Vector2i(2, 2), open_grid, 20)
+
+	# Movement blocker marks both enemy cells as occupied, while auto-target only considers diag_target
+	# (or side_enemy is farther/excluded) to isolate diagonal LOS to (2, 2).
+	var blocked_cells := {
+		Vector2i(2, 1): true,
+		Vector2i(2, 2): true,
+	}
+	player.set_cell_blocked_checker(func(c: Vector2i) -> bool: return blocked_cells.has(c))
+	player.set_target_provider(func() -> Array: return [diag_target])
+
+	var locked := player.get_locked_target()
+	var aim := player.get_aim_direction()
+	var message := ""
+	if locked != diag_target:
+		message = "Living enemy on orthogonal side cell (2, 1) must not block diagonal LOS to (2, 2)"
+	elif aim != Vector2i(1, 1):
+		message = "Diagonal auto-target should aim (1, 1) past occupied side cell, got %s" % str(aim)
+
+	side_enemy.free()
+	diag_target.free()
 	player.free()
+	if not message.is_empty():
+		return message
+
+	# Static wall on orthogonal side cell (2, 1) MUST block diagonal LOS to (2, 2).
+	var walled_grid := _open_grid(8, 8, [Vector2i(2, 1)])
+	var player_wall: Player = PlayerScript.new()
+	player_wall.setup(walled_grid)
+	player_wall.set_facing_direction(Vector2i.UP)
+	var wall_diag_target := CombatDummyScript.new()
+	wall_diag_target.setup(Vector2i(2, 2), walled_grid, 20)
+	player_wall.set_target_provider(func() -> Array: return [wall_diag_target])
+
+	if player_wall.get_locked_target() != null:
+		message = "Static wall on orthogonal side cell (2, 1) must block diagonal LOS to (2, 2)"
+
+	wall_diag_target.free()
+	player_wall.free()
+	if not message.is_empty():
+		return message
+
+	# Locked door on orthogonal side cell (1, 2) MUST block diagonal LOS to (2, 2).
+	var door_grid := _open_grid(8, 8)
+	door_grid.set_cell_locked(Vector2i(1, 2), true)
+	var player_door: Player = PlayerScript.new()
+	player_door.setup(door_grid)
+	player_door.set_facing_direction(Vector2i.UP)
+	var door_diag_target := CombatDummyScript.new()
+	door_diag_target.setup(Vector2i(2, 2), door_grid, 20)
+	player_door.set_target_provider(func() -> Array: return [door_diag_target])
+
+	if player_door.get_locked_target() != null:
+		message = "Locked door on orthogonal side cell (1, 2) must block diagonal LOS to (2, 2)"
+
+	door_diag_target.free()
+	player_door.free()
 	return message
 
 
