@@ -78,10 +78,16 @@ var _room_grid_run := false
 var _camera_room := -1
 var _camera_focus_rect := Rect2i()
 var _overview_held := false
+## True once the camera is zoomed in on the player and following them.
+var _camera_follow := false
 
 const ROOM_ZOOM_TIME := 0.35
 const DOORWAY_ZOOM_TIME := 0.3
 const FLOOR_INTRO_HOLD := 0.9
+## Tiles shown top to bottom (above the hotbar) while following the player.
+const FOLLOW_TILES_HIGH := 6.0
+## How fast the camera catches up with the player (higher = snappier).
+const FOLLOW_SMOOTH_SPEED := 10.0
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -269,6 +275,7 @@ func _process(delta: float) -> void:
 		advance_fixed_tick()
 		steps_this_frame += 1
 	_tick_lagging = hit_budget
+	_update_follow_camera(delta)
 
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
@@ -529,28 +536,97 @@ func _on_room_cleared(_room_index: int) -> void:
 		minimap.refresh()
 
 
-## Camera for room-grid runs. Three views, all animated (zoom + slide):
-##  - room view: one room and its walls fill the screen (inside a room);
-##  - doorway view: zoomed out over the two rooms a door joins;
+## Camera for room-grid runs. Three views:
+##  - room view: zoomed in on the player and following them smoothly, kept
+##    inside the room (fog hides everything else);
+##  - doorway view: still following the player, kept inside the two rooms the
+##    door joins (and their neighbours, shown dimmed);
 ##  - floor view: every room of the floor (run intro, and while Tab is held).
+## The camera is visual only: it never touches the fixed-tick gameplay state.
 func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
 	if room_controller == null or room_index < 0:
 		return
 	_camera_room = room_index
-	_focus_rect(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
+	_follow_in(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
 
 
 func _focus_doorway(cell: Vector2i) -> void:
 	var joined: Array = room_controller.rooms_of_door(cell)
 	if joined.is_empty():
 		return
-	# Zoom out over both rooms of the door and the rooms next to them.
+	# Keep the camera over both rooms of the door and the rooms next to them.
 	var rect: Rect2i = room_controller.get_room_rect(joined[0]).grow(1)
 	for room_index in joined:
 		for shown in [room_index] + room_controller.get_neighbors(room_index):
 			rect = rect.merge(room_controller.get_room_rect(shown).grow(1))
 	_camera_room = -1
-	_focus_rect(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+	_follow_in(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+
+
+## Switches to the follow camera kept inside [param rect] (tiles). If the camera
+## is not following yet (floor view), it first zooms in on the player.
+func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
+	if dungeon_camera == null:
+		return
+	_camera_focus_rect = rect
+	if _camera_follow:
+		dungeon_renderer.set_view(rect, overview)
+		return
+	if _camera_tween != null:
+		_camera_tween.kill()
+		_camera_tween = null
+	var target_zoom := Vector2.ONE * get_follow_zoom()
+	var target_position := get_follow_camera_target()
+	var start_follow := func() -> void:
+		dungeon_renderer.set_view(rect, overview)
+		_camera_follow = true
+	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+		dungeon_camera.position = target_position
+		dungeon_camera.zoom = target_zoom
+		start_follow.call()
+		return
+	_camera_tween = create_tween()
+	if delay > 0.0:
+		_camera_tween.tween_interval(delay)
+	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.tween_callback(start_follow)
+
+
+## Zoom of the follow camera: FOLLOW_TILES_HIGH tiles above the hotbar.
+func get_follow_zoom() -> float:
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
+	return maxf(usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE), 0.01)
+
+
+## Where the follow camera wants to be: the player centred in the screen area
+## above the hotbar, clamped so the view stays inside the focus rect.
+func get_follow_camera_target() -> Vector2:
+	var zoom_scale := get_follow_zoom()
+	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+	var half_view := Vector2(viewport_size.x, maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)) \
+		* 0.5 / zoom_scale
+	var center: Vector2 = player.position if player != null else Vector2.ZERO
+	if _camera_focus_rect.size != Vector2i.ZERO:
+		var cell_size := float(DungeonGrid.CELL_SIZE)
+		var area := Rect2(Vector2(_camera_focus_rect.position) * cell_size, Vector2(_camera_focus_rect.size) * cell_size)
+		for axis in 2:
+			var low: float = area.position[axis] + half_view[axis]
+			var high: float = area.end[axis] - half_view[axis]
+			center[axis] = (low + high) * 0.5 if low > high else clampf(center[axis], low, high)
+	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+
+
+## Glides the camera towards the player every rendered frame (visual only).
+func _update_follow_camera(delta: float) -> void:
+	if not _camera_follow or dungeon_camera == null or not is_room_grid_run():
+		return
+	dungeon_camera.zoom = Vector2.ONE * get_follow_zoom()
+	var weight := 1.0 - exp(-FOLLOW_SMOOTH_SPEED * maxf(delta, 0.0))
+	dungeon_camera.position = dungeon_camera.position.lerp(get_follow_camera_target(), weight)
 
 
 func _focus_floor(duration: float) -> void:
@@ -573,6 +649,7 @@ func get_camera_focus_rect() -> Rect2i:
 func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
 	if dungeon_camera == null:
 		return
+	_camera_follow = false
 	_camera_focus_rect = rect
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	var world_size := Vector2(rect.size) * cell_size
