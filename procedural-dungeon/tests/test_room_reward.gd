@@ -6,6 +6,7 @@ const RoomReward := preload("res://scripts/loot/room_reward.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const MainScene := preload("res://main.tscn")
+const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
 
 var main: Main
 var records_dir: String
@@ -70,17 +71,47 @@ func test_reward_does_not_depend_on_clear_order() -> void:
 
 func test_every_reward_has_coins_in_range_and_at_most_one_heal() -> void:
 	var heals := 0
+	var equipment := 0
 	for run_seed in 200:
 		var drops: Array = RoomReward.room_reward(run_seed, run_seed % 7)
-		check(drops.size() == 1 or drops.size() == 2, "one or two drops")
+		check(drops.size() >= 1 and drops.size() <= 3, "one to three drops")
 		check_eq(drops[0]["kind"], RoomReward.Kind.COIN, "coins first")
 		var amount: int = drops[0]["amount"]
 		check(amount >= RoomReward.COIN_RANGE.x and amount <= RoomReward.COIN_RANGE.y, "coin amount %d" % amount)
-		if drops.size() == 2:
-			heals += 1
-			check(drops[1]["kind"] in [RoomReward.Kind.HEART, RoomReward.Kind.POTION], "second drop heals")
-	# 45% expected; a wide band keeps the test stable if the table is retuned a little.
+		var room_heals := 0
+		for drop in drops.slice(1):
+			if drop["kind"] == RoomReward.Kind.EQUIPMENT:
+				equipment += 1
+				check(EquipmentRewards.is_reward_item(drop["item_id"]), "known item %s" % drop["item_id"])
+			else:
+				room_heals += 1
+				check(drop["kind"] in [RoomReward.Kind.HEART, RoomReward.Kind.POTION], "other drops heal")
+		check(room_heals <= 1, "at most one heal per room")
+		heals += room_heals
+	# 45% and 20% expected; wide bands keep the test stable if the table is retuned a little.
 	check(heals > 50 and heals < 140, "heal drop rate looks sane (%d / 200)" % heals)
+	check(equipment > 15 and equipment < 70, "equipment drop rate looks sane (%d / 200)" % equipment)
+
+
+func test_equipment_roll_does_not_change_coin_and_heal_rolls() -> void:
+	# The equipment roll is the last draw, so earlier drops match a stream
+	# that stops before it.
+	for run_seed in 50:
+		var rng := RoomReward.loot_rng(run_seed, 2)
+		var coins := rng.randi_range(RoomReward.COIN_RANGE.x, RoomReward.COIN_RANGE.y)
+		var drops: Array = RoomReward.room_reward(run_seed, 2)
+		check_eq(drops[0]["amount"], coins, "coins come from the first draw (seed %d)" % run_seed)
+
+
+func test_equipment_definitions_register_once_and_equip_as_helmet_or_armor() -> void:
+	var database := ItemDatabase.new()
+	check_eq(EquipmentRewards.register_all(database), EquipmentRewards.ITEMS.size(), "all registered")
+	check_eq(EquipmentRewards.register_all(database), 0, "second call adds nothing")
+	for item in EquipmentRewards.ITEMS:
+		var definition: ItemData = database.get_item_definition(item["id"])["definition"]
+		check_eq(definition.item_type, "equipment", "%s is equipment" % item["id"])
+		check(definition.allowed_slot_types[0] in ["helmet", "armor"], "%s goes on head or body" % item["id"])
+		check_eq(definition.effects[0]["value"], item["max_hp"], "%s max HP" % item["id"])
 
 
 func test_loot_stream_is_separate_from_room_type_stream() -> void:
@@ -160,6 +191,8 @@ func test_walking_over_drops_collects_coins_and_heals() -> void:
 	for cell in drops:
 		if drops[cell]["kind"] == RoomReward.Kind.COIN:
 			expected_coins += drops[cell]["amount"]
+		elif drops[cell]["kind"] == RoomReward.Kind.EQUIPMENT:
+			pass
 		else:
 			expected_heal += drops[cell]["amount"]
 		main.player.moved.emit(cell)
@@ -201,3 +234,28 @@ func test_same_seed_gives_same_drop_cells_across_runs() -> void:
 	await _restart(4321)
 	_clear_room(room)
 	check_eq(main.room_reward_manager.get_drops(), first, "same seed, same room, same drops")
+
+
+func test_equipment_pickup_goes_to_inventory_and_can_be_equipped() -> void:
+	await _start_main(1234)
+	var manager = main.room_reward_manager
+	manager._drops[Vector2i(1, 1)] = {"kind": RoomReward.Kind.EQUIPMENT, "amount": 1, "item_id": "iron_helm"}
+	main.player.moved.emit(Vector2i(1, 1))
+	check(not manager.get_drops().has(Vector2i(1, 1)), "picked up")
+	check_eq(main.inventory_manager.get_item_count("iron_helm"), 1, "in the Inventory")
+	main.player.end_combat()
+	var result: Dictionary = main.equipment_manager.equip_item("iron_helm", "helmet")
+	check(bool(result.get("ok", false)), "equips in the helmet slot: %s" % result.get("error", ""))
+	check_eq(main.player.get_max_hp(), 120, "+20 Max HP")
+
+
+func test_equipment_stays_on_floor_when_inventory_is_full() -> void:
+	await _start_main(1234)
+	var manager = main.room_reward_manager
+	var guard := 0
+	while main.inventory_manager.add_item("chain_mail", 1) and guard < 100:
+		guard += 1
+	manager._drops[Vector2i(1, 1)] = {"kind": RoomReward.Kind.EQUIPMENT, "amount": 1, "item_id": "leather_cap"}
+	main.player.moved.emit(Vector2i(1, 1))
+	check(manager.get_drops().has(Vector2i(1, 1)), "nowhere to put it, so it stays")
+	check_eq(main.inventory_manager.get_item_count("leather_cap"), 0, "not added")

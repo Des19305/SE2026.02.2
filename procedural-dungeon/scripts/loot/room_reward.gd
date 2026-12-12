@@ -6,19 +6,23 @@ extends RefCounted
 ## in the same room, whatever order the rooms are cleared in, and loot rolls
 ## never shift spawns, room types or decor (they use other salts).
 
+const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
+
 ## Distinct from Main.SPAWN_RNG_SALT, RoomTypes.ROOM_RNG_SALT and
 ## RoomDecor.DECOR_RNG_SALT.
 const LOOT_RNG_SALT := 6_700_417
 ## Large prime between room streams so neighbouring rooms do not share seeds.
 const ROOM_STRIDE := 1_000_003
 
-enum Kind { COIN, HEART, POTION }
+enum Kind { COIN, HEART, POTION, EQUIPMENT }
 
 ## Coins dropped by every cleared combat room, inclusive.
 const COIN_RANGE := Vector2i(1, 3)
 ## Chance in percent (of 100) for one extra healing drop.
 const HEART_CHANCE := 30
 const POTION_CHANCE := 15
+## Chance in percent for a helmet or armour piece (EquipmentRewards.ITEMS).
+const EQUIPMENT_CHANCE := 20
 ## HP restored on pickup. Player max HP is 100.
 const HEART_HEAL := 15
 const POTION_HEAL := 40
@@ -35,8 +39,12 @@ static func loot_rng(run_seed: int, room_index: int) -> RandomNumberGenerator:
 	return rng
 
 
-## Drops for one cleared room: always coins, sometimes a heart or a potion.
-## Each drop is {"kind": Kind, "amount": int}; amount is coins or HP healed.
+## Drops for one cleared room: always coins, sometimes a heart or a potion,
+## sometimes a helmet or armour piece.
+## Each drop is {"kind": Kind, "amount": int}; amount is coins or HP healed
+## (1 for equipment). Equipment drops also carry "item_id".
+## The equipment roll comes after the others, so adding it did not change
+## which rooms drop coins, hearts or potions for a given seed.
 static func roll_room_reward(rng: RandomNumberGenerator) -> Array:
 	var drops: Array = [{"kind": Kind.COIN, "amount": rng.randi_range(COIN_RANGE.x, COIN_RANGE.y)}]
 	var roll := rng.randi_range(0, 99)
@@ -44,6 +52,8 @@ static func roll_room_reward(rng: RandomNumberGenerator) -> Array:
 		drops.append({"kind": Kind.POTION, "amount": POTION_HEAL})
 	elif roll < POTION_CHANCE + HEART_CHANCE:
 		drops.append({"kind": Kind.HEART, "amount": HEART_HEAL})
+	if rng.randi_range(0, 99) < EQUIPMENT_CHANCE:
+		drops.append({"kind": Kind.EQUIPMENT, "amount": 1, "item_id": EquipmentRewards.roll_item(rng)})
 	return drops
 
 
@@ -83,6 +93,8 @@ static func kind_name(kind: int) -> String:
 			return "heart"
 		Kind.POTION:
 			return "potion"
+		Kind.EQUIPMENT:
+			return "equipment"
 	return "unknown"
 
 

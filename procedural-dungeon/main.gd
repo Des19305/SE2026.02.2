@@ -196,6 +196,8 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
+	room_reward_manager.inventory_manager = inventory_manager
 	var reward_layer := CanvasLayer.new()
 	reward_layer.name = "RewardStatusUI"
 	add_child(reward_layer)
@@ -253,7 +255,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _on_reward_collected(kind: int, _amount: int) -> void:
 	if sound_manager != null:
-		sound_manager.play("coin" if kind == RoomRewardManagerScript.RoomReward.Kind.COIN else "heal")
+		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
+		sound_manager.play("heal" if heals else "coin")
 
 
 func _process(delta: float) -> void:
