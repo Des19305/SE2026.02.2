@@ -30,6 +30,9 @@ const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
 const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
+const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
+const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
+const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
 
 var run_manager
 var item_database: ItemDatabase
@@ -52,6 +55,9 @@ var hotbar_ui
 var result_popup
 var ui_layer: CanvasLayer
 var minimap: MinimapScript
+## Sound effects and room-clear rewards (Issue #69).
+var sound_manager
+var room_reward_manager
 var boss: Node = null
 var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
@@ -181,6 +187,22 @@ func _ready() -> void:
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
+	sound_manager = SoundManagerScript.new()
+	add_child(sound_manager)
+	sound_manager.watch_player(player)
+	sound_manager.watch_combat(combat_manager)
+	sound_manager.watch_run(run_manager)
+	room_reward_manager = RoomRewardManagerScript.new()
+	dungeon_renderer.add_child(room_reward_manager)
+	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
+	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	var reward_layer := CanvasLayer.new()
+	reward_layer.name = "RewardStatusUI"
+	add_child(reward_layer)
+	var reward_label := RewardStatusLabelScript.new()
+	reward_layer.add_child(reward_label)
+	reward_label.setup(room_reward_manager, sound_manager)
+
 	start_run(42, DEFAULT_RUN_CONFIG)
 
 
@@ -221,6 +243,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif key_event.keycode == KEY_T:
 		get_viewport().set_input_as_handled()
 		toggle_test_target_in_front()
+	elif sound_manager != null and key_event.keycode in [KEY_N, KEY_MINUS, KEY_EQUAL]:
+		get_viewport().set_input_as_handled()
+		if key_event.keycode == KEY_N:
+			sound_manager.toggle_mute()
+		else:
+			sound_manager.change_volume(1 if key_event.keycode == KEY_EQUAL else -1)
+
+
+func _on_reward_collected(kind: int, _amount: int) -> void:
+	if sound_manager != null:
+		sound_manager.play("coin" if kind == RoomRewardManagerScript.RoomReward.Kind.COIN else "heal")
 
 
 func _process(delta: float) -> void:
@@ -446,6 +479,10 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 			minimap.setup(room_controller, Vector2i(grid.width, grid.height))
 		else:
 			minimap.setup(null, Vector2i.ZERO)
+	if sound_manager != null:
+		sound_manager.watch_rooms(room_controller)
+	if room_reward_manager != null:
+		room_reward_manager.setup(run_seed, room_controller, grid, player)
 
 
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:

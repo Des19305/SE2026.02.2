@@ -1,0 +1,163 @@
+extends Node
+## Plays sound effects for game events (Issue #69, group 1).
+##
+## Main creates one SoundManager and calls the watch_* functions; everything
+## else is wired through signals that already exist, so gameplay code does not
+## know about audio. Sounds are output only: nothing here changes gameplay
+## state, so a replay plays the same sounds and reaches the same result.
+##
+## Keys (handled by Main): N mute / unmute, - and = volume down / up.
+
+const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
+
+signal played(sound_name: String)
+signal volume_changed(volume: float, muted: bool)
+
+## Players in the pool: up to this many sounds overlap.
+const POOL_SIZE := 8
+const VOLUME_STEP := 0.1
+const DEFAULT_VOLUME := 0.8
+const HISTORY_SIZE := 32
+
+var volume: float = DEFAULT_VOLUME
+var muted: bool = false
+## Most recent sound names, oldest first (for tests and debugging).
+var history: Array[String] = []
+
+var _streams: Dictionary = {}
+var _players: Array[AudioStreamPlayer] = []
+var _next_player := 0
+var _player_node: Node = null
+var _player_last_hp := -1
+var _locked_rooms: Dictionary = {}
+var _room_controller: Object = null
+
+
+func _ready() -> void:
+	for sound_name in SfxLibrary.NAMES:
+		_streams[sound_name] = SfxLibrary.load_stream(sound_name)
+	for i in POOL_SIZE:
+		var audio_player := AudioStreamPlayer.new()
+		audio_player.name = "Sfx%d" % i
+		add_child(audio_player)
+		_players.append(audio_player)
+	_apply_volume()
+
+
+## Plays [param sound_name] (one of SfxLibrary.NAMES). Returns false for an
+## unknown name. A muted manager still records the sound in history.
+func play(sound_name: String) -> bool:
+	if not _streams.has(sound_name):
+		return false
+	history.append(sound_name)
+	if history.size() > HISTORY_SIZE:
+		history.remove_at(0)
+	played.emit(sound_name)
+	if muted or _players.is_empty() or _streams[sound_name] == null:
+		return true
+	var audio_player := _players[_next_player]
+	_next_player = (_next_player + 1) % _players.size()
+	audio_player.stream = _streams[sound_name]
+	audio_player.play()
+	return true
+
+
+func has_sound(sound_name: String) -> bool:
+	return _streams.has(sound_name) and _streams[sound_name] != null
+
+
+func set_volume(new_volume: float) -> void:
+	volume = clampf(snappedf(new_volume, 0.01), 0.0, 1.0)
+	_apply_volume()
+
+
+func change_volume(steps: int) -> void:
+	set_volume(volume + VOLUME_STEP * steps)
+
+
+func toggle_mute() -> void:
+	muted = not muted
+	_apply_volume()
+
+
+func _apply_volume() -> void:
+	var db := linear_to_db(volume) if volume > 0.0 else -80.0
+	for audio_player in _players:
+		audio_player.volume_db = db
+		if muted:
+			audio_player.stop()
+	volume_changed.emit(volume, muted)
+
+
+# --- Wiring ---------------------------------------------------------------
+
+## Shots and damage taken by the player.
+func watch_player(player: Node) -> void:
+	_player_node = player
+	if player.has_signal("projectile_fired"):
+		player.connect("projectile_fired", func(_p: Node, _d: Vector2i) -> void: play("shoot"))
+	if player.has_signal("health_changed"):
+		player.connect("health_changed", _on_player_health_changed)
+
+
+## Hits on enemies and the boss, and their deaths.
+func watch_combat(combat_manager: Node) -> void:
+	if combat_manager.has_signal("attack_resolved"):
+		combat_manager.attack_resolved.connect(_on_attack_resolved)
+
+
+## Doors closing when a fight starts and opening when the room is cleared.
+## Call again for every new run (Main builds a new RoomController each run).
+func watch_rooms(room_controller: Object) -> void:
+	_locked_rooms.clear()
+	_room_controller = room_controller
+	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
+	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
+
+
+func watch_run(run_manager: Node) -> void:
+	if run_manager.has_signal("run_started"):
+		run_manager.run_started.connect(func(_s: int, _d: Dictionary) -> void: reset_run_state())
+	if run_manager.has_signal("run_ended"):
+		run_manager.run_ended.connect(func(won: bool, _r: String) -> void: play("victory" if won else "defeat"))
+
+
+func reset_run_state() -> void:
+	_locked_rooms.clear()
+	_player_last_hp = -1
+	if _player_node != null and _player_node.has_method("get_current_hp"):
+		_player_last_hp = int(_player_node.get_current_hp())
+
+
+func _on_player_health_changed(current_hp: int, _max_hp: int) -> void:
+	if _player_last_hp >= 0 and current_hp < _player_last_hp:
+		play("player_hurt")
+	_player_last_hp = current_hp
+
+
+func _on_attack_resolved(_attacker: Node, target: Node, _damage: int) -> void:
+	if target == null or target == _player_node:
+		return  # Player damage is played from health_changed (covers poison too).
+	var alive := true
+	if is_instance_valid(target) and target.has_method("is_alive"):
+		alive = bool(target.is_alive())
+	if alive:
+		play("hit")
+	elif is_instance_valid(target) and target is Boss:
+		play("boss_death")
+	else:
+		play("enemy_death")
+
+
+func _on_room_locked(room_index: int, room_controller: Object) -> void:
+	if room_controller != _room_controller:
+		return
+	_locked_rooms[room_index] = true
+	play("door_close")
+
+
+func _on_room_cleared(room_index: int, room_controller: Object) -> void:
+	if room_controller != _room_controller or not _locked_rooms.has(room_index):
+		return
+	_locked_rooms.erase(room_index)
+	play("door_open")

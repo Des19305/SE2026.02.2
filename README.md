@@ -42,6 +42,8 @@ godot --path procedural-dungeon
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
 | `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
 | `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
+| `N` | Tắt hoặc bật âm thanh. |
+| `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
 
 ### Seed và cấu hình mặc định
 
@@ -154,3 +156,4 @@ Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assign
 - Map tiles, room props, Ranger, projectile, enemy và boss sử dụng bộ sprite này.
 - Sprite sheet nằm tại `procedural-dungeon/assets/dungeontileset_ii/` (kèm `LICENSE.txt`).
 - Khi thiếu tài nguyên đồ họa, game dùng hình khối đơn giản để hiển thị. Test và CI hỗ trợ cả trường hợp có và không có sprite.
+- **Âm thanh**: mọi hiệu ứng âm thanh hiện được tổng hợp bằng code trong `procedural-dungeon/scripts/audio/sfx_library.gd` (sóng vuông, tam giác, răng cưa, sin và nhiễu), không dùng file của bên thứ ba nên không cần ghi nguồn. Đặt file `procedural-dungeon/assets/audio/<tên>.ogg` hoặc `.wav` (tên trong `SfxLibrary.NAMES`, ví dụ `shoot`, `hit`, `coin`) để thay tiếng tổng hợp; khi đó ghi nguồn và giấy phép của file vào mục này.
