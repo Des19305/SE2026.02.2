@@ -81,6 +81,16 @@ func _on_room_cleared(room_index: int, room_controller: Object) -> void:
 	queue_redraw()
 
 
+## Puts one drop ({"kind", "amount"}) on [param cell], e.g. from a broken crate.
+## A drop already on that cell is kept. If the player stands there, it is
+## picked up on their next step onto it, like any other drop.
+func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
+	if _drops.has(cell):
+		return
+	_drops[cell] = {"kind": drop["kind"], "amount": drop["amount"]}
+	queue_redraw()
+
+
 func _is_free_drop_cell(cell: Vector2i) -> bool:
 	if _grid == null or not _grid.is_walkable(cell) or _drops.has(cell):
 		return false

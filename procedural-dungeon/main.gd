@@ -26,6 +26,7 @@ const RoomGridGeneratorScript := preload(
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
+const RoomObstaclesScript := preload("res://scripts/rooms/room_obstacles.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
@@ -70,6 +71,10 @@ const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
 var room_controller = null
 var room_types: Array = []
 var room_decor: Array = []
+## RoomObstacles.build() entries; crates get "broken": true when destroyed.
+var room_obstacles: Array = []
+## cell -> entry of room_obstacles, for live (unbroken) obstacles only.
+var _obstacle_at: Dictionary = {}
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
 var _camera_tween: Tween = null
@@ -164,6 +169,7 @@ func _ready() -> void:
 	run_manager.run_ended.connect(_on_run_ended)
 	player.died.connect(_on_player_died)
 	player.moved.connect(_on_player_moved)
+	player.projectile_fired.connect(_on_player_projectile_fired)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -431,7 +437,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_reset_combat_state()
 	dungeon_grid = new_grid
 	_setup_rooms(run_seed, dungeon, new_grid)
-	dungeon_renderer.setup(new_grid, room_controller, room_decor)
+	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	if is_room_grid_run():
 		# Intro: show the whole floor, then zoom into the start room.
 		_overview_held = false
@@ -470,6 +476,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
+	_setup_obstacles(run_seed, dungeon, grid)
 	room_controller.room_entered.connect(_on_room_entered)
 	if dungeon_renderer != null:
 		room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
@@ -483,6 +490,60 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 		sound_manager.watch_rooms(room_controller)
 	if room_reward_manager != null:
 		room_reward_manager.setup(run_seed, room_controller, grid, player)
+
+
+## Places pillars and crates for the run and marks their cells solid. Runs before
+## enemies spawn, so spawns, drops and pathing all see the obstacles.
+func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
+	room_obstacles = RoomObstaclesScript.build(dungeon, room_types,
+		RoomObstaclesScript.obstacle_rng(run_seed))
+	_obstacle_at.clear()
+	for entry in room_obstacles:
+		grid.set_cell_solid(entry["cell"], true)
+		_obstacle_at[entry["cell"]] = entry
+	# Decor never sits under an obstacle.
+	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not _obstacle_at.has(item["cell"]))
+
+
+func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void:
+	if projectile.has_signal("hit_obstacle"):
+		projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
+
+
+## Called inside the fixed tick (Projectile.step_tick), so crate damage and
+## crate loot replay exactly. A diagonal shot reports the cell it was heading
+## to; the crate may be one of the two side cells it clipped.
+func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
+	var candidates: Array[Vector2i] = [hit_cell]
+	if is_instance_valid(projectile) and "cell" in projectile:
+		var from: Vector2i = projectile.cell
+		candidates.append(Vector2i(hit_cell.x, from.y))
+		candidates.append(Vector2i(from.x, hit_cell.y))
+	for candidate in candidates:
+		if damage_obstacle(candidate):
+			return
+
+
+## Hits the crate at [param cell]. Returns true when there was a crate.
+## Pillars and walls ignore hits. A crate that breaks frees its cell and drops
+## the loot rolled for it when the floor was built.
+func damage_obstacle(cell: Vector2i) -> bool:
+	var entry: Variant = _obstacle_at.get(cell)
+	if entry == null or entry["kind"] != RoomObstaclesScript.Kind.CRATE:
+		return false
+	entry["hits"] -= 1
+	if sound_manager != null:
+		sound_manager.play("hit")
+	if entry["hits"] <= 0:
+		entry["broken"] = true
+		_obstacle_at.erase(cell)
+		if dungeon_grid != null:
+			dungeon_grid.set_cell_solid(cell, false)
+		if room_reward_manager != null and not entry["loot"].is_empty():
+			room_reward_manager.drop_loot(cell, entry["loot"])
+	if dungeon_renderer != null:
+		dungeon_renderer.queue_redraw()
+	return true
 
 
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:

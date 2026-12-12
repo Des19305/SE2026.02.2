@@ -16,6 +16,9 @@ var start_cell: Vector2i = Vector2i.ZERO
 var boss_cell: Vector2i = Vector2i(-1, -1)
 var _cells: PackedByteArray = PackedByteArray()
 var _locked: Dictionary = {}
+## Room obstacles (pillars, crates). Separate from _locked so opening doors never
+## removes them; see RoomObstacles.
+var _solid: Dictionary = {}
 
 
 ## Builds a grid from a dungeon dictionary returned by generate_dungeon().
@@ -72,9 +75,11 @@ func in_bounds(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < width and cell.y < height
 
 
-## Out-of-bounds cells and runtime-locked cells (closed doors) are never walkable.
+## Out-of-bounds cells, runtime-locked cells (closed doors) and solid obstacles
+## are never walkable. Projectiles and line of sight use this too.
 func is_walkable(cell: Vector2i) -> bool:
-	return in_bounds(cell) and _cells[cell.y * width + cell.x] == FLOOR and not _locked.has(cell)
+	return in_bounds(cell) and _cells[cell.y * width + cell.x] == FLOOR \
+		and not _locked.has(cell) and not _solid.has(cell)
 
 
 ## FLOOR/WALL from the generator data, ignoring runtime locks.
@@ -97,6 +102,19 @@ func is_cell_locked(cell: Vector2i) -> bool:
 
 func clear_locks() -> void:
 	_locked.clear()
+
+
+## Runtime overlay for room obstacles. Only FLOOR cells can be solid; the
+## generator's tile data is never changed. clear_locks() keeps solid cells.
+func set_cell_solid(cell: Vector2i, solid: bool) -> void:
+	if solid and is_floor(cell):
+		_solid[cell] = true
+	else:
+		_solid.erase(cell)
+
+
+func is_cell_solid(cell: Vector2i) -> bool:
+	return _solid.has(cell)
 
 
 ## Centre of a cell in the local space of the node that draws the grid.

@@ -750,6 +750,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 	for dir in CARDINAL_DIRS:
 		if not preferred.has(dir):
 			preferred.append(dir)
+	preferred = _order_by_path(preferred, player_cell)
 
 	for dir in preferred:
 		var next_cell: Vector2i = cell + dir
@@ -770,6 +771,39 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 		return true
 
 	return false
+
+
+## Max BFS cells explored per step; a 13x9 room plus its doorways is ~130.
+const PATH_SEARCH_LIMIT := 400
+
+
+## Moves the directions that lie on a shortest walkable path to the player to
+## the front, keeping their greedy order otherwise. In an open room this keeps
+## the old greedy step; behind a pillar or crate it walks around instead of
+## pushing into it. Pure function of the grid (no RNG), so replays match.
+func _order_by_path(dirs: Array[Vector2i], player_cell: Vector2i) -> Array[Vector2i]:
+	var dist := {player_cell: 0}
+	var queue: Array[Vector2i] = [player_cell]
+	var head := 0
+	while head < queue.size() and queue.size() < PATH_SEARCH_LIMIT and not dist.has(cell):
+		var current: Vector2i = queue[head]
+		head += 1
+		for dir in CARDINAL_DIRS:
+			var next: Vector2i = current + dir
+			if dist.has(next) or (next != cell and not grid.is_walkable(next)):
+				continue
+			dist[next] = dist[current] + 1
+			queue.append(next)
+	if not dist.has(cell):
+		return dirs
+	var on_path: Array[Vector2i] = []
+	var others: Array[Vector2i] = []
+	for dir in dirs:
+		if int(dist.get(cell + dir, 1 << 30)) < int(dist[cell]):
+			on_path.append(dir)
+		else:
+			others.append(dir)
+	return on_path + others
 
 
 func _set_facing(dir: Vector2i) -> void:
