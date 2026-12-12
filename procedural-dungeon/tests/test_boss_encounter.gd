@@ -278,6 +278,29 @@ func test_boss_resets_and_respawns_on_replay() -> void:
 	_remove_dir(records_dir)
 
 
+func test_boss_visibility_follows_room_entry() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_fog/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+	var boss := main.boss as Boss
+	check(main.is_room_grid_run() and boss != null, "Fog test requires a room-grid Boss")
+	if boss != null:
+		check(not boss.is_visible_in_tree(), "Unentered Boss room should hide the sprite and HP label")
+		var entry_cell := _find_adjacent_walkable(main.dungeon_grid, boss.get_cell())
+		check(
+			main.room_controller.room_at(entry_cell) == main.room_controller.room_at(boss.get_cell()),
+			"Entry cell should be inside the Boss room"
+		)
+		main.player.cell = entry_cell
+		main.player.position = main.dungeon_grid.cell_center(entry_cell)
+		main.player.moved.emit(entry_cell)
+		check(boss.is_visible_in_tree(), "Entering the Boss room should reveal the sprite and HP label")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_boss_room_locks_on_entry_and_unlocks_on_boss_defeat() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_boss_room_controller/%d" % Time.get_ticks_usec()

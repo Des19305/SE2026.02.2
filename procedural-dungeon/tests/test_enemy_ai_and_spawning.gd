@@ -827,27 +827,34 @@ func test_main_spawn_registers_enemy_with_room_and_dormant_activation() -> void:
 		return
 
 	var living_before: int = main.room_controller.get_living_enemy_count(room_index)
-	var spawn_result: Dictionary = main._spawn_enemy_for_archetype(
-		spawn_cell,
-		30,
-		EnemyScript.Archetype.CRAWLER,
-		room_index,
-		true
-	)
+	var spawn_result: Dictionary = main.spawn_enemy(spawn_cell, 30)
 	check(spawn_result.get("ok", false),
 		"Room-registered Enemy spawn should succeed")
 	var enemy: Enemy = spawn_result["enemy"]
+	if enemy == null:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
 	check(main.room_controller.get_living_enemy_count(room_index) == living_before + 1,
 		"RoomController should register the spawned Enemy")
 	check(enemy.process_mode == Node.PROCESS_MODE_DISABLED,
 		"room-grid Enemy should start dormant outside the entered room")
+	var room_enemies: Array = main._enemies_by_room[room_index]
+	for room_enemy: Enemy in room_enemies:
+		check(not room_enemy.is_visible_in_tree(),
+			"an unentered room should hide each Enemy sprite and HP label")
 
 	var center: Vector2i = main.room_controller.get_room_rect(room_index).position \
 		+ main.room_controller.get_room_rect(room_index).size / 2
-	main.room_controller.on_player_moved(center)
-	main._on_room_entered(room_index)
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+	main.player.moved.emit(center)
 	check(enemy.process_mode == Node.PROCESS_MODE_INHERIT,
 		"entering the room should activate its dormant Enemy")
+	for room_enemy: Enemy in room_enemies:
+		check(room_enemy.is_visible_in_tree(),
+			"entering the room should reveal each Enemy sprite and HP label")
 
 	var hp_before := enemy.get_current_hp()
 	enemy.take_damage(hp_before, main.player)
