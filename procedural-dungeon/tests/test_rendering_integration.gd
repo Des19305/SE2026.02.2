@@ -422,7 +422,10 @@ func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> v
 			for y in dungeon["height"]:
 				for x in dungeon["width"]:
 					var cell := Vector2i(x, y)
-					if grid.is_walkable(cell) != (dungeon["tiles"][y][x] == GridScript.FLOOR):
+					# Room obstacles (pillars, crates) are floor tiles that are not walkable.
+					var is_floor: bool = dungeon["tiles"][y][x] == GridScript.FLOOR
+					if grid.is_floor(cell) != is_floor \
+							or grid.is_walkable(cell) != (is_floor and not grid.is_cell_solid(cell)):
 						mismatch = cell
 						break
 				if mismatch != Vector2i(-1, -1):

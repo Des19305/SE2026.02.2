@@ -1,10 +1,12 @@
 extends RefCounted
-## Decoration layout for rooms (visual only: crates, skulls, flasks, spikes...).
+## Decoration layout for rooms (visual only: skulls, flasks, bombs, spikes...).
 ##
 ## Pure function of the dungeon, the room types and the run seed. It uses its own
 ## RNG stream (seed + DECOR_RNG_SALT), so it never changes layouts, room types,
 ## spawns or loot. Decorations do not block movement; they are drawn by
 ## DungeonRenderer with 0x72's DungeonTileset II v1.7 sheet (CC0).
+## Crates are not decor any more: a crate always means a solid, breakable
+## obstacle (RoomObstacles), so the player can trust what they see.
 
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
@@ -12,7 +14,7 @@ const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const DECOR_RNG_SALT := 3_571_000
 
 ## Sprite pixel regions in 0x72_DungeonTilesetII_v1.7.png.
-const CRATES: Array[Rect2] = [Atlas.CRATE]
+const BOMBS: Array[Rect2] = [Atlas.BOMB]
 const SKULLS: Array[Rect2] = [Atlas.SKULL]
 const FLASKS: Array[Rect2] = [
 	Atlas.FLASK_RED,
@@ -21,7 +23,6 @@ const FLASKS: Array[Rect2] = [
 	Atlas.FLASK_YELLOW,
 ]
 const TREASURE_PROPS: Array[Rect2] = [
-	Atlas.CRATE,
 	Atlas.FLASK_BIG_RED,
 	Atlas.FLASK_BIG_BLUE,
 	Atlas.FLASK_BIG_YELLOW,
@@ -31,7 +32,6 @@ const SPIKES: Array[Rect2] = [
 	Atlas.FLOOR_SPIKES_LOW,
 ]
 const BOSS_EDGE: Array[Rect2] = [
-	Atlas.CRATE,
 	Atlas.SKULL,
 	Atlas.BOMB,
 ]
@@ -40,11 +40,11 @@ const BOSS_EDGE: Array[Rect2] = [
 ## each with an inclusive [min, max] count.
 const STYLE := {
 	RoomTypes.Type.START: {
-		"edge": CRATES + FLASKS, "edge_count": [2, 3],
+		"edge": FLASKS, "edge_count": [2, 3],
 		"floor": SKULLS, "floor_count": [1, 2],
 	},
 	RoomTypes.Type.COMBAT: {
-		"edge": CRATES + SKULLS, "edge_count": [3, 5],
+		"edge": SKULLS + BOMBS, "edge_count": [3, 5],
 		"floor": SKULLS + SPIKES, "floor_count": [3, 5],
 	},
 	RoomTypes.Type.TREASURE: {
