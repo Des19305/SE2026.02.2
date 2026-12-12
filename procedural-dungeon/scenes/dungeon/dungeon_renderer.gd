@@ -7,6 +7,7 @@ extends Node2D
 ## falls back cleanly to flat colours if the texture is unavailable.
 
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TILESET_PATH := Atlas.SHEET_PATH
@@ -30,6 +31,8 @@ var grid: DungeonGrid = null
 var rooms = null
 var tileset: Texture2D = null
 var decor: Array = []
+## RoomObstacles.build() entries (shared with Main, which marks broken crates).
+var obstacles: Array = []
 ## Tiles the camera shows. In room view everything outside is covered by fog;
 ## in overview the rooms around stay visible, unvisited ones dimmed.
 ## An empty rect means no fog (BSP runs).
@@ -81,10 +84,13 @@ func _tiles_rect(rect: Rect2i) -> Rect2:
 
 
 ## [param room_decor] comes from RoomDecor.build(): visual-only decorations.
-func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []) -> void:
+## [param room_obstacles] comes from RoomObstacles.build(): solid pillars/crates.
+func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = [],
+		room_obstacles: Array = []) -> void:
 	grid = new_grid
 	rooms = room_controller
 	decor = room_decor
+	obstacles = room_obstacles
 	view_rect = Rect2i()
 	view_is_overview = false
 	if _fog != null:
@@ -112,6 +118,7 @@ func _draw() -> void:
 	_draw_decor()
 	_draw_doors()
 	_draw_room_props()
+	_draw_obstacles()
 	if _fog != null:
 		_fog.queue_redraw()
 
@@ -195,6 +202,40 @@ func _draw_decor() -> void:
 		var sprite: Variant = item.get("sprite")
 		if sprite is Rect2:
 			_draw_fitted_region(item["cell"], sprite as Rect2)
+
+
+const OBSTACLE_SHADOW := Color(0.0, 0.0, 0.0, 0.35)
+const PILLAR_FALLBACK := Color("#6b7280")
+const CRATE_FALLBACK := Color("#a0703c")
+const CRATE_DAMAGED := Color(1.0, 0.7, 0.6, 1.0)
+
+
+## Pillars and crates, top rows first so a tall pillar overlaps the row above it.
+## A pillar is drawn one tile wide and three tall (sprite ratio), standing on its cell.
+func _draw_obstacles() -> void:
+	var ordered := obstacles.duplicate()
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["cell"].y < b["cell"].y or (a["cell"].y == b["cell"].y and a["cell"].x < b["cell"].x))
+	for entry in ordered:
+		if entry.get("broken", false):
+			continue
+		var cell: Vector2i = entry["cell"]
+		var rect := _cell_rect(cell)
+		var is_pillar: bool = entry["kind"] == RoomObstacles.Kind.PILLAR
+		draw_rect(Rect2(rect.position + Vector2(3, TILE - 8), Vector2(TILE - 6, 6)), OBSTACLE_SHADOW)
+		var damaged: bool = not is_pillar and entry["hits"] < RoomObstacles.CRATE_HITS
+		if tileset == null:
+			draw_rect(rect.grow(-3.0), PILLAR_FALLBACK if is_pillar else CRATE_FALLBACK)
+			continue
+		var region := RoomObstacles.sprite_region(entry["kind"])
+		if is_pillar:
+			var size := Vector2(TILE, TILE * region.size.y / region.size.x)
+			draw_texture_rect_region(tileset, Rect2(rect.end - size, size), region)
+		else:
+			var size := region.size * (float(TILE) / region.size.y)
+			var pos := Vector2(rect.position.x + (TILE - size.x) * 0.5, rect.end.y - size.y)
+			draw_texture_rect_region(tileset, Rect2(pos, size), region,
+				CRATE_DAMAGED if damaged else Color.WHITE)
 
 
 func _draw_doors() -> void:
