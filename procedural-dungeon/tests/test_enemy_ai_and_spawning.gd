@@ -1189,9 +1189,10 @@ func test_simultaneous_detection_on_spawn_via_process_frame() -> void:
 	check(res.get("ok", false), "spawn_enemy should succeed")
 	var enemy: Enemy = res["enemy"]
 
-	# Allow _process to run naturally on the next frame
-	await tree.process_frame
-	check(enemy.is_aggro(), "enemy spawned within range <= 5 should aggro on first process frame")
+	# Run exactly one fixed tick. A single headless process_frame can have a
+	# delta below FIXED_TICK_SECONDS, in which case no tick runs at all.
+	main.step_fixed_tick()
+	check(enemy.is_aggro(), "enemy spawned within range <= 5 should aggro on the first fixed tick")
 	check(main.get_combat_group().has(enemy), "Main must receive aggro_entered and add enemy to combat group")
 	check(main.player.is_in_combat(), "player must enter combat when nearby spawned enemy aggros")
 
