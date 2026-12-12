@@ -37,6 +37,11 @@ var _wired_player: Player = null
 var _inventory_open := false
 var _paused_before_open := false
 var _hotbar_ui
+var _can_open_checker: Callable = Callable()
+
+
+func set_can_open_checker(checker: Callable) -> void:
+	_can_open_checker = checker
 
 
 func setup(
@@ -156,6 +161,10 @@ func _input(event: InputEvent) -> void:
 	if key_event.keycode != KEY_E:
 		return
 
+	if not _inventory_open and _can_open_checker.is_valid() and not bool(_can_open_checker.call()):
+		get_viewport().set_input_as_handled()
+		return
+
 	get_viewport().set_input_as_handled()
 	toggle_inventory()
 
@@ -166,6 +175,8 @@ func is_inventory_open() -> bool:
 
 func open_inventory() -> bool:
 	if _inventory_open:
+		return false
+	if _can_open_checker.is_valid() and not bool(_can_open_checker.call()):
 		return false
 
 	process_mode = Node.PROCESS_MODE_WHEN_PAUSED

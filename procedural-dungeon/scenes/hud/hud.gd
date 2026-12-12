@@ -2,6 +2,7 @@ class_name HUD
 extends CanvasLayer
 
 const ATTACK_STATUS_DURATION := 1.5
+const LOOT_STATUS_DURATION := 3.0
 
 var _player: Player
 var _equipment_manager: EquipmentManager
@@ -17,6 +18,9 @@ var _inventory_capacity: int = 12
 var _equipment: Dictionary = {}
 var _attack_status: String = ""
 var _attack_status_timer: float = 0.0
+var _interaction_prompt: String = ""
+var _loot_status: String = ""
+var _loot_status_timer: float = 0.0
 var _wired := false
 
 
@@ -46,11 +50,18 @@ func _process(delta: float) -> void:
 		if not is_equal_approx(speed_multiplier, _speed_multiplier):
 			_speed_multiplier = speed_multiplier
 			_refresh_ui()
-	if _attack_status_timer <= 0.0:
-		return
-	_attack_status_timer = maxf(_attack_status_timer - delta, 0.0)
-	if _attack_status_timer == 0.0:
-		_attack_status = ""
+	var status_dirty := false
+	if _attack_status_timer > 0.0:
+		_attack_status_timer = maxf(_attack_status_timer - delta, 0.0)
+		if _attack_status_timer == 0.0:
+			_attack_status = ""
+			status_dirty = true
+	if _loot_status_timer > 0.0:
+		_loot_status_timer = maxf(_loot_status_timer - delta, 0.0)
+		if _loot_status_timer == 0.0:
+			_loot_status = ""
+			status_dirty = true
+	if status_dirty:
 		_refresh_ui()
 
 
@@ -132,7 +143,31 @@ func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_seed = str(run_seed)
 	_attack_status = ""
 	_attack_status_timer = 0.0
+	_interaction_prompt = ""
+	_loot_status = ""
+	_loot_status_timer = 0.0
 	_refresh_initial_state()
+
+
+func set_interaction_prompt(prompt_text: String) -> void:
+	if _interaction_prompt == prompt_text:
+		return
+	_interaction_prompt = prompt_text
+	_refresh_ui()
+
+
+func get_interaction_prompt() -> String:
+	return _interaction_prompt
+
+
+func show_loot_status(status_text: String) -> void:
+	_loot_status = status_text
+	_loot_status_timer = LOOT_STATUS_DURATION if not status_text.is_empty() else 0.0
+	_refresh_ui()
+
+
+func get_loot_status() -> String:
+	return _loot_status
 
 
 func _on_attack_triggered(_direction: Vector2i) -> void:
@@ -155,34 +190,28 @@ func _refresh_ui() -> void:
 	if hp_label != null:
 		hp_label.text = "HP: %d / %d" % [_current_hp, _max_hp]
 
-	var speed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedLabel")
-	if speed_label != null:
-		speed_label.text = "Speed: %d%%" % roundi(_speed_multiplier * 100.0)
-
-	var seed_label := get_node_or_null("MarginContainer/VBoxContainer/SeedLabel")
-	if seed_label != null:
-		seed_label.text = "Seed: %s" % _seed
-
-	var inventory_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/InventoryLabel"
-	)
-	if inventory_label != null:
-		inventory_label.text = "Inventory: %d / %d" % [
-			_inventory_used,
-			_inventory_capacity,
+	var speed_seed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedSeedLabel")
+	if speed_seed_label != null:
+		speed_seed_label.text = "Speed: %d%% | Seed: %s" % [
+			roundi(_speed_multiplier * 100.0),
+			_seed,
 		]
 
-	var equipment_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/EquipmentLabel"
-	)
-	if equipment_label != null:
-		var lines: Array[String] = []
+	var bag_gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearLabel")
+	if bag_gear_label != null:
+		var equipped_items: Array[String] = []
 		var slot_ids: Array = _equipment.keys()
 		slot_ids.sort()
 		for slot_id in slot_ids:
-			var item_id: String = _equipment[slot_id]
-			lines.append("%s: %s" % [slot_id, item_id if item_id != "" else "—"])
-		equipment_label.text = "Equipment:\n" + "\n".join(lines)
+			var item_id: String = str(_equipment[slot_id])
+			if item_id != "" and not equipped_items.has(item_id):
+				equipped_items.append(item_id)
+		var gear_text := "0" if equipped_items.is_empty() else ", ".join(equipped_items)
+		bag_gear_label.text = "Bag: %d/%d | Gear: %s" % [
+			_inventory_used,
+			_inventory_capacity,
+			gear_text,
+		]
 
 	var attack_label := get_node_or_null(
 		"MarginContainer/VBoxContainer/AttackLabel"
@@ -190,3 +219,17 @@ func _refresh_ui() -> void:
 	if attack_label != null:
 		attack_label.visible = not _attack_status.is_empty()
 		attack_label.text = _attack_status
+
+	var prompt_label := get_node_or_null(
+		"MarginContainer/VBoxContainer/PromptLabel"
+	)
+	if prompt_label != null:
+		prompt_label.visible = not _interaction_prompt.is_empty()
+		prompt_label.text = _interaction_prompt
+
+	var loot_label := get_node_or_null(
+		"MarginContainer/VBoxContainer/LootLabel"
+	)
+	if loot_label != null:
+		loot_label.visible = not _loot_status.is_empty()
+		loot_label.text = _loot_status

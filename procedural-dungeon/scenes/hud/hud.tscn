@@ -34,23 +34,25 @@ mouse_filter = 2
 layout_mode = 2
 text = "HP: 100 / 100"
 
-[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+[node name="SpeedSeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
-text = "Speed: 100%"
+text = "Speed: 100% | Seed: —"
 
-[node name="SeedLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1870798838]
+[node name="BagGearLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
-text = "Seed: —"
-
-[node name="InventoryLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=982621366]
-layout_mode = 2
-text = "Inventory: 0 / 12"
-
-[node name="EquipmentLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587847]
-layout_mode = 2
-text = "Equipment:"
+text = "Bag: 0/12 | Gear: 0"
 
 [node name="AttackLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587848]
+layout_mode = 2
+visible = false
+text = ""
+
+[node name="PromptLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+visible = false
+text = ""
+
+[node name="LootLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
 visible = false
 text = ""
