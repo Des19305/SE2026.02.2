@@ -233,7 +233,7 @@ func _draw_room_props() -> void:
 				_draw_prop(center + Vector2i(0, -2), Atlas.FLOOR_LADDER, START_COLOR)
 			RoomTypes.Type.TREASURE:
 				var chest_cell: Vector2i = get_treasure_chest_cell_for_room(i)
-				if not managed_chest_cells.has(chest_cell):
+				if chest_cell.x >= 0 and chest_cell.y >= 0 and not managed_chest_cells.has(chest_cell):
 					_draw_prop(chest_cell, Atlas.CHEST_CLOSED, Color("#ebcb8b"))
 			RoomTypes.Type.BOSS:
 				var cell_rect := _cell_rect(center)

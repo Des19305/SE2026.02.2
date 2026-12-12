@@ -459,6 +459,11 @@ func test_take_all_when_inventory_completely_full_transfers_zero_and_skips_hud()
 	check(take_all_res.get("taken", []).is_empty(), "Zero items should be transferred")
 	check_eq(chest.loot_items.size(), 2, "All chest items should remain intact")
 	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full!")
+	var status_lbl := main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"
+	) as Label
+	check(status_lbl.visible, "StatusLabel should be visible when take_all fails with 0 transferred")
+	check_eq(status_lbl.text, "Inventory Full!", "StatusLabel text should show Inventory Full!")
 	check_eq(main.hud.get_loot_status(), "", "HUD loot status must not trigger when 0 items taken")
 
 	main.chest_loot_ui.close_chest()
@@ -498,5 +503,101 @@ func test_fallback_chest_cell_alignment_between_main_and_renderer() -> void:
 		not main.dungeon_renderer.managed_chest_cells.has(preferred),
 		"Blocked preferred cell should not be marked as a managed chest cell"
 	)
+
+	await _cleanup_main(main)
+
+
+func test_chest_loot_ui_and_inventory_ui_mutual_exclusion_and_pause_safety() -> void:
+	var records_dir := "user://test_treasure_chest_mutex/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+	var adj_cell := _find_adjacent_walkable_cell(main.dungeon_grid, chest.cell)
+	main.player.cell = adj_cell
+
+	main.get_tree().paused = false
+	_push_key(main, KEY_F)
+	await _process_frame()
+	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should open on F")
+	check(main.get_tree().paused, "ChestLootUI should pause the tree")
+
+	# Pressing E or calling open_inventory() while ChestLootUI is open must not open InventoryUI.
+	_push_key(main, KEY_E)
+	await _process_frame()
+	check(not main.inventory_ui.is_inventory_open(), "KEY_E must not open InventoryUI while ChestLootUI is open")
+	check(not main.inventory_ui.visible, "InventoryUI must stay hidden while ChestLootUI is open")
+	check(not main.inventory_ui.open_inventory(), "open_inventory() must return false while ChestLootUI is open")
+	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should remain open")
+	check(main.get_tree().paused, "Tree should remain paused while ChestLootUI is open")
+
+	main.chest_loot_ui.close_chest()
+	await _process_frame()
+	check(not main.chest_loot_ui.is_chest_open(), "ChestLootUI should close")
+	check(not main.get_tree().paused, "Closing ChestLootUI should restore paused=false")
+
+	# Now open InventoryUI via E and verify F / try_interact_with_chest() cannot open ChestLootUI.
+	_push_key(main, KEY_E)
+	await _process_frame()
+	check(main.inventory_ui.is_inventory_open(), "InventoryUI should open on E after ChestLootUI closes")
+	check(main.get_tree().paused, "InventoryUI should pause the tree")
+
+	_push_key(main, KEY_F)
+	await _process_frame()
+	var interact_while_inv: Dictionary = main.try_interact_with_chest()
+	check(not interact_while_inv.get("ok", false), "try_interact_with_chest() must be rejected while InventoryUI is open")
+	check(not main.chest_loot_ui.is_chest_open(), "ChestLootUI must not open while InventoryUI is open")
+	check(main.inventory_ui.is_inventory_open(), "InventoryUI should remain open")
+
+	main.inventory_ui.close_inventory()
+	await _process_frame()
+	check(not main.get_tree().paused, "Closing InventoryUI should restore paused=false")
+
+	await _cleanup_main(main)
+
+
+func test_strict_walkable_chest_cell_resolution_and_unwalkable_room_skips_spawn() -> void:
+	var records_dir := "user://test_treasure_chest_strict_walkable/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+	var room_idx: int = chest.room_index
+	var rect: Rect2i = main.room_controller.get_room_rect(room_idx)
+	var center: Vector2i = rect.position + rect.size / 2
+	var preferred: Vector2i = center + Vector2i(0, -2)
+
+	# Block both preferred and center: must pick another valid walkable cell inside rect.
+	main.dungeon_grid.set_cell_locked(preferred, true)
+	main.dungeon_grid.set_cell_locked(center, true)
+	var third_choice: Vector2i = TreasureChestScript.get_chest_cell_for_room(rect, main.dungeon_grid)
+	check(third_choice != Vector2i(-1, -1), "Should find another walkable cell when preferred and center are blocked")
+	check(third_choice != preferred and third_choice != center, "Should not return blocked preferred or center")
+	check(rect.has_point(third_choice), "Fallback cell must be inside room rect")
+	check(main.dungeon_grid.is_walkable(third_choice), "Fallback cell must be walkable")
+	check_eq(
+		main.dungeon_renderer.get_treasure_chest_cell_for_room(room_idx),
+		third_choice,
+		"Renderer must resolve the exact same third-choice cell"
+	)
+
+	# Block every cell in the room: must return Vector2i(-1, -1) and skip spawning.
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			main.dungeon_grid.set_cell_locked(Vector2i(x, y), true)
+	var none_cell: Vector2i = TreasureChestScript.get_chest_cell_for_room(rect, main.dungeon_grid)
+	check_eq(none_cell, Vector2i(-1, -1), "Unwalkable room must return Vector2i(-1, -1)")
+
+	main._spawn_treasure_chests(42, {"rooms": main.room_controller.rooms}, main.dungeon_grid)
+	check(main.get_treasure_chests().is_empty(), "No chest should spawn when room has no walkable cell")
+	check(main.dungeon_renderer.managed_chest_cells.is_empty(), "No managed chest cell should be recorded")
 
 	await _cleanup_main(main)

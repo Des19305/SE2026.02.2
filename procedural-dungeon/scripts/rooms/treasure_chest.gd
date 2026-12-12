@@ -25,9 +25,29 @@ static func get_chest_cell_for_room(rect: Rect2i, grid: DungeonGrid = null) -> V
 	var preferred := center + Vector2i(0, -2)
 	if rect.has_point(preferred) and (grid == null or grid.is_walkable(preferred)):
 		return preferred
-	if grid == null or grid.is_walkable(center):
+	if rect.has_point(center) and (grid == null or grid.is_walkable(center)):
 		return center
-	return preferred
+
+	var best_cell := Vector2i(-1, -1)
+	var best_manhattan := 2147483647
+	var best_chebyshev := 2147483647
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if grid != null and not grid.is_walkable(candidate):
+				continue
+			var dx := absi(candidate.x - center.x)
+			var dy := absi(candidate.y - center.y)
+			var manhattan := dx + dy
+			var chebyshev := maxi(dx, dy)
+			if (
+				manhattan < best_manhattan
+				or (manhattan == best_manhattan and chebyshev < best_chebyshev)
+			):
+				best_manhattan = manhattan
+				best_chebyshev = chebyshev
+				best_cell = candidate
+	return best_cell
 
 
 func _ready() -> void:

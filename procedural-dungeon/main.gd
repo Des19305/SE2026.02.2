@@ -188,6 +188,10 @@ func _ready() -> void:
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
+	inventory_ui.set_can_open_checker(
+		func() -> bool:
+			return not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open()
+	)
 
 	result_popup = ResultPopupScene.instantiate()
 	ui_layer.add_child(result_popup)
@@ -258,9 +262,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
+		if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+			return
 		inventory_ui.toggle_inventory()
-	elif event.is_action_pressed("interact") or key_event.keycode == KEY_F:
+	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
+		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+			return
 		try_interact_with_chest()
 	elif key_event.keycode == KEY_T:
 		get_viewport().set_input_as_handled()
@@ -1373,6 +1381,8 @@ func _spawn_treasure_chests(
 			continue
 		var rect := Rect2i(room["position"], room["size"])
 		var chest_cell: Vector2i = TreasureChestScript.get_chest_cell_for_room(rect, grid)
+		if chest_cell.x < 0 or chest_cell.y < 0:
+			continue
 		var chest := TreasureChestScript.new()
 		chest.name = "TreasureChest_%d" % room_index
 		dungeon_renderer.add_child(chest)
@@ -1409,6 +1419,8 @@ func try_interact_with_chest() -> Dictionary:
 		return {"ok": false, "error": "player_unavailable", "items": []}
 	if is_inside_tree() and get_tree().paused:
 		return {"ok": false, "error": "paused", "items": []}
+	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		return {"ok": false, "error": "inventory_open", "items": []}
 
 	var chest := get_adjacent_chest()
 	if chest == null:

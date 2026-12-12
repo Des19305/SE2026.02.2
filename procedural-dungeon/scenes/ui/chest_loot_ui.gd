@@ -66,6 +66,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	):
 		get_viewport().set_input_as_handled()
 		close_chest()
+	elif key_event.keycode == KEY_E:
+		# Mutual exclusion: ignore Inventory toggle while ChestLootUI is open.
+		get_viewport().set_input_as_handled()
 
 
 func is_chest_open() -> bool:
