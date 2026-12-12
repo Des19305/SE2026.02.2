@@ -1,0 +1,123 @@
+extends Node2D
+## Drops rewards in a combat room once it is cleared, and lets the player pick
+## them up by walking over them (Issue #69, group 2).
+##
+## Add it as a child of the DungeonRenderer (same local space as the Player).
+## Everything happens inside the fixed tick: a room is cleared when its last
+## enemy dies in Enemy.step_tick, and pickups happen on Player.moved, so the
+## same seed and the same inputs give the same coins and HP in a replay.
+##
+## Only rooms that actually locked their doors give rewards; START, TREASURE,
+## empty rooms and rooms opened by the boss's death give nothing.
+
+const RoomReward := preload("res://scripts/loot/room_reward.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+
+signal rewards_dropped(room_index: int, drops: Array)
+## kind is RoomReward.Kind; amount is coins gained or HP healed.
+signal pickup_collected(kind: int, amount: int)
+signal coins_changed(coins: int)
+
+var coins: int = 0
+
+var _run_seed := 0
+var _room_controller: Object = null
+var _grid: DungeonGrid = null
+var _player: Node = null
+var _fought_rooms: Dictionary = {}
+## cell -> {"kind": RoomReward.Kind, "amount": int}
+var _drops: Dictionary = {}
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+## Starts a new run. Call after Main builds the run's RoomController.
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node) -> void:
+	_run_seed = run_seed
+	_room_controller = room_controller
+	_grid = grid
+	_fought_rooms.clear()
+	_drops.clear()
+	coins = 0
+	coins_changed.emit(coins)
+	if _player != player:
+		if _player != null and _player.moved.is_connected(_on_player_moved):
+			_player.moved.disconnect(_on_player_moved)
+		_player = player
+		if _player != null:
+			_player.moved.connect(_on_player_moved)
+	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
+	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
+	queue_redraw()
+
+
+## Copy of the drops on the floor: cell -> {"kind", "amount"}.
+func get_drops() -> Dictionary:
+	return _drops.duplicate(true)
+
+
+func _on_room_locked(room_index: int, room_controller: Object) -> void:
+	if room_controller == _room_controller:
+		_fought_rooms[room_index] = true
+
+
+func _on_room_cleared(room_index: int, room_controller: Object) -> void:
+	if room_controller != _room_controller or not _fought_rooms.has(room_index):
+		return
+	_fought_rooms.erase(room_index)
+	if room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
+		return
+	var drops: Array = RoomReward.room_reward(_run_seed, room_index)
+	var cells := RoomReward.drop_cells(
+		room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
+	var placed: Array = []
+	for i in cells.size():
+		_drops[cells[i]] = drops[i]
+		placed.append({"cell": cells[i], "kind": drops[i]["kind"], "amount": drops[i]["amount"]})
+	rewards_dropped.emit(room_index, placed)
+	queue_redraw()
+
+
+func _is_free_drop_cell(cell: Vector2i) -> bool:
+	if _grid == null or not _grid.is_walkable(cell) or _drops.has(cell):
+		return false
+	return _player == null or cell != _player.cell
+
+
+func _on_player_moved(cell: Vector2i) -> void:
+	if not _drops.has(cell):
+		return
+	var drop: Dictionary = _drops[cell]
+	var kind: int = drop["kind"]
+	var amount: int = drop["amount"]
+	if kind == RoomReward.Kind.COIN:
+		coins += amount
+		coins_changed.emit(coins)
+	else:
+		# Healing stays on the floor while HP is full, so it is not wasted.
+		if _player.get_current_hp() >= _player.get_max_hp():
+			return
+		_player.heal(amount)
+	_drops.erase(cell)
+	pickup_collected.emit(kind, amount)
+	queue_redraw()
+
+
+func _draw() -> void:
+	if _drops.is_empty():
+		return
+	var texture := Atlas.get_texture()
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	for cell in _drops:
+		var kind: int = _drops[cell]["kind"]
+		var region := RoomReward.sprite_region(kind)
+		var size := region.size * 2.0
+		var top_left := Vector2(cell) * cell_size + (Vector2.ONE * cell_size - size) * 0.5
+		if texture != null:
+			draw_texture_rect_region(texture, Rect2(top_left, size), region)
+		else:
+			var colour := Color.GOLD if kind == RoomReward.Kind.COIN else Color.CRIMSON
+			draw_circle(top_left + size * 0.5, size.x * 0.4, colour)
