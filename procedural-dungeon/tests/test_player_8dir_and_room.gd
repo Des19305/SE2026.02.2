@@ -514,3 +514,81 @@ func test_post_hit_invulnerability_prevents_burst_damage() -> String:
 
 	player.free()
 	return message
+
+
+func test_smooth_visual_movement_retargets_without_changing_gameplay_position() -> String:
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var visual_sprite: Sprite2D = player._visual_sprite
+	if visual_sprite == null:
+		player.free()
+		return "Player must create a visual sprite child"
+
+	var setup_position := player.position
+	var setup_visual_world := player._visual_world_position
+	var first_move: Dictionary = player.try_move(Vector2i.RIGHT)
+	var after_first_position := player.position
+	var after_first_visual_world := player._visual_world_position
+
+	player._update_visual_move(PlayerScript.MOVE_INTERVAL * 0.5)
+	var mid_visual_world := player._visual_world_position
+	player._move_anim_timer = 0.1
+	player._visual_bob_time = 0.125
+	var rendered_movement_world := player._get_rendered_movement_world_position()
+	var bob_offset := player._get_visual_bob_offset()
+	player._update_visual_sprite()
+	var bob_applied_to_sprite := false
+	if visual_sprite.region_rect != Rect2():
+		var sprite_draw_size: Vector2 = visual_sprite.region_rect.size * 1.45
+		var sprite_base_y: float = (
+			float(GridScript.CELL_SIZE) * 0.45 - sprite_draw_size.y * 0.5
+		)
+		var movement_relative_y: float = (
+			player._visual_world_position - player.position
+		).y
+		var extra_y: float = visual_sprite.position.y - sprite_base_y - movement_relative_y
+		bob_applied_to_sprite = absf(extra_y - bob_offset) < 0.01
+	var second_move: Dictionary = player.try_move(Vector2i.RIGHT)
+	var retarget_from := player._visual_move_from
+	var gameplay_position := player.position
+
+	player._update_visual_move(PlayerScript.MOVE_INTERVAL)
+	var final_visual_world := player._visual_world_position
+
+	var message := ""
+	if not first_move["ok"] or not second_move["ok"]:
+		message = "Both smooth movement steps should succeed"
+	elif player.cell != Vector2i(3, 1):
+		message = "Gameplay cell should advance by exactly two ticks: %s" % str(player.cell)
+	elif after_first_position != grid.cell_center(Vector2i(2, 1)):
+		message = "Gameplay position should snap to the tick's new cell"
+	elif after_first_visual_world != setup_visual_world:
+		message = "Visual world position should remain at the previous visual position before interpolation"
+	elif setup_position != grid.cell_center(Vector2i(1, 1)):
+		message = "Player setup should snap to start-cell center"
+	elif retarget_from + Vector2(0.0, bob_offset) != rendered_movement_world:
+		message = "Second step should retarget from the current rendered visual position"
+	elif absf(bob_offset) < 0.1:
+		message = "Bob offset should be non-zero during movement"
+	elif not bob_applied_to_sprite:
+		message = "Player sprite should apply the bob offset exactly once"
+	elif retarget_from == mid_visual_world and bob_offset == 0.0:
+		message = "Continuous retarget should preserve the active bob offset"
+	elif gameplay_position != grid.cell_center(Vector2i(3, 1)):
+		message = "Gameplay position should snap to the second tick's cell"
+	elif final_visual_world != gameplay_position:
+		message = "Rendered visual world position should finish at the gameplay cell center"
+	elif visual_sprite.position == Vector2.ZERO:
+		message = "Visual sprite should exist as a separate render transform"
+	else:
+		player.position = grid.cell_center(Vector2i(6, 1))
+		player._sync_visual_position_after_external_reset()
+		if player._visual_move_active:
+			message = "External teleport/reset should clear active visual interpolation"
+		elif player._visual_world_position != player.position:
+			message = "External teleport/reset should snap visual world position"
+
+	player.free()
+	return message

@@ -32,6 +32,8 @@ const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
+const VISUAL_BOB_AMPLITUDE: float = 1.5
+const VISUAL_BOB_FREQUENCY: float = 10.0
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -65,6 +67,14 @@ var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
 var _fixed_tick_managed: bool = false
+var _visual_sprite: Sprite2D = null
+var _visual_world_position: Vector2 = Vector2.ZERO
+var _visual_move_from: Vector2 = Vector2.ZERO
+var _visual_move_to: Vector2 = Vector2.ZERO
+var _visual_move_elapsed: float = 0.0
+var _visual_move_duration: float = 0.0
+var _visual_move_active: bool = false
+var _visual_bob_time: float = 0.0
 
 
 func get_current_hp() -> int:
@@ -170,6 +180,36 @@ func _refresh_sprite_texture() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_sprite_sheet = Atlas.get_texture()
 	_update_active_sprite_frame()
+	_ensure_visual_sprite()
+	_update_visual_sprite()
+
+
+func _ensure_visual_sprite() -> void:
+	if _visual_sprite != null and is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite = Sprite2D.new()
+	_visual_sprite.name = "VisualSprite"
+	_visual_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_visual_sprite.centered = true
+	add_child(_visual_sprite)
+
+
+func _update_visual_sprite() -> void:
+	if _visual_sprite == null or not is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite.texture = _sprite_sheet
+	_visual_sprite.region_enabled = _sprite_region != Rect2()
+	_visual_sprite.region_rect = _sprite_region
+	_visual_sprite.flip_h = _sprite_flip_h
+	var draw_size := _sprite_region.size * 1.45
+	var base_position := Vector2(
+		0.0,
+		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
+	)
+	var bob_offset := _get_visual_bob_offset()
+	_visual_sprite.position = base_position \
+		+ (_visual_world_position - position) \
+		+ Vector2(0.0, bob_offset)
 
 
 func _update_active_sprite_frame() -> void:
@@ -567,6 +607,12 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_aim_direction = facing_direction
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
+	_visual_world_position = position
+	_visual_move_active = false
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = 0.0
+	_visual_bob_time = 0.0
+	_update_visual_sprite()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -602,7 +648,9 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	cell = target
 	_move_anim_timer = MOVE_INTERVAL * 1.1
 	_update_active_sprite_frame()
+	var from_visual_world := _get_rendered_movement_world_position()
 	position = grid.cell_center(cell)
+	_start_visual_move(from_visual_world, position, MOVE_INTERVAL / get_movement_speed_multiplier())
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
 	return {"ok": true, "cell": cell, "error": ""}
@@ -732,11 +780,14 @@ func _process(delta: float) -> void:
 			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 
 	# Gameplay timers and movement run from Main.fixed ticks. This callback is visual-only.
+	_sync_visual_position_after_external_reset()
+	_update_visual_move(delta)
 	var previous_region := _sprite_region
 	_anim_time += delta
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		queue_redraw()
+	_update_visual_sprite()
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
@@ -751,6 +802,54 @@ func _process(delta: float) -> void:
 
 func set_fixed_tick_managed(enabled: bool) -> void:
 	_fixed_tick_managed = enabled
+
+
+func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: float) -> void:
+	_visual_move_from = from_world - Vector2(0.0, _get_visual_bob_offset())
+	_visual_move_to = target_world
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = maxf(duration, 0.001)
+	_visual_move_active = true
+	_visual_world_position = _visual_move_from
+	_update_visual_sprite()
+
+
+func _update_visual_move(delta: float) -> void:
+	if _visual_move_active:
+		_visual_move_elapsed = minf(_visual_move_elapsed + delta, _visual_move_duration)
+		var ratio := _visual_move_elapsed / _visual_move_duration
+		_visual_world_position = _visual_move_from.lerp(_visual_move_to, ratio)
+		if ratio >= 1.0:
+			_visual_world_position = _visual_move_to
+			_visual_move_active = false
+			_visual_bob_time = 0.0
+	if _visual_move_active or _move_anim_timer > 0.0:
+		_visual_bob_time += delta
+	elif _visual_bob_time != 0.0:
+		_visual_bob_time = 0.0
+
+
+func _get_visual_bob_offset() -> float:
+	if _visual_move_active or _move_anim_timer > 0.0:
+		return sin(_visual_bob_time * TAU * VISUAL_BOB_FREQUENCY) * VISUAL_BOB_AMPLITUDE
+	return 0.0
+
+
+func _get_rendered_movement_world_position() -> Vector2:
+	return _visual_world_position + Vector2(0.0, _get_visual_bob_offset())
+
+
+func _sync_visual_position_after_external_reset() -> void:
+	if _visual_move_active:
+		if position != _visual_move_to:
+			_visual_world_position = position
+			_visual_move_active = false
+			_visual_move_elapsed = 0.0
+			_visual_move_duration = 0.0
+			_visual_bob_time = 0.0
+	elif _visual_world_position != position:
+		_visual_world_position = position
+		_visual_bob_time = 0.0
 
 
 ## Advances gameplay state once for a fixed tick.
@@ -861,21 +960,22 @@ func _draw_facing_indicator() -> void:
 
 
 func _draw() -> void:
-	if _sprite_sheet != null:
-		var draw_size := _sprite_region.size * 1.45
-		var draw_position := Vector2(
-			-draw_size.x * 0.5,
-			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
-		)
-		var rect := Rect2(draw_position, draw_size)
-		if _sprite_flip_h:
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
-		draw_texture_rect_region(_sprite_sheet, rect, _sprite_region)
-		if _sprite_flip_h:
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	else:
-		var side := DungeonGrid.CELL_SIZE * 0.6
-		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if _visual_sprite == null:
+		if _sprite_sheet != null:
+			var draw_size := _sprite_region.size * 1.45
+			var draw_position := Vector2(
+				-draw_size.x * 0.5,
+				float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+			)
+			var rect := Rect2(draw_position, draw_size)
+			if _sprite_flip_h:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(_sprite_sheet, rect, _sprite_region)
+			if _sprite_flip_h:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			var side := DungeonGrid.CELL_SIZE * 0.6
+			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	_draw_facing_indicator()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
