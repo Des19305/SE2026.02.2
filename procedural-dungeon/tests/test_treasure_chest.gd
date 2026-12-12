@@ -374,3 +374,129 @@ func test_same_seed_deterministic_loot_and_replay_resets_chest_state() -> void:
 
 	await _cleanup_main(main_a)
 	await _cleanup_main(main_b)
+
+
+func test_take_all_partial_transfer_and_hud_status() -> void:
+	var records_dir := "user://test_treasure_chest_take_all_partial/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+
+	# 10 slots equipment + 1 slot with 2/3 potions = 11/12 used (1 free slot, 1 potion headroom).
+	for _i in range(10):
+		check(main.inventory_manager.add_item("vital_charm", 1), "Should fill equipment slot")
+	check(main.inventory_manager.add_item("healing_potion", 2), "Should fill 11th slot with 2/3 potions")
+	check_eq(main.inventory_manager.get_used_slots(), 11, "Inventory should be at 11/12")
+
+	chest.loot_items = [
+		{"item_id": "vital_armor", "amount": 1},
+		{"item_id": "healing_potion", "amount": 3},
+		{"item_id": "vital_helm", "amount": 1},
+	]
+	var adj_cell := _find_adjacent_walkable_cell(main.dungeon_grid, chest.cell)
+	main.player.cell = adj_cell
+	main.try_interact_with_chest()
+	await _process_frame()
+	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should open")
+
+	var take_all_res: Dictionary = main.chest_loot_ui.take_all()
+	check(take_all_res.get("ok", false), "Partial take_all should succeed for fitting items")
+	check(take_all_res.get("inventory_full", false), "Partial take_all should flag inventory_full")
+	check_eq(main.inventory_manager.get_item_count("vital_armor"), 1, "vital_armor should take the 12th slot")
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 3, "healing_potion should top up to 3/3")
+	check_eq(main.inventory_manager.get_item_count("vital_helm"), 0, "vital_helm should not fit")
+
+	check_eq(chest.loot_items.size(), 2, "Chest should retain 2 uncollected entries")
+	check_eq(chest.loot_items[0]["item_id"], "healing_potion", "Remaining first entry should be healing_potion")
+	check_eq(chest.loot_items[0]["amount"], 2, "Chest should retain 2 remaining potions")
+	check_eq(chest.loot_items[1]["item_id"], "vital_helm", "Chest should retain vital_helm")
+
+	check(
+		str(main.chest_loot_ui.get_ui_state()["status"]).contains("Inventory Full!"),
+		"ChestLootUI should show Inventory Full! status on partial transfer"
+	)
+	var hud_loot: String = main.hud.get_loot_status()
+	check(hud_loot.contains("+1 Vital Armor"), "HUD loot status should list +1 Vital Armor")
+	check(hud_loot.contains("+1 Healing Potion"), "HUD loot status should list +1 Healing Potion")
+	check(not hud_loot.contains("Vital Helm"), "HUD loot status must not list uncollected Vital Helm")
+
+	main.chest_loot_ui.close_chest()
+	await _cleanup_main(main)
+
+
+func test_take_all_when_inventory_completely_full_transfers_zero_and_skips_hud() -> void:
+	var records_dir := "user://test_treasure_chest_take_all_full/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+
+	for _i in range(12):
+		check(main.inventory_manager.add_item("vital_charm", 1), "Should fill all 12 slots")
+	check_eq(main.inventory_manager.get_used_slots(), 12, "Inventory should be 12/12 full")
+	main.hud.show_loot_status("")
+
+	chest.loot_items = [
+		{"item_id": "vital_armor", "amount": 1},
+		{"item_id": "healing_potion", "amount": 2},
+	]
+	var adj_cell := _find_adjacent_walkable_cell(main.dungeon_grid, chest.cell)
+	main.player.cell = adj_cell
+	main.try_interact_with_chest()
+	await _process_frame()
+
+	var take_all_res: Dictionary = main.chest_loot_ui.take_all()
+	check(not take_all_res.get("ok", false), "take_all when 12/12 full should return ok=false")
+	check(take_all_res.get("taken", []).is_empty(), "Zero items should be transferred")
+	check_eq(chest.loot_items.size(), 2, "All chest items should remain intact")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full!")
+	check_eq(main.hud.get_loot_status(), "", "HUD loot status must not trigger when 0 items taken")
+
+	main.chest_loot_ui.close_chest()
+	await _cleanup_main(main)
+
+
+func test_fallback_chest_cell_alignment_between_main_and_renderer() -> void:
+	var records_dir := "user://test_treasure_chest_fallback/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(42, records_dir)
+
+	var chests: Array[TreasureChest] = main.get_treasure_chests()
+	check(chests.size() >= 1, "Should have a chest")
+	if chests.is_empty():
+		await _cleanup_main(main)
+		return
+	var chest: TreasureChest = chests[0]
+	var room_idx: int = chest.room_index
+	var rect: Rect2i = main.room_controller.get_room_rect(room_idx)
+	var center: Vector2i = rect.position + rect.size / 2
+	var preferred: Vector2i = center + Vector2i(0, -2)
+
+	# Block the preferred cell (center + (0, -2)) in the grid so placement falls back to center.
+	main.dungeon_grid.set_cell_locked(preferred, true)
+	var resolved_chest: Vector2i = TreasureChestScript.get_chest_cell_for_room(rect, main.dungeon_grid)
+	var resolved_renderer: Vector2i = main.dungeon_renderer.get_treasure_chest_cell_for_room(room_idx)
+	check_eq(resolved_chest, center, "TreasureChest should fall back to center when preferred is blocked")
+	check_eq(resolved_renderer, center, "DungeonRenderer should resolve the exact same fallback cell")
+
+	main._spawn_treasure_chests(42, {"rooms": main.room_controller.rooms}, main.dungeon_grid)
+	var respawned: Array[TreasureChest] = main.get_treasure_chests()
+	check_eq(respawned[0].cell, center, "Respawned chest should sit at fallback center cell")
+	check(
+		main.dungeon_renderer.managed_chest_cells.has(center),
+		"DungeonRenderer should suppress static prop at fallback center cell"
+	)
+	check(
+		not main.dungeon_renderer.managed_chest_cells.has(preferred),
+		"Blocked preferred cell should not be marked as a managed chest cell"
+	)
+
+	await _cleanup_main(main)

@@ -5,6 +5,7 @@ extends Control
 
 signal opened_ui(chest: TreasureChest)
 signal closed_ui()
+signal items_taken(taken_items: Array)
 
 var inventory_manager: InventoryManager
 var item_database: ItemDatabase
@@ -114,6 +115,8 @@ func take_item_at(index: int) -> Dictionary:
 		_status_message = "Chest is empty."
 	else:
 		_status_message = "Looted: +%d %s" % [added, _display_name(item_id)]
+	if added > 0:
+		items_taken.emit([{"item_id": item_id, "amount": added}])
 	_refresh()
 	return res
 
@@ -123,12 +126,15 @@ func take_all() -> Dictionary:
 		return {"ok": false, "error": "no_chest", "taken": [], "inventory_full": false}
 
 	var res: Dictionary = _current_chest.take_all(inventory_manager)
+	var taken: Array = res.get("taken", [])
 	if bool(res.get("inventory_full", false)):
-		_status_message = "Inventory Full!"
+		_status_message = "Inventory Full! Partial loot taken." if not taken.is_empty() else "Inventory Full!"
 	elif _current_chest.is_empty():
 		_status_message = "Chest is empty."
 	else:
 		_status_message = ""
+	if not taken.is_empty():
+		items_taken.emit(taken)
 	_refresh()
 	return res
 

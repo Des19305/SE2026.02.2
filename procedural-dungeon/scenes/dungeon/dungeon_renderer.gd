@@ -8,6 +8,7 @@ extends Node2D
 
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 
 const TILESET_PATH := Atlas.SHEET_PATH
 const TILE := 32
@@ -231,7 +232,7 @@ func _draw_room_props() -> void:
 				# Ladder sits above the spawn cell so the player is not drawn over it.
 				_draw_prop(center + Vector2i(0, -2), Atlas.FLOOR_LADDER, START_COLOR)
 			RoomTypes.Type.TREASURE:
-				var chest_cell := center + Vector2i(0, -2)
+				var chest_cell: Vector2i = get_treasure_chest_cell_for_room(i)
 				if not managed_chest_cells.has(chest_cell):
 					_draw_prop(chest_cell, Atlas.CHEST_CLOSED, Color("#ebcb8b"))
 			RoomTypes.Type.BOSS:
@@ -239,6 +240,11 @@ func _draw_room_props() -> void:
 				if tileset != null:
 					draw_arc(cell_rect.get_center(), TILE * 0.48, 0.0, TAU, 24, Color(0.85, 0.25, 0.30, 0.75), 2.0)
 				_draw_prop(center, Atlas.SKULL, Color("#bf616a"))
+
+
+func get_treasure_chest_cell_for_room(room_index: int) -> Vector2i:
+	var rect: Rect2i = rooms.get_room_rect(room_index)
+	return TreasureChestScript.get_chest_cell_for_room(rect, grid)
 
 
 func _draw_prop(cell: Vector2i, region: Rect2, fallback: Color) -> void:
