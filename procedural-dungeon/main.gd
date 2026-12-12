@@ -409,7 +409,7 @@ func advance_fixed_tick() -> void:
 			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
-		attack_pressed = _attack_pressed_pending
+		attack_pressed = _attack_pressed_pending or Input.is_action_pressed("attack")
 		_attack_pressed_pending = false
 
 	if run_manager != null:

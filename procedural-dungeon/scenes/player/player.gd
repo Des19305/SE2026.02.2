@@ -501,6 +501,21 @@ func update_aim() -> Vector2i:
 	return _aim_direction
 
 
+## Returns the normalized aim vector toward the locked target's cell center,
+## or the normalized 8-directional fallback aim when no target is locked.
+func get_aim_vector() -> Vector2:
+	var snapped_dir: Vector2i = update_aim()
+	if _locked_target != null and grid != null:
+		var target_cell := _read_node_cell(_locked_target)
+		if target_cell != Vector2i(-1, -1) and target_cell != cell:
+			var delta := grid.cell_center(target_cell) - grid.cell_center(cell)
+			if not delta.is_zero_approx():
+				return delta.normalized()
+	if snapped_dir != Vector2i.ZERO:
+		return Vector2(snapped_dir).normalized()
+	return Vector2(facing_direction).normalized()
+
+
 ## Applies damage to the player, clamping HP at 0 and emitting died once on defeat.
 ## Returns {"ok": bool, "hp": int, "defeated": bool, "error": String}.
 func take_damage(amount: int, source: Node = null) -> Dictionary:
@@ -831,6 +846,7 @@ func fire_projectile(
 	var fire_dir: Vector2i = update_aim()
 	if fire_dir == Vector2i.ZERO or absi(fire_dir.x) > 1 or absi(fire_dir.y) > 1:
 		return {"ok": false, "error": "invalid_direction", "projectile": null}
+	var fire_vector: Vector2 = get_aim_vector()
 
 	var active_combat: Node = (
 		combat_manager if combat_manager != null else _combat_manager
@@ -842,7 +858,7 @@ func fire_projectile(
 	var projectile = ProjectileScript.new()
 	var setup_res: Dictionary = projectile.setup(
 		self,
-		fire_dir,
+		fire_vector,
 		grid,
 		active_combat,
 		get_attack_damage(),
@@ -995,7 +1011,7 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
 
 	var attack_result: Dictionary = {}
-	if attack_pressed:
+	if attack_pressed and _attack_cooldown <= 0.0:
 		attack_result = fire_projectile()
 
 	return {
