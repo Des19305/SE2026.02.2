@@ -506,6 +506,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	room_controller.room_entered.connect(_on_room_entered)
+	room_controller.room_locked.connect(_on_room_locked)
 	if dungeon_renderer != null:
 		room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
 	room_controller.room_cleared.connect(_on_room_cleared)
@@ -533,7 +534,13 @@ func _on_player_moved(cell: Vector2i) -> void:
 	_update_chest_prompt()
 	if room_controller == null:
 		return
+	var previous_room: int = room_controller.get_current_room()
 	room_controller.on_player_moved(cell)
+	var new_room: int = room_controller.room_at(cell)
+	if previous_room != -1 and previous_room != new_room:
+		_set_room_lock_aggro(previous_room, false, false)
+	if new_room != -1 and room_controller.get_state(new_room) == RoomControllerScript.State.IN_COMBAT:
+		_set_room_lock_aggro(new_room, true, true)
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
 	if not is_room_grid_run() or _overview_held:
@@ -552,6 +559,11 @@ func _on_room_entered(room_index: int) -> void:
 		if is_instance_valid(enemy) and enemy.is_alive():
 			enemy.show()
 			enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	if room_controller != null \
+			and room_controller.get_state(room_index) == RoomControllerScript.State.IN_COMBAT \
+			and player != null \
+			and is_instance_valid(player):
+		_set_room_lock_aggro(room_index, true, true)
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
@@ -559,10 +571,36 @@ func _on_room_entered(room_index: int) -> void:
 
 
 func _on_room_cleared(_room_index: int) -> void:
+	_set_room_lock_aggro(_room_index, false, false)
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+
+
+func _on_room_locked(room_index: int) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var player_room: int = (
+		room_controller.room_at(player.cell) if room_controller != null else -1
+	)
+	_set_room_lock_aggro(
+		room_index,
+		true,
+		player_room == room_index
+	)
+
+
+func _set_room_lock_aggro(
+	room_index: int,
+	room_locked: bool,
+	player_present: bool
+) -> void:
+	if room_controller == null or room_index < 0:
+		return
+	for enemy in _enemies_by_room.get(room_index, []):
+		if is_instance_valid(enemy) and enemy.has_method("set_room_lock_aggro"):
+			enemy.set_room_lock_aggro(room_locked, player_present)
 
 
 ## Camera for room-grid runs. Three views, all animated (zoom + slide):
