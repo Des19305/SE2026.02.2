@@ -18,8 +18,14 @@ signal rewards_dropped(room_index: int, drops: Array)
 ## kind is RoomReward.Kind; amount is coins gained or HP healed.
 signal pickup_collected(kind: int, amount: int)
 signal coins_changed(coins: int)
+## A helmet or armour piece went into the Inventory.
+signal equipment_collected(item_id: String)
+
+const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
 
 var coins: int = 0
+## Where equipment pickups go. Without it, equipment stays on the floor.
+var inventory_manager: InventoryManager = null
 
 var _run_seed := 0
 var _room_controller: Object = null
@@ -76,7 +82,9 @@ func _on_room_cleared(room_index: int, room_controller: Object) -> void:
 	var placed: Array = []
 	for i in cells.size():
 		_drops[cells[i]] = drops[i]
-		placed.append({"cell": cells[i], "kind": drops[i]["kind"], "amount": drops[i]["amount"]})
+		var entry: Dictionary = drops[i].duplicate()
+		entry["cell"] = cells[i]
+		placed.append(entry)
 	rewards_dropped.emit(room_index, placed)
 	queue_redraw()
 
@@ -96,6 +104,12 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if kind == RoomReward.Kind.COIN:
 		coins += amount
 		coins_changed.emit(coins)
+	elif kind == RoomReward.Kind.EQUIPMENT:
+		# A full Inventory leaves the piece on the floor to come back for.
+		var item_id: String = drop["item_id"]
+		if inventory_manager == null or not inventory_manager.add_item(item_id, 1):
+			return
+		equipment_collected.emit(item_id)
 	else:
 		# Healing stays on the floor while HP is full, so it is not wasted.
 		if _player.get_current_hp() >= _player.get_max_hp():
@@ -113,6 +127,10 @@ func _draw() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	for cell in _drops:
 		var kind: int = _drops[cell]["kind"]
+		if kind == RoomReward.Kind.EQUIPMENT:
+			_draw_equipment(Vector2(cell) * cell_size + Vector2.ONE * cell_size * 0.5,
+				String(_drops[cell].get("item_id", "")))
+			continue
 		var region := RoomReward.sprite_region(kind)
 		var size := region.size * 2.0
 		var top_left := Vector2(cell) * cell_size + (Vector2.ONE * cell_size - size) * 0.5
@@ -121,3 +139,23 @@ func _draw() -> void:
 		else:
 			var colour := Color.GOLD if kind == RoomReward.Kind.COIN else Color.CRIMSON
 			draw_circle(top_left + size * 0.5, size.x * 0.4, colour)
+
+
+## No helmet or armour sprite exists in DungeonTileset II, so draw a simple one.
+func _draw_equipment(center: Vector2, item_id: String) -> void:
+	var item := EquipmentRewards.find(item_id)
+	var metal := item_id.begins_with("iron") or item_id.begins_with("chain")
+	var colour := Color(0.75, 0.78, 0.85) if metal else Color(0.62, 0.40, 0.22)
+	var outline := Color(0.1, 0.08, 0.08)
+	if item.get("slot", "") == "helmet":
+		draw_circle(center + Vector2(0, 2), 9.0, outline)
+		draw_circle(center + Vector2(0, 2), 7.5, colour)
+		draw_rect(Rect2(center + Vector2(-10, 3), Vector2(20, 7)), outline)
+		draw_rect(Rect2(center + Vector2(-8.5, 4), Vector2(17, 5)), colour)
+	else:
+		var body := PackedVector2Array([
+			center + Vector2(-10, -8), center + Vector2(-4, -10), center + Vector2(0, -6),
+			center + Vector2(4, -10), center + Vector2(10, -8), center + Vector2(8, 10),
+			center + Vector2(-8, 10)])
+		draw_colored_polygon(body, colour)
+		draw_polyline(body + PackedVector2Array([body[0]]), outline, 1.5)
