@@ -177,6 +177,7 @@ func _ready() -> void:
 	chest_ui_layer.add_child(chest_loot_ui)
 	chest_loot_ui.setup(inventory_manager, item_database)
 	chest_loot_ui.closed_ui.connect(_update_chest_prompt)
+	chest_loot_ui.items_taken.connect(_on_chest_items_taken)
 
 	start_run(42, DEFAULT_RUN_CONFIG)
 
@@ -1203,6 +1204,13 @@ func _update_chest_prompt() -> void:
 			hud.set_interaction_prompt("[F] Inspect Chest (Empty)")
 	else:
 		hud.set_interaction_prompt("")
+
+
+func _on_chest_items_taken(taken_items: Array) -> void:
+	if taken_items.is_empty():
+		return
+	if hud != null and hud.has_method("show_loot_status"):
+		hud.show_loot_status(_format_loot_status(taken_items))
 
 
 func _format_loot_status(items: Array) -> String:
