@@ -1282,3 +1282,338 @@ func test_rusher_off_axis_ranged_damage_emits_aggro_once() -> void:
 	rusher.free()
 	player.free()
 	combat.free()
+
+
+func test_smooth_enemy_movement_keeps_cell_and_position_tick_driven() -> void:
+	var grid := _create_open_grid(20, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(2, 5)
+	player.position = grid.cell_center(player.cell)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 30)
+	enemy.setup_ai(player, combat)
+
+	var initial_visual_world: Vector2 = enemy._visual_world_position
+	enemy.step_ai(0.5)
+	check(enemy.get_cell() == Vector2i(5, 5),
+		"Enemy gameplay cell should advance exactly one tick-driven step")
+	check(enemy.position == grid.cell_center(Vector2i(5, 5)),
+		"Enemy gameplay position should snap to the tick's new cell")
+	check(enemy._visual_world_position == initial_visual_world,
+		"Enemy rendered visual world position should remain at the previous visual position before interpolation")
+	check(enemy._visual_move_active,
+		"Enemy should have an active visual-only interpolation")
+
+	enemy._update_visual_move(EnemyScript.MOVE_INTERVAL)
+	check(not enemy._visual_move_active,
+		"Enemy visual interpolation should finish after the existing move duration")
+	check(enemy._visual_world_position == enemy.position,
+		"Enemy rendered visual position should finish at the gameplay cell center")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_enemy_health_bar_offset_tracks_visual_movement_and_bobbing() -> void:
+	var grid := _create_open_grid(20, Vector2i(3, 5))
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 30)
+
+	enemy.position = grid.cell_center(Vector2i(4, 5))
+	enemy._visual_world_position = grid.cell_center(Vector2i(5, 5))
+	enemy._visual_move_active = true
+	enemy._visual_bob_time = 0.125
+
+	var visual_offset: Vector2 = enemy._get_visual_health_bar_offset()
+	var bob_offset: float = enemy._get_visual_bob_offset()
+	check(visual_offset.x == 32.0,
+		"Health bar should follow horizontal visual interpolation")
+	check(absf(bob_offset) > 0.1,
+		"Bobbing should produce a non-zero vertical visual offset")
+	check(absf(visual_offset.y - bob_offset) < 0.01,
+		"Health bar should follow vertical movement bobbing")
+
+	enemy._update_visual_sprite()
+	var sprite_draw_size: Vector2 = enemy._visual_sprite.region_rect.size * enemy._visual_sprite.scale
+	var sprite_base_y: float = (
+		float(GridScript.CELL_SIZE) * 0.45 - sprite_draw_size.y * 0.5
+	)
+	var movement_relative_y: float = (
+		enemy._visual_world_position - enemy.position
+	).y
+	var sprite_extra_y: float = (
+		enemy._visual_sprite.position.y - sprite_base_y - movement_relative_y
+	)
+	check(absf(sprite_extra_y - bob_offset) < 0.01,
+		"Enemy sprite should apply the bob offset exactly once")
+
+	var actual_rendered: Vector2 = enemy._get_rendered_movement_world_position()
+	var retarget_target: Vector2 = grid.cell_center(Vector2i(6, 5))
+	enemy._start_visual_move(actual_rendered, retarget_target, 0.5)
+	check(enemy._visual_move_from + Vector2(0.0, enemy._get_visual_bob_offset()) == actual_rendered,
+		"Enemy retargeting should start from the actual rendered position including bob")
+
+	enemy.position = grid.cell_center(Vector2i(7, 5))
+	enemy._sync_visual_position_after_external_reset()
+	check(not enemy._visual_move_active,
+		"Enemy external reset should clear active visual interpolation")
+	check(enemy._visual_world_position == enemy.position,
+		"Enemy external reset should snap visual world position")
+
+	enemy.free()
+
+
+func test_room_lock_aggro_handles_idle_aggro_charging_and_stunned() -> void:
+	var grid := _create_open_grid(20, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+
+	var idle_enemy := EnemyScript.new()
+	idle_enemy.setup(grid, Vector2i(8, 5), 30)
+	idle_enemy.setup_ai(player, combat)
+	idle_enemy.set_room_lock_aggro(true, false)
+	check(idle_enemy.get_state() == EnemyScript.State.IDLE,
+		"Room lock outside the Player room must not aggro an enemy")
+	idle_enemy.set_room_lock_aggro(true, true)
+	check(idle_enemy.get_state() == EnemyScript.State.AGGRO,
+		"Room lock with the Player inside must transition IDLE to AGGRO")
+
+	var aggro_enemy := EnemyScript.new()
+	aggro_enemy.setup(grid, Vector2i(9, 5), 30)
+	aggro_enemy.setup_ai(player, combat)
+	aggro_enemy.set_room_lock_aggro(true, true)
+	aggro_enemy.set_room_lock_aggro(true, true)
+	check(aggro_enemy.get_state() == EnemyScript.State.AGGRO,
+		"Room-lock re-evaluation must leave AGGRO unchanged")
+
+	var rusher := EnemyScript.new()
+	rusher.setup(grid, Vector2i(6, 5), 30)
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher.setup_ai(player, combat)
+	rusher.set_room_lock_aggro(true, true)
+	rusher.step_ai(0.1)
+	check(rusher.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should enter TELEGRAPH normally")
+	rusher.set_room_lock_aggro(true, true)
+	check(rusher.get_state() == EnemyScript.State.TELEGRAPH,
+		"Room-lock re-evaluation must not reset TELEGRAPH")
+	rusher.step_ai(EnemyScript.RUSHER_TELEGRAPH_DURATION)
+	check(rusher.get_state() == EnemyScript.State.CHARGING,
+		"Rusher should continue into CHARGING")
+	rusher.set_room_lock_aggro(true, true)
+	check(rusher.get_state() == EnemyScript.State.CHARGING,
+		"Room-lock re-evaluation must not interrupt CHARGING")
+
+	rusher._begin_rusher_stun()
+	rusher.set_room_lock_aggro(true, true)
+	check(rusher.get_state() == EnemyScript.State.STUNNED,
+		"Room-lock re-evaluation must not interrupt STUNNED")
+	rusher.step_ai(EnemyScript.RUSHER_STUN_DURATION)
+	check(rusher.get_state() == EnemyScript.State.AGGRO,
+		"Rusher should become AGGRO after stun when lock and Player presence remain")
+
+	idle_enemy.free()
+	aggro_enemy.free()
+	rusher.free()
+	player.free()
+	combat.free()
+
+
+func test_main_room_lock_reevaluates_player_entry_and_exit() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_room_lock_entry/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var room_index: int = -1
+	for i in main.room_controller.rooms.size():
+		if main.room_types[i] != RoomTypes.Type.COMBAT:
+			continue
+		if not main.room_controller.room_doors[i].is_empty():
+			room_index = i
+			break
+
+	check(room_index != -1,
+		"room-grid fixture should provide a combat room")
+	if room_index == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var door: Vector2i = main.room_controller.room_doors[room_index][0]
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+	var inside_cell := Vector2i(-1, -1)
+	var outside_cell := Vector2i(-1, -1)
+	for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		var candidate: Vector2i = door + direction
+		if main.dungeon_grid.is_walkable(candidate):
+			if rect.has_point(candidate):
+				inside_cell = candidate
+			elif main.room_controller.room_at(candidate) != room_index:
+				outside_cell = candidate
+
+	check(inside_cell != Vector2i(-1, -1) and outside_cell != Vector2i(-1, -1),
+		"room-lock fixture should find door-adjacent cells: room=%d door=%s rect=%s inside=%s outside=%s" % [
+			room_index,
+			str(door),
+			str(rect),
+			str(inside_cell),
+			str(outside_cell),
+		])
+	if inside_cell == Vector2i(-1, -1) or outside_cell == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main.player.cell = outside_cell
+	main.player.position = main.dungeon_grid.cell_center(outside_cell)
+	main.player._cooldown = 0.0
+
+	var enemy_result: Dictionary = main._spawn_enemy_for_archetype(
+		inside_cell,
+		30,
+		EnemyScript.Archetype.CRAWLER,
+		room_index,
+		true
+	)
+	check(enemy_result.get("ok", false),
+		"Room-lock integration enemy should spawn")
+	var enemy: Enemy = enemy_result["enemy"]
+
+	var outside_direction: Vector2i = door - outside_cell
+	check(main.player.try_move(outside_direction, true)["ok"],
+		"Player should move from outside to the unlocked door")
+	check(main.player.try_move(inside_cell - door, true)["ok"],
+		"Player should move from the door into the combat room")
+	check(main.room_controller.get_state(room_index) == RoomController.State.IN_COMBAT,
+		"Normal room entry should lock the combat room")
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Enemy should aggro when the room locks with the Player already inside")
+
+	main.dungeon_grid.set_cell_locked(door, false)
+	check(main.player.try_move(door - inside_cell, true)["ok"],
+		"Player should move from the locked room back to its door")
+	check(main.player.try_move(outside_cell - door, true)["ok"],
+		"Player should move outside the combat room through the normal movement callback")
+
+	var other_room_index: int = -1
+	var other_enemy_cell := Vector2i(-1, -1)
+	for i in main.room_controller.rooms.size():
+		if i == room_index or main.room_types[i] != RoomTypes.Type.COMBAT:
+			continue
+		var other_rect: Rect2i = main.room_controller.get_room_rect(i)
+		for y in range(other_rect.position.y, other_rect.end.y):
+			for x in range(other_rect.position.x, other_rect.end.x):
+				var candidate := Vector2i(x, y)
+				if main.dungeon_grid.is_walkable(candidate) \
+						and candidate != main.player.cell \
+						and main._get_attack_target_at_cell(candidate) == null:
+					other_room_index = i
+					other_enemy_cell = candidate
+					break
+			if other_room_index != -1:
+				break
+		if other_room_index != -1:
+			break
+
+	var other_enemy: Enemy = null
+	if other_room_index != -1:
+		var other_result: Dictionary = main._spawn_enemy_for_archetype(
+			other_enemy_cell,
+			30,
+			EnemyScript.Archetype.CRAWLER,
+			other_room_index,
+			true
+		)
+		if other_result.get("ok", false):
+			other_enemy = other_result["enemy"]
+
+	var idle_enemy: Enemy = null
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if main.dungeon_grid.is_walkable(candidate) \
+					and candidate != main.player.cell \
+					and main._get_attack_target_at_cell(candidate) == null:
+				var idle_result: Dictionary = main._spawn_enemy_for_archetype(
+					candidate,
+					30,
+					EnemyScript.Archetype.CRAWLER,
+					room_index,
+					true
+				)
+				if idle_result.get("ok", false):
+					idle_enemy = idle_result["enemy"]
+					break
+		if idle_enemy != null:
+			break
+
+	check(idle_enemy != null,
+		"Test should spawn an eligible IDLE enemy in the locked room")
+	if idle_enemy != null:
+		check(idle_enemy.get_state() == EnemyScript.State.IDLE,
+			"Locked-room IDLE enemy must not be forced to AGGRO while the Player is outside")
+	check(other_enemy == null or other_enemy.get_state() == EnemyScript.State.IDLE,
+		"Enemy in another room must not be affected by the first room's lock")
+
+	check(main.player.try_move(door - outside_cell, true)["ok"],
+		"Player should move back to the unlocked door")
+	check(main.player.try_move(inside_cell - door, true)["ok"],
+		"Player should re-enter the locked combat room through normal movement")
+	if idle_enemy != null:
+		check(idle_enemy.get_state() == EnemyScript.State.AGGRO,
+			"Eligible IDLE enemy should enter AGGRO when the Player re-enters")
+	check(other_enemy == null or other_enemy.get_state() == EnemyScript.State.IDLE,
+		"Other-room enemy must remain unchanged after Player re-entry")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_rusher_charge_smooths_only_the_visual_transform() -> void:
+	var grid := _create_open_grid(20, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var rusher := EnemyScript.new()
+	rusher.setup(grid, Vector2i(6, 5), 30)
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher.setup_ai(player, combat)
+
+	rusher.step_ai(0.1)
+	check(rusher.get_state() == EnemyScript.State.TELEGRAPH,
+		"Rusher should enter telegraph before charge")
+	rusher.step_ai(EnemyScript.RUSHER_TELEGRAPH_DURATION)
+	check(rusher.get_state() == EnemyScript.State.CHARGING,
+		"Rusher should enter charging state")
+
+	var initial_visual_world: Vector2 = rusher._visual_world_position
+	rusher.step_ai(0.1)
+	check(rusher.get_cell() == Vector2i(5, 5),
+		"Rusher charge should update its gameplay cell once")
+	check(rusher.position == grid.cell_center(Vector2i(5, 5)),
+		"Rusher gameplay position should snap to the charged cell")
+	check(rusher._visual_world_position == initial_visual_world,
+		"Rusher rendered visual position should remain at the previous visual position before interpolation")
+	check(rusher._visual_move_active,
+		"Rusher charge should activate visual-only interpolation")
+
+	rusher._update_visual_move(0.05)
+	check(rusher._visual_world_position == rusher.position,
+		"Rusher visual interpolation should finish at the charged cell")
+	check(not rusher._visual_move_active,
+		"Rusher visual interpolation should end after the charge duration")
+
+	rusher.free()
+	player.free()
+	combat.free()

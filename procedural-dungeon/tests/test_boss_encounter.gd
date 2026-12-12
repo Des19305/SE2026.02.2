@@ -62,6 +62,84 @@ func test_boss_uses_big_demon_atlas_frames() -> void:
 	boss.free()
 
 
+func test_boss_visual_sprite_reuses_enemy_interpolation_and_bobbing() -> void:
+	var grid := _create_open_boss_test_grid(
+		12,
+		9,
+		Vector2i(1, 4),
+		Vector2i(8, 4)
+	)
+	var boss := BossScript.new()
+	var setup_result: Dictionary = boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	check(setup_result.get("ok", false), "Boss visual interpolation test setup should succeed")
+	if not setup_result.get("ok", false):
+		boss.free()
+		return
+
+	boss._move_cooldown = Enemy.MOVE_INTERVAL
+	boss._set_facing(Vector2i.LEFT)
+	boss._anim_frame = 0
+	boss._update_visual_sprite()
+
+	check(boss._visual_sprite != null,
+		"Boss should use the inherited Enemy VisualSprite")
+	check(boss._visual_sprite.region_rect in Atlas.BIG_DEMON_RUN_FRAMES,
+		"Boss VisualSprite should use BIG_DEMON_RUN_FRAMES")
+	check(boss._visual_sprite.flip_h,
+		"Boss VisualSprite should preserve left-facing")
+
+	var side: float = DungeonGrid.CELL_SIZE * 0.85
+	var region: Rect2 = boss._visual_sprite.region_rect
+	var expected_draw_size := region.size * (side / maxf(region.size.x, region.size.y))
+	check(
+		absf(boss._visual_sprite.scale.x - expected_draw_size.x / region.size.x) < 0.001
+			and absf(boss._visual_sprite.scale.y - expected_draw_size.y / region.size.y) < 0.001,
+		"Boss VisualSprite should preserve its existing 0.85-cell proportional size"
+	)
+
+	var gameplay_position: Vector2 = grid.cell_center(Vector2i(6, 4))
+	var previous_visual_world: Vector2 = grid.cell_center(Vector2i(7, 4))
+	boss.position = gameplay_position
+	boss.cell = Vector2i(6, 4)
+	boss._visual_world_position = previous_visual_world
+	boss._visual_move_active = true
+	boss._visual_bob_time = 0.125
+	boss._update_visual_sprite()
+
+	var bob_offset: float = boss._get_visual_bob_offset()
+	check(absf(bob_offset) > 0.1,
+		"Boss movement bobbing should produce a non-zero visual offset")
+	var health_offset: Vector2 = boss._get_visual_health_bar_offset()
+	check(health_offset.x == previous_visual_world.x - gameplay_position.x,
+		"Boss health bar should follow interpolation horizontally")
+	check(absf(health_offset.y - bob_offset) < 0.001,
+		"Boss health bar should follow movement bobbing vertically")
+
+	var rendered_position: Vector2 = boss._get_rendered_movement_world_position()
+	boss._start_visual_move(rendered_position, gameplay_position, 0.5)
+	boss._update_visual_move(0.25)
+	boss._update_visual_sprite()
+
+	check(
+		boss._visual_world_position != previous_visual_world
+			and boss._visual_world_position != gameplay_position,
+		"Boss VisualSprite should interpolate between rendered and gameplay positions"
+	)
+	check(boss.position == gameplay_position,
+		"Boss gameplay position must remain tick-driven")
+	check(boss.cell == Vector2i(6, 4),
+		"Boss gameplay cell must remain unchanged by visual interpolation")
+
+	boss._update_visual_move(0.25)
+	boss._update_visual_sprite()
+	check(boss._visual_world_position == gameplay_position,
+		"Boss visual interpolation should finish at the gameplay cell center")
+	check(not boss._visual_move_active,
+		"Boss visual interpolation should become inactive at completion")
+
+	boss.free()
+
+
 func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_boss_spawn/%d" % Time.get_ticks_usec()
