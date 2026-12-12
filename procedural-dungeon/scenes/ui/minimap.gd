@@ -5,7 +5,9 @@ const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 const PANEL_SIZE := Vector2(160.0, 120.0)
-const PANEL_MARGIN := Vector2(12.0, 10.0)
+## Top margin leaves room for the "Coins / Sound" lines (RewardStatusLabel),
+## which sit in the same top-right corner.
+const PANEL_MARGIN := Vector2(12.0, 80.0)
 const MAP_PADDING := 8.0
 const ROOM_COLORS := {
 	RoomTypes.Type.START: Color(0.31, 0.66, 0.50),
