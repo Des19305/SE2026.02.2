@@ -109,6 +109,7 @@ Bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh: [`d
 | [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
 | [`docs/equipment_contract_decisions.md`](docs/equipment_contract_decisions.md) | Quy ước về ô trang bị, chuyển vật phẩm và hiệu ứng lên chỉ số. |
 | [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark thời gian/bộ nhớ ở 3 kích thước. |
+| [`docs/team-assignment.md`](docs/team-assignment.md) | Bảng phân công và người chịu trách nhiệm từng đầu ra của đề. |
 
 ## 7. Cấu trúc thư mục
 
@@ -138,14 +139,14 @@ Mẫu `.github/ISSUE_TEMPLATE/bug_report.md` đang được bổ sung.
 
 ## 9. Bảng phân công
 
-Phân công theo [quy trình nhóm](docs/workflow.md) và [đầu việc giai đoạn cuối trong issue #58](https://github.com/Des19305/SE2026.02.2/issues/58).
+Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assignment.md). Phân công theo [quy trình nhóm](docs/workflow.md) và [đầu việc giai đoạn cuối trong issue #58](https://github.com/Des19305/SE2026.02.2/issues/58).
 
 | Thành viên | Mảng phụ trách | Đầu việc giai đoạn cuối |
 | --- | --- | --- |
 | Hiển Long (@Des19305) | Trưởng nhóm, điều phối kiến trúc, tích hợp, CI và review. Phụ trách Inventory Manager, Equipment Manager và giao diện túi đồ/trang bị. | Hành vi cốt lõi của quái, màn kết quả thắng/thua (#36), tick cố định và replay theo input. |
 | Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room và mẫu báo lỗi. |
 | Chí Kiên (@presence17) | Kiểm thử và phát hành theo phân công giai đoạn cuối. | Hiệu ứng và đạn địch, cân bằng quái, smoke test E2E (#37), bản build Windows/Web và GitHub Release. |
-| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Tích hợp sprite DungeonTileset II, fog-of-war, benchmark (#40), README và minimap. |
+| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Tích hợp sprite DungeonTileset II, fog-of-war, benchmark 3 kích thước, README và minimap. |
 
 ## 10. Giấy phép tài nguyên
 
