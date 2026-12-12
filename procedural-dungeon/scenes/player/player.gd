@@ -311,7 +311,9 @@ func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
 				if not is_cell_passable(side_x) or not is_cell_passable(side_y):
 					return false
-			if not is_cell_passable(next_cell):
+			if next_cell != to_cell and not is_cell_passable(next_cell):
+				return false
+			if next_cell == to_cell and (grid == null or not grid.is_walkable(next_cell) or _locked_doors.has(next_cell)):
 				return false
 			prev_cell = next_cell
 		if prev_cell == to_cell:

@@ -514,3 +514,39 @@ func test_post_hit_invulnerability_prevents_burst_damage() -> String:
 
 	player.free()
 	return message
+
+
+func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
+	var grid := _open_grid(6, 6)
+	grid.set_cell_locked(Vector2i(2, 1), true)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	# Blocked by border wall at (0, 1) while facing LEFT
+	var wall_res: Dictionary = player.try_move(Vector2i.LEFT)
+
+	var message := ""
+	if wall_res.get("ok", true):
+		message = "Moving into border wall (0, 1) must be blocked"
+	elif player.cell != Vector2i(1, 1):
+		message = "Blocked move into wall must not change cell"
+	elif player.facing_direction != Vector2i.LEFT or not player.is_sprite_flipped_h():
+		message = "Blocked move LEFT must update facing_direction and flip sprite horizontally"
+	elif player.get_aim_direction() != Vector2i.LEFT:
+		message = "Blocked move LEFT must update aim direction immediately"
+	elif player.get_facing_indicator_points() != player.get_facing_indicator_points(Vector2i.LEFT):
+		message = "Blocked move LEFT must update facing indicator geometry immediately"
+	else:
+		# Blocked by locked door at (2, 1) while facing RIGHT
+		var door_res: Dictionary = player.try_move(Vector2i.RIGHT)
+		if door_res.get("ok", true):
+			message = "Moving into locked door (2, 1) must be blocked"
+		elif player.cell != Vector2i(1, 1):
+			message = "Blocked move into locked door must not change cell"
+		elif player.facing_direction != Vector2i.RIGHT or player.is_sprite_flipped_h():
+			message = "Blocked move RIGHT must update facing_direction and unflip sprite horizontally"
+		elif player.get_aim_direction() != Vector2i.RIGHT:
+			message = "Blocked move RIGHT must update aim direction immediately"
+
+	player.free()
+	return message
