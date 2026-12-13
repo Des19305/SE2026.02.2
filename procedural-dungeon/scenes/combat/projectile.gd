@@ -153,7 +153,7 @@ func advance(delta: float) -> void:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not _is_cell_passable(side_x) or not _is_cell_passable(side_y):
+				if _is_static_obstacle(side_x) or _is_static_obstacle(side_y):
 					hit_obstacle.emit(next_cell)
 					_despawn()
 					return
@@ -187,6 +187,12 @@ func _is_cell_passable(target_cell: Vector2i) -> bool:
 	if _cell_passable_checker.is_valid():
 		return bool(_cell_passable_checker.call(target_cell))
 	return grid != null and grid.is_walkable(target_cell)
+
+
+func _is_static_obstacle(target_cell: Vector2i) -> bool:
+	if _is_cell_passable(target_cell):
+		return false
+	return _find_target_at_cell(target_cell) == null
 
 
 func _find_target_at_cell(target_cell: Vector2i) -> Node:
