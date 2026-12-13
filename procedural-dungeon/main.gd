@@ -30,6 +30,7 @@ const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 const RoomObstaclesScript := preload("res://scripts/rooms/room_obstacles.gd")
+const SpikeTrapsScript := preload("res://scripts/rooms/spike_traps.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
@@ -81,6 +82,8 @@ var treasure_chests: Array[TreasureChest] = []
 var room_obstacles: Array = []
 ## cell -> entry of room_obstacles, for live (unbroken) obstacles only.
 var _obstacle_at: Dictionary = {}
+## SpikeTraps node (child of the renderer, under the player): rhythmic floor spikes.
+var spike_traps: SpikeTraps
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
 var _camera_tween: Tween = null
@@ -166,6 +169,11 @@ func _ready() -> void:
 	dungeon_camera = Camera2D.new()
 	add_child(dungeon_camera)
 	dungeon_camera.make_current()
+
+	# Added before the player so the spikes are drawn under it (fog stays on top).
+	spike_traps = SpikeTrapsScript.new()
+	spike_traps.name = "SpikeTraps"
+	dungeon_renderer.add_child(spike_traps)
 
 	player = PlayerScript.new()
 	dungeon_renderer.add_child(player)
@@ -382,6 +390,8 @@ func advance_fixed_tick() -> void:
 
 	if player != null and is_instance_valid(player):
 		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
+		if spike_traps != null:
+			spike_traps.step_tick(current_tick, player)
 
 	if is_inside_tree():
 		for projectile in get_tree().get_nodes_in_group("projectiles"):
@@ -546,6 +556,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
+	_setup_spike_traps(run_seed, dungeon)
 	room_controller.room_entered.connect(_on_room_entered)
 	room_controller.room_locked.connect(_on_room_locked)
 	if dungeon_renderer != null:
@@ -571,6 +582,18 @@ func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> 
 		_obstacle_at[entry["cell"]] = entry
 	# Decor never sits under an obstacle.
 	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not _obstacle_at.has(item["cell"]))
+
+
+func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
+	var traps: Array = SpikeTrapsScript.build(dungeon, room_types, room_obstacles,
+		SpikeTrapsScript.trap_rng(run_seed))
+	var trap_cells := {}
+	for entry in traps:
+		trap_cells[entry["cell"]] = true
+	# Decor never sits on a trap.
+	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not trap_cells.has(item["cell"]))
+	if spike_traps != null:
+		spike_traps.setup(traps)
 
 
 func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void:
