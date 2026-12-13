@@ -85,17 +85,4 @@ func _draw() -> void:
 		var fill_color := BOSS_AGGRO_COLOR if _state == State.AGGRO else BOSS_BODY_COLOR
 		draw_rect(rect, fill_color)
 		draw_rect(rect, BOSS_BORDER_COLOR, false, 2.0)
-	var font := ThemeDB.fallback_font
-	if font != null:
-		draw_string(
-			font,
-			Vector2(
-				-side * 0.5 + visual_offset.x,
-				hp_y + visual_offset.y
-			),
-			"%d" % _current_hp,
-			HORIZONTAL_ALIGNMENT_CENTER,
-			side,
-			12,
-			TEXT_COLOR
-		)
+	_draw_health_bar(Vector2(visual_offset.x, hp_y + visual_offset.y), side)
