@@ -1,0 +1,129 @@
+extends "res://tests/test_case.gd"
+## Background music: synthesised loops, crossfade, volume/mute, room wiring.
+
+const MusicLibrary := preload("res://scripts/audio/music_library.gd")
+const SoundManager := preload("res://scripts/audio/sound_manager.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+
+
+class FakeRooms extends RefCounted:
+	signal room_entered(room_index: int)
+	signal room_locked(room_index: int)
+	signal room_cleared(room_index: int)
+	enum State { UNVISITED, IN_COMBAT, CLEARED }
+	var room_types: Array = [RoomTypes.Type.START, RoomTypes.Type.COMBAT, RoomTypes.Type.BOSS]
+	var states: Array = [State.CLEARED, State.UNVISITED, State.UNVISITED]
+
+	func get_state(room_index: int) -> int:
+		return states[room_index]
+
+
+class FakeRun extends Node:
+	signal run_started(run_seed: int, dungeon: Dictionary)
+	signal run_ended(won: bool, reason: String)
+
+
+var sound
+
+
+func before_each() -> void:
+	sound = SoundManager.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(sound)
+
+
+func after_each() -> void:
+	if is_instance_valid(sound):
+		sound.queue_free()
+		await (Engine.get_main_loop() as SceneTree).process_frame
+	sound = null
+
+
+func test_every_track_is_a_seamless_loop() -> void:
+	for track in MusicLibrary.TRACKS:
+		var stream := MusicLibrary.synthesize(track)
+		check(stream != null, "%s synthesised" % track)
+		if stream == null:
+			continue
+		check(stream.get_length() > 5.0, "%s is a real loop, not a blip" % track)
+		check_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD, "%s loops" % track)
+		check_eq(stream.loop_end, stream.data.size() / 2, "%s loops over every frame" % track)
+		# Last frame near silence: no click when the loop wraps.
+		check(absi(stream.data.decode_s16(stream.data.size() - 2)) < 500, "%s ends quietly" % track)
+	check(MusicLibrary.synthesize("disco") == null, "unknown track gives null")
+	check(MusicLibrary.load_stream("disco") == null, "unknown track not loaded")
+
+
+func test_tracks_differ_and_are_deterministic() -> void:
+	var explore := MusicLibrary.synthesize("explore")
+	var boss := MusicLibrary.synthesize("boss")
+	check(explore.data != boss.data, "boss music is its own track")
+	MusicLibrary._cache.clear()
+	check_eq(MusicLibrary.synthesize("boss").data, boss.data, "same bytes after a rebuild")
+
+
+func test_crossfade_moves_from_one_track_to_the_other() -> void:
+	var music = sound.music
+	check(music.play_track("explore"), "explore accepted")
+	music._process(10.0)
+	check_eq(music.get_weight("explore"), 1.0, "explore fully in")
+	check(music.play_track("boss"), "boss accepted")
+	music._process(music.CROSSFADE_SECONDS / 2.0)
+	check(music.get_weight("explore") > 0.0 and music.get_weight("boss") > 0.0, "both heard mid-fade")
+	music._process(music.CROSSFADE_SECONDS)
+	check_eq(music.get_weight("boss"), 1.0, "boss fully in")
+	check_eq(music.get_weight("explore"), 0.0, "explore gone")
+	check(not music.is_fading(), "fade finished")
+	check(not music.play_track("disco"), "unknown track refused")
+	check_eq(music.current_track, "boss", "refused track changes nothing")
+
+
+func test_same_track_does_not_restart() -> void:
+	var music = sound.music
+	var changes: Array[String] = []
+	music.track_changed.connect(func(track: String) -> void: changes.append(track))
+	music.play_track("explore")
+	music.play_track("explore")
+	check_eq(changes, ["explore"] as Array[String], "one change only")
+
+
+func test_volume_and_mute_reach_the_music() -> void:
+	var music = sound.music
+	music.play_track("explore")
+	music._process(10.0)
+	sound.set_volume(0.5)
+	check_eq(music.volume, 0.5, "volume forwarded")
+	sound.toggle_mute()
+	check(music.muted, "mute forwarded")
+	check(music._players[music._active].stream_paused, "music paused while muted")
+	sound.toggle_mute()
+	check(not music.muted, "unmute forwarded")
+	check(not music._players[music._active].stream_paused, "music resumes")
+
+
+func test_boss_room_switches_music_until_cleared() -> void:
+	var rooms := FakeRooms.new()
+	sound.watch_rooms(rooms)
+	check_eq(sound.music.current_track, "explore", "normal music when the floor starts")
+	rooms.room_entered.emit(1)
+	check_eq(sound.music.current_track, "explore", "combat room keeps normal music")
+	rooms.room_entered.emit(2)
+	check_eq(sound.music.current_track, "boss", "boss music in the boss room")
+	rooms.states[2] = FakeRooms.State.CLEARED
+	rooms.room_cleared.emit(2)
+	check_eq(sound.music.current_track, "explore", "normal music once the boss falls")
+	rooms.room_entered.emit(1)
+	rooms.room_entered.emit(2)
+	check_eq(sound.music.current_track, "explore", "cleared boss room stays calm")
+
+
+func test_run_end_fades_music_out_and_new_run_brings_it_back() -> void:
+	var run_manager := FakeRun.new()
+	sound.add_child(run_manager)
+	sound.watch_run(run_manager)
+	run_manager.run_started.emit(1, {})
+	check_eq(sound.music.current_track, "explore", "music on run start")
+	run_manager.run_ended.emit(true, "boss defeated")
+	check_eq(sound.music.current_track, "", "music fades out at the end")
+	check_eq(sound.history, ["victory"] as Array[String], "victory jingle still plays")
+	run_manager.run_started.emit(2, {})
+	check_eq(sound.music.current_track, "explore", "music back for the next run")
