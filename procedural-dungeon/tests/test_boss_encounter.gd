@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
@@ -479,11 +480,12 @@ func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
 	var boss_room_idx: int = main.room_controller.room_at(main.boss.get_cell())
 	var other_room_idx: int = -1
 	for i in main.room_controller.rooms.size():
-		if i != boss_room_idx and main.room_controller.get_living_enemy_count(i) > 0 \
+		if i != boss_room_idx \
+				and main.room_types[i] == RoomTypesScript.Type.COMBAT \
 				and main.room_controller.get_state(i) == RoomControllerScript.State.UNVISITED:
 			other_room_idx = i
 			break
-	check(other_room_idx != -1, "Should find an unvisited combat room with enemies")
+	check(other_room_idx != -1, "Should find an unvisited combat room")
 
 	# Defeat Boss via combat.
 	var boss_cell: Vector2i = main.boss.get_cell()

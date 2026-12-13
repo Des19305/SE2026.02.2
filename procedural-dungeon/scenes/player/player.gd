@@ -18,6 +18,9 @@ const ATTACK_FLASH_DURATION: float = 0.15  # seconds to highlight attacked cell
 const BASE_ATTACK_DAMAGE: int = 10
 const ATTACK_RANGE: int = 1
 const PROJECTILE_RANGE: float = 8.0
+const DASH_DISTANCE_CELLS: int = 2
+const DASH_ACTIVE_TICKS: int = 9
+const DASH_COOLDOWN_TICKS: int = 48
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const FACING_INDICATOR_DISTANCE: float = 18.0
@@ -69,6 +72,9 @@ var _target_list_provider: Callable = Callable()
 var _locked_target: Node = null
 var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
 var _aim_direction: Vector2i = Vector2i.DOWN
+var _manual_aim_direction: Vector2i = Vector2i.ZERO
+var _dash_active_ticks_remaining: int = 0
+var _dash_cooldown_ticks_remaining: int = 0
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
@@ -327,7 +333,7 @@ func set_invulnerability_duration(duration: float) -> void:
 
 
 func is_invulnerable() -> bool:
-	return _invulnerability_timer > 0.0
+	return _invulnerability_timer > 0.0 or _dash_active_ticks_remaining > 0
 
 
 func get_invulnerability_timer() -> float:
@@ -387,8 +393,32 @@ static func ensure_attack_input_action() -> void:
 		InputMap.action_add_event("attack", space_ev)
 
 
+static func ensure_dash_input_action() -> void:
+	if not InputMap.has_action("dash"):
+		InputMap.add_action("dash", 0.2)
+	for event in InputMap.action_get_events("dash"):
+		if event is InputEventMouseButton:
+			if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+				return
+	var right_mouse := InputEventMouseButton.new()
+	right_mouse.button_index = MOUSE_BUTTON_RIGHT
+	InputMap.action_add_event("dash", right_mouse)
+
+
 func get_aim_direction() -> Vector2i:
 	return update_aim()
+
+
+func is_dashing() -> bool:
+	return _dash_active_ticks_remaining > 0
+
+
+func get_dash_cooldown_remaining() -> float:
+	return float(_dash_cooldown_ticks_remaining) / 60.0
+
+
+func get_dash_cooldown_ticks() -> int:
+	return _dash_cooldown_ticks_remaining
 
 
 static func snap_vector_to_8dir(delta: Vector2) -> Vector2i:
@@ -490,12 +520,16 @@ func find_nearest_valid_target() -> Node:
 
 
 func update_aim() -> Vector2i:
+	if _fixed_tick_managed and _manual_aim_direction != Vector2i.ZERO:
+		_aim_direction = _manual_aim_direction
+		_locked_target = null
+		return _aim_direction
 	_locked_target = find_nearest_valid_target()
 	if _locked_target != null:
 		var target_cell := _read_node_cell(_locked_target)
-		var snapped := snap_vector_to_8dir(Vector2(target_cell - cell))
-		if snapped != Vector2i.ZERO:
-			_aim_direction = snapped
+		var snapped_direction := snap_vector_to_8dir(Vector2(target_cell - cell))
+		if snapped_direction != Vector2i.ZERO:
+			_aim_direction = snapped_direction
 			return _aim_direction
 	_aim_direction = facing_direction
 	return _aim_direction
@@ -518,7 +552,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 			"defeated": true,
 			"error": "Player is already defeated",
 		}
-	if _invulnerability_timer > 0.0:
+	if is_invulnerable():
 		return {
 			"ok": false,
 			"hp": _current_hp,
@@ -614,6 +648,9 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
+	_manual_aim_direction = Vector2i.ZERO
+	_dash_active_ticks_remaining = 0
+	_dash_cooldown_ticks_remaining = 0
 	modulate.a = 1.0
 	_request_redraw()
 
@@ -706,6 +743,9 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	modulate.a = 1.0
 	_locked_target = null
 	_aim_direction = facing_direction
+	_manual_aim_direction = Vector2i.ZERO
+	_dash_active_ticks_remaining = 0
+	_dash_cooldown_ticks_remaining = 0
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	_visual_world_position = position
@@ -953,14 +993,49 @@ func _sync_visual_position_after_external_reset() -> void:
 		_visual_bob_time = 0.0
 
 
+func _try_dash(direction: Vector2i, delta: float) -> bool:
+	if grid == null or not is_alive():
+		return false
+	if direction == Vector2i.ZERO:
+		return false
+	direction = Vector2i(clampi(direction.x, -1, 1), clampi(direction.y, -1, 1))
+	if absi(direction.x) > 1 or absi(direction.y) > 1:
+		return false
+
+	var moved_any := false
+	for step_index in range(DASH_DISTANCE_CELLS):
+		var move_result: Dictionary = try_move(direction, true)
+		if not bool(move_result.get("ok", false)):
+			break
+		moved_any = true
+	if not moved_any:
+		return false
+
+	_dash_active_ticks_remaining = DASH_ACTIVE_TICKS
+	_dash_cooldown_ticks_remaining = DASH_COOLDOWN_TICKS
+	_invulnerability_timer = maxf(_invulnerability_timer, delta * float(DASH_ACTIVE_TICKS))
+	modulate.a = INVULNERABILITY_BLINK_ALPHA
+	_request_redraw()
+	return true
+
+
 ## Advances gameplay state once for a fixed tick.
-func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed: bool = false) -> Dictionary:
+func step_tick(
+	delta: float,
+	direction: Vector2i = Vector2i.ZERO,
+	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO
+) -> Dictionary:
 	if delta <= 0.0:
 		return {"ok": false, "error": "invalid_tick_delta"}
 
 	_fixed_tick_managed = true
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	var was_dashing := _dash_active_ticks_remaining > 0
+	if _dash_cooldown_ticks_remaining > 0:
+		_dash_cooldown_ticks_remaining -= 1
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		_request_redraw()
@@ -978,6 +1053,14 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 	if not is_alive():
 		return {"ok": false, "error": "player is defeated"}
 
+	var normalized_aim := Vector2i(
+		clampi(aim_dir.x, -1, 1),
+		clampi(aim_dir.y, -1, 1)
+	)
+	if absi(normalized_aim.x) > 1 or absi(normalized_aim.y) > 1:
+		normalized_aim = Vector2i.ZERO
+	_manual_aim_direction = normalized_aim
+
 	var prev_target := _locked_target
 	var prev_target_cell := _last_locked_target_cell
 	var prev_aim := _aim_direction
@@ -987,21 +1070,46 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 	if _locked_target != prev_target or _aim_direction != prev_aim or current_target_cell != prev_target_cell:
 		_request_redraw()
 
-	var moved := false
-	if _cooldown <= 0.0 and direction != Vector2i.ZERO:
+	var did_move := false
+	var dash_result := false
+	if (
+		dash_pressed
+		and not was_dashing
+		and _dash_active_ticks_remaining == 0
+		and _dash_cooldown_ticks_remaining == 0
+	):
+		var dash_direction := direction
+		if dash_direction == Vector2i.ZERO:
+			dash_direction = normalized_aim
+		if dash_direction == Vector2i.ZERO:
+			dash_direction = facing_direction
+		dash_direction = Vector2i(
+			clampi(dash_direction.x, -1, 1),
+			clampi(dash_direction.y, -1, 1)
+		)
+		dash_result = _try_dash(dash_direction, delta)
+
+	if not dash_result and not was_dashing and _cooldown <= 0.0 and direction != Vector2i.ZERO:
 		var move_result: Dictionary = try_move(direction, true)
-		moved = bool(move_result.get("ok", false))
-		if moved:
+		did_move = bool(move_result.get("ok", false))
+		if did_move:
 			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
 
 	var attack_result: Dictionary = {}
 	if attack_pressed:
 		attack_result = fire_projectile()
 
+	if dash_result or was_dashing:
+		if _dash_active_ticks_remaining > 0:
+			_dash_active_ticks_remaining -= 1
+
 	return {
 		"ok": true,
 		"error": "",
-		"moved": moved,
+		"moved": did_move,
+		"dashed": dash_result,
+		"dashing": is_dashing(),
+		"dash_cooldown_ticks": get_dash_cooldown_ticks(),
 		"attack": attack_result,
 	}
 
@@ -1036,6 +1144,7 @@ static func combine_direction_inputs(
 
 func _ready() -> void:
 	ensure_attack_input_action()
+	ensure_dash_input_action()
 	_refresh_sprite_texture()
 
 

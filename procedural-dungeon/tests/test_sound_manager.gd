@@ -78,6 +78,46 @@ func test_player_damage_plays_hurt_but_healing_does_not() -> void:
 	check_eq(sound.history, ["player_hurt"] as Array[String], "only the drop in HP")
 
 
+func test_watch_rooms_replaces_controller_connections() -> void:
+	var controller_script := _controller_signal_script()
+	var first: Object = controller_script.new()
+	var second: Object = controller_script.new()
+
+	sound.watch_rooms(first)
+	check_eq(first.room_locked.get_connections().size(), 1, "first controller receives one lock callback")
+	check_eq(first.room_cleared.get_connections().size(), 1, "first controller receives one clear callback")
+	check_eq(first.room_entered.get_connections().size(), 1, "first controller receives one enter callback")
+
+	sound.watch_rooms(second)
+	check_eq(first.room_locked.get_connections().size(), 0, "old lock callback is disconnected")
+	check_eq(first.room_cleared.get_connections().size(), 0, "old clear callback is disconnected")
+	check_eq(first.room_entered.get_connections().size(), 0, "old enter callback is disconnected")
+	check_eq(second.room_locked.get_connections().size(), 1, "new lock callback is connected once")
+	check_eq(second.room_cleared.get_connections().size(), 1, "new clear callback is connected once")
+	check_eq(second.room_entered.get_connections().size(), 1, "new enter callback is connected once")
+
+	sound.watch_rooms(second)
+	check_eq(second.room_locked.get_connections().size(), 1, "repeated watch does not duplicate lock callbacks")
+	check_eq(second.room_cleared.get_connections().size(), 1, "repeated watch does not duplicate clear callbacks")
+	check_eq(second.room_entered.get_connections().size(), 1, "repeated watch does not duplicate enter callbacks")
+
+
+func _controller_signal_script() -> GDScript:
+	var script := GDScript.new()
+	script.source_code = """
+extends RefCounted
+signal room_locked(room_index: int)
+signal room_cleared(room_index: int)
+signal room_entered(room_index: int)
+var room_types: Array = []
+func get_state(_room_index: int) -> int:
+	return 0
+enum State { UNVISITED, IN_COMBAT, CLEARED }
+"""
+	script.reload()
+	return script
+
+
 func _alive_script(alive: bool) -> GDScript:
 	var script := GDScript.new()
 	script.source_code = "extends Node\nfunc is_alive() -> bool:\n\treturn %s\n" % ("true" if alive else "false")

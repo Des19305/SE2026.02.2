@@ -893,3 +893,164 @@ func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 	run_manager.free()
 	combat.free()
 	return message
+
+
+func test_dash_moves_two_cells_tracks_active_and_cooldown() -> String:
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+	player.set_facing_direction(Vector2i.RIGHT)
+
+	var dash_res: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i.ZERO
+	)
+	var message := ""
+	if not bool(dash_res.get("dashed", false)):
+		message = "Right-direction Dash should activate"
+	elif player.cell != start + Vector2i(2, 0):
+		message = "Dash should move exactly 2 cells, got %s" % str(player.cell)
+	elif not player.is_dashing():
+		message = "Dash should expose active state"
+	elif player.get_dash_cooldown_ticks() != Player.DASH_COOLDOWN_TICKS:
+		message = "Dash cooldown should start at 48 ticks"
+
+	if message.is_empty():
+		player.step_tick(1.0 / 60.0, Vector2i.RIGHT, false, true, Vector2i.ZERO)
+		if player.cell != start + Vector2i(2, 0):
+			message = "Dash pressed during cooldown must not move"
+		for _i in range(Player.DASH_ACTIVE_TICKS):
+			player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+		if player.is_dashing():
+			message = "Dash active state should end after 9 ticks"
+		elif player.get_dash_cooldown_ticks() != 38:
+			message = "Dash cooldown should have 38 ticks after one repeated edge and 9 active ticks"
+		if message.is_empty():
+			for _i in range(39):
+				player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+			if player.get_dash_cooldown_ticks() != 0:
+				message = "Dash cooldown should finish at 48 ticks"
+
+	player.free()
+	return message
+
+
+func test_dash_active_tick_boundary_resumes_normal_movement_on_tick_9() -> String:
+	var grid := _open_grid(10, 10)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+
+	var start_res: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i.ZERO
+	)
+	var message := ""
+	if not bool(start_res.get("dashed", false)):
+		message = "Dash should start on the activation tick"
+	elif player._dash_active_ticks_remaining != 8:
+		message = "Activation tick should leave 8 ticks of active Dash remainder"
+	else:
+		for tick_index in range(1, 9):
+			var res: Dictionary = player.step_tick(
+				1.0 / 60.0,
+				Vector2i.RIGHT,
+				false,
+				false,
+				Vector2i.ZERO
+			)
+			if bool(res.get("moved", false)):
+				message = "Normal movement must stay blocked on active Dash tick %d" % tick_index
+				break
+		if message.is_empty():
+			if player.is_dashing():
+				message = "Dash should end after exactly 9 active ticks"
+			else:
+				var resume: Dictionary = player.step_tick(
+					1.0 / 60.0,
+					Vector2i.RIGHT,
+					false,
+					false,
+					Vector2i.ZERO
+				)
+				if not bool(resume.get("moved", false)):
+					message = "Normal movement should resume on the first tick after active duration"
+				elif player.cell != start + Vector2i(3, 0):
+					message = "Resume tick should move one normal grid step"
+
+	if message.is_empty():
+		for _i in range(48):
+			player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+		if player.get_dash_cooldown_ticks() != 0:
+			message = "Dash cooldown should reach zero after exactly 48 ticks"
+		else:
+			var retry: Dictionary = player.step_tick(
+				1.0 / 60.0,
+				Vector2i.RIGHT,
+				false,
+				true,
+				Vector2i.ZERO
+			)
+			if not bool(retry.get("dashed", false)):
+				message = "Dash should activate again once cooldown expires"
+
+	player.free()
+	return message
+
+
+func test_dash_rejects_diagonal_corner_cutting_and_manual_aim_controls_projectile() -> String:
+	var grid := _open_grid(8, 8)
+	grid.set_cell_solid(Vector2i(2, 1), true)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+	player.set_fixed_tick_managed(true)
+
+	var blocked: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.ZERO,
+		false,
+		true,
+		Vector2i(1, 1)
+	)
+	var message := ""
+	if player.cell != start:
+		message = "Diagonal Dash must not cut through a blocked side cell"
+	elif bool(blocked.get("dashed", false)):
+		message = "Blocked Dash must not activate"
+	else:
+		player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.RIGHT)
+		if player.get_aim_direction() != Vector2i.RIGHT:
+			message = "Manual Aim should remain RIGHT in fixed-tick managed mode"
+		else:
+			var combat := CombatManagerScript.new()
+			var fire: Dictionary = player.fire_projectile(combat)
+			var projectile: Node = fire.get("projectile", null)
+			if projectile == null or not is_instance_valid(projectile):
+				message = "Manual Aim should allow a projectile to fire"
+			elif "direction" in projectile and projectile.direction != Vector2i.RIGHT:
+				message = "Projectile should use manual Aim RIGHT"
+			if projectile != null and is_instance_valid(projectile):
+				projectile.free()
+			combat.free()
+
+	player.free()
+	return message
+
+
+func test_right_mouse_is_dash_input_action() -> String:
+	PlayerScript.ensure_dash_input_action()
+	if not InputMap.has_action("dash"):
+		return "dash action must exist"
+	for event in InputMap.action_get_events("dash"):
+		if event is InputEventMouseButton \
+				and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+			return ""
+	return "dash action must be bound to the right mouse button"

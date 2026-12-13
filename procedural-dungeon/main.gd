@@ -90,6 +90,9 @@ var _obstacle_at: Dictionary = {}
 var spike_traps: SpikeTraps
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
+## room index -> {"phase": int, "wave1_remaining": int, "wave2_remaining": int}
+var _wave_states_by_room: Dictionary = {}
+var _wave_run_seed: int = 0
 var _camera_tween: Tween = null
 var _room_grid_run := false
 ## Room the camera is zoomed into; -1 while showing a doorway or the floor.
@@ -114,6 +117,7 @@ var records_dir := "user://runs"
 const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
+const WAVE_RNG_SALT: int = 3_578_569
 const FIXED_TICK_HZ: float = 60.0
 const FIXED_TICK_SECONDS: float = 1.0 / FIXED_TICK_HZ
 const MAX_FIXED_STEPS_PER_FRAME: int = 10
@@ -127,8 +131,11 @@ var _replay_inputs_by_tick: Array = []
 ## Chest actions of the replayed record, applied at the start of their tick.
 var _replay_actions: Array = []
 var _attack_pressed_pending: bool = false
+var _dash_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
+var _live_input_override_dash: bool = false
+var _live_input_override_aim: Vector2i = Vector2i.ZERO
 
 ## Config of the run started when the game opens: the room-by-room floor of
 ## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
@@ -188,6 +195,7 @@ const STARTUP_RUN_CONFIG := {
 
 func _ready() -> void:
 	PlayerScript.ensure_attack_input_action()
+	PlayerScript.ensure_dash_input_action()
 	run_manager = RunManagerScript.new()
 	run_manager.records_dir = records_dir
 	add_child(run_manager)
@@ -319,6 +327,15 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing E itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mouse_event := event as InputEventMouseButton
+		if mouse_event.button_index == MOUSE_BUTTON_RIGHT \
+				and mouse_event.pressed \
+				and not mouse_event.echo \
+				and not _replay_mode:
+			_dash_pressed_pending = true
+			get_viewport().set_input_as_handled()
+			return
 	if not (event is InputEventKey):
 		if event.is_action_pressed("attack") and not _replay_mode:
 			_attack_pressed_pending = true
@@ -386,6 +403,8 @@ func _process(delta: float) -> void:
 func advance_fixed_tick() -> void:
 	var movement := Vector2i.ZERO
 	var attack_pressed := false
+	var dash_pressed := false
+	var aim_dir := Vector2i.ZERO
 
 	if _replay_mode:
 		if current_tick >= 0 and current_tick < _replay_inputs_by_tick.size():
@@ -400,17 +419,33 @@ func advance_fixed_tick() -> void:
 				elif move_value is Vector2i:
 					movement = move_value as Vector2i
 				attack_pressed = bool(recorded.get("attack", false))
+				dash_pressed = bool(recorded.get("dash", false))
+				var aim_value: Variant = recorded.get("aim", {})
+				if aim_value is Dictionary:
+					aim_dir = Vector2i(
+						int(aim_value.get("x", 0)),
+						int(aim_value.get("y", 0))
+					)
+				elif aim_value is Vector2i:
+					aim_dir = aim_value as Vector2i
 	else:
 		if _live_input_override_active:
 			movement = _live_input_override_direction
+			dash_pressed = _live_input_override_dash
+			_live_input_override_dash = false
+			aim_dir = _live_input_override_aim
 		else:
 			var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
 			var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
 			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
+			aim_dir = _resolve_live_aim_direction()
 		attack_pressed = _attack_pressed_pending
 		_attack_pressed_pending = false
+		if not _live_input_override_active:
+			dash_pressed = _dash_pressed_pending
+			_dash_pressed_pending = false
 
 	if run_manager != null:
 		run_manager.record_input(
@@ -418,6 +453,8 @@ func advance_fixed_tick() -> void:
 			{
 				"move": {"x": movement.x, "y": movement.y},
 				"attack": attack_pressed,
+				"dash": dash_pressed,
+				"aim": {"x": aim_dir.x, "y": aim_dir.y},
 			}
 		)
 
@@ -425,7 +462,13 @@ func advance_fixed_tick() -> void:
 		_apply_replay_actions(current_tick)
 
 	if player != null and is_instance_valid(player):
-		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
+		player.step_tick(
+			FIXED_TICK_SECONDS,
+			movement,
+			attack_pressed,
+			dash_pressed,
+			aim_dir
+		)
 		if spike_traps != null:
 			spike_traps.step_tick(current_tick, player)
 
@@ -439,7 +482,33 @@ func advance_fixed_tick() -> void:
 			if is_instance_valid(pool) and pool.has_method("step_tick"):
 				pool.step_tick(FIXED_TICK_SECONDS)
 
-	var enemy_targets: Array = _combat_targets_by_cell.values().duplicate()
+	var enemy_targets: Array = []
+	var enemy_target_ids: Dictionary = {}
+	for target in _combat_targets_by_cell.values():
+		if is_instance_valid(target) and target.has_method("step_tick"):
+			var target_id: int = target.get_instance_id()
+			if not enemy_target_ids.has(target_id):
+				enemy_target_ids[target_id] = true
+				enemy_targets.append(target)
+	# Registry anomalies must not remove a living enemy from fixed-tick AI.
+	# The combat group is an ownership fallback for targets temporarily absent
+	# from _combat_targets_by_cell (for example, an overlapping Rusher charge).
+	for target in _combat_group:
+		if is_instance_valid(target) and target.has_method("step_tick"):
+			var target_id: int = target.get_instance_id()
+			if not enemy_target_ids.has(target_id):
+				enemy_target_ids[target_id] = true
+				enemy_targets.append(target)
+	# Room arrays cover living enemies while a room/occupancy registry is in
+	# transition. Dormant enemies are skipped by process mode.
+	for room_enemies in _enemies_by_room.values():
+		for target in room_enemies:
+			if is_instance_valid(target) and target.has_method("step_tick"):
+				if target.process_mode != Node.PROCESS_MODE_DISABLED:
+					var target_id: int = target.get_instance_id()
+					if not enemy_target_ids.has(target_id):
+						enemy_target_ids[target_id] = true
+						enemy_targets.append(target)
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
@@ -455,6 +524,7 @@ func advance_fixed_tick() -> void:
 	if _descend_pending:
 		descend_stairs()
 
+	_retry_pending_room_waves()
 	tick_counter += 1
 	current_tick = tick_counter
 
@@ -487,16 +557,40 @@ func get_fixed_tick_state() -> Dictionary:
 
 
 ## Scripted input helper used by tests and replay setup.
-func set_tick_input(direction: Vector2i, attack_pressed: bool = false) -> void:
+func _resolve_live_aim_direction() -> Vector2i:
+	if player == null or not is_instance_valid(player):
+		return Vector2i.ZERO
+	var viewport := get_viewport()
+	if viewport == null:
+		return Vector2i.ZERO
+	var mouse_screen: Vector2 = viewport.get_mouse_position()
+	var world_mouse: Vector2 = viewport.get_canvas_transform().affine_inverse() * mouse_screen
+	return PlayerScript.snap_vector_to_8dir(world_mouse - player.global_position)
+
+
+func set_tick_input(
+	direction: Vector2i,
+	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO
+) -> void:
 	_live_input_override_active = true
 	_live_input_override_direction = direction
 	_attack_pressed_pending = attack_pressed
+	_live_input_override_dash = dash_pressed
+	_live_input_override_aim = Vector2i(
+		clampi(aim_dir.x, -1, 1),
+		clampi(aim_dir.y, -1, 1)
+	)
 
 
 func clear_tick_input() -> void:
 	_live_input_override_active = false
 	_live_input_override_direction = Vector2i.ZERO
 	_attack_pressed_pending = false
+	_live_input_override_dash = false
+	_live_input_override_aim = Vector2i.ZERO
+	_dash_pressed_pending = false
 
 
 func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
@@ -694,6 +788,7 @@ func set_floor_overview(held: bool) -> void:
 ## Builds room types and the RoomController for a new run.
 func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_coins: bool = false) -> void:
 	_enemies_by_room.clear()
+	_wave_run_seed = run_seed
 	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
 	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
 	room_controller = RoomControllerScript.new()
@@ -837,6 +932,12 @@ func _on_player_moved(cell: Vector2i) -> void:
 
 
 func _on_room_entered(room_index: int) -> void:
+	# RoomController emits room_entered before it evaluates living enemy count.
+	# Hold and spawn Wave 1 here, so the room cannot be marked CLEARED in the
+	# same synchronous on_player_moved() call.
+	if _is_wave_combat_room(room_index):
+		_start_room_wave(room_index)
+
 	# Reveal living enemies alongside their activation.
 	for enemy in _enemies_by_room.get(room_index, []):
 		if is_instance_valid(enemy) and enemy.is_alive():
@@ -1421,94 +1522,319 @@ func spawn_boss(
 	}
 
 
-func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
-	var spawned: Array = []
-	if dungeon_grid == null or dungeon_renderer == null:
-		return spawned
+func spawn_dungeon_enemies(_dungeon_seed: int, _dungeon: Dictionary) -> Array:
+	# Room-grid enemies are intentionally not populated here. Eligible rooms
+	# start two waves from _on_room_entered() to avoid startup/dormant overlap.
+	return []
 
-	var rooms_var: Variant = dungeon.get("rooms", [])
-	if not (rooms_var is Array):
-		return spawned
 
-	var start_cell: Vector2i = dungeon.get("start_cell", dungeon_grid.start_cell)
-	var boss_cell: Vector2i = dungeon.get("boss_cell", Vector2i(-1, -1))
-	var position_rng := RandomNumberGenerator.new()
-	position_rng.seed = dungeon_seed + SPAWN_RNG_SALT
-	var type_rng := RandomNumberGenerator.new()
-	type_rng.seed = dungeon_seed + SPAWN_RNG_SALT * 2
-	var boss_adjacent_rooms: Dictionary = _find_boss_adjacent_room_indices(
-		dungeon,
-		boss_cell
-	)
+func _is_wave_combat_room(room_index: int) -> bool:
+	if room_controller == null or room_index < 0 or room_index >= room_controller.rooms.size():
+		return false
+	if room_index >= room_types.size():
+		return false
+	if room_types[room_index] != RoomTypesScript.Type.COMBAT:
+		return false
+	var rect: Rect2i = room_controller.get_room_rect(room_index)
+	if dungeon_grid != null:
+		if rect.has_point(dungeon_grid.start_cell):
+			return false
+		if rect.has_point(_floor_boss_cell):
+			return false
+	return true
 
-	for room_index in rooms_var.size():
-		var room: Variant = rooms_var[room_index]
-		if not (room is Dictionary):
-			continue
-		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
-			continue
-		var rect := Rect2i(room["position"], room["size"])
-		if rect.has_point(start_cell) or rect.has_point(boss_cell):
-			continue
-		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
-			continue
 
-		var target_count: int = _roll_room_enemy_count(rect.size, position_rng) \
-			+ FLOOR_EXTRA_ENEMIES * (current_floor - 1)
-		var candidates: Array[Vector2i] = []
-		for y in range(rect.position.y, rect.end.y):
-			for x in range(rect.position.x, rect.end.x):
-				var candidate := Vector2i(x, y)
-				if not dungeon_grid.is_walkable(candidate):
-					continue
-				if player != null and candidate == player.cell:
-					continue
-				if _get_attack_target_at_cell(candidate) != null:
-					continue
+func _wave_rng_seed(room_index: int, wave_number: int) -> int:
+	var h: int = (
+		_wave_run_seed
+		^ (room_index * WAVE_RNG_SALT)
+		^ (wave_number * 0x45D9F3B)
+	) & SeedUtilsScript.MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & SeedUtilsScript.MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & SeedUtilsScript.MAX_SEED
+	h = (h >> 16) ^ h
+	return h & SeedUtilsScript.MAX_SEED
+
+
+func _start_room_wave(room_index: int) -> Dictionary:
+	if not _is_wave_combat_room(room_index):
+		return {"ok": false, "error": "room_not_eligible", "spawned": 0}
+	if _wave_states_by_room.has(room_index):
+		return _retry_pending_room_wave(room_index)
+	if room_controller == null:
+		return {"ok": false, "error": "room_controller_missing", "spawned": 0}
+
+	room_controller.hold_room_clear(room_index)
+	var state := {
+		"phase": 1,
+		"wave1_remaining": 0,
+		"wave2_remaining": 0,
+		"wave1_ids": {},
+		"wave2_ids": {},
+		"wave1_pending": false,
+		"wave2_pending": false,
+		"pending_error": "",
+	}
+	_wave_states_by_room[room_index] = state
+	var wave_result: Dictionary = _spawn_room_wave(room_index, 1)
+	state["wave1_remaining"] = int(wave_result.get("spawned", 0))
+	for enemy in wave_result.get("enemies", []):
+		if is_instance_valid(enemy):
+			state["wave1_ids"][enemy.get_instance_id()] = true
+	if not wave_result.get("ok", false):
+		state["wave1_pending"] = true
+		state["pending_error"] = str(wave_result.get("error", "wave_spawn_failed"))
+		_wave_states_by_room[room_index] = state
+		return {
+			"ok": false,
+			"error": str(wave_result.get("error", "wave_spawn_failed")),
+			"spawned": 0,
+		}
+	_wave_states_by_room[room_index] = state
+	return {"ok": true, "error": "", "spawned": state["wave1_remaining"]}
+
+
+func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
+	if room_controller == null or dungeon_grid == null or dungeon_renderer == null:
+		return {"ok": false, "error": "composition_missing", "spawned": 0, "enemies": []}
+	if not _is_wave_combat_room(room_index):
+		return {"ok": false, "error": "room_not_eligible", "spawned": 0, "enemies": []}
+
+	var rect: Rect2i = room_controller.get_room_rect(room_index)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _wave_rng_seed(room_index, wave_number)
+	var count: int = rng.randi_range(2, 4)
+	var candidates: Array[Vector2i] = []
+
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if not dungeon_grid.is_walkable(candidate):
+				continue
+			if player != null and candidate == player.cell:
+				continue
+			if _floor_boss_cell != Vector2i(-1, -1) and candidate == _floor_boss_cell:
+				continue
+			if boss != null and is_instance_valid(boss) and candidate == boss.get_cell():
+				continue
+			if _get_attack_target_at_cell(candidate) != null:
+				continue
+			var excluded_by_door := false
+			for door in room_controller.room_doors[room_index]:
+				if abs(candidate.x - door.x) + abs(candidate.y - door.y) <= 3:
+					excluded_by_door = true
+					break
+			if not excluded_by_door:
 				candidates.append(candidate)
 
-		for i in range(candidates.size() - 1, 0, -1):
-			var j: int = position_rng.randi_range(0, i)
-			var tmp: Vector2i = candidates[i]
-			candidates[i] = candidates[j]
-			candidates[j] = tmp
+	if candidates.size() < 2:
+		return {"ok": false, "error": "not_enough_spawn_cells", "spawned": 0, "enemies": []}
 
-		var count: int = mini(target_count, candidates.size())
-		for idx in count:
-			var archetype: EnemyScript.Archetype = _roll_enemy_archetype(type_rng)
-			var boss_adjacent: bool = boss_adjacent_rooms.has(room_index)
-			var initial_hp: int = _get_archetype_initial_hp(
-				archetype,
-				boss_adjacent
-			)
-			if current_floor > 1:
-				initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
-			var res: Dictionary = _spawn_enemy_for_archetype(
-				candidates[idx],
-				initial_hp,
-				archetype,
-				room_index
-			)
-			if res.get("ok", false) and res.get("enemy") != null:
-				var enemy: Node = res["enemy"]
-				if boss_adjacent:
-					enemy._damage_multiplier = 1.25
-					enemy._pool_damage_multiplier = 1.25
-				if current_floor > 1:
-					enemy._damage_multiplier *= get_floor_damage_multiplier()
-					enemy._pool_damage_multiplier *= get_floor_damage_multiplier()
-				spawned.append(enemy)
+	for i in range(candidates.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: Vector2i = candidates[i]
+		candidates[i] = candidates[j]
+		candidates[j] = tmp
 
-	return spawned
+	var spawned: Array = []
+	var spawn_count: int = mini(count, candidates.size())
+	var boss_room: int = -1
+	if _floor_boss_cell != Vector2i(-1, -1):
+		boss_room = room_controller.room_at(_floor_boss_cell)
+	var boss_adjacent: bool = (
+		boss_room != -1
+		and room_controller.get_neighbors(room_index).has(boss_room)
+	)
+
+	for idx in range(spawn_count):
+		var archetype: EnemyScript.Archetype = _roll_enemy_archetype(rng)
+		var initial_hp: int = _get_archetype_initial_hp(archetype, boss_adjacent)
+		if current_floor > 1:
+			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
+		var res: Dictionary = _spawn_enemy_for_archetype(
+			candidates[idx],
+			initial_hp,
+			archetype,
+			room_index
+		)
+		if not res.get("ok", false) or res.get("enemy") == null:
+			continue
+		var enemy: Node = res["enemy"]
+		if boss_adjacent:
+			enemy._damage_multiplier = 1.25
+			enemy._pool_damage_multiplier = 1.25
+		if current_floor > 1:
+			enemy._damage_multiplier *= get_floor_damage_multiplier()
+			enemy._pool_damage_multiplier *= get_floor_damage_multiplier()
+		spawned.append(enemy)
+
+	if spawned.size() != spawn_count:
+		_abort_partial_wave_spawn(spawned, room_index)
+		return {
+			"ok": false,
+			"error": "wave_registration_failed",
+			"spawned": 0,
+			"enemies": [],
+		}
+
+	return {
+		"ok": true,
+		"error": "",
+		"spawned": spawned.size(),
+		"enemies": spawned,
+	}
 
 
-func _roll_room_enemy_count(room_size: Vector2i, rng: RandomNumberGenerator) -> int:
-	var area: int = room_size.x * room_size.y
-	if area <= 36:
-		return rng.randi_range(2, 3)
-	if area <= 64:
-		return rng.randi_range(3, 4)
-	return rng.randi_range(4, 5)
+func _abort_partial_wave_spawn(spawned: Array, room_index: int) -> void:
+	for enemy in spawned:
+		if not is_instance_valid(enemy):
+			continue
+		if enemy.has_method("get_cell"):
+			var enemy_cell: Vector2i = enemy.get_cell()
+			if _combat_targets_by_cell.get(enemy_cell, null) == enemy:
+				_combat_targets_by_cell.erase(enemy_cell)
+		if room_controller != null:
+			room_controller.on_enemy_died(enemy.get_instance_id())
+		_remove_from_combat_group(enemy)
+		if _enemies_by_room.has(room_index):
+			var room_enemies: Array = _enemies_by_room[room_index]
+			room_enemies.erase(enemy)
+			_enemies_by_room[room_index] = room_enemies
+		enemy.queue_free()
+
+
+func _retry_pending_room_wave(room_index: int) -> Dictionary:
+	if not _wave_states_by_room.has(room_index):
+		return {"ok": false, "error": "wave_state_missing", "spawned": 0}
+	if room_controller == null:
+		return {"ok": false, "error": "room_controller_missing", "spawned": 0}
+
+	var state: Dictionary = _wave_states_by_room[room_index]
+	if int(state.get("phase", 0)) == 1 and bool(state.get("wave1_pending", false)):
+		var wave1_result: Dictionary = _spawn_room_wave(room_index, 1)
+		if not wave1_result.get("ok", false):
+			state["pending_error"] = str(wave1_result.get("error", "wave_spawn_failed"))
+			_wave_states_by_room[room_index] = state
+			return {"ok": false, "error": state["pending_error"], "spawned": 0}
+		state["wave1_pending"] = false
+		state["pending_error"] = ""
+		state["wave1_remaining"] = int(wave1_result.get("spawned", 0))
+		state["wave1_ids"].clear()
+		for enemy in wave1_result.get("enemies", []):
+			if is_instance_valid(enemy):
+				state["wave1_ids"][enemy.get_instance_id()] = true
+		_wave_states_by_room[room_index] = state
+		_set_room_lock_aggro(room_index, true, true)
+		return {"ok": true, "error": "", "spawned": state["wave1_remaining"]}
+
+	if int(state.get("phase", 0)) == 2 and bool(state.get("wave2_pending", false)):
+		var wave2_result: Dictionary = _spawn_room_wave(room_index, 2)
+		if not wave2_result.get("ok", false):
+			state["pending_error"] = str(wave2_result.get("error", "wave_spawn_failed"))
+			_wave_states_by_room[room_index] = state
+			return {"ok": false, "error": state["pending_error"], "spawned": 0}
+		state["wave2_pending"] = false
+		state["pending_error"] = ""
+		state["wave2_remaining"] = int(wave2_result.get("spawned", 0))
+		state["wave2_ids"].clear()
+		for enemy in wave2_result.get("enemies", []):
+			if is_instance_valid(enemy):
+				state["wave2_ids"][enemy.get_instance_id()] = true
+		_wave_states_by_room[room_index] = state
+		_set_room_lock_aggro(room_index, true, true)
+		room_controller.release_room_clear(room_index)
+		return {"ok": true, "error": "", "spawned": state["wave2_remaining"]}
+
+	return {"ok": false, "error": "wave_not_pending", "spawned": 0}
+
+
+func _retry_pending_room_waves() -> void:
+	for room_index in _wave_states_by_room.keys():
+		var state: Dictionary = _wave_states_by_room[room_index]
+		if bool(state.get("wave1_pending", false)) or bool(state.get("wave2_pending", false)):
+			_retry_pending_room_wave(int(room_index))
+
+
+func _find_enemy_room_index(target: Node) -> int:
+	if target == null:
+		return -1
+	for room_index in _enemies_by_room:
+		var enemies: Array = _enemies_by_room[room_index]
+		if enemies.has(target):
+			return int(room_index)
+	return -1
+
+
+func _remove_enemy_from_room_tracking(target: Node) -> void:
+	if target == null:
+		return
+	for room_index in _enemies_by_room.keys():
+		var room_enemies: Array = _enemies_by_room[room_index]
+		var removed := false
+		for index in range(room_enemies.size() - 1, -1, -1):
+			if room_enemies[index] == target:
+				room_enemies.remove_at(index)
+				removed = true
+		if removed:
+			if room_enemies.is_empty():
+				_enemies_by_room.erase(room_index)
+			else:
+				_enemies_by_room[room_index] = room_enemies
+
+
+func _advance_room_wave(room_index: int, target: Node = null) -> void:
+	if room_controller == null:
+		return
+	if not _wave_states_by_room.has(room_index):
+		return
+
+	var state: Dictionary = _wave_states_by_room[room_index]
+	var target_id: int = target.get_instance_id() if target != null else -1
+	if int(state.get("phase", 0)) == 1:
+		if not state["wave1_ids"].has(target_id):
+			_wave_states_by_room[room_index] = state
+			return
+		state["wave1_ids"].erase(target_id)
+		state["wave1_remaining"] = maxi(
+			int(state.get("wave1_remaining", 0)) - 1,
+			0
+		)
+		if int(state["wave1_remaining"]) == 0:
+			var wave2_result: Dictionary = _spawn_room_wave(room_index, 2)
+			state["phase"] = 2
+			state["wave2_remaining"] = int(wave2_result.get("spawned", 0))
+			state["wave2_ids"].clear()
+			for enemy in wave2_result.get("enemies", []):
+				if is_instance_valid(enemy):
+					state["wave2_ids"][enemy.get_instance_id()] = true
+			if not wave2_result.get("ok", false) or int(state["wave2_remaining"]) <= 0:
+				state["wave2_pending"] = true
+				state["pending_error"] = str(wave2_result.get("error", "wave_spawn_failed"))
+				state["wave2_remaining"] = 0
+			else:
+				state["wave2_pending"] = false
+			_wave_states_by_room[room_index] = state
+			_set_room_lock_aggro(room_index, true, true)
+			if not bool(state["wave2_pending"]):
+				room_controller.release_room_clear(room_index)
+		else:
+			_wave_states_by_room[room_index] = state
+	elif int(state.get("phase", 0)) == 2:
+		if not state["wave2_ids"].has(target_id):
+			_wave_states_by_room[room_index] = state
+			return
+		state["wave2_ids"].erase(target_id)
+		state["wave2_remaining"] = maxi(
+			int(state.get("wave2_remaining", 0)) - 1,
+			0
+		)
+		if int(state["wave2_remaining"]) == 0:
+			state["phase"] = 3
+		_wave_states_by_room[room_index] = state
+
+
+func _roll_room_enemy_count(_room_size: Vector2i, rng: RandomNumberGenerator) -> int:
+	return rng.randi_range(2, 4)
 
 
 func _find_boss_adjacent_room_indices(
@@ -1714,6 +2040,11 @@ func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> voi
 		_combat_targets_by_cell.erase(old_cell)
 	if not is_instance_valid(enemy):
 		return
+	# Repair stale duplicate registrations from the same enemy before applying
+	# the destination update.
+	for key in _combat_targets_by_cell.keys():
+		if key != new_cell and _combat_targets_by_cell[key] == enemy:
+			_combat_targets_by_cell.erase(key)
 	# A charging Rusher can pass through another entity; keep that entity registered.
 	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
 	if occupant != null and occupant != enemy and is_instance_valid(occupant):
@@ -1754,8 +2085,12 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
 	_remove_from_combat_group(target)
+	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
+	if wave_room_index != -1:
+		_advance_room_wave(wave_room_index, target)
+	_remove_enemy_from_room_tracking(target)
 	if is_instance_valid(target):
 		target.queue_free()
 
@@ -1774,6 +2109,9 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
 	_remove_from_combat_group(target)
+	_remove_enemy_from_room_tracking(target)
+	if room_controller != null and target != null:
+		room_controller.on_enemy_died(target.get_instance_id())
 
 
 func _on_boss_tree_exiting(target: Node) -> void:
@@ -1792,6 +2130,7 @@ func _reset_combat_state() -> void:
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false
 	_boss_victory_retry_timer = 0.0
+	_wave_states_by_room.clear()
 	_clear_combat_targets()
 	_clear_poison_pools()
 	if player != null:
