@@ -594,6 +594,36 @@ func test_smooth_visual_movement_retargets_without_changing_gameplay_position() 
 	return message
 
 
+func test_space_key_triggers_attack_and_standalone_setup() -> String:
+	InputMap.action_erase_events("attack")
+	PlayerScript.ensure_attack_input_action()
+
+	var space_event := InputEventKey.new()
+	space_event.physical_keycode = KEY_SPACE
+	space_event.keycode = KEY_SPACE
+	space_event.pressed = true
+
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var fired: Array = []
+	player.projectile_fired.connect(func(p: Node, _d: Vector2i) -> void: fired.append(p))
+
+	player.step_tick(1.0 / 60.0, Vector2i.ZERO, space_event.is_action_pressed("attack"))
+
+	var message := ""
+	if not space_event.is_action_pressed("attack"):
+		message = "KEY_SPACE must trigger the 'attack' input action"
+	elif fired.size() != 1:
+		message = "Pressing Space should fire 1 projectile via step_tick, got %d" % fired.size()
+
+	for p in fired:
+		if is_instance_valid(p):
+			p.free()
+	player.free()
+	return message
+
+
 func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
 	var grid := _open_grid(6, 6)
 	grid.set_cell_locked(Vector2i(2, 1), true)
@@ -803,4 +833,63 @@ func test_diagonal_projectile_hits_target_past_occupied_side_cell_but_blocks_on_
 		proj2.free()
 	enemy_behind_corner.free()
 	player2.free()
+	return message
+
+
+func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
+	var grid := _open_grid(10, 10)
+	var combat := CombatManagerScript.new()
+	var hud: HUD = preload("res://scenes/hud/hud.tscn").instantiate()
+	var run_manager := preload("res://scripts/run_management/run_manager.gd").new()
+	var item_db := preload("res://scripts/inventory/item_database.gd").new()
+	var inventory := preload("res://scripts/inventory/inventory_manager.gd").new(item_db, run_manager)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var equipment := preload("res://scripts/inventory/equipment_manager.gd").new(item_db, inventory, run_manager, player)
+	hud.setup(player, equipment, inventory, run_manager, combat)
+
+	var dummy := CombatDummyScript.new()
+	dummy.setup(Vector2i(4, 1), grid, 20)
+	var targets: Array = [dummy]
+	player.set_target_provider(func() -> Array: return targets)
+
+	var reticle_on_locked: bool = player.has_lock_on_reticle()
+	var reticle_cell: Vector2i = player.get_lock_on_reticle_cell()
+
+	var fire_res: Dictionary = player.fire_projectile(combat)
+	var proj: Node = fire_res.get("projectile", null)
+	var flash_after_bow: float = player._attack_flash_timer
+	var attack_label: Label = hud.get_node("MarginContainer/VBoxContainer/AttackLabel")
+	var shoot_text: String = attack_label.text
+
+	dummy.take_damage(20, player)
+	player.update_aim()
+	var reticle_after_death: bool = player.has_lock_on_reticle()
+
+	player.take_damage(10)
+	var alpha_on_hit: float = player.modulate.a
+	player._process(0.6)
+	var alpha_after_iframes: float = player.modulate.a
+
+	var message := ""
+	if not reticle_on_locked or reticle_cell != Vector2i(4, 1):
+		message = "Lock-on reticle should be active on dummy at (4, 1), got active=%s cell=%s" % [str(reticle_on_locked), str(reticle_cell)]
+	elif flash_after_bow != 0.0:
+		message = "Ranged bow attack must not trigger red melee flash, got timer=%f" % flash_after_bow
+	elif not attack_label.visible or shoot_text != "Attack: Shoot":
+		message = "HUD should display 'Attack: Shoot' on bow fire, got '%s'" % shoot_text
+	elif reticle_after_death:
+		message = "Lock-on reticle must hide when locked target dies"
+	elif alpha_on_hit >= 0.5:
+		message = "Player alpha must visibly pulse below 0.5 during i-frames, got %f" % alpha_on_hit
+	elif not is_equal_approx(alpha_after_iframes, 1.0):
+		message = "Player alpha must reset cleanly to 1.0 after i-frames expire, got %f" % alpha_after_iframes
+
+	if proj != null and is_instance_valid(proj):
+		proj.free()
+	dummy.free()
+	hud.free()
+	player.free()
+	run_manager.free()
+	combat.free()
 	return message
