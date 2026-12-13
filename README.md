@@ -7,10 +7,16 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 
 - Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
 - Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng. Quái và thanh máu ở phòng chưa kích hoạt bị ẩn cho tới khi người chơi bước vào.
-- Người chơi di chuyển theo tám hướng, bắn đạn, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
-- Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss.
-- HUD hiển thị seed. Seed và cấu hình được lưu trong run record dưới `user://runs/`.
-- Popup hiện kết quả thắng hoặc thua và cho phép bắt đầu lại với cùng seed hoặc tạo lượt mới.
+- Camera bám theo nhân vật ở mức zoom gần, di chuyển mượt và không trượt ra ngoài phòng đang đứng. Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát.
+- Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
+- Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
+- Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
+- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình. Phòng kho báu có rương mở bằng `F` để lấy vật phẩm vào túi đồ.
+- Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
+- Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
+- Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng một tầng và cùng phần thưởng.
+- Gameplay chạy theo tick cố định 60 Hz. Input mỗi tick được ghi vào run record dưới `user://runs/` cùng seed và cấu hình, nên có thể phát lại nguyên lượt chơi.
+- HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
 
 ## 2. Yêu cầu
 
@@ -38,6 +44,7 @@ godot --path procedural-dungeon
 | `W`, `A`, `S`, `D` hoặc các phím mũi tên | Di chuyển. Giữ hai hướng vuông góc để đi chéo. |
 | `J` hoặc chuột trái | Bắn đạn (`attack`). |
 | `E` | Mở hoặc đóng túi đồ. |
+| `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
 | `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
 | `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
@@ -58,7 +65,7 @@ Khi mở game, `main.gd` gọi `start_run(42, DEFAULT_RUN_CONFIG)`.
 | `min_rooms`, `max_rooms` | `4`, `5` |
 
 Khi hạ Boss hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Replay Same Seed** bắt đầu một lượt mới với seed và cấu hình vừa chơi.
+**Watch Replay** chạy lại lượt vừa chơi với cùng seed, cấu hình và phát lại input đã ghi theo từng tick (không cần bấm phím).
 **New Run** tạo seed mới tự động.
 
 ## 4. Cách chạy test
@@ -123,7 +130,7 @@ Bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh: [`d
     ├── project.godot      # Cấu hình và scene khởi động
     ├── main.gd            # Khởi tạo và điều phối lượt chơi
     ├── scenes/            # Map, nhân vật, quái và giao diện
-    ├── scripts/           # Generation, room, combat, inventory và run management
+    ├── scripts/           # Generation, rooms, combat, inventory, loot, audio và run management
     └── tests/             # Test runner và các bộ test
 ```
 
@@ -137,7 +144,7 @@ Mỗi báo cáo lỗi trên GitHub Issues cần có đủ các mục sau.
 4. **Các bước tái hiện**, gồm các thao tác dẫn tới lỗi.
 5. **Kết quả mong đợi** và **kết quả thực tế**.
 
-Mẫu `.github/ISSUE_TEMPLATE/bug_report.md` đang được bổ sung.
+Khi tạo issue mới, chọn mẫu **Bug Report / Báo lỗi** ([`.github/ISSUE_TEMPLATE/bug_report.md`](.github/ISSUE_TEMPLATE/bug_report.md)); mẫu đã có sẵn các mục trên. Ví dụ đầy đủ: [issue #77](https://github.com/Des19305/SE2026.02.2/issues/77).
 
 ## 9. Bảng phân công
 
@@ -146,9 +153,9 @@ Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assign
 | Thành viên | Mảng phụ trách | Đầu việc giai đoạn cuối |
 | --- | --- | --- |
 | Hiển Long (@Des19305) | Trưởng nhóm, điều phối kiến trúc, tích hợp, CI và review. Phụ trách Inventory Manager, Equipment Manager và giao diện túi đồ/trang bị. | Hành vi cốt lõi của quái, màn kết quả thắng/thua (#36), tick cố định và replay theo input. |
-| Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room và mẫu báo lỗi. |
+| Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room (đã xong), mẫu báo lỗi (đã xong), sửa ngắm bắn (#77). |
 | Chí Kiên (@presence17) | Kiểm thử và phát hành theo phân công giai đoạn cuối. | Hiệu ứng và đạn địch, cân bằng quái, smoke test E2E (#37), bản build Windows/Web và GitHub Release. |
-| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Tích hợp sprite DungeonTileset II, fog-of-war, benchmark 3 kích thước, README và minimap. |
+| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Đã xong: sprite DungeonTileset II, fog-of-war, benchmark 3 kích thước, README, minimap, âm thanh, phần thưởng sau phòng, mũ/giáp, camera bám nhân vật, vật cản. Còn lại: phòng kho báu chọn 1 trong 3, tầng 7–9 phòng, API seed cho menu. |
 
 ## 10. Giấy phép tài nguyên
 
