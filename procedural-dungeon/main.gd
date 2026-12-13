@@ -535,8 +535,6 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 		room_reward_manager.setup(run_seed, room_controller, grid, player)
 
 
-## Places pillars and crates for the run and marks their cells solid. Runs before
-## enemies spawn, so spawns, drops and pathing all see the obstacles.
 func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
 	room_obstacles = RoomObstaclesScript.build(dungeon, room_types,
 		RoomObstaclesScript.obstacle_rng(run_seed))
@@ -589,8 +587,27 @@ func damage_obstacle(cell: Vector2i) -> bool:
 	return true
 
 
+func _is_node_living_occupant(node: Variant) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	if node is Node and (node as Node).is_queued_for_deletion():
+		return false
+	if node.has_method("is_dead") and bool(node.is_dead()):
+		return false
+	if node.has_method("is_alive") and not bool(node.is_alive()):
+		return false
+	return true
+
+
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
-	return room_controller != null and room_controller.is_cell_locked(target_cell)
+	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
+	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
+	if _is_node_living_occupant(target):
+		return true
+	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
+		return true
+	return false
 
 
 ## True when the current run uses the room-by-room layout.

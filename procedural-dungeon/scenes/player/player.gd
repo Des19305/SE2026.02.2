@@ -75,6 +75,7 @@ var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
 var _visual_bob_time: float = 0.0
+var _redraw_request_count: int = 0
 
 
 func get_current_hp() -> int:
@@ -156,7 +157,7 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
-	queue_redraw()
+	_request_redraw()
 	return true
 
 
@@ -166,6 +167,15 @@ func has_sprite_texture() -> bool:
 
 func is_sprite_flipped_h() -> bool:
 	return _sprite_flip_h
+
+
+func _request_redraw() -> void:
+	_redraw_request_count += 1
+	queue_redraw()
+
+
+func get_redraw_request_count() -> int:
+	return _redraw_request_count
 
 
 func get_animation_state() -> String:
@@ -256,6 +266,16 @@ func is_cell_passable(target_cell: Vector2i) -> bool:
 	return true
 
 
+## Line-of-sight passability only blocks on static terrain (walls and locked doors),
+## not living entity occupancy, so adjacent enemies do not block diagonal auto-target LOS.
+func _is_cell_los_passable(target_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(target_cell):
+		return false
+	if _locked_doors.has(target_cell):
+		return false
+	return true
+
+
 func setup_combat(
 	combat_manager: Node,
 	target_provider: Callable = Callable()
@@ -267,7 +287,7 @@ func setup_combat(
 func set_target_provider(provider: Callable) -> void:
 	_target_list_provider = provider
 	update_aim()
-	queue_redraw()
+	_request_redraw()
 
 
 func set_invulnerability_duration(duration: float) -> void:
@@ -349,9 +369,9 @@ func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+				if not _is_cell_los_passable(side_x) or not _is_cell_los_passable(side_y):
 					return false
-			if not is_cell_passable(next_cell):
+			if not _is_cell_los_passable(next_cell):
 				return false
 			prev_cell = next_cell
 		if prev_cell == to_cell:
@@ -437,7 +457,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif invulnerability_duration > 0.0:
 		_invulnerability_timer = invulnerability_duration
-		queue_redraw()
+		_request_redraw()
 
 	return {
 		"ok": true,
@@ -514,7 +534,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
 	modulate.a = 1.0
-	queue_redraw()
+	_request_redraw()
 
 	var current_hp_changed := _current_hp != previous_current_hp
 	var max_value_changed := _max_hp != previous_max_hp
@@ -613,7 +633,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_visual_move_duration = 0.0
 	_visual_bob_time = 0.0
 	_update_visual_sprite()
-	queue_redraw()
+	_request_redraw()
 	return {"ok": true, "error": ""}
 
 
@@ -635,7 +655,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
-	queue_redraw()
+	_request_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -702,7 +722,7 @@ func try_attack(
 func _trigger_attack_flash(direction: Vector2i) -> void:
 	_attack_flash_dir = direction
 	_attack_flash_timer = ATTACK_FLASH_DURATION
-	queue_redraw()
+	_request_redraw()
 
 
 func _attack_failure(error: String) -> Dictionary:
@@ -786,13 +806,13 @@ func _process(delta: float) -> void:
 	_anim_time += delta
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
-		queue_redraw()
+		_request_redraw()
 	_update_visual_sprite()
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
-		queue_redraw()
+		_request_redraw()
 	if not _fixed_tick_managed and _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
@@ -862,18 +882,18 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
-		queue_redraw()
+		_request_redraw()
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
-		queue_redraw()
+		_request_redraw()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 	var previous_region := _sprite_region
 	_anim_time += delta
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
-		queue_redraw()
+		_request_redraw()
 	if not is_alive():
 		return {"ok": false, "error": "player is defeated"}
 
@@ -881,7 +901,7 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
-		queue_redraw()
+		_request_redraw()
 
 	var moved := false
 	if _cooldown <= 0.0 and direction != Vector2i.ZERO:

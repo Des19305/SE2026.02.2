@@ -1486,8 +1486,22 @@ func test_main_room_lock_reevaluates_player_entry_and_exit() -> void:
 	main.player.position = main.dungeon_grid.cell_center(outside_cell)
 	main.player._cooldown = 0.0
 
+	var enemy_cell := Vector2i(-1, -1)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if candidate != inside_cell \
+					and main.dungeon_grid.is_walkable(candidate) \
+					and main._get_attack_target_at_cell(candidate) == null:
+				enemy_cell = candidate
+				break
+		if enemy_cell != Vector2i(-1, -1):
+			break
+	check(enemy_cell != Vector2i(-1, -1),
+		"Room-lock fixture should find a walkable room cell separate from inside_cell")
+
 	var enemy_result: Dictionary = main._spawn_enemy_for_archetype(
-		inside_cell,
+		enemy_cell,
 		30,
 		EnemyScript.Archetype.CRAWLER,
 		room_index
@@ -1585,6 +1599,43 @@ func test_main_room_lock_reevaluates_player_entry_and_exit() -> void:
 	_remove_dir(records_dir)
 
 
+func test_player_blocked_from_stepping_onto_living_enemy_until_dead() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_player_enemy_block/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var p_cell: Vector2i = main.player.cell
+	var move_dir := Vector2i.ZERO
+	var adj_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			move_dir = dir
+			adj_cell = c
+			break
+	check(adj_cell != Vector2i(-1, -1), "should find adjacent walkable cell for enemy")
+
+	var res: Dictionary = main.spawn_enemy(adj_cell, 20)
+	check(res.get("ok", false), "spawn_enemy should succeed")
+	var enemy: Enemy = res["enemy"]
+
+	check(main._is_cell_blocked_for_player(adj_cell), "living enemy cell must be blocked for player")
+	var blocked_move: Dictionary = main.player.try_move(move_dir)
+	check(not blocked_move.get("ok", true), "player must not step onto living enemy cell")
+	check(main.player.cell == p_cell, "player cell must stay unchanged when blocked by enemy")
+	check(main.player.facing_direction == move_dir, "player facing_direction must still update when blocked by enemy")
+
+	enemy.take_damage(20)
+	check(not main._is_cell_blocked_for_player(adj_cell), "dead enemy cell must not block player movement")
+	var unblocked_move: Dictionary = main.player.try_move(move_dir)
+	check(unblocked_move.get("ok", false), "player should step onto cell once enemy is dead")
+	check(main.player.cell == adj_cell, "player should move to formerly occupied enemy cell")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_rusher_charge_smooths_only_the_visual_transform() -> void:
 	var grid := _create_open_grid(20, Vector2i(3, 5))
 	var player := PlayerScript.new()
@@ -1622,3 +1673,38 @@ func test_rusher_charge_smooths_only_the_visual_transform() -> void:
 	rusher.free()
 	player.free()
 	combat.free()
+
+
+func test_player_blocked_from_stepping_onto_living_boss_until_defeated() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_player_boss_block/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	check(main.boss != null and main.boss.is_alive(), "main should have a living boss")
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var c: Vector2i = boss_cell + dir
+		if main.dungeon_grid.is_walkable(c) and main._get_attack_target_at_cell(c) == null:
+			adj_cell = c
+			break
+	check(adj_cell != Vector2i(-1, -1), "should find walkable cell adjacent to boss")
+
+	main.player.cell = adj_cell
+	main.player.position = main.dungeon_grid.cell_center(adj_cell)
+	var step_to_boss: Vector2i = boss_cell - adj_cell
+
+	check(main._is_cell_blocked_for_player(boss_cell), "living boss cell must be blocked for player")
+	var blocked_move: Dictionary = main.player.try_move(step_to_boss)
+	check(not blocked_move.get("ok", true), "player must not step onto living boss cell")
+	check(main.player.cell == adj_cell, "player cell must remain adjacent to living boss")
+
+	main.boss.take_damage(main.boss.get_current_hp())
+	check(not main._is_cell_blocked_for_player(boss_cell), "defeated boss cell must not block player movement")
+	var unblocked_move: Dictionary = main.player.try_move(step_to_boss)
+	check(unblocked_move.get("ok", false), "player should step onto boss cell once boss is defeated")
+	check(main.player.cell == boss_cell, "player should move onto defeated boss cell")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
