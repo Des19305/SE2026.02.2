@@ -28,6 +28,7 @@ const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
+const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 const RoomObstaclesScript := preload("res://scripts/rooms/room_obstacles.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
@@ -237,6 +238,9 @@ func _ready() -> void:
 	chest_loot_ui.setup(inventory_manager, item_database)
 	chest_loot_ui.closed_ui.connect(_update_chest_prompt)
 	chest_loot_ui.items_taken.connect(_on_chest_items_taken)
+	chest_loot_ui.player = player
+	chest_loot_ui.reward_manager = room_reward_manager
+	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
 
 	start_run(42, DEFAULT_RUN_CONFIG)
 
@@ -1645,6 +1649,18 @@ func _on_chest_items_taken(taken_items: Array) -> void:
 		return
 	if hud != null and hud.has_method("show_loot_status"):
 		hud.show_loot_status(_format_loot_status(taken_items))
+
+
+## Boon offers do not go to the Inventory, so the HUD line is built here;
+## item offers already got a "Looted:" line from items_taken.
+func _on_chest_offer_taken(offer_id: String) -> void:
+	var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+	if offer.is_empty():
+		return
+	if sound_manager != null:
+		sound_manager.play("heal" if str(offer.get("boon", "")) == "full_heal" else "coin")
+	if str(offer.get("kind", "")) == "boon" and hud != null and hud.has_method("show_loot_status"):
+		hud.show_loot_status("%s: %s" % [str(offer["name"]), str(offer["description"])])
 
 
 func _format_loot_status(items: Array) -> String:

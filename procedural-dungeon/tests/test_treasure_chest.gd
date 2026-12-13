@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
+const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 
 
@@ -163,7 +164,8 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check(main.get_tree().paused, "Opening ChestLootUI should pause gameplay in background")
 
 	var ui_state: Dictionary = main.chest_loot_ui.get_ui_state()
-	check_eq(ui_state["chest_items"].size(), 2, "Chest UI should show 2 loot entries initially")
+	check_eq(ui_state["chest_items"].size(), 3, "Chest UI should show 3 offers to choose from")
+	check(ui_state["choice_mode"], "A spawned chest should be a choose-1-of-3 chest")
 	check_eq(ui_state["bag_used"], 0, "Player bag should start at 0 used slots")
 	check_eq(ui_state["bag_capacity"], 12, "Player bag capacity should be 12")
 
@@ -190,7 +192,7 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check(chest_box.get_child_count() >= 1, "ChestItemsContainer should have item buttons")
 	var first_chest_btn := chest_box.get_child(0) as Button
 	check(first_chest_btn != null, "Chest item row should be a Button")
-	check(first_chest_btn.tooltip_text.contains("(testing)"), "Button tooltip_text should include (testing)")
+	check(not first_chest_btn.tooltip_text.is_empty(), "Offer button should have a tooltip")
 	var pos_before_hover: Vector2 = chest_panel.global_position
 	var size_before_hover: Vector2 = chest_panel.size
 	first_chest_btn.mouse_entered.emit()
@@ -199,22 +201,14 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check_eq(chest_panel.size, size_before_hover, "Chest panel size must stay stationary on hover")
 	first_chest_btn.mouse_exited.emit()
 
-	var take_first: Dictionary = main.chest_loot_ui.take_item_at(0)
-	check(take_first.get("ok", false), "Taking first item from chest should succeed")
-	var equip_id: String = str(take_first.get("item_id", ""))
-	check(
-		TreasureLootScript.EQUIPMENT_LOOT_IDS.has(equip_id),
-		"First item should be +Max HP equipment"
-	)
-	check_eq(main.inventory_manager.get_item_count(equip_id), 1, "Equipment should be in InventoryManager")
-	check_eq(chest.get_loot_items().size(), 1, "Remaining item should persist in chest")
-
-	var bag_box: Node = main.chest_loot_ui.get_node(
-		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
-	)
-	var bag_btn := bag_box.get_child(0) as Button
-	check(bag_btn != null, "Bag item row should be a Button")
-	check(bag_btn.tooltip_text.contains("(testing)"), "Bag item tooltip_text should include (testing)")
+	# Choose-1-of-3 chest: give the chest 3 known item offers so the rest of
+	# the flow (bag, close/reopen, equip, potion) stays deterministic.
+	chest.loot_items = [
+		TreasureChoiceScript.make_entry("vital_helm"),
+		TreasureChoiceScript.make_entry("potion_pack"),
+		TreasureChoiceScript.make_entry("vital_armor"),
+	]
+	main.chest_loot_ui.open_chest(chest)
 
 	var close_btn := main.chest_loot_ui.get_node(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/CloseButton"
@@ -223,37 +217,40 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	await _process_frame()
 	check(not main.chest_loot_ui.is_chest_open(), "Close button should close ChestLootUI")
 	check(not main.get_tree().paused, "Closing ChestLootUI should unpause gameplay")
-	check_eq(chest.get_loot_items().size(), 1, "Uncollected item should remain in chest after closing")
+	check_eq(chest.get_loot_items().size(), 3, "Untaken offers should stay in chest after closing")
 
 	_push_key(main, KEY_F)
 	await _process_frame()
 	check(main.chest_loot_ui.is_chest_open(), "Pressing F again should reopen ChestLootUI")
 	check_eq(
 		main.chest_loot_ui.get_ui_state()["chest_items"].size(),
-		1,
-		"Reopened ChestLootUI should show exact remaining item"
+		3,
+		"Reopened ChestLootUI should still show the 3 offers"
 	)
 
+	var take_first: Dictionary = main.chest_loot_ui.take_item_at(0)
+	check(take_first.get("ok", false), "Choosing the first offer should succeed")
+	check_eq(main.inventory_manager.get_item_count("vital_helm"), 1, "Chosen helm should be in InventoryManager")
+	check(chest.is_empty(), "The other two offers should disappear after a choice")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "You took: Vital Helm", "UI should name the choice")
+
+	var bag_box: Node = main.chest_loot_ui.get_node(
+		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
+	)
+	var bag_btn := bag_box.get_child(0) as Button
+	check(bag_btn != null, "Bag item row should be a Button")
+	check(bag_btn.tooltip_text.contains("(testing)"), "Bag item tooltip_text should include (testing)")
+
 	var take_second: Dictionary = main.chest_loot_ui.take_item_at(0)
-	check(take_second.get("ok", false), "Taking remaining potion stack should succeed")
-	check(chest.is_empty(), "Chest should now be empty")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Chest is empty.", "UI should show Chest is empty.")
+	check(not take_second.get("ok", false), "A second pick from the same chest should fail")
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 0, "No potions after the single pick")
 
 	main.chest_loot_ui.close_chest()
 	await _process_frame()
 
-	var def_res: Dictionary = main.item_database.get_item_definition(equip_id)
-	var slot_type: String = def_res["definition"].allowed_slot_types[0]
-	var target_slot := "accessory_1" if slot_type == "accessory" else slot_type
-	var equip_res: Dictionary = main.equipment_manager.equip_item(equip_id, target_slot)
-	check(equip_res.get("ok", false), "Looted +Max HP equipment should equip cleanly")
+	var equip_res: Dictionary = main.equipment_manager.equip_item("vital_helm", "helmet")
+	check(equip_res.get("ok", false), "Chosen +Max HP equipment should equip cleanly")
 	check(main.player.get_max_hp() > 100, "Equipping +Max HP gear should increase player max HP")
-
-	main.player.take_damage(20)
-	var hp_before: int = main.player.get_current_hp()
-	var use_res: Dictionary = main.inventory_manager.use_item("healing_potion", main.player)
-	check(use_res.get("ok", false), "Looted healing_potion should be usable")
-	check(main.player.get_current_hp() > hp_before, "Using healing_potion should restore HP")
 
 	await _cleanup_main(main)
 
@@ -354,7 +351,9 @@ func test_same_seed_deterministic_loot_and_replay_resets_chest_state() -> void:
 		var open_res: Dictionary = main_a.try_interact_with_chest()
 		check(open_res.get("ok", false), "Should open chest before replay")
 		check(chests_a[0].is_opened(), "Chest should be opened before replay")
-		main_a.chest_loot_ui.take_all()
+		chests_a[0].loot_items = [TreasureChoiceScript.make_entry("potion_pack")]
+		var pick: Dictionary = main_a.chest_loot_ui.take_item_at(0)
+		check(pick.get("ok", false), "Choosing an offer before replay should succeed")
 		check(not main_a.inventory_manager.get_items().is_empty(), "Inventory should have loot before replay")
 
 		var end_res: Dictionary = main_a.run_manager.end_run(true, "victory")

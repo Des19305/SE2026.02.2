@@ -2,13 +2,22 @@ class_name ChestLootUI
 extends Control
 ## Dual-Inventory Chest Loot UI: physically separate Player Inventory (left) and
 ## Chest Loot (right) panels with hover item stats/effect tooltips.
+## A chest with TreasureChoice offers shows them as "Choose 1 of 3": picking one
+## gives it to the player and removes the other two.
+
+const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 
 signal opened_ui(chest: TreasureChest)
 signal closed_ui()
 signal items_taken(taken_items: Array)
+## A "choose 1 of 3" offer was taken (TreasureChoice offer_id).
+signal offer_taken(offer_id: String)
 
 var inventory_manager: InventoryManager
 var item_database: ItemDatabase
+## Needed for boon offers (damage, attack speed, heal, coins).
+var player: Node = null
+var reward_manager: Node = null
 
 var _current_chest: TreasureChest = null
 var _status_message: String = ""
@@ -84,6 +93,8 @@ func open_chest(chest: TreasureChest) -> void:
 		return
 	_current_chest = chest
 	_status_message = "Chest is empty." if chest.is_empty() else ""
+	if chest.is_choice_chest() and not chest.get_chosen_offer_id().is_empty():
+		_status_message = "You already took %s." % _offer_name(chest.get_chosen_offer_id())
 	if not visible and is_inside_tree():
 		_paused_before_open = get_tree().paused
 		get_tree().paused = true
@@ -107,6 +118,8 @@ func close_chest() -> void:
 func take_item_at(index: int) -> Dictionary:
 	if not is_instance_valid(_current_chest) or inventory_manager == null:
 		return {"ok": false, "error": "no_chest", "added": 0, "remainder": 0}
+	if _current_chest.is_choice_chest():
+		return choose_offer_at(index)
 
 	var res: Dictionary = _current_chest.take_item(index, inventory_manager)
 	var added: int = int(res.get("added", 0))
@@ -124,9 +137,43 @@ func take_item_at(index: int) -> Dictionary:
 	return res
 
 
+## Takes "choose 1 of 3" offer [param index] from the open chest.
+func choose_offer_at(index: int) -> Dictionary:
+	if not is_instance_valid(_current_chest):
+		return {"ok": false, "error": "no_chest", "offer_id": ""}
+	var res: Dictionary = _current_chest.choose_offer(index, {
+		"inventory_manager": inventory_manager,
+		"player": player,
+		"reward_manager": reward_manager,
+	})
+	var offer_id: String = str(res.get("offer_id", ""))
+	if bool(res.get("ok", false)):
+		_status_message = "You took: %s" % _offer_name(offer_id)
+		var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+		if str(offer.get("kind", "")) == "item":
+			items_taken.emit([{"item_id": str(offer["item_id"]), "amount": int(offer["amount"])}])
+		offer_taken.emit(offer_id)
+	else:
+		match str(res.get("error", "")):
+			"inventory_full":
+				_status_message = "Inventory Full!"
+			"hp_full":
+				_status_message = "HP is already full."
+			"already_chosen":
+				_status_message = "You already took %s." % _offer_name(offer_id)
+			_:
+				_status_message = "Cannot take that."
+	_refresh()
+	return res
+
+
 func take_all() -> Dictionary:
 	if not is_instance_valid(_current_chest) or inventory_manager == null:
 		return {"ok": false, "error": "no_chest", "taken": [], "inventory_full": false}
+	if _current_chest.is_choice_chest():
+		_status_message = "Pick one reward."
+		_refresh()
+		return {"ok": false, "error": "choose_one", "taken": [], "inventory_full": false}
 
 	var res: Dictionary = _current_chest.take_all(inventory_manager)
 	var taken: Array = res.get("taken", [])
@@ -155,6 +202,8 @@ func get_ui_state() -> Dictionary:
 		"bag_capacity": bag_capacity,
 		"status": _status_message,
 		"take_all_disabled": chest_items.is_empty(),
+		"choice_mode": is_instance_valid(_current_chest) and _current_chest.is_choice_chest(),
+		"chosen_offer_id": _current_chest.get_chosen_offer_id() if is_instance_valid(_current_chest) else "",
 	}
 
 
@@ -203,7 +252,22 @@ func _refresh() -> void:
 		for child in chest_box.get_children():
 			chest_box.remove_child(child)
 			child.queue_free()
-		if chest_items.is_empty():
+		var choice_mode: bool = is_instance_valid(_current_chest) and _current_chest.is_choice_chest()
+		if choice_mode and not chest_items.is_empty():
+			for i in chest_items.size():
+				var offer_id: String = str(chest_items[i].get("offer_id", ""))
+				var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+				var card := Button.new()
+				card.text = "%s  [Choose]\n%s" % [_offer_name(offer_id), str(offer.get("description", ""))]
+				card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				card.custom_minimum_size = Vector2(0, 52)
+				card.tooltip_text = _format_offer_tooltip(offer_id)
+				var offer_idx := i
+				card.pressed.connect(func() -> void: choose_offer_at(offer_idx))
+				chest_box.add_child(card)
+		elif chest_items.is_empty():
 			var empty_lbl := Label.new()
 			empty_lbl.text = "Chest is empty."
 			chest_box.add_child(empty_lbl)
@@ -223,8 +287,16 @@ func _refresh() -> void:
 	var take_all_btn := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/TakeAllButton"
 	) as Button
+	var in_choice: bool = is_instance_valid(_current_chest) and _current_chest.is_choice_chest()
 	if take_all_btn != null:
 		take_all_btn.disabled = chest_items.is_empty()
+		take_all_btn.visible = not in_choice
+
+	var chest_title := get_node_or_null(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel"
+	) as Label
+	if chest_title != null:
+		chest_title.text = "Choose 1 of 3" if in_choice else "Chest Loot"
 
 	var status_label := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"
@@ -275,6 +347,19 @@ func _build_item_tooltip_info(item_id: String) -> Dictionary:
 func _format_tooltip_text(item_id: String) -> String:
 	var info: Dictionary = _build_item_tooltip_info(item_id)
 	return "%s\n%s" % [str(info.get("title", "")), str(info.get("body", ""))]
+
+
+func _offer_name(offer_id: String) -> String:
+	var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+	return str(offer.get("name", offer_id))
+
+
+func _format_offer_tooltip(offer_id: String) -> String:
+	var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+	if str(offer.get("kind", "")) == "item":
+		var item_tip := _format_tooltip_text(str(offer["item_id"]))
+		return "%s\nAmount: %d" % [item_tip, int(offer["amount"])]
+	return "%s — Run boon\nEffect: %s" % [_offer_name(offer_id), str(offer.get("description", ""))]
 
 
 func _display_name(item_id: String) -> String:

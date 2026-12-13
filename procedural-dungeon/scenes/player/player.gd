@@ -56,6 +56,9 @@ var _invulnerability_timer: float = 0.0
 var _current_hp: int = _INITIAL_MAX_HP
 var _max_hp: int = _INITIAL_MAX_HP
 var _max_hp_effects: Dictionary = {}
+## Run-long boons picked in Treasure Rooms. Cleared by reset_hp() on a new run.
+var _attack_damage_bonus: int = 0
+var _attack_interval_multiplier: float = 1.0
 var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
@@ -136,7 +139,30 @@ func get_movement_speed_multiplier() -> float:
 
 
 func get_attack_damage() -> int:
-	return BASE_ATTACK_DAMAGE
+	return BASE_ATTACK_DAMAGE + _attack_damage_bonus
+
+
+## Seconds between attacks, after Treasure Room boons.
+func get_attack_interval() -> float:
+	return ATTACK_INTERVAL * _attack_interval_multiplier
+
+
+## Adds a run-long boon: "attack_damage" adds [param value] damage,
+## "attack_interval" multiplies the time between attacks by [param value]
+## (0 < value < 1 means faster attacks, floored at 40% of ATTACK_INTERVAL).
+func add_run_boon(stat: String, value: float) -> Dictionary:
+	match stat:
+		"attack_damage":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_attack_damage_bonus += int(value)
+		"attack_interval":
+			if value <= 0.0 or value >= 1.0:
+				return {"ok": false, "error": "invalid_value"}
+			_attack_interval_multiplier = maxf(_attack_interval_multiplier * value, 0.4)
+		_:
+			return {"ok": false, "error": "unknown_stat"}
+	return {"ok": true, "error": ""}
 
 
 func get_attack_range() -> int:
@@ -526,6 +552,8 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	_max_hp_effects.clear()
+	_attack_damage_bonus = 0
+	_attack_interval_multiplier = 1.0
 	_max_hp = _INITIAL_MAX_HP
 	_current_hp = _INITIAL_MAX_HP
 	_is_dead = false
@@ -713,7 +741,7 @@ func try_attack(
 		get_attack_damage()
 	)
 	if result.get("ok", false):
-		_attack_cooldown = ATTACK_INTERVAL
+		_attack_cooldown = get_attack_interval()
 		_trigger_attack_flash(facing_direction)
 		attack_triggered.emit(facing_direction)
 	return result
@@ -778,7 +806,7 @@ func fire_projectile(
 	if parent_node != null:
 		parent_node.add_child(projectile)
 
-	_attack_cooldown = ATTACK_INTERVAL
+	_attack_cooldown = get_attack_interval()
 	_trigger_attack_flash(fire_dir)
 	attack_triggered.emit(fire_dir)
 	projectile_fired.emit(projectile, fire_dir)
