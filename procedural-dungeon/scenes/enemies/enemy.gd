@@ -5,10 +5,13 @@ extends Node2D
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
 signal died(source: Node)
+## Emitted just before an Exploder detonates, with its world position.
+signal exploded(world_position: Vector2)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
 signal attacked(target: Node, damage: int)
@@ -33,6 +36,9 @@ const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
+## Hit feedback is visual only: the knockback moves the sprite, never the cell.
+const HIT_KNOCKBACK_PX: float = 4.0
+const HIT_KNOCKBACK_DURATION: float = 0.15
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
@@ -103,6 +109,11 @@ var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
 var _visual_bob_time: float = 0.0
+var _hit_flash_timer: float = 0.0
+var _hit_flash_material: ShaderMaterial = null
+var _hit_knockback_timer: float = 0.0
+var _hit_knockback_dir: Vector2 = Vector2.ZERO
+var _exploded: bool = false
 
 
 func _ready() -> void:
@@ -149,6 +160,7 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
 		+ Vector2(0.0, bob_offset)
+	_apply_hit_feedback_to_sprite()
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -412,6 +424,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif _state == State.IDLE:
 		_enter_aggro()
+	if _current_hp > 0:
+		_start_hit_feedback(source)
 	queue_redraw()
 
 	return {
@@ -425,10 +439,78 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 func _process(delta: float) -> void:
 	_sync_visual_position_after_external_reset()
 	_update_visual_move(delta)
+	advance_hit_feedback(delta)
 	_update_visual_sprite()
 	# Preserve direct step behavior outside Main fixed-tick mode.
 	if not _fixed_tick_managed:
 		step_ai(delta)
+
+
+## Starts the white flash and the small knockback of a hit that did not kill.
+## [param source] is whatever dealt the damage; the sprite is pushed away from it.
+func _start_hit_feedback(source: Node) -> void:
+	_hit_flash_timer = HitFlashScript.DURATION
+	_hit_knockback_timer = HIT_KNOCKBACK_DURATION
+	var away := Vector2.ZERO
+	if source is Node2D and is_instance_valid(source):
+		var source_2d := source as Node2D
+		if is_inside_tree() and source_2d.is_inside_tree():
+			away = global_position - source_2d.global_position
+		else:
+			away = position - source_2d.position
+	if away.length() < 0.5:
+		away = -Vector2(facing_direction)
+	_hit_knockback_dir = away.normalized()
+
+
+## Ages the hit flash and knockback by [param delta] seconds (render time, not
+## fixed ticks: both are purely visual).
+func advance_hit_feedback(delta: float) -> void:
+	if _hit_flash_timer <= 0.0 and _hit_knockback_timer <= 0.0:
+		return
+	_hit_flash_timer = maxf(_hit_flash_timer - delta, 0.0)
+	_hit_knockback_timer = maxf(_hit_knockback_timer - delta, 0.0)
+	# The health label follows the knockback, so it needs a redraw too.
+	queue_redraw()
+
+
+func is_hit_flashing() -> bool:
+	return _hit_flash_timer > 0.0
+
+
+## Current knockback of the sprite in pixels (zero when not recently hit).
+func get_hit_knockback_offset() -> Vector2:
+	return _hit_knockback_dir * HIT_KNOCKBACK_PX * (_hit_knockback_timer / HIT_KNOCKBACK_DURATION)
+
+
+## Applies the flash material and knockback to the sprite; called last by every
+## _update_visual_sprite() so subclasses get the feedback too.
+func _apply_hit_feedback_to_sprite() -> void:
+	_visual_sprite.position += get_hit_knockback_offset()
+	if _hit_flash_timer > 0.0:
+		if _hit_flash_material == null:
+			_hit_flash_material = HitFlashScript.make_material()
+		_visual_sprite.material = _hit_flash_material
+	elif _visual_sprite.material != null:
+		_visual_sprite.material = null
+
+
+## The last frame of this enemy for HitEffects to fade out: {texture, region,
+## scale, flip_h, position (world)}. Empty if there is nothing to show (an
+## Exploder that detonated leaves only dust).
+func get_death_visual() -> Dictionary:
+	if _exploded or _visual_sprite == null or not is_instance_valid(_visual_sprite) \
+			or _visual_sprite.texture == null:
+		return {}
+	var world_position: Vector2 = _visual_sprite.global_position \
+		if _visual_sprite.is_inside_tree() else position + _visual_sprite.position
+	return {
+		"texture": _visual_sprite.texture,
+		"region": _visual_sprite.region_rect,
+		"scale": _visual_sprite.scale,
+		"flip_h": _visual_sprite.flip_h,
+		"position": world_position,
+	}
 
 
 func step_tick(delta: float) -> void:
@@ -489,6 +571,7 @@ func _get_visual_health_bar_offset() -> Vector2:
 	return (
 		_visual_world_position - position
 		+ Vector2(0.0, _get_visual_bob_offset())
+		+ get_hit_knockback_offset()
 	)
 
 
@@ -899,7 +982,9 @@ func _explode(target_player: Node, combat_manager_override: Node = null) -> void
 				)
 
 	_is_dead = true
+	_exploded = true
 	_state = State.DEAD
+	exploded.emit(global_position if is_inside_tree() else position)
 	died.emit(self)
 	queue_free()
 

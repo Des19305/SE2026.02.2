@@ -40,6 +40,8 @@ const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
+const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
+const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
 signal floor_changed(floor_number: int, floor_count: int)
@@ -49,6 +51,9 @@ var item_database: ItemDatabase
 var player: Player
 var combat_manager
 var _combat_targets_by_cell: Dictionary = {}
+## Enemies sharing a cell with another entity (a Rusher mid-charge). The cell map
+## holds one entity per cell, so they are tracked here to keep ticking.
+var _overlapping_enemies: Dictionary = {}
 var _combat_group: Array = []
 var _combat_end_timer: float = 0.0
 var _combat_end_countdown_active: bool = false
@@ -69,6 +74,10 @@ var minimap: MinimapScript
 ## Sound effects and room-clear rewards (Issue #69).
 var sound_manager
 var room_reward_manager
+## Damage numbers, death fade and dust (child of the renderer, above the actors).
+var hit_effects
+## Camera shake; its offset goes on the camera each frame (visual only).
+var screen_shake
 var boss: Node = null
 var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
@@ -216,6 +225,13 @@ func _ready() -> void:
 	add_child(combat_manager)
 	player.setup_combat(combat_manager, _get_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
+
+	hit_effects = HitEffectsScript.new()
+	hit_effects.name = "HitEffects"
+	dungeon_renderer.add_child(hit_effects)
+	screen_shake = ScreenShakeScript.new()
+	combat_manager.attack_resolved.connect(_on_attack_resolved_effects)
+	player.damaged.connect(_on_player_damaged)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	equipment_manager = EquipmentManagerScript.new(
@@ -379,6 +395,7 @@ func _process(delta: float) -> void:
 		steps_this_frame += 1
 	_tick_lagging = hit_budget
 	_update_follow_camera(delta)
+	_update_screen_shake(delta)
 
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
@@ -439,6 +456,7 @@ func advance_fixed_tick() -> void:
 				pool.step_tick(FIXED_TICK_SECONDS)
 
 	var enemy_targets: Array = _combat_targets_by_cell.values().duplicate()
+	enemy_targets.append_array(_overlapping_enemies.keys())
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
@@ -577,6 +595,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_boss_victory_retry_timer = 0.0
 	_reset_combat_state()
 	dungeon_grid = new_grid
+	_reset_hit_effects(run_seed)
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
@@ -1321,7 +1340,9 @@ func _spawn_enemy_for_archetype(
 
 	enemy._set_archetype(archetype)
 	enemy.set_fixed_tick_managed(true)
+	enemy.died.connect(_on_enemy_died_effects.bind(enemy))
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
+	enemy.exploded.connect(_on_enemy_exploded)
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
 	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
@@ -1393,6 +1414,7 @@ func spawn_boss(
 		}
 
 	new_boss.set_fixed_tick_managed(true)
+	new_boss.died.connect(_on_enemy_died_effects.bind(new_boss))
 	new_boss.died.connect(_on_boss_died)
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
@@ -1703,7 +1725,11 @@ func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> voi
 	# A charging Rusher can pass through another entity; keep that entity registered.
 	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
 	if occupant != null and occupant != enemy and is_instance_valid(occupant):
+		# Not in the cell map any more, but it must keep receiving ticks or it
+		# freezes mid-charge.
+		_overlapping_enemies[enemy] = true
 		return
+	_overlapping_enemies.erase(enemy)
 	_combat_targets_by_cell[new_cell] = enemy
 
 
@@ -1731,6 +1757,62 @@ func _remove_from_combat_group(enemy: Node) -> void:
 		_combat_end_timer = COMBAT_END_GRACE_PERIOD
 
 
+## --- Hit feedback (visual only) -----------------------------------------------
+## Reseeds the effect streams (seed + their own salts, never the global randf())
+## and drops whatever is still playing from the previous floor.
+func _reset_hit_effects(run_seed: int) -> void:
+	if hit_effects != null:
+		hit_effects.setup(HitEffectsScript.effects_rng(run_seed))
+	screen_shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(run_seed))
+	if dungeon_camera != null:
+		dungeon_camera.offset = Vector2.ZERO
+
+
+## A damage number over every hit target except the Player (whose hits shake
+## the screen instead, see _on_player_damaged).
+func _on_attack_resolved_effects(_attacker: Node, target: Node, damage: int) -> void:
+	if hit_effects == null or target == player or not is_instance_valid(target) \
+			or not (target is Node2D):
+		return
+	var above_target := Vector2(0.0, -DungeonGrid.CELL_SIZE * 0.5)
+	hit_effects.spawn_damage_number((target as Node2D).global_position + above_target, damage)
+
+
+func _on_player_damaged(_amount: int, _source: Node) -> void:
+	if screen_shake != null:
+		screen_shake.add_trauma(ScreenShakeScript.PLAYER_HIT_TRAUMA)
+
+
+## A defeated enemy fades out where it stood, with a puff of dust.
+func _on_enemy_died_effects(_source: Node, enemy: Node) -> void:
+	if hit_effects == null or not is_instance_valid(enemy) \
+			or not enemy.has_method("get_death_visual"):
+		return
+	var visual: Dictionary = enemy.get_death_visual()
+	# Empty for an Exploder: its blast has its own dust (_on_enemy_exploded).
+	if visual.is_empty():
+		return
+	hit_effects.spawn_death(visual["position"], visual)
+
+
+func _on_enemy_exploded(world_position: Vector2) -> void:
+	if hit_effects != null:
+		hit_effects.spawn_dust(world_position, HitEffectsScript.EXPLOSION_DUST_COUNT)
+	if screen_shake != null:
+		screen_shake.add_trauma(ScreenShakeScript.EXPLOSION_TRAUMA)
+
+
+## Moves the camera by this frame's shake offset. The offset is in screen pixels,
+## the camera offset in world units, hence the zoom division.
+func _update_screen_shake(delta: float) -> void:
+	if dungeon_camera == null or screen_shake == null:
+		return
+	if screen_shake.is_active():
+		dungeon_camera.offset = screen_shake.advance(delta) / dungeon_camera.zoom
+	elif dungeon_camera.offset != Vector2.ZERO:
+		dungeon_camera.offset = Vector2.ZERO
+
+
 func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
 	var current_cell: Vector2i = target_cell
 	if is_instance_valid(target) and target.has_method("get_cell"):
@@ -1747,6 +1829,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 
 
 func _on_combat_target_tree_exiting(target: Node) -> void:
+	_overlapping_enemies.erase(target)
 	if _clearing_combat_targets:
 		return
 	if target != null and target.has_method("get_cell"):
@@ -1800,6 +1883,10 @@ func _clear_combat_targets() -> void:
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()
+	for overlapping in _overlapping_enemies.keys():
+		if is_instance_valid(overlapping):
+			overlapping.queue_free()
+	_overlapping_enemies.clear()
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
