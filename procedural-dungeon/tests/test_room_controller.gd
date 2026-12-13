@@ -137,3 +137,65 @@ func test_get_neighbors_matches_generator_graph() -> void:
 		var expected: Array = dungeon["room_neighbors"][i].duplicate()
 		expected.sort()
 		check_eq(controller.get_neighbors(i), expected, "neighbours of room %d" % i)
+
+
+func test_hold_keeps_doors_locked_between_waves() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	controller.hold_room_clear(room)
+	controller.hold_room_clear(room)
+	check(controller.is_room_clear_held(room), "hold is set")
+	controller.register_enemy(1, room)
+	controller.on_player_moved(_center(room))
+	controller.on_enemy_died(1)
+	check_eq(controller.get_state(room), RoomController.State.IN_COMBAT, "wave 1 dead but room held")
+	check_eq(controller.get_locked_cells().size(), controller.room_doors[room].size(), "doors stay locked")
+	check(not events.has(["cleared", room]), "no room_cleared while held")
+
+	controller.register_enemy(2, room)
+	controller.release_room_clear(room)
+	check(not controller.is_room_clear_held(room), "one release drops a double hold")
+	check_eq(controller.get_state(room), RoomController.State.IN_COMBAT, "wave 2 still alive")
+	controller.on_enemy_died(2)
+	check_eq(controller.get_state(room), RoomController.State.CLEARED, "cleared after last wave")
+	check(controller.get_locked_cells().is_empty(), "doors open after last wave")
+
+
+func test_release_with_no_enemy_left_clears_at_once() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	controller.hold_room_clear(room)
+	controller.register_enemy(1, room)
+	controller.on_player_moved(_center(room))
+	controller.on_enemy_died(1)
+	controller.release_room_clear(room)
+	check_eq(controller.get_state(room), RoomController.State.CLEARED, "release clears an empty room")
+	check(events.has(["cleared", room]), "room_cleared emitted on release")
+
+
+func test_held_empty_room_still_locks_on_entry() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	controller.hold_room_clear(room)
+	controller.on_player_moved(_center(room))
+	check_eq(controller.get_state(room), RoomController.State.IN_COMBAT, "held room with 0 enemies fights")
+	check(events.has(["locked", room]), "room_locked emitted")
+
+
+func test_peaceful_room_ignores_hold() -> void:
+	var room := _first_room_of(RoomTypes.Type.TREASURE)
+	check(room != -1, "fixture needs a treasure room")
+	controller.hold_room_clear(room)
+	controller.on_player_moved(_center(room))
+	check_eq(controller.get_state(room), RoomController.State.CLEARED, "treasure room stays peaceful")
+
+
+func test_hold_is_reset_by_setup_and_unlock_all() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	controller.hold_room_clear(room)
+	controller.unlock_all_rooms()
+	check(not controller.is_room_clear_held(room), "unlock_all_rooms drops holds")
+	controller.hold_room_clear(room)
+	controller.setup(dungeon, grid, types)
+	check(not controller.is_room_clear_held(room), "setup drops holds")
+	controller.hold_room_clear(-1)
+	controller.hold_room_clear(999)
+	controller.release_room_clear(999)
+	check(not controller.is_room_clear_held(999), "out-of-range index is ignored")
