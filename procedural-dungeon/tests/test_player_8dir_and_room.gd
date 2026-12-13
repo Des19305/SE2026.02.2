@@ -6,7 +6,7 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const MainScript := preload("res://main.gd")
-const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 
 func _open_grid(w: int = 14, h: int = 7, walls: Array = []) -> DungeonGrid:
@@ -290,55 +290,53 @@ func test_player_hp_heal_and_death_triggers_game_over() -> String:
 	return message
 
 
-func test_0x72_sprite_frames_and_arrow_rotation() -> String:
+func test_atlas_player_frames_and_arrow_rotation() -> String:
 	var grid := _open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
-
-	var idle_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "idle")
-	var run_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "run")
-	var hit_names: Array[String] = DungeonTilesetSpritesScript.get_player_frame_names("ranger", "hit")
-	var boss_names: Array[String] = DungeonTilesetSpritesScript.get_boss_frame_names("idle")
+	var projectile := ProjectileScript.new()
+	projectile.setup(player, Vector2i.UP, grid)
+	var up_rotation := projectile._get_sprite_rotation()
+	projectile.setup(player, Vector2i.RIGHT, grid)
+	var right_rotation := projectile._get_sprite_rotation()
+	projectile.setup(player, Vector2i(1, -1), grid)
+	var diagonal_rotation := projectile._get_sprite_rotation()
 
 	var message := ""
 	if player.player_class != "ranger":
 		message = "Player.player_class should default to 'ranger', got '%s'" % player.player_class
-	elif idle_names.size() != 4 or run_names.size() != 4 or hit_names != ["elf_m_hit_anim_f0.png"]:
-		message = "Expected 4 idle, 4 run, and 1 hit elf_m frame names (got %d, %d, %s)" % [idle_names.size(), run_names.size(), str(hit_names)]
-	elif boss_names.size() != 4 or boss_names[0] != "big_demon_idle_anim_f0.png":
-		message = "Expected 4 big_demon idle frame names, got %s" % str(boss_names)
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.UP), 0.0):
+	elif Atlas.PLAYER_IDLE_FRAMES.size() != 4 or Atlas.PLAYER_RUN_FRAMES.size() != 4:
+		message = "Expected four elf_m frames each for idle and run"
+	elif Atlas.PLAYER_HIT_FRAMES != [Rect2(256, 36, 16, 28)]:
+		message = "Expected the elf_m hit frame from the atlas"
+	elif player.has_sprite_texture() != (Atlas.get_texture() != null):
+		message = "Player should use the shared atlas texture when it is available"
+	elif not is_equal_approx(up_rotation, 0.0):
 		message = "Up arrow rotation should be 0.0"
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i.RIGHT), PI * 0.5):
+	elif not is_equal_approx(right_rotation, PI * 0.5):
 		message = "Right arrow rotation should be PI/2"
-	elif not is_equal_approx(DungeonTilesetSpritesScript.arrow_rotation_for_direction(Vector2i(1, -1)), PI * 0.25):
+	elif not is_equal_approx(diagonal_rotation, PI * 0.25):
 		message = "Up-right arrow rotation should be PI/4"
 	elif player.texture_filter != CanvasItem.TEXTURE_FILTER_NEAREST:
 		message = "Player should use TEXTURE_FILTER_NEAREST"
 
+	projectile.free()
 	player.free()
 	return message
 
 
-func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
-	DungeonTilesetSpritesScript.clear_cache()
-	var missing_tex := DungeonTilesetSpritesScript.load_texture("res://assets/0x72_dungeon/frames/elf_m_idle_anim_f0.png")
-	var missing_frames := DungeonTilesetSpritesScript.get_player_frames("ranger", "idle")
-	var missing_arrow := DungeonTilesetSpritesScript.get_arrow_texture()
-
+func test_atlas_animation_cycling_flip_h_and_missing_fallback() -> String:
 	var grid := _open_grid()
+	# Simulate an unavailable atlas without changing the assets on disk.
+	Atlas.clear_cache()
+	Atlas._load_attempted = true
 	var player := PlayerScript.new()
 	player.setup(grid)
 	var fallback_has_tex: bool = player.has_sprite_texture()
-
-	# Inject synthetic 16x16 textures to verify animation cycling and state transitions without disk PNGs.
-	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
-	var tex_a := ImageTexture.create_from_image(img)
-	var tex_b := ImageTexture.create_from_image(img)
-	player._idle_frames = [tex_a, tex_b]
-	player._run_frames = [tex_a, tex_b]
-	player._hit_frames = [tex_a]
-	player._update_active_sprite_frame()
+	var proj := ProjectileScript.new()
+	proj.setup(player, Vector2i(1, -1), grid)
+	var fallback_arrow: Texture2D = proj._sprite_sheet
+	Atlas.clear_cache()
 
 	var start_frame: int = player.get_animation_frame_index()
 	player._process(0.2)
@@ -354,12 +352,9 @@ func test_0x72_animation_cycling_flip_h_and_missing_fallback() -> String:
 	player._process(0.01)
 	var hit_state: String = player.get_animation_state()
 
-	var proj := ProjectileScript.new()
-	proj.setup(player, Vector2i(1, -1), grid)
-
 	var message := ""
-	if missing_tex != null or not missing_frames.is_empty() or missing_arrow != null or fallback_has_tex:
-		message = "Absent 0x72 textures must safely fall back to null / empty arrays"
+	if fallback_has_tex or fallback_arrow != null:
+		message = "Player and projectile should fall back when the atlas is unavailable"
 	elif start_frame != 0 or next_idle_frame == start_frame:
 		message = "Idle animation should cycle frames over delta (start=%d, next=%d)" % [start_frame, next_idle_frame]
 	elif run_state != "run":
@@ -518,4 +513,383 @@ func test_post_hit_invulnerability_prevents_burst_damage() -> String:
 		message = "Hit after i-frames expire should deal damage (hp=70)"
 
 	player.free()
+	return message
+
+
+func test_smooth_visual_movement_retargets_without_changing_gameplay_position() -> String:
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+
+	var visual_sprite: Sprite2D = player._visual_sprite
+	if visual_sprite == null:
+		player.free()
+		return "Player must create a visual sprite child"
+
+	var setup_position := player.position
+	var setup_visual_world := player._visual_world_position
+	var first_move: Dictionary = player.try_move(Vector2i.RIGHT)
+	var after_first_position := player.position
+	var after_first_visual_world := player._visual_world_position
+
+	player._update_visual_move(PlayerScript.MOVE_INTERVAL * 0.5)
+	var mid_visual_world := player._visual_world_position
+	player._move_anim_timer = 0.1
+	player._visual_bob_time = 0.125
+	var rendered_movement_world := player._get_rendered_movement_world_position()
+	var bob_offset := player._get_visual_bob_offset()
+	player._update_visual_sprite()
+	var bob_applied_to_sprite := false
+	if visual_sprite.region_rect != Rect2():
+		var sprite_draw_size: Vector2 = visual_sprite.region_rect.size * 1.45
+		var sprite_base_y: float = (
+			float(GridScript.CELL_SIZE) * 0.45 - sprite_draw_size.y * 0.5
+		)
+		var movement_relative_y: float = (
+			player._visual_world_position - player.position
+		).y
+		var extra_y: float = visual_sprite.position.y - sprite_base_y - movement_relative_y
+		bob_applied_to_sprite = absf(extra_y - bob_offset) < 0.01
+	var second_move: Dictionary = player.try_move(Vector2i.RIGHT)
+	var retarget_from := player._visual_move_from
+	var gameplay_position := player.position
+
+	player._update_visual_move(PlayerScript.MOVE_INTERVAL)
+	var final_visual_world := player._visual_world_position
+
+	var message := ""
+	if not first_move["ok"] or not second_move["ok"]:
+		message = "Both smooth movement steps should succeed"
+	elif player.cell != Vector2i(3, 1):
+		message = "Gameplay cell should advance by exactly two ticks: %s" % str(player.cell)
+	elif after_first_position != grid.cell_center(Vector2i(2, 1)):
+		message = "Gameplay position should snap to the tick's new cell"
+	elif after_first_visual_world != setup_visual_world:
+		message = "Visual world position should remain at the previous visual position before interpolation"
+	elif setup_position != grid.cell_center(Vector2i(1, 1)):
+		message = "Player setup should snap to start-cell center"
+	elif retarget_from + Vector2(0.0, bob_offset) != rendered_movement_world:
+		message = "Second step should retarget from the current rendered visual position"
+	elif absf(bob_offset) < 0.1:
+		message = "Bob offset should be non-zero during movement"
+	elif not bob_applied_to_sprite:
+		message = "Player sprite should apply the bob offset exactly once"
+	elif retarget_from == mid_visual_world and bob_offset == 0.0:
+		message = "Continuous retarget should preserve the active bob offset"
+	elif gameplay_position != grid.cell_center(Vector2i(3, 1)):
+		message = "Gameplay position should snap to the second tick's cell"
+	elif final_visual_world != gameplay_position:
+		message = "Rendered visual world position should finish at the gameplay cell center"
+	elif visual_sprite.position == Vector2.ZERO:
+		message = "Visual sprite should exist as a separate render transform"
+	else:
+		player.position = grid.cell_center(Vector2i(6, 1))
+		player._sync_visual_position_after_external_reset()
+		if player._visual_move_active:
+			message = "External teleport/reset should clear active visual interpolation"
+		elif player._visual_world_position != player.position:
+			message = "External teleport/reset should snap visual world position"
+
+	player.free()
+	return message
+
+
+func test_space_key_triggers_attack_and_standalone_setup() -> String:
+	InputMap.action_erase_events("attack")
+	PlayerScript.ensure_attack_input_action()
+
+	var space_event := InputEventKey.new()
+	space_event.physical_keycode = KEY_SPACE
+	space_event.keycode = KEY_SPACE
+	space_event.pressed = true
+
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var fired: Array = []
+	player.projectile_fired.connect(func(p: Node, _d: Vector2i) -> void: fired.append(p))
+
+	player.step_tick(1.0 / 60.0, Vector2i.ZERO, space_event.is_action_pressed("attack"))
+
+	var message := ""
+	if not space_event.is_action_pressed("attack"):
+		message = "KEY_SPACE must trigger the 'attack' input action"
+	elif fired.size() != 1:
+		message = "Pressing Space should fire 1 projectile via step_tick, got %d" % fired.size()
+
+	for p in fired:
+		if is_instance_valid(p):
+			p.free()
+	player.free()
+	return message
+
+
+func test_try_move_updates_facing_and_triggers_redraw_when_blocked() -> String:
+	var grid := _open_grid(6, 6)
+	grid.set_cell_locked(Vector2i(2, 1), true)
+	var player: Player = PlayerScript.new()
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(player)
+	player.setup(grid)
+	await tree.process_frame
+
+	var draw_count := 0
+	player.draw.connect(func() -> void: draw_count += 1)
+	var has_renderer := DisplayServer.get_name() != "headless"
+
+	# Blocked by border wall at (0, 1) while facing LEFT
+	draw_count = 0
+	var redraws_before_wall: int = player.get_redraw_request_count()
+	var wall_res: Dictionary = player.try_move(Vector2i.LEFT)
+	await tree.process_frame
+	var left_points := player.get_facing_indicator_points()
+
+	var message := ""
+	if wall_res.get("ok", true):
+		message = "Moving into border wall (0, 1) must be blocked"
+	elif player.cell != Vector2i(1, 1):
+		message = "Blocked move into wall must not change cell"
+	elif player.facing_direction != Vector2i.LEFT or not player.is_sprite_flipped_h():
+		message = "Blocked move LEFT must update facing_direction and flip sprite horizontally"
+	elif player.get_aim_direction() != Vector2i.LEFT:
+		message = "Blocked move LEFT must update aim direction immediately"
+	elif player.get_redraw_request_count() <= redraws_before_wall:
+		message = "try_move() must schedule queue_redraw() immediately when blocked by a wall"
+	elif has_renderer and draw_count < 1:
+		message = "CanvasItem.draw must fire on next frame after blocked move LEFT"
+	elif left_points != player.get_facing_indicator_points(Vector2i.LEFT) or left_points[0].x >= 0.0:
+		message = "Blocked move LEFT must orient facing indicator geometry toward (-1, 0)"
+	else:
+		# Blocked by locked door at (2, 1) while facing RIGHT
+		draw_count = 0
+		var redraws_before_door: int = player.get_redraw_request_count()
+		var door_res: Dictionary = player.try_move(Vector2i.RIGHT)
+		await tree.process_frame
+		var right_points := player.get_facing_indicator_points()
+		if door_res.get("ok", true):
+			message = "Moving into locked door (2, 1) must be blocked"
+		elif player.cell != Vector2i(1, 1):
+			message = "Blocked move into locked door must not change cell"
+		elif player.facing_direction != Vector2i.RIGHT or player.is_sprite_flipped_h():
+			message = "Blocked move RIGHT must update facing_direction and unflip sprite horizontally"
+		elif player.get_aim_direction() != Vector2i.RIGHT:
+			message = "Blocked move RIGHT must update aim direction immediately"
+		elif player.get_redraw_request_count() <= redraws_before_door:
+			message = "try_move() must schedule queue_redraw() immediately when blocked by a locked door"
+		elif has_renderer and draw_count < 1:
+			message = "CanvasItem.draw must fire on next frame after blocked move RIGHT"
+		elif right_points != player.get_facing_indicator_points(Vector2i.RIGHT) or right_points[0].x <= 0.0 or right_points == left_points:
+			message = "Blocked move RIGHT must orient facing indicator geometry toward (1, 0) distinct from LEFT"
+
+	player.queue_free()
+	await tree.process_frame
+	return message
+
+
+func test_diagonal_los_ignores_occupied_side_enemy_but_blocks_on_wall_and_locked_door() -> String:
+	# Living enemy on adjacent orthogonal cell (2, 1) must NOT block diagonal LOS to (2, 2).
+	var open_grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(open_grid)
+	player.set_facing_direction(Vector2i.UP)
+
+	var side_enemy := CombatDummyScript.new()
+	side_enemy.setup(Vector2i(2, 1), open_grid, 20)
+	var diag_target := CombatDummyScript.new()
+	diag_target.setup(Vector2i(2, 2), open_grid, 20)
+
+	# Movement blocker marks both enemy cells as occupied, while auto-target only considers diag_target
+	# (or side_enemy is farther/excluded) to isolate diagonal LOS to (2, 2).
+	var blocked_cells := {
+		Vector2i(2, 1): true,
+		Vector2i(2, 2): true,
+	}
+	player.set_cell_blocked_checker(func(c: Vector2i) -> bool: return blocked_cells.has(c))
+	player.set_target_provider(func() -> Array: return [diag_target])
+
+	var locked := player.get_locked_target()
+	var aim := player.get_aim_direction()
+	var message := ""
+	if locked != diag_target:
+		message = "Living enemy on orthogonal side cell (2, 1) must not block diagonal LOS to (2, 2)"
+	elif aim != Vector2i(1, 1):
+		message = "Diagonal auto-target should aim (1, 1) past occupied side cell, got %s" % str(aim)
+
+	side_enemy.free()
+	diag_target.free()
+	player.free()
+	if not message.is_empty():
+		return message
+
+	# Static wall on orthogonal side cell (2, 1) MUST block diagonal LOS to (2, 2).
+	var walled_grid := _open_grid(8, 8, [Vector2i(2, 1)])
+	var player_wall: Player = PlayerScript.new()
+	player_wall.setup(walled_grid)
+	player_wall.set_facing_direction(Vector2i.UP)
+	var wall_diag_target := CombatDummyScript.new()
+	wall_diag_target.setup(Vector2i(2, 2), walled_grid, 20)
+	player_wall.set_target_provider(func() -> Array: return [wall_diag_target])
+
+	if player_wall.get_locked_target() != null:
+		message = "Static wall on orthogonal side cell (2, 1) must block diagonal LOS to (2, 2)"
+
+	wall_diag_target.free()
+	player_wall.free()
+	if not message.is_empty():
+		return message
+
+	# Locked door on orthogonal side cell (1, 2) MUST block diagonal LOS to (2, 2).
+	var door_grid := _open_grid(8, 8)
+	door_grid.set_cell_locked(Vector2i(1, 2), true)
+	var player_door: Player = PlayerScript.new()
+	player_door.setup(door_grid)
+	player_door.set_facing_direction(Vector2i.UP)
+	var door_diag_target := CombatDummyScript.new()
+	door_diag_target.setup(Vector2i(2, 2), door_grid, 20)
+	player_door.set_target_provider(func() -> Array: return [door_diag_target])
+
+	if player_door.get_locked_target() != null:
+		message = "Locked door on orthogonal side cell (1, 2) must block diagonal LOS to (2, 2)"
+
+	door_diag_target.free()
+	player_door.free()
+	return message
+
+
+func test_diagonal_projectile_hits_target_past_occupied_side_cell_but_blocks_on_wall() -> String:
+	# Case 1: Adjacent orthogonal cell (2, 1) is occupied by another enemy (not a wall).
+	# Diagonal shot toward (2, 2) must NOT be blocked by the enemy at (2, 1).
+	var open_grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(open_grid)
+	player.auto_target_enabled = false
+	player.set_facing_direction(Vector2i(1, 1))
+
+	var enemy_side := CombatDummyScript.new()
+	enemy_side.setup(Vector2i(2, 1), open_grid, 20)
+	var enemy_diag := CombatDummyScript.new()
+	enemy_diag.setup(Vector2i(2, 2), open_grid, 20)
+
+	var targets_by_cell := {
+		Vector2i(2, 1): enemy_side,
+		Vector2i(2, 2): enemy_diag,
+	}
+	player.set_cell_blocked_checker(func(c: Vector2i) -> bool: return targets_by_cell.has(c))
+	player.setup_combat(null, func(c: Vector2i) -> Node: return targets_by_cell.get(c, null))
+
+	var fire_res: Dictionary = player.fire_projectile()
+	var proj: Node2D = fire_res.get("projectile", null)
+	var hit_obstacle_cells: Array = []
+	if proj != null:
+		proj.hit_obstacle.connect(func(c: Vector2i) -> void: hit_obstacle_cells.append(c))
+		proj.advance(0.5)
+
+	var message := ""
+	if not fire_res.get("ok", false) or proj == null:
+		message = "Diagonal projectile should fire successfully"
+	elif not hit_obstacle_cells.is_empty():
+		message = "Diagonal projectile must not treat occupied orthogonal side enemy as a wall, got %s" % str(hit_obstacle_cells)
+	elif enemy_diag.get_current_hp() >= 20:
+		message = "Diagonal projectile must hit target at destination cell (2, 2)"
+	elif enemy_side.get_current_hp() != 20:
+		message = "Diagonal projectile must not damage unrelated enemy on side cell (2, 1)"
+
+	if proj != null and is_instance_valid(proj):
+		proj.free()
+	enemy_side.free()
+	enemy_diag.free()
+	player.free()
+	if not message.is_empty():
+		return message
+
+	# Case 2: Adjacent orthogonal cell (2, 1) is a static wall.
+	# Diagonal shot toward (2, 2) must still be blocked by corner-cutting prevention.
+	var walled_grid := _open_grid(8, 8, [Vector2i(2, 1)])
+	var player2: Player = PlayerScript.new()
+	player2.setup(walled_grid)
+	player2.auto_target_enabled = false
+	player2.set_facing_direction(Vector2i(1, 1))
+
+	var enemy_behind_corner := CombatDummyScript.new()
+	enemy_behind_corner.setup(Vector2i(2, 2), walled_grid, 20)
+	player2.set_cell_blocked_checker(func(c: Vector2i) -> bool: return c == Vector2i(2, 2))
+	player2.setup_combat(null, func(c: Vector2i) -> Node: return enemy_behind_corner if c == Vector2i(2, 2) else null)
+
+	var fire_res2: Dictionary = player2.fire_projectile()
+	var proj2: Node2D = fire_res2.get("projectile", null)
+	var wall_hits: Array = []
+	if proj2 != null:
+		proj2.hit_obstacle.connect(func(c: Vector2i) -> void: wall_hits.append(c))
+		proj2.advance(0.5)
+
+	if not fire_res2.get("ok", false) or proj2 == null:
+		message = "Diagonal projectile against wall corner should still fire"
+	elif wall_hits.is_empty():
+		message = "Diagonal projectile must still be blocked by static wall at side cell (2, 1)"
+	elif enemy_behind_corner.get_current_hp() != 20:
+		message = "Diagonal projectile blocked by wall corner must not hit target at (2, 2)"
+
+	if proj2 != null and is_instance_valid(proj2):
+		proj2.free()
+	enemy_behind_corner.free()
+	player2.free()
+	return message
+
+
+func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
+	var grid := _open_grid(10, 10)
+	var combat := CombatManagerScript.new()
+	var hud: HUD = preload("res://scenes/hud/hud.tscn").instantiate()
+	var run_manager := preload("res://scripts/run_management/run_manager.gd").new()
+	var item_db := preload("res://scripts/inventory/item_database.gd").new()
+	var inventory := preload("res://scripts/inventory/inventory_manager.gd").new(item_db, run_manager)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var equipment := preload("res://scripts/inventory/equipment_manager.gd").new(item_db, inventory, run_manager, player)
+	hud.setup(player, equipment, inventory, run_manager, combat)
+
+	var dummy := CombatDummyScript.new()
+	dummy.setup(Vector2i(4, 1), grid, 20)
+	var targets: Array = [dummy]
+	player.set_target_provider(func() -> Array: return targets)
+
+	var reticle_on_locked: bool = player.has_lock_on_reticle()
+	var reticle_cell: Vector2i = player.get_lock_on_reticle_cell()
+
+	var fire_res: Dictionary = player.fire_projectile(combat)
+	var proj: Node = fire_res.get("projectile", null)
+	var flash_after_bow: float = player._attack_flash_timer
+	var attack_label: Label = hud.get_node("MarginContainer/VBoxContainer/AttackLabel")
+	var shoot_text: String = attack_label.text
+
+	dummy.take_damage(20, player)
+	player.update_aim()
+	var reticle_after_death: bool = player.has_lock_on_reticle()
+
+	player.take_damage(10)
+	var alpha_on_hit: float = player.modulate.a
+	player._process(0.6)
+	var alpha_after_iframes: float = player.modulate.a
+
+	var message := ""
+	if not reticle_on_locked or reticle_cell != Vector2i(4, 1):
+		message = "Lock-on reticle should be active on dummy at (4, 1), got active=%s cell=%s" % [str(reticle_on_locked), str(reticle_cell)]
+	elif flash_after_bow != 0.0:
+		message = "Ranged bow attack must not trigger red melee flash, got timer=%f" % flash_after_bow
+	elif not attack_label.visible or shoot_text != "Attack: Shoot":
+		message = "HUD should display 'Attack: Shoot' on bow fire, got '%s'" % shoot_text
+	elif reticle_after_death:
+		message = "Lock-on reticle must hide when locked target dies"
+	elif alpha_on_hit >= 0.5:
+		message = "Player alpha must visibly pulse below 0.5 during i-frames, got %f" % alpha_on_hit
+	elif not is_equal_approx(alpha_after_iframes, 1.0):
+		message = "Player alpha must reset cleanly to 1.0 after i-frames expire, got %f" % alpha_after_iframes
+
+	if proj != null and is_instance_valid(proj):
+		proj.free()
+	dummy.free()
+	hud.free()
+	player.free()
+	run_manager.free()
+	combat.free()
 	return message

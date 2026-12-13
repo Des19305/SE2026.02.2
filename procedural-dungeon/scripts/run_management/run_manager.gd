@@ -7,23 +7,42 @@ extends Node
 
 signal run_started(seed: int, dungeon: Dictionary)
 signal run_ended(won: bool, reason: String)
+## A later floor of the current run was generated (floor 1 comes with
+## run_started). [param floor_seed] is SeedUtils.floor_seed(run seed, floor).
+signal floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary)
 
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
+## Chest actions kept in a record's "actions" list (see record_action).
+const ACTION_TYPES := ["take", "offer", "take_all"]
 ## Same value as the generator, so a run record always names the algorithm
 ## that produced its layout (review on PR #6: one source for the version).
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
+## Config key "floors": how many floors a run has (boss of each floor opens
+## the stairs to the next one; the last boss wins the run). Missing = 1, so
+## configs and run records from before floors existed keep one floor.
+const FLOORS_KEY := "floors"
+const MAX_FLOORS := 9
 
 var records_dir := "user://runs"
 ## Returns the current Unix time in seconds; replaceable in tests.
 var clock: Callable = func() -> int: return int(Time.get_unix_time_from_system())
 var current_run := {}
 var last_run := {}
+var replay_source_record := {}
+var _replay_source_override := {}
+## Floor of the current run (1-based); 0 when no run has started.
+var current_floor := 0
+
+
+func _ready() -> void:
+	load_last_run()
 
 
 func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
@@ -39,14 +58,70 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return _rejected(run_seed, generated["error"])
 
 	var record := _new_record(run_seed, run_config, clock.call())
-	var save_error := _repository().save_new_run(record)
+	var is_replay_start: bool = not _replay_source_override.is_empty()
+	var save_error := _repository().save_new_run(record, not is_replay_start)
 	if save_error != "":
 		return _rejected(run_seed, save_error)
 
 	current_run = record
-	last_run = record
+	current_floor = 1
+	if not is_replay_start:
+		last_run = record
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}
+
+
+## Number of floors of the current run (config key "floors", default 1).
+func get_floor_count() -> int:
+	return floor_count_of(current_run.get("config", {}))
+
+
+static func floor_count_of(config: Dictionary) -> int:
+	return clampi(int(config.get(FLOORS_KEY, 1)), 1, MAX_FLOORS)
+
+
+## True while the current run is on its last floor (its boss ends the run).
+func is_last_floor() -> bool:
+	return current_floor >= get_floor_count()
+
+
+## Generates the next floor of the run in progress from
+## SeedUtils.floor_seed(run seed, floor) and floor_config(), stores the floor
+## in the record and emits floor_started. Called when the player takes the
+## stairs; inputs keep being recorded on the same tick timeline, so replay
+## reaches the same floors. Returns {"ok", "error", "floor", "seed", "dungeon"}.
+func start_next_floor() -> Dictionary:
+	var fail := {"ok": false, "error": "", "floor": current_floor, "seed": 0, "dungeon": {}}
+	if current_run.get("status", "") != "in_progress":
+		fail["error"] = "No run in progress"
+		return fail
+	if is_last_floor():
+		fail["error"] = "Already on the last floor"
+		return fail
+	var next_floor := current_floor + 1
+	var next_seed := SeedUtils.floor_seed(int(current_run["seed"]), next_floor)
+	var generated := _generate_valid_dungeon(next_seed, floor_config(current_run["config"], next_floor))
+	if generated["error"] != "":
+		fail["error"] = generated["error"]
+		return fail
+	current_floor = next_floor
+	current_run["floor"] = next_floor
+	floor_started.emit(next_floor, next_seed, generated["dungeon"])
+	return {"ok": true, "error": "", "floor": next_floor, "seed": next_seed, "dungeon": generated["dungeon"]}
+
+
+## Generation config of floor [param floor_number]: room-grid floors get one
+## more room per floor (min and max), capped by the grid. Floor 1 is the run
+## config unchanged.
+static func floor_config(config: Dictionary, floor_number: int) -> Dictionary:
+	var floor_cfg := config.duplicate(true)
+	if floor_number <= 1 or floor_cfg.get("layout", "") != RoomGridGenerator.LAYOUT:
+		return floor_cfg
+	var extra := floor_number - 1
+	var slots: int = int(floor_cfg["grid_cols"]) * int(floor_cfg["grid_rows"])
+	floor_cfg["max_rooms"] = mini(int(floor_cfg["max_rooms"]) + extra, slots)
+	floor_cfg["min_rooms"] = mini(int(floor_cfg["min_rooms"]) + extra, int(floor_cfg["max_rooms"]))
+	return floor_cfg
 
 
 ## Starts a fresh run with the previous run's seed and configuration.
@@ -54,7 +129,229 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 func replay_last_run() -> Dictionary:
 	if last_run.is_empty():
 		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
-	return start_new_run(last_run["seed"], last_run["config"])
+	var validation: Dictionary = validate_replay_record(last_run)
+	if not bool(validation.get("ok", false)):
+		return {
+			"ok": false,
+			"error": str(validation.get("error", "Invalid replay record")),
+			"seed": int(last_run.get("seed", 0)),
+			"dungeon": {},
+		}
+	replay_source_record = last_run.duplicate(true)
+	_replay_source_override = replay_source_record
+	var replay_result: Dictionary = start_new_run(last_run["seed"], last_run["config"])
+	_replay_source_override = {}
+	if bool(replay_result.get("ok", false)):
+		replay_result["replay"] = true
+		replay_result["replay_source_run_id"] = replay_source_record.get("run_id", "")
+	return replay_result
+
+
+## Validates the completed record fields required to replay movement and attack inputs.
+func validate_replay_record(record: Dictionary) -> Dictionary:
+	if typeof(record) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "Invalid replay record: record must be a dictionary"}
+	if record.get("status", "") != "completed":
+		return {"ok": false, "error": "Invalid replay record: source run is not completed"}
+	if typeof(record.get("tick_rate")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: tick_rate must be an integer"}
+	if int(record["tick_rate"]) != 60:
+		return {"ok": false, "error": "Invalid replay record: tick_rate must be 60"}
+	if typeof(record.get("tick_count")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: tick_count must be an integer"}
+	var tick_count: int = int(record["tick_count"])
+	if tick_count < 0:
+		return {"ok": false, "error": "Invalid replay record: tick_count must not be negative"}
+	if not (record.get("inputs_by_tick") is Array):
+		return {"ok": false, "error": "Invalid replay record: inputs_by_tick must be an array"}
+	var inputs: Array = record["inputs_by_tick"]
+	if inputs.size() != tick_count:
+		return {"ok": false, "error": "Invalid replay record: inputs_by_tick length does not match tick_count"}
+
+	for tick in range(tick_count):
+		var entry: Variant = inputs[tick]
+		if not (entry is Dictionary):
+			return {"ok": false, "error": "Invalid replay record: input at tick %d must be a dictionary" % tick}
+		var move: Variant = entry.get("move")
+		if not (move is Dictionary):
+			return {"ok": false, "error": "Invalid replay record: move at tick %d must be a dictionary" % tick}
+		if typeof(move.get("x")) != TYPE_INT or typeof(move.get("y")) != TYPE_INT:
+			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be integers" % tick}
+		var move_x: int = int(move["x"])
+		var move_y: int = int(move["y"])
+		if absi(move_x) > 1 or absi(move_y) > 1:
+			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be in range -1..1" % tick}
+		if typeof(entry.get("attack")) != TYPE_BOOL:
+			return {"ok": false, "error": "Invalid replay record: attack at tick %d must be a boolean" % tick}
+
+	# "actions" is optional: records made before it existed have no chest actions.
+	var actions: Variant = record.get("actions", [])
+	if not (actions is Array):
+		return {"ok": false, "error": "Invalid replay record: actions must be an array"}
+	for i in (actions as Array).size():
+		if not _is_valid_action(actions[i], tick_count):
+			return {"ok": false, "error": "Invalid replay record: action %d is malformed" % i}
+
+	return {"ok": true, "error": ""}
+
+
+## Records a UI action that changes the run outside the per-tick input (taking
+## from a chest while the game is paused). [param action] keys: "type" (one of
+## ACTION_TYPES), "chest" (the chest's room index) and "index" (slot, -1 for
+## take_all). Replay applies it at the start of [param tick], before that tick's
+## input. Returns false and changes nothing when no run is in progress or the
+## action is malformed.
+func record_action(tick: int, action: Dictionary) -> bool:
+	if current_run.is_empty() or tick < 0:
+		return false
+	var normalized := {
+		"tick": tick,
+		"type": str(action.get("type", "")),
+		"chest": int(action.get("chest", -1)),
+		"index": int(action.get("index", -1)),
+	}
+	if not _is_valid_action(normalized, -1):
+		return false
+	var actions: Array = current_run.get("actions", []).duplicate(true)
+	actions.append(normalized)
+	current_run["actions"] = actions
+	return true
+
+
+## Actions of the record being replayed, in recorded order.
+func get_replay_actions() -> Array:
+	var source: Dictionary = replay_source_record if not replay_source_record.is_empty() else last_run
+	return source.get("actions", []).duplicate(true)
+
+
+## [param tick_count] -1 skips the upper bound (run still in progress).
+static func _is_valid_action(action: Variant, tick_count: int) -> bool:
+	if not (action is Dictionary):
+		return false
+	if not ACTION_TYPES.has(str(action.get("type", ""))):
+		return false
+	for key in ["tick", "chest", "index"]:
+		if not _is_whole_number(action.get(key)):
+			return false
+	var tick := int(action["tick"])
+	if tick < 0 or (tick_count >= 0 and tick >= tick_count):
+		return false
+	return int(action["chest"]) >= 0 and int(action["index"]) >= -1
+
+
+## JSON loads every number as float, so 3.0 counts as a whole number too.
+static func _is_whole_number(value: Variant) -> bool:
+	if typeof(value) == TYPE_INT:
+		return true
+	return typeof(value) == TYPE_FLOAT and is_equal_approx(value, roundf(value))
+
+
+## Records one normalized live/replay input snapshot at a fixed tick.
+## Returns false and leaves the run unchanged when no run is in progress or the
+## tick/input shape is invalid.
+func record_input(tick: int, input: Dictionary) -> bool:
+	if current_run.is_empty():
+		return false
+	if tick < 0 or not input is Dictionary:
+		return false
+
+	var movement: Variant = input.get("move", {})
+	var normalized_move := {"x": 0, "y": 0}
+	if movement is Dictionary:
+		normalized_move = {
+			"x": int(movement.get("x", 0)),
+			"y": int(movement.get("y", 0)),
+		}
+	elif movement is Vector2i:
+		normalized_move = {
+			"x": int((movement as Vector2i).x),
+			"y": int((movement as Vector2i).y),
+		}
+
+	var normalized := {
+		"move": normalized_move,
+		"attack": bool(input.get("attack", false)),
+	}
+	var inputs: Array = current_run.get("inputs_by_tick", []).duplicate(true)
+	if inputs.size() <= tick:
+		inputs.resize(tick + 1)
+		for index in range(tick + 1):
+			if index >= inputs.size():
+				continue
+			if not (inputs[index] is Dictionary):
+				inputs[index] = {
+					"move": {"x": 0, "y": 0},
+					"attack": false,
+				}
+	inputs[tick] = normalized
+	current_run["inputs_by_tick"] = inputs
+	current_run["tick_count"] = tick + 1
+	return true
+
+
+## Convenience API for callers that already have movement and attack-edge values.
+func record_tick_input(tick: int, movement: Vector2i, attack_pressed: bool = false) -> bool:
+	return record_input(
+		tick,
+		{
+			"move": {"x": movement.x, "y": movement.y},
+			"attack": attack_pressed,
+		}
+	)
+
+
+func get_replay_inputs() -> Array:
+	if not replay_source_record.is_empty():
+		return replay_source_record.get("inputs_by_tick", []).duplicate(true)
+	return last_run.get("inputs_by_tick", []).duplicate(true)
+
+
+func get_replay_source_record() -> Dictionary:
+	return replay_source_record.duplicate(true)
+
+
+func load_last_run() -> Dictionary:
+	if records_dir.is_empty():
+		return {"ok": false, "error": "Records directory is empty"}
+	var loaded: Dictionary = _repository().load_last_run()
+	if loaded.is_empty():
+		return {"ok": false, "error": "No saved run"}
+	if loaded.get("status", "") == "completed":
+		last_run = loaded
+	return {"ok": true, "error": "", "record": loaded}
+
+
+## Drops the run in progress without a result, e.g. when the player starts a
+## new game from the menu mid-run. The record is saved with status
+## "abandoned"; run_ended is not emitted, so no result popup appears, and an
+## abandoned run can never be replayed (validate_replay_record needs completed).
+## Returns {"ok": bool, "error": String}; ok with no run in progress.
+func abandon_run() -> Dictionary:
+	if current_run.is_empty():
+		return {"ok": true, "error": ""}
+	var abandoned := current_run.duplicate(true)
+	abandoned["status"] = "abandoned"
+	abandoned["won"] = false
+	abandoned["reason"] = "abandoned"
+	var save_error := _repository().update(abandoned)
+	if save_error != "":
+		return {"ok": false, "error": save_error}
+	if last_run.get("run_id", "") == abandoned["run_id"]:
+		last_run = abandoned
+	current_run = {}
+	return {"ok": true, "error": ""}
+
+
+## Undo for abandon_run() when the replacement run could not start: the
+## previous run continues in memory and is saved as in progress again.
+func restore_abandoned_run(record: Dictionary) -> void:
+	if record.is_empty() or not current_run.is_empty():
+		return
+	current_run = record.duplicate(true)
+	current_floor = int(current_run.get("floor", 1))
+	if last_run.get("run_id", "") == current_run.get("run_id", ""):
+		last_run = current_run
+	_repository().update(current_run)
 
 
 ## Marks the current run as completed. The run is only cleared and run_ended
@@ -65,6 +362,7 @@ func end_run(won: bool, reason: String) -> Dictionary:
 	if current_run.is_empty():
 		return {"ok": false, "error": "No run in progress"}
 	var finished := current_run.duplicate(true)
+	_trim_to_tick_count(finished)
 	finished["status"] = "completed"
 	finished["won"] = won
 	finished["reason"] = reason
@@ -75,6 +373,22 @@ func end_run(won: bool, reason: String) -> Dictionary:
 	last_run = finished
 	run_ended.emit(won, reason)
 	return {"ok": true, "error": ""}
+
+
+## A replay copies the source's inputs before it starts; if it ends sooner than
+## the source, the extra inputs (and actions) past tick_count are dropped so the
+## replay record itself passes validate_replay_record.
+static func _trim_to_tick_count(record: Dictionary) -> void:
+	var tick_count := int(record.get("tick_count", 0))
+	var inputs: Array = record.get("inputs_by_tick", [])
+	if inputs.size() > tick_count:
+		inputs.resize(tick_count)
+		record["inputs_by_tick"] = inputs
+	var kept: Array = []
+	for action in record.get("actions", []):
+		if action is Dictionary and int(action.get("tick", 0)) < tick_count:
+			kept.append(action)
+	record["actions"] = kept
 
 
 func _with_defaults(config: Dictionary) -> Dictionary:
@@ -105,8 +419,9 @@ func _generate_valid_dungeon(run_seed: int, run_config: Dictionary) -> Dictionar
 
 
 func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
-	return {
-		"run_id": "%d_%d" % [now, run_seed],
+	var run_id := "%d_%d" % [now, run_seed]
+	var record := {
+		"run_id": run_id,
 		"seed": run_seed,
 		"config": run_config,
 		"generation_version": _generation_version(run_config),
@@ -115,7 +430,24 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"status": "in_progress",
 		"won": false,
 		"reason": "",
+		"tick_rate": 60,
+		"tick_count": 0,
+		"inputs_by_tick": [],
+		"actions": [],
+		"replay_source_run_id": "",
+		"floor": 1,
 	}
+	if not _replay_source_override.is_empty():
+		record["run_id"] = "%s_replay_%s" % [
+			run_id,
+			str(_replay_source_override.get("run_id", "source")),
+		]
+		record["tick_rate"] = int(_replay_source_override.get("tick_rate", 60))
+		record["tick_count"] = int(_replay_source_override.get("tick_count", 0))
+		record["inputs_by_tick"] = _replay_source_override.get("inputs_by_tick", []).duplicate(true)
+		record["actions"] = _replay_source_override.get("actions", []).duplicate(true)
+		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
+	return record
 
 
 ## Version of the generator that the config selects (BSP or room-grid).

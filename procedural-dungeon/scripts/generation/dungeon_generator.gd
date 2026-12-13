@@ -9,14 +9,13 @@ const FLOOR := 1
 const DEFAULT_MAX_ATTEMPTS := 10
 ## Bump when a change can alter the layout produced for an existing seed + config.
 const GENERATOR_VERSION := 1
-## Retry k (0-based) seeds its RNG with seed + k * ATTEMPT_SEED_STRIDE, so every
+## Attempt k (0-based) seeds its RNG with seed + k * ATTEMPT_SEED_STRIDE, so every
 ## attempt is reproducible from the run seed alone.
 const ATTEMPT_SEED_STRIDE := 1_000_003
 
 ## Stable error codes (architecture.md §7.2); details go in error_message.
 const ERR_INVALID_CONFIG := "INVALID_CONFIG"
 const ERR_GENERATION_FAILED := "GENERATION_FAILED"
-const ERR_INVALID_DUNGEON := "INVALID_DUNGEON"
 
 const CONFIG_KEYS := ["width", "height", "min_rooms", "max_rooms", "min_room_size", "max_room_size"]
 const RESULT_KEYS := ["width", "height", "tiles", "rooms", "start_cell", "boss_cell"]

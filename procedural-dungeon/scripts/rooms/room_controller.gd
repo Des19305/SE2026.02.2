@@ -7,6 +7,7 @@ extends RefCounted
 ##   Player.moved(cell)        -> on_player_moved(cell)
 ##   enemy spawned in a room   -> register_enemy(id, room_index)
 ##   Enemy.died                -> on_enemy_died(id)
+##   room spawns more waves    -> hold_room_clear(i) ... release_room_clear(i)
 ##   DungeonGrid.is_walkable() is false on locked doors, so Player and Enemy
 ##   movement is blocked without either module knowing about rooms.
 
@@ -24,10 +25,19 @@ var rooms: Array = []
 var room_types: Array = []
 ## Array of Array[Vector2i]: door cells of each room.
 var room_doors: Array = []
+## Room-grid corridors: [{"rooms": [a, b], "rect": Rect2i, "horizontal": bool}].
+var corridors: Array = []
+## Door or corridor cell -> rooms it joins (sorted). Doors of shared-wall
+## layouts join two rooms; BSP doors list their one room.
+var _passage_rooms: Dictionary = {}
 var _states: Array = []
 var _current_room := -1
+var _player_cell := Vector2i(-1, -1)
+var _visited_rooms: Dictionary = {}
 var _enemy_room := {}
 var _living_by_room: Array = []
+## room_index -> true while Main still has an enemy wave to spawn there (#71).
+var _clear_held: Dictionary = {}
 
 
 ## [param dungeon] is a generator result, [param types] comes from
@@ -54,12 +64,28 @@ func setup(dungeon: Dictionary, new_grid: DungeonGrid, types: Array) -> Dictiona
 	var doors: Variant = dungeon.get("doors")
 	if not (doors is Array):
 		doors = find_doors(dungeon)
+	_passage_rooms = {}
 	for door in doors:
-		for room_index in door["rooms"]:
+		# Corridor doors name the room they open into: only that room's fight
+		# closes them. Shared-wall doors belong to both rooms.
+		var owners: Array = [door["room"]] if door.has("room") else door["rooms"]
+		for room_index in owners:
 			if not room_doors[room_index].has(door["cell"]):
 				room_doors[room_index].append(door["cell"])
+		_passage_rooms[door["cell"]] = _sorted(door["rooms"])
+	corridors = []
+	for corridor in dungeon.get("corridors", []):
+		corridors.append({"rooms": _sorted(corridor["rooms"]), "rect": corridor["rect"],
+			"horizontal": corridor.get("horizontal", true)})
+		var rect: Rect2i = corridor["rect"]
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				_passage_rooms[Vector2i(x, y)] = _sorted(corridor["rooms"])
 	_current_room = -1
+	_player_cell = Vector2i(-1, -1)
+	_visited_rooms.clear()
 	_enemy_room.clear()
+	_clear_held.clear()
 	return {"ok": true, "error": ""}
 
 
@@ -103,6 +129,14 @@ func get_current_room() -> int:
 	return _current_room
 
 
+func get_player_cell() -> Vector2i:
+	return _player_cell
+
+
+func has_visited_room(room_index: int) -> bool:
+	return _visited_rooms.has(room_index)
+
+
 func get_room_rect(room_index: int) -> Rect2i:
 	return Rect2i(rooms[room_index]["position"], rooms[room_index]["size"])
 
@@ -135,13 +169,34 @@ func get_neighbors(room_index: int) -> Array:
 	return result
 
 
-## Rooms a door cell belongs to (two for room-grid doors), in index order.
+## Rooms a door cell joins (two for room-grid doors), in index order.
 func rooms_of_door(cell: Vector2i) -> Array:
+	if is_door(cell) and _passage_rooms.has(cell):
+		return _passage_rooms[cell].duplicate()
 	var result: Array = []
 	for i in room_doors.size():
 		if room_doors[i].has(cell):
 			result.append(i)
 	return result
+
+
+## Rooms joined by the door or corridor at [param cell], in index order; empty
+## inside a room or a wall.
+func rooms_of_passage(cell: Vector2i) -> Array:
+	if is_corridor(cell):
+		return _passage_rooms[cell].duplicate()
+	return rooms_of_door(cell)
+
+
+## True on the floor between two doors of a room-grid corridor.
+func is_corridor(cell: Vector2i) -> bool:
+	return _passage_rooms.has(cell) and not is_door(cell)
+
+
+static func _sorted(values: Array) -> Array:
+	var copy := values.duplicate()
+	copy.sort()
+	return copy
 
 
 func is_door(cell: Vector2i) -> bool:
@@ -165,21 +220,49 @@ func on_enemy_died(enemy_id: int) -> void:
 	var room_index: int = _enemy_room[enemy_id]
 	_enemy_room.erase(enemy_id)
 	_living_by_room[room_index] = maxi(_living_by_room[room_index] - 1, 0)
-	if _living_by_room[room_index] == 0 and _states[room_index] == State.IN_COMBAT:
+	if _living_by_room[room_index] == 0 and _states[room_index] == State.IN_COMBAT \
+			and not _clear_held.has(room_index):
 		_clear_room(room_index)
 
 
+## Keeps [param room_index] from clearing while Main still has an enemy wave to
+## spawn there (issue #71). A flag, not a counter: holding twice is one hold.
+## While held, the last enemy dying does not open the doors, and entering the
+## room with no living enemy still locks it (START / TREASURE stay peaceful).
+func hold_room_clear(room_index: int) -> void:
+	if room_index < 0 or room_index >= rooms.size():
+		return
+	_clear_held[room_index] = true
+
+
+## Call after register_enemy() for every enemy of the last wave, in the same
+## tick (or when the remaining waves are dropped). If the room is in combat with
+## no living enemy left, it clears right away.
+func release_room_clear(room_index: int) -> void:
+	if not _clear_held.has(room_index):
+		return
+	_clear_held.erase(room_index)
+	if _states[room_index] == State.IN_COMBAT and _living_by_room[room_index] == 0:
+		_clear_room(room_index)
+
+
+func is_room_clear_held(room_index: int) -> bool:
+	return _clear_held.has(room_index)
+
+
 func on_player_moved(cell: Vector2i) -> void:
+	_player_cell = cell
 	var room_index := room_at(cell)
 	if room_index == -1 or room_index == _current_room:
 		return
 	_current_room = room_index
+	_visited_rooms[room_index] = true
 	room_entered.emit(room_index)
 	if _states[room_index] != State.UNVISITED:
 		return
 	var type: int = room_types[room_index]
 	var peaceful := type == RoomTypes.Type.START or type == RoomTypes.Type.TREASURE
-	if peaceful or _living_by_room[room_index] == 0:
+	if peaceful or (_living_by_room[room_index] == 0 and not _clear_held.has(room_index)):
 		_states[room_index] = State.CLEARED
 		room_cleared.emit(room_index)
 		return
@@ -201,6 +284,7 @@ func _clear_room(room_index: int) -> void:
 
 ## Marks all non-cleared rooms as CLEARED and clears all door locks (e.g. after Boss defeat).
 func unlock_all_rooms() -> void:
+	_clear_held.clear()
 	if grid != null:
 		grid.clear_locks()
 	for i in rooms.size():

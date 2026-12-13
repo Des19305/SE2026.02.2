@@ -23,6 +23,7 @@ const SMALL_CONFIG := {
 	"max_rooms": 8,
 }
 const PROPERTY_SEEDS := 1000
+const CORRIDOR_PROPERTY_SEEDS := 300
 
 
 func _layout_hash(dungeon: Dictionary) -> int:
@@ -125,8 +126,57 @@ func _property_problems(dungeon: Dictionary, config: Dictionary) -> Array:
 	var edges := 0
 	for list in dungeon["room_neighbors"]:
 		edges += list.size()
-	if dungeon["doors"].size() * 2 != edges:
+	var doors_per_edge := 2 * RoomGridGenerator.corridor_width(config) \
+		if RoomGridGenerator.corridor_length(config) > 0 else 1
+	if dungeon["doors"].size() * 2 != edges * doors_per_edge:
 		problems.append("door count %d does not match adjacency" % dungeon["doors"].size())
+	if RoomGridGenerator.corridor_length(config) > 0:
+		problems.append_array(_corridor_problems(dungeon, config))
+	return problems
+
+
+## Corridors: one per adjacent pair, exactly the configured size, closed by
+## walls on both long sides, and no floor outside rooms / corridors / doors.
+func _corridor_problems(dungeon: Dictionary, config: Dictionary) -> Array:
+	var problems: Array = []
+	var tiles: Array = dungeon["tiles"]
+	var edges := 0
+	for list in dungeon["room_neighbors"]:
+		edges += list.size()
+	if dungeon["corridors"].size() * 2 != edges:
+		problems.append("corridor count %d does not match adjacency" % dungeon["corridors"].size())
+	var known := {}
+	for room in dungeon["rooms"]:
+		var rect := Rect2i(room["position"], room["size"])
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				known[Vector2i(x, y)] = true
+	for door in dungeon["doors"]:
+		known[door["cell"]] = true
+	var length := RoomGridGenerator.corridor_length(config)
+	var lane := RoomGridGenerator.corridor_width(config)
+	for corridor in dungeon["corridors"]:
+		var rect: Rect2i = corridor["rect"]
+		var horizontal: bool = corridor["horizontal"]
+		var expected := Vector2i(length, lane) if horizontal else Vector2i(lane, length)
+		if rect.size != expected:
+			problems.append("corridor %s has size %s, expected %s" % [rect.position, rect.size, expected])
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				known[Vector2i(x, y)] = true
+		var side := Vector2i(0, 1) if horizontal else Vector2i(1, 0)
+		var along := rect.size.x if horizontal else rect.size.y
+		for k in along:
+			var first := rect.position + (Vector2i(k, 0) if horizontal else Vector2i(0, k))
+			var last := first + side * (lane - 1)
+			for wall in [first - side, last + side]:
+				if tiles[wall.y][wall.x] != RoomGridGenerator.WALL:
+					problems.append("corridor %s is open at %s" % [rect.position, wall])
+	for y in tiles.size():
+		for x in tiles[y].size():
+			if tiles[y][x] == RoomGridGenerator.FLOOR and not known.has(Vector2i(x, y)):
+				problems.append("stray floor tile at %s" % Vector2i(x, y))
+				return problems
 	return problems
 
 
@@ -173,7 +223,7 @@ func test_validator_rejects_door_between_distant_rooms() -> void:
 	check(not RoomGridGenerator.validate_dungeon(broken, CONFIG)["valid"], "validator must reject the door")
 
 
-func test_default_config_gives_four_to_five_rooms() -> void:
+func test_default_config_gives_seven_to_nine_rooms() -> void:
 	var counts := {}
 	for seed_value in 200:
 		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
@@ -183,4 +233,96 @@ func test_default_config_gives_four_to_five_rooms() -> void:
 			check(RoomGridGenerator.validate_dungeon(dungeon, RoomGridGenerator.DEFAULT_CONFIG)["valid"],
 				"default config seed %d should be valid" % seed_value)
 	for count in counts:
-		check(count >= 4 and count <= 5, "room count %d outside 4-5" % count)
+		check(count >= 7 and count <= 9, "room count %d outside 7-9" % count)
+
+
+func test_default_config_keeps_boss_at_least_three_rooms_away() -> void:
+	for seed_value in 200:
+		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		if not dungeon["ok"]:
+			continue
+		var boss_distance: int = dungeon["room_distance"][dungeon["boss_room"]]
+		check(boss_distance >= 3, "seed %d boss only %d rooms from start" % [seed_value, boss_distance])
+
+
+func test_validator_rejects_boss_closer_than_min_boss_distance() -> void:
+	var dungeon := RoomGridGenerator.generate_dungeon(42, RoomGridGenerator.DEFAULT_CONFIG)
+	var strict := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	strict["min_boss_distance"] = dungeon["room_distance"][dungeon["boss_room"]] + 1
+	check(not RoomGridGenerator.validate_dungeon(dungeon, strict)["valid"], "validator must enforce min_boss_distance")
+
+
+func test_config_without_min_boss_distance_keeps_old_layout() -> void:
+	var legacy := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	legacy.erase("min_boss_distance")
+	var with_zero := legacy.duplicate()
+	with_zero["min_boss_distance"] = 0
+	var a := RoomGridGenerator.generate_dungeon(77, legacy)
+	var b := RoomGridGenerator.generate_dungeon(77, with_zero)
+	check_eq(a["tiles"], b["tiles"], "missing min_boss_distance behaves like 0")
+
+
+func test_invalid_min_boss_distance_is_rejected() -> void:
+	var bad := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	bad["min_boss_distance"] = bad["min_rooms"]
+	check(RoomGridGenerator.check_config(bad) != "", "min_boss_distance >= min_rooms is rejected")
+
+
+func test_property_corridor_floors_are_valid() -> void:
+	var failures_found := 0
+	for seed_value in CORRIDOR_PROPERTY_SEEDS:
+		var config: Dictionary = RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+		if seed_value % 3 == 1:
+			config = CONFIG.duplicate()
+			config["corridor_length"] = 2
+			config["corridor_width"] = 1
+		elif seed_value % 3 == 2:
+			config = SMALL_CONFIG.duplicate()
+			config["corridor_length"] = 6
+			config["corridor_width"] = 3
+		var problems := _property_problems(RoomGridGenerator.generate_dungeon(seed_value, config), config)
+		if not problems.is_empty():
+			failures_found += 1
+			if failures_found <= 5:
+				check(false, "seed %d: %s" % [seed_value, "; ".join(problems)])
+	check_eq(failures_found, 0, "seeds violating corridor invariants")
+
+
+func test_corridors_keep_the_room_graph_of_the_seed() -> void:
+	# Corridors draw no random numbers: same rooms, boss and links as before.
+	var shared: Dictionary = RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	shared.erase("corridor_length")
+	shared.erase("corridor_width")
+	for seed_value in [1, 42, 321, 1000]:
+		var a := RoomGridGenerator.generate_dungeon(seed_value, shared)
+		var b := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		var slots_a: Array = a["rooms"].map(func(room: Dictionary) -> Vector2i: return room["slot"])
+		var slots_b: Array = b["rooms"].map(func(room: Dictionary) -> Vector2i: return room["slot"])
+		check_eq(slots_b, slots_a, "seed %d room slots" % seed_value)
+		check_eq(b["room_neighbors"], a["room_neighbors"], "seed %d room links" % seed_value)
+		check_eq(b["boss_room"], a["boss_room"], "seed %d boss room" % seed_value)
+		check(a["corridors"].is_empty(), "shared-wall floors have no corridors")
+
+
+func test_corridor_floor_has_separate_rooms_and_door_owners() -> void:
+	var dungeon := RoomGridGenerator.generate_dungeon(42, RoomGridGenerator.DEFAULT_CONFIG)
+	check(dungeon["ok"], "default floor generates")
+	var pitch: int = RoomGridGenerator.DEFAULT_CONFIG["room_width"] + RoomGridGenerator.DEFAULT_CONFIG["corridor_length"] + 2
+	check_eq(dungeon["width"], 4 * pitch + RoomGridGenerator.DEFAULT_CONFIG["room_width"] + 2, "width with corridors")
+	for door in dungeon["doors"]:
+		check(door["rooms"].has(door["room"]), "door %s owner is one of its rooms" % door["cell"])
+		var rect := Rect2i(dungeon["rooms"][door["room"]]["position"], dungeon["rooms"][door["room"]]["size"])
+		check(rect.grow(1).has_point(door["cell"]) and not rect.has_point(door["cell"]),
+			"door %s sits in the wall of room %d" % [door["cell"], door["room"]])
+
+
+func test_invalid_corridor_config_is_rejected() -> void:
+	var even := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	even["corridor_width"] = 2
+	check(RoomGridGenerator.check_config(even) != "", "even corridor width is rejected")
+	var wide := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	wide["corridor_width"] = RoomGridGenerator.DEFAULT_CONFIG["room_height"]
+	check(RoomGridGenerator.check_config(wide) != "", "corridor as wide as the room is rejected")
+	var negative := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	negative["corridor_length"] = -1
+	check(RoomGridGenerator.check_config(negative) != "", "negative corridor length is rejected")

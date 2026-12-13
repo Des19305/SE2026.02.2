@@ -1,0 +1,206 @@
+extends "res://tests/test_case.gd"
+## Multiple floors: the boss of a floor that is not the last opens stairs on
+## its cell; the stairs build the next floor from a seed derived from the run
+## seed; the boss of the last floor wins the run.
+
+const MainScene := preload("res://main.tscn")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
+const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
+
+var main: Main
+var records_dir: String
+
+
+func after_each() -> void:
+	if is_instance_valid(main):
+		main.queue_free()
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		_remove_dir(records_dir)
+	main = null
+
+
+func _start_main(run_seed: int, config: Dictionary = Main.DEFAULT_RUN_CONFIG) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	records_dir = "user://test_floors/%d" % Time.get_ticks_usec()
+	main = MainScene.instantiate() as Main
+	main.records_dir = records_dir
+	main.auto_start_run = false
+	tree.root.add_child(main)
+	await tree.process_frame
+	var result: Dictionary = main.start_run(run_seed, config)
+	check(bool(result.get("ok", false)), "run %d starts: %s" % [run_seed, result.get("error", "")])
+	await tree.process_frame
+
+
+func _kill_boss() -> void:
+	check(is_instance_valid(main.boss), "floor %d has a boss" % main.current_floor)
+	if is_instance_valid(main.boss):
+		var boss_cell: Vector2i = main.boss.get_cell()
+		for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+			var adj: Vector2i = boss_cell + dir
+			if main.dungeon_grid.is_walkable(adj) and main._get_attack_target_at_cell(adj) == null \
+					and main.room_controller.room_at(adj) == main.room_controller.room_at(boss_cell):
+				main.player.cell = adj
+				main.player.position = main.dungeon_grid.cell_center(adj)
+				main.player.facing_direction = boss_cell - adj
+				main.player.moved.emit(adj)
+				break
+		var res: Dictionary = main.combat_manager.resolve_attack(main.player, main.boss, main.boss.get_current_hp())
+		check(bool(res.get("ok", false)), "boss hit: %s" % res.get("error", ""))
+
+
+## Puts the player on the stairs and runs one fixed tick (the tick takes them).
+func _take_stairs() -> void:
+	var stairs: Vector2i = main.get_staircase_cell()
+	check(stairs.x >= 0, "stairs are open")
+	main.player.cell = stairs
+	main.player.position = main.dungeon_grid.cell_center(stairs)
+	main.player.moved.emit(stairs)
+	main.advance_fixed_tick()
+
+
+func test_floor_seed_is_run_seed_on_floor_one_and_derived_after() -> void:
+	for run_seed in [0, 42, 1000, SeedUtils.MAX_SEED]:
+		check_eq(SeedUtils.floor_seed(run_seed, 1), run_seed, "floor 1 keeps the run seed")
+		var second := SeedUtils.floor_seed(run_seed, 2)
+		var third := SeedUtils.floor_seed(run_seed, 3)
+		check(SeedUtils.is_valid_seed(second) and SeedUtils.is_valid_seed(third), "floor seeds are valid seeds")
+		check(second != run_seed and third != run_seed and second != third, "each floor gets its own seed")
+		check_eq(SeedUtils.floor_seed(run_seed, 2), second, "floor seed is deterministic")
+	check(SeedUtils.floor_seed(42, 2) != SeedUtils.floor_seed(43, 2), "different runs get different floors")
+
+
+func test_default_config_is_generator_default_plus_three_floors() -> void:
+	for key in RoomGridGenerator.DEFAULT_CONFIG:
+		check_eq(Main.DEFAULT_RUN_CONFIG.get(key), RoomGridGenerator.DEFAULT_CONFIG[key], "same %s as the generator" % key)
+	check_eq(Main.DEFAULT_RUN_CONFIG["floors"], 3, "default run has 3 floors")
+	check_eq(RunConfigValidator.validate(1, Main.DEFAULT_RUN_CONFIG), "", "default config is valid")
+
+
+func test_validator_checks_floors() -> void:
+	for bad in [0, 10, "3", 2.0]:
+		var config: Dictionary = Main.DEFAULT_RUN_CONFIG.duplicate()
+		config["floors"] = bad
+		check(RunConfigValidator.validate(1, config) != "", "floors = %s is rejected" % str(bad))
+	var no_floors: Dictionary = Main.DEFAULT_RUN_CONFIG.duplicate()
+	no_floors.erase("floors")
+	check_eq(RunConfigValidator.validate(1, no_floors), "", "floors is optional")
+	check_eq(RunManagerScript.floor_count_of(no_floors), 1, "missing floors means one floor (old records)")
+
+
+func test_floor_config_adds_one_room_per_floor() -> void:
+	var base: Dictionary = Main.DEFAULT_RUN_CONFIG
+	check_eq(RunManagerScript.floor_config(base, 1), base, "floor 1 uses the run config")
+	var third: Dictionary = RunManagerScript.floor_config(base, 3)
+	check_eq(third["min_rooms"], base["min_rooms"] + 2, "floor 3 min_rooms")
+	check_eq(third["max_rooms"], base["max_rooms"] + 2, "floor 3 max_rooms")
+	var huge: Dictionary = RunManagerScript.floor_config(base, 30)
+	check(huge["max_rooms"] <= base["grid_cols"] * base["grid_rows"], "rooms stay within the grid")
+	check(huge["min_rooms"] <= huge["max_rooms"], "min_rooms never exceeds max_rooms")
+
+
+func test_non_final_boss_opens_stairs_instead_of_winning() -> void:
+	await _start_main(42)
+	var ended: Array = []
+	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended.append([won, reason]))
+	check_eq(main.current_floor, 1, "run starts on floor 1")
+	check_eq(main.floor_count, 3, "default run has 3 floors")
+	check_eq(main.hud.get_floor_text(), "Floor 1/3", "HUD shows the floor")
+	var boss_cell: Vector2i = main.boss.get_cell()
+	_kill_boss()
+	check(ended.is_empty(), "floor 1 boss does not end the run")
+	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "run goes on")
+	check_eq(main.get_staircase_cell(), boss_cell, "stairs open on the boss cell")
+	check(main.room_controller.get_locked_cells().is_empty(), "doors unlock after the boss")
+
+
+func test_stairs_build_next_floor_and_keep_progress() -> void:
+	await _start_main(42)
+	var floor_events: Array = []
+	main.floor_changed.connect(func(f: int, n: int) -> void: floor_events.append([f, n]))
+	var floor_one_rooms: Array = main.room_controller.rooms.duplicate()
+	main.player.add_run_boon("attack_damage", 3)
+	main.room_reward_manager.add_coins(7)
+	main.player.take_damage(40, null)
+	var hp_before: int = main.player.get_current_hp()
+	var damage_before: int = main.player.get_attack_damage()
+	_kill_boss()
+	var tick_before: int = main.get_fixed_tick_count()
+	_take_stairs()
+	check_eq(main.current_floor, 2, "stairs lead to floor 2")
+	check_eq(main.run_manager.current_floor, 2, "RunManager tracks the floor")
+	check_eq(main.run_manager.current_run.get("floor", 0), 2, "record stores the floor")
+	check_eq(floor_events, [[2, 3]], "floor_changed fires once")
+	check_eq(main.get_fixed_tick_count(), tick_before + 1, "tick timeline continues (replay stays aligned)")
+	check_eq(main.get_staircase_cell(), Vector2i(-1, -1), "new floor starts without stairs")
+	check(main.room_controller.rooms != floor_one_rooms, "floor 2 has another layout")
+	check_eq(main.player.cell, main.dungeon_grid.start_cell, "player starts on the new start cell")
+	check_eq(main.player.get_attack_damage(), damage_before, "run boons carry over")
+	check_eq(main.room_reward_manager.coins, 7, "coins carry over")
+	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
+	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.5)), "floor 2 boss is tougher")
+	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
+
+
+func test_floors_are_reproducible_from_the_run_seed() -> void:
+	await _start_main(777)
+	_kill_boss()
+	_take_stairs()
+	var first_rooms: Array = main.room_controller.rooms.duplicate(true)
+	var first_boss: Vector2i = main.boss.get_cell()
+	main.run_manager.end_run(false, "test restart")
+	main.start_run(777, Main.DEFAULT_RUN_CONFIG)
+	_kill_boss()
+	_take_stairs()
+	check_eq(main.room_controller.rooms, first_rooms, "same seed gives the same floor 2")
+	check_eq(main.boss.get_cell(), first_boss, "same boss cell on floor 2")
+
+
+func test_last_floor_boss_wins_the_run() -> void:
+	await _start_main(42)
+	var ended: Array = []
+	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended.append([won, reason]))
+	for _floor in 2:
+		_kill_boss()
+		_take_stairs()
+	check_eq(main.current_floor, 3, "reached floor 3")
+	check(main.is_last_floor(), "floor 3 is the last")
+	_kill_boss()
+	check_eq(ended, [[true, "boss defeated"]], "last boss wins the run")
+	check_eq(main.get_staircase_cell(), Vector2i(-1, -1), "no stairs after the last boss")
+	check_eq(main.run_manager.last_run.get("floor", 0), 3, "record keeps the floor reached")
+
+
+func test_one_floor_config_still_wins_on_first_boss() -> void:
+	var config: Dictionary = Main.DEFAULT_RUN_CONFIG.duplicate()
+	config.erase("floors")
+	await _start_main(42, config)
+	var ended: Array = []
+	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended.append([won, reason]))
+	check_eq(main.hud.get_floor_text(), "", "one-floor runs show no floor counter")
+	_kill_boss()
+	check_eq(ended, [[true, "boss defeated"]], "configs without floors keep the old one-floor run")
+
+
+func test_player_death_on_floor_two_loses() -> void:
+	await _start_main(42)
+	_kill_boss()
+	_take_stairs()
+	var ended: Array = []
+	main.run_manager.run_ended.connect(func(won: bool, reason: String) -> void: ended.append([won, reason]))
+	main._on_player_died(null)
+	check_eq(ended, [[false, "player died"]], "dying on floor 2 ends the run as a defeat")
+
+
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file_name in dir.get_files():
+		dir.remove(file_name)
+	DirAccess.remove_absolute(path)

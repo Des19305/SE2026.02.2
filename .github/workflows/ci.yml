@@ -31,3 +31,23 @@ jobs:
       - name: Run automated test suite
         run: godot --headless --path . -s res://tests/run_tests.gd
         working-directory: procedural-dungeon
+
+      - name: Benchmark dungeon generation
+        id: benchmark
+        shell: bash
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/benchmark-data
+        run: |
+          set -euo pipefail
+          mkdir -p "$XDG_DATA_HOME"
+          godot --headless --path . -s res://tests/benchmark_dungeon_generation.gd -- --generator=all --seeds=200 --out=user://benchmark.json 2>&1 | tee "$XDG_DATA_HOME/benchmark.log"
+        working-directory: procedural-dungeon
+
+      - name: Upload dungeon benchmark output
+        if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dungeon-generation-benchmark
+          path: |
+            ${{ runner.temp }}/benchmark-data/benchmark.log
+            ${{ runner.temp }}/benchmark-data/**/benchmark.json

@@ -3,6 +3,9 @@ extends Node2D
 ## Reusable grid-based enemy actor (docs/architecture.md, section 7.4).
 
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
 signal died(source: Node)
@@ -33,10 +36,24 @@ const ARCHETYPE_STATS: Dictionary = {
 	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
 	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
 }
+## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
+const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
+const SPITTER_PROJECTILE_RANGE_CELLS: float = 4.0
+const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
+const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
+const VISUAL_BOB_AMPLITUDE: float = 1.5
+const VISUAL_BOB_FREQUENCY: float = 10.0
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
 const TEXT_COLOR := Color("#eceff4")
+const TELEGRAPH_COLOR := Color("#bf616a")
+const STUN_COLOR := Color("#ebcb8b")
+const STUNNED_BODY_COLOR := Color("#7b6a6d")
+const EXPLOSION_AREA_COLOR := Color("#d8a6ff")
+const TELEGRAPH_MAX_CELLS: int = 12
+const STUN_STAR_COUNT: int = 3
+const STUN_STAR_SPIN_SPEED: float = 6.0
 const EIGHT_DIRECTIONS: Array[Vector2i] = [
 	Vector2i.UP,
 	Vector2i.UP + Vector2i.RIGHT,
@@ -75,11 +92,73 @@ var _occupancy_checker: Callable = Callable()
 var _rusher_telegraph_timer: float = 0.0
 var _rusher_stun_timer: float = 0.0
 var _rusher_charge_direction: Vector2i = Vector2i.ZERO
+var _rusher_overlapping: bool = false
 var _exploder_warning_timer: float = 0.0
 var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
 var _damage_multiplier: float = 1.0
 var _pool_damage_multiplier: float = 1.0
+var _anim_time: float = 0.0
+var _anim_frame: int = 0
+var _facing_left: bool = false
+var _sprite_sheet: Texture2D = null
+var _fixed_tick_managed: bool = false
+var _room_locked: bool = false
+var _room_player_present: bool = false
+var _visual_sprite: Sprite2D = null
+var _visual_world_position: Vector2 = Vector2.ZERO
+var _visual_move_from: Vector2 = Vector2.ZERO
+var _visual_move_to: Vector2 = Vector2.ZERO
+var _visual_move_elapsed: float = 0.0
+var _visual_move_duration: float = 0.0
+var _visual_move_active: bool = false
+var _visual_bob_time: float = 0.0
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
+	_ensure_visual_sprite()
+
+
+func _ensure_visual_sprite() -> void:
+	if _visual_sprite != null and is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite = Sprite2D.new()
+	_visual_sprite.name = "VisualSprite"
+	_visual_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_visual_sprite.centered = true
+	add_child(_visual_sprite)
+
+
+func _update_visual_sprite() -> void:
+	if _visual_sprite == null or not is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite.texture = _sprite_sheet
+	if _sprite_sheet == null:
+		return
+	var frames := _get_archetype_frames()
+	var region: Rect2 = frames[_anim_frame % frames.size()]
+	var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
+	var mod := Color.WHITE
+	if _state == State.WARNING and _exploder_warning_flash_visible:
+		mod = Color(1.6, 0.7, 1.6, 1.0)
+	elif _state == State.TELEGRAPH:
+		mod = Color(1.4, 0.75, 0.55, 1.0)
+	_visual_sprite.region_enabled = true
+	_visual_sprite.region_rect = region
+	_visual_sprite.flip_h = _facing_left
+	_visual_sprite.scale = Vector2(scale_factor, scale_factor)
+	_visual_sprite.modulate = mod
+	var draw_size := region.size * scale_factor
+	var base_position := Vector2(
+		0.0,
+		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
+	)
+	var bob_offset := _get_visual_bob_offset()
+	_visual_sprite.position = base_position \
+		+ (_visual_world_position - position) \
+		+ Vector2(0.0, bob_offset)
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -115,7 +194,9 @@ func setup(
 	_exploder_warning_flash_visible = false
 	_damage_multiplier = 1.0
 	_pool_damage_multiplier = 1.0
-	facing_direction = Vector2i.DOWN
+	_room_locked = false
+	_room_player_present = false
+	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_damage = BASE_ATTACK_DAMAGE
@@ -123,6 +204,15 @@ func setup(
 	_move_interval = MOVE_INTERVAL
 	_attack_interval = ATTACK_INTERVAL
 	position = grid.cell_center(cell)
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	_ensure_visual_sprite()
+	_visual_world_position = position
+	_visual_move_active = false
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = 0.0
+	_visual_bob_time = 0.0
+	_update_visual_sprite()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -265,6 +355,18 @@ func get_move_cooldown() -> float:
 	return _move_cooldown
 
 
+## Applies room-lock aggression state without changing CHARGING or STUNNED behavior.
+func set_room_lock_aggro(room_locked: bool, player_present: bool) -> void:
+	_room_locked = room_locked
+	_room_player_present = player_present
+	if _room_locked and _room_player_present and _state == State.IDLE:
+		_enter_aggro()
+
+
+func _should_force_room_aggro() -> bool:
+	return _room_locked and _room_player_present
+
+
 func is_initialized() -> bool:
 	return _initialized
 
@@ -319,9 +421,86 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	_sync_visual_position_after_external_reset()
+	_update_visual_move(delta)
+	_update_visual_sprite()
+	# Preserve direct step behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		step_ai(delta)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
 	if not _initialized or _is_dead or _player == null:
 		return
+	_anim_time += delta
+	var next_frame := int(floor(_anim_time * ANIM_FPS)) % 4
+	if next_frame != _anim_frame:
+		_anim_frame = next_frame
+		queue_redraw()
+	_update_visual_sprite()
 	step_ai(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
+
+
+func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: float) -> void:
+	_visual_move_from = from_world - Vector2(0.0, _get_visual_bob_offset())
+	_visual_move_to = target_world
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = maxf(duration, 0.001)
+	_visual_move_active = true
+	_visual_world_position = _visual_move_from
+	_update_visual_sprite()
+
+
+func _update_visual_move(delta: float) -> void:
+	if _visual_move_active:
+		_visual_move_elapsed = minf(_visual_move_elapsed + delta, _visual_move_duration)
+		var ratio := _visual_move_elapsed / _visual_move_duration
+		_visual_world_position = _visual_move_from.lerp(_visual_move_to, ratio)
+		if ratio >= 1.0:
+			_visual_world_position = _visual_move_to
+			_visual_move_active = false
+			_visual_bob_time = 0.0
+	if _visual_move_active:
+		_visual_bob_time += delta
+	elif _visual_bob_time != 0.0:
+		_visual_bob_time = 0.0
+	if _visual_move_active:
+		queue_redraw()
+
+
+func _get_visual_bob_offset() -> float:
+	if _visual_move_active:
+		return sin(_visual_bob_time * TAU * VISUAL_BOB_FREQUENCY) * VISUAL_BOB_AMPLITUDE
+	return 0.0
+
+
+func _get_rendered_movement_world_position() -> Vector2:
+	return _visual_world_position + Vector2(0.0, _get_visual_bob_offset())
+
+
+func _get_visual_health_bar_offset() -> Vector2:
+	return (
+		_visual_world_position - position
+		+ Vector2(0.0, _get_visual_bob_offset())
+	)
+
+
+func _sync_visual_position_after_external_reset() -> void:
+	if _visual_move_active:
+		if position != _visual_move_to:
+			_visual_world_position = position
+			_visual_move_active = false
+			_visual_move_elapsed = 0.0
+			_visual_move_duration = 0.0
+			_visual_bob_time = 0.0
+	elif _visual_world_position != position:
+		_visual_world_position = position
+		_visual_bob_time = 0.0
 
 
 ## Advances enemy AI by delta seconds: detection, sticky aggro, grid pursuit, and melee attack.
@@ -461,21 +640,10 @@ func _step_spitter(
 
 	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
-		facing_direction = _closest_eight_direction(player_cell)
+		_set_facing(_closest_eight_direction(player_cell))
 		queue_redraw()
-		if _attack_cooldown <= 0.0:
-			var active_combat: Node = (
-				combat_manager_override if combat_manager_override != null else _combat_manager
-			)
-			if active_combat != null and active_combat.has_method("resolve_attack"):
-				var res: Dictionary = active_combat.resolve_attack(
-					self,
-					target_player,
-					get_attack_damage()
-				)
-				if res.get("ok", false):
-					_attack_cooldown = _attack_interval
-					attacked.emit(target_player, int(res.get("damage", get_attack_damage())))
+		if _attack_cooldown <= 0.0 and _fire_spitter_projectile(target_player, combat_manager_override):
+			_attack_cooldown = _attack_interval
 		return
 
 	if _move_cooldown <= 0.0:
@@ -484,6 +652,50 @@ func _step_spitter(
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
 		_try_step_toward(player_cell, occ_checker)
+
+
+## Launches a visible, dodgeable projectile along facing_direction. The shot
+## only damages the Player; it flies on if the Player has stepped aside.
+## Returns false when nothing was fired (no parent node to hold the projectile).
+func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node) -> bool:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return false
+	var active_combat: Node = (
+		combat_manager_override if combat_manager_override != null else _combat_manager
+	)
+	var projectile: Projectile = ProjectileScript.new()
+	var setup_result: Dictionary = projectile.setup(
+		self,
+		facing_direction,
+		grid,
+		active_combat,
+		get_attack_damage(),
+		SPITTER_PROJECTILE_RANGE_CELLS,
+		Callable(self, "_projectile_target_at").bind(target_player)
+	)
+	if not setup_result.get("ok", false):
+		projectile.free()
+		return false
+	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.modulate = ENEMY_PROJECTILE_COLOR
+	projectile.hit_target.connect(_on_projectile_hit_target)
+	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
+	parent_node.add_child(projectile)
+	return true
+
+
+func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
+	if target_player == null or not is_instance_valid(target_player):
+		return null
+	if _read_entity_cell(target_player) != target_cell:
+		return null
+	return target_player
+
+
+func _on_projectile_hit_target(target: Node, result: Dictionary) -> void:
+	if result.get("ok", false):
+		attacked.emit(target, int(result.get("damage", 0)))
 
 
 func _step_rusher(
@@ -495,8 +707,11 @@ func _step_rusher(
 ) -> void:
 	if _state == State.STUNNED:
 		_rusher_stun_timer = maxf(_rusher_stun_timer - delta, 0.0)
+		queue_redraw()
 		if _rusher_stun_timer <= 0.0:
-			_state = State.IDLE
+			# It was already hunting the Player; dropping to IDLE would leave it
+			# stuck whenever the Player is outside the detection range.
+			_state = State.AGGRO
 			queue_redraw()
 		return
 
@@ -510,6 +725,9 @@ func _step_rusher(
 
 	if _state == State.CHARGING:
 		if _move_cooldown <= 0.0:
+			var occ_checker: Callable = (
+				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+			)
 			var next_cell: Vector2i = cell + _rusher_charge_direction
 			if target_player != null and is_instance_valid(target_player):
 				var target_cell: Vector2i = _read_entity_cell(target_player)
@@ -523,24 +741,21 @@ func _step_rusher(
 							target_player,
 							get_attack_damage()
 						)
-					_begin_rusher_stun()
+					_end_rusher_charge(occ_checker)
 					return
 
 			if not grid.is_walkable(next_cell):
-				_begin_rusher_stun()
+				_end_rusher_charge(occ_checker)
 				return
 
-			var occ_checker: Callable = (
-				occupancy_override if occupancy_override.is_valid() else _occupancy_checker
-			)
-			if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
-				_begin_rusher_stun()
-				return
-
+			# Other entities do not block a charge; the rusher passes through them.
+			_rusher_overlapping = _is_cell_occupied(next_cell, occ_checker)
 			var old_cell := cell
 			cell = next_cell
-			facing_direction = _rusher_charge_direction
+			_set_facing(_rusher_charge_direction)
+			var from_visual_world := _get_rendered_movement_world_position()
 			position = grid.cell_center(cell)
+			_start_visual_move(from_visual_world, position, 0.05)
 			_move_cooldown = 0.05
 			queue_redraw()
 			moved.emit(old_cell, cell)
@@ -568,6 +783,8 @@ func _step_rusher(
 		if entering_aggro:
 			_enter_aggro()
 		_rusher_charge_direction = _direction_toward(player_cell)
+		_rusher_overlapping = false
+		_set_facing(_rusher_charge_direction)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
@@ -696,6 +913,7 @@ func _spawn_poison_pool() -> void:
 		"poison_pool_%d" % get_instance_id(),
 		_pool_damage_multiplier
 	)
+	pool.set_fixed_tick_managed(true)
 	get_parent().add_child(pool)
 
 
@@ -718,6 +936,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 	for dir in CARDINAL_DIRS:
 		if not preferred.has(dir):
 			preferred.append(dir)
+	preferred = _order_by_path(preferred, player_cell)
 
 	for dir in preferred:
 		var next_cell: Vector2i = cell + dir
@@ -730,8 +949,10 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 
 		var old_cell := cell
 		cell = next_cell
-		facing_direction = dir
+		_set_facing(dir)
+		var from_visual_world := _get_rendered_movement_world_position()
 		position = grid.cell_center(cell)
+		_start_visual_move(from_visual_world, position, _move_interval)
 		_move_cooldown = _move_interval
 		queue_redraw()
 		moved.emit(old_cell, cell)
@@ -740,13 +961,52 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 	return false
 
 
+## Max BFS cells explored per step; a 13x9 room plus its doorways is ~130.
+const PATH_SEARCH_LIMIT := 400
+
+
+## Moves the directions that lie on a shortest walkable path to the player to
+## the front, keeping their greedy order otherwise. In an open room this keeps
+## the old greedy step; behind a pillar or crate it walks around instead of
+## pushing into it. Pure function of the grid (no RNG), so replays match.
+func _order_by_path(dirs: Array[Vector2i], player_cell: Vector2i) -> Array[Vector2i]:
+	var dist := {player_cell: 0}
+	var queue: Array[Vector2i] = [player_cell]
+	var head := 0
+	while head < queue.size() and queue.size() < PATH_SEARCH_LIMIT and not dist.has(cell):
+		var current: Vector2i = queue[head]
+		head += 1
+		for dir in CARDINAL_DIRS:
+			var next: Vector2i = current + dir
+			if dist.has(next) or (next != cell and not grid.is_walkable(next)):
+				continue
+			dist[next] = dist[current] + 1
+			queue.append(next)
+	if not dist.has(cell):
+		return dirs
+	var on_path: Array[Vector2i] = []
+	var others: Array[Vector2i] = []
+	for dir in dirs:
+		if int(dist.get(cell + dir, 1 << 30)) < int(dist[cell]):
+			on_path.append(dir)
+		else:
+			others.append(dir)
+	return on_path + others
+
+
+func _set_facing(dir: Vector2i) -> void:
+	facing_direction = dir
+	if dir.x != 0:
+		_facing_left = dir.x < 0
+
+
 func _update_facing(target_cell: Vector2i) -> void:
 	var dx: int = target_cell.x - cell.x
 	var dy: int = target_cell.y - cell.y
 	if absi(dx) >= absi(dy) and dx != 0:
-		facing_direction = Vector2i(signi(dx), 0)
+		_set_facing(Vector2i(signi(dx), 0))
 	elif dy != 0:
-		facing_direction = Vector2i(0, signi(dy))
+		_set_facing(Vector2i(0, signi(dy)))
 
 
 func _read_entity_cell(entity: Node) -> Vector2i:
@@ -760,24 +1020,190 @@ func _read_entity_cell(entity: Node) -> Vector2i:
 	return Vector2i.ZERO
 
 
+## Cells a rusher's charge will cross, starting next to it. Only the Player and
+## non-walkable cells (walls, locked doors) stop a charge; other entities are
+## passed through. Capped at TELEGRAPH_MAX_CELLS.
+func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
+	var path: Array[Vector2i] = []
+	if grid == null or _rusher_charge_direction == Vector2i.ZERO:
+		return path
+	var target_player: Node = player_override if player_override != null else _player
+	var has_target: bool = target_player != null and is_instance_valid(target_player)
+	var target_cell: Vector2i = _read_entity_cell(target_player) if has_target else Vector2i.ZERO
+	var next_cell: Vector2i = cell + _rusher_charge_direction
+	while path.size() < TELEGRAPH_MAX_CELLS:
+		if has_target and next_cell == target_cell:
+			break
+		if not grid.is_walkable(next_cell):
+			break
+		path.append(next_cell)
+		next_cell += _rusher_charge_direction
+	return path
+
+
+## Ends a charge. If the rusher stopped on a cell shared with another entity, it
+## settles back along its charge line onto the nearest free cell so that no two
+## entities stay stacked.
+func _end_rusher_charge(occ_checker: Callable) -> void:
+	if _rusher_overlapping:
+		var back: Vector2i = -_rusher_charge_direction
+		var candidate: Vector2i = cell + back
+		for _step in TELEGRAPH_MAX_CELLS:
+			if not grid.is_walkable(candidate):
+				break
+			if not _is_cell_occupied(candidate, occ_checker):
+				var old_cell := cell
+				cell = candidate
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				break
+			candidate += back
+	_rusher_overlapping = false
+	_begin_rusher_stun()
+
+
+func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:
+	return occ_checker.is_valid() and bool(occ_checker.call(target_cell))
+
+
+func _draw_rusher_telegraph() -> void:
+	var path: Array[Vector2i] = get_rusher_charge_path()
+	if path.is_empty():
+		return
+	var progress: float = 1.0 - _rusher_telegraph_timer / RUSHER_TELEGRAPH_DURATION
+	var alpha: float = lerpf(0.25, 0.7, progress)
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var direction := Vector2(_rusher_charge_direction)
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var lane_color := Color(TELEGRAPH_COLOR, alpha * 0.4)
+	for path_cell in path:
+		var center: Vector2 = Vector2(path_cell - cell) * cell_size
+		draw_rect(
+			Rect2(center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size),
+			lane_color
+		)
+	var line_color := Color(TELEGRAPH_COLOR, alpha)
+	var tip: Vector2 = Vector2(path[path.size() - 1] - cell) * cell_size
+	draw_line(direction * (cell_size * 0.5), tip, line_color, 3.0)
+	var head_size: float = cell_size * 0.35
+	draw_colored_polygon(
+		PackedVector2Array([
+			tip + direction * (head_size * 0.5),
+			tip - direction * head_size + perpendicular * head_size * 0.7,
+			tip - direction * head_size - perpendicular * head_size * 0.7,
+		]),
+		line_color
+	)
+
+
+func _draw_stun_effect(side: float) -> void:
+	var radius: float = side * 0.45
+	var base_angle: float = (RUSHER_STUN_DURATION - _rusher_stun_timer) * STUN_STAR_SPIN_SPEED
+	var orbit_center := Vector2(0.0, -side * 0.65 - 14.0)
+	for i in STUN_STAR_COUNT:
+		var angle: float = base_angle + TAU * float(i) / float(STUN_STAR_COUNT)
+		var star_pos: Vector2 = orbit_center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.35)
+		draw_circle(star_pos, 3.0, STUN_COLOR)
+
+
+func _draw_explosion_warning() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var area := Rect2(Vector2.ONE * (-cell_size * 1.5), Vector2.ONE * (cell_size * 3.0))
+	var progress: float = 1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION
+	var fill_alpha: float = lerpf(0.12, 0.35, progress)
+	if _exploder_warning_flash_visible:
+		fill_alpha += 0.15
+	draw_rect(area, Color(EXPLOSION_AREA_COLOR, fill_alpha))
+	draw_rect(area, Color(EXPLOSION_AREA_COLOR, 0.9), false, 2.0)
+	draw_arc(Vector2.ZERO, cell_size * 1.5 * progress, 0.0, TAU, 32, Color(EXPLOSION_AREA_COLOR, 0.8), 2.0)
+func _get_archetype_frames() -> Array[Rect2]:
+	var moving := _state == State.AGGRO or _state == State.CHARGING
+	match _archetype:
+		Archetype.SPITTER:
+			return Atlas.NECROMANCER_FRAMES
+		Archetype.RUSHER:
+			return Atlas.WOGOL_RUN_FRAMES if moving else Atlas.WOGOL_IDLE_FRAMES
+		Archetype.POISON_SLIME:
+			return Atlas.SWAMPY_FRAMES
+		Archetype.EXPLODER:
+			return Atlas.CHORT_RUN_FRAMES if moving else Atlas.CHORT_IDLE_FRAMES
+		_:
+			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
+
+
+func _draw_atlas_sprite(region: Rect2, draw_size: Vector2, tint: Color = Color.WHITE) -> float:
+	var draw_position := Vector2(
+		-draw_size.x * 0.5,
+		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+	)
+	if _facing_left:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+	draw_texture_rect_region(_sprite_sheet, Rect2(draw_position, draw_size), region, tint)
+	if _facing_left:
+		draw_set_transform(Vector2.ZERO)
+	return draw_position.y
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
-	var side := DungeonGrid.CELL_SIZE * 0.6
-	var fill_color: Color = BODY_COLOR
-	if _state == State.AGGRO or _state == State.SHOOTING or _state == State.CHARGING:
-		fill_color = AGGRO_COLOR
+	if _sprite_sheet == null:
+		_sprite_sheet = Atlas.get_texture()
+	if _state == State.TELEGRAPH:
+		_draw_rusher_telegraph()
 	elif _state == State.WARNING:
-		fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
-	draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), fill_color)
+		_draw_explosion_warning()
+	var hp_y: float
+	var visual_offset := Vector2.ZERO
+	if _visual_sprite != null:
+		visual_offset = _get_visual_health_bar_offset()
+	if _sprite_sheet != null:
+		var frames := _get_archetype_frames()
+		var region: Rect2 = frames[_anim_frame % frames.size()]
+		var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
+		if _visual_sprite == null:
+			var mod := Color.WHITE
+			if _state == State.WARNING and _exploder_warning_flash_visible:
+				mod = Color(1.6, 0.7, 1.6, 1.0)
+			elif _state == State.TELEGRAPH:
+				mod = Color(1.4, 0.75, 0.55, 1.0)
+			elif _state == State.STUNNED:
+				mod = Color(0.6, 0.6, 0.75, 1.0)
+			hp_y = _draw_atlas_sprite(region, region.size * scale_factor, mod) - 3.0
+		else:
+			var draw_size := region.size * scale_factor
+			hp_y = float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y - 3.0
+	else:
+		var side := DungeonGrid.CELL_SIZE * 0.6
+		var fill_color: Color = BODY_COLOR
+		if _state == State.AGGRO or _state == State.SHOOTING or _state == State.CHARGING:
+			fill_color = AGGRO_COLOR
+		elif _state == State.WARNING:
+			fill_color = WARNING_COLOR if _exploder_warning_flash_visible else AGGRO_COLOR
+		elif _state == State.STUNNED:
+			fill_color = STUNNED_BODY_COLOR
+		draw_rect(
+			Rect2(
+				visual_offset + Vector2.ONE * (-side * 0.5),
+				Vector2.ONE * side
+			),
+			fill_color
+		)
+		hp_y = -side * 0.65
+	if _state == State.STUNNED:
+		_draw_stun_effect(DungeonGrid.CELL_SIZE * 0.6)
 	var font := ThemeDB.fallback_font
 	if font != null:
+		var label_width := float(DungeonGrid.CELL_SIZE)
 		draw_string(
 			font,
-			Vector2(-side * 0.5, -side * 0.65),
+			Vector2(
+				-label_width * 0.5 + visual_offset.x,
+				hp_y + visual_offset.y
+			),
 			"%d" % _current_hp,
 			HORIZONTAL_ALIGNMENT_CENTER,
-			side,
+			label_width,
 			12,
 			TEXT_COLOR
 		)
