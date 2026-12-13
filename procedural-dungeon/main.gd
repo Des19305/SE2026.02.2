@@ -123,6 +123,19 @@ var _live_input_override_direction: Vector2i = Vector2i.ZERO
 
 ## Config of the run started when the game opens: room-by-room layout.
 const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
+## Seed of the run started when main.tscn opens with no menu request.
+const DEFAULT_START_SEED := 42
+## Pass to start_run_with_seed() / queue_start_seed() to pick a random seed.
+const RANDOM_SEED := -1
+const _NO_QUEUED_SEED := -2
+
+## Start-menu hand-off (B1): queue_start_seed() before changing scene to
+## main.tscn; _ready() then starts that seed instead of DEFAULT_START_SEED.
+static var _queued_start_seed: int = _NO_QUEUED_SEED
+
+## When false, _ready() starts no run (a menu embedding main.tscn starts one
+## itself with start_run_with_seed()). A queued seed still starts.
+@export var auto_start_run := true
 ## BSP config kept for tests and for comparing the two layouts.
 const STARTUP_RUN_CONFIG := {
 	"width": 50,
@@ -242,7 +255,10 @@ func _ready() -> void:
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
 
-	start_run(42, DEFAULT_RUN_CONFIG)
+	if has_queued_start_seed():
+		start_run_with_seed(take_queued_start_seed())
+	elif auto_start_run:
+		start_run(DEFAULT_START_SEED, DEFAULT_RUN_CONFIG)
 
 
 func _input(event: InputEvent) -> void:
@@ -931,6 +947,68 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	_replay_inputs_by_tick.clear()
 	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
+
+
+## --- Seed API for the start menu -------------------------------------------
+## Starts a run on the default floor with [param run_seed]; RANDOM_SEED (or any
+## negative value) picks a random seed. A run already in progress is abandoned
+## first (no result popup, last_run untouched), so "New game" works mid-run.
+## Returns {"ok", "error", "seed", "dungeon"} like start_run(); on failure the
+## current run, if any, keeps going.
+func start_run_with_seed(run_seed: int = RANDOM_SEED) -> Dictionary:
+	if run_manager == null:
+		return {"ok": false, "error": "Production composition is not ready", "seed": run_seed, "dungeon": {}}
+	if run_seed < 0:
+		run_seed = SeedUtilsScript.new_seed()
+	if not SeedUtilsScript.is_valid_seed(run_seed):
+		return {"ok": false, "error": SeedUtilsScript.ERR_TOO_LARGE, "seed": run_seed, "dungeon": {}}
+	var previous_run: Dictionary = run_manager.current_run.duplicate(true)
+	if not previous_run.is_empty():
+		var abandon: Dictionary = run_manager.abandon_run()
+		if not bool(abandon.get("ok", false)):
+			return {"ok": false, "error": abandon.get("error", "Cannot abandon run"), "seed": run_seed, "dungeon": {}}
+	if is_inside_tree() and get_tree().paused:
+		get_tree().paused = false
+	var result := start_run(run_seed, DEFAULT_RUN_CONFIG)
+	if not bool(result.get("ok", false)) and not previous_run.is_empty():
+		run_manager.restore_abandoned_run(previous_run)
+	return result
+
+
+## Same as start_run_with_seed() but reads the seed the player typed in the
+## menu: empty text means a random seed; invalid text returns ok = false with
+## SeedUtils' error message and leaves the current run alone.
+func start_run_from_seed_text(text: String) -> Dictionary:
+	if text.strip_edges().is_empty():
+		return start_run_with_seed(RANDOM_SEED)
+	var parsed: Dictionary = SeedUtilsScript.parse_seed(text)
+	if not bool(parsed["ok"]):
+		return {"ok": false, "error": parsed["error"], "seed": 0, "dungeon": {}}
+	return start_run_with_seed(int(parsed["seed"]))
+
+
+## Seed of the run in progress, or -1 when none is running.
+func get_current_seed() -> int:
+	if run_manager == null or run_manager.current_run.is_empty():
+		return -1
+	return int(run_manager.current_run.get("seed", -1))
+
+
+## Menu scene: call before change_scene_to_file("res://main.tscn").
+## RANDOM_SEED queues a random seed (picked when the run starts).
+static func queue_start_seed(run_seed: int = RANDOM_SEED) -> void:
+	_queued_start_seed = maxi(run_seed, RANDOM_SEED)
+
+
+static func has_queued_start_seed() -> bool:
+	return _queued_start_seed != _NO_QUEUED_SEED
+
+
+## Returns the queued seed and clears it, so the next main.tscn starts normally.
+static func take_queued_start_seed() -> int:
+	var run_seed := _queued_start_seed
+	_queued_start_seed = _NO_QUEUED_SEED
+	return run_seed
 
 
 func replay_last_run() -> Dictionary:

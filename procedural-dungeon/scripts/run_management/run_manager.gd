@@ -195,6 +195,38 @@ func load_last_run() -> Dictionary:
 	return {"ok": true, "error": "", "record": loaded}
 
 
+## Drops the run in progress without a result, e.g. when the player starts a
+## new game from the menu mid-run. The record is saved with status
+## "abandoned"; run_ended is not emitted, so no result popup appears, and an
+## abandoned run can never be replayed (validate_replay_record needs completed).
+## Returns {"ok": bool, "error": String}; ok with no run in progress.
+func abandon_run() -> Dictionary:
+	if current_run.is_empty():
+		return {"ok": true, "error": ""}
+	var abandoned := current_run.duplicate(true)
+	abandoned["status"] = "abandoned"
+	abandoned["won"] = false
+	abandoned["reason"] = "abandoned"
+	var save_error := _repository().update(abandoned)
+	if save_error != "":
+		return {"ok": false, "error": save_error}
+	if last_run.get("run_id", "") == abandoned["run_id"]:
+		last_run = abandoned
+	current_run = {}
+	return {"ok": true, "error": ""}
+
+
+## Undo for abandon_run() when the replacement run could not start: the
+## previous run continues in memory and is saved as in progress again.
+func restore_abandoned_run(record: Dictionary) -> void:
+	if record.is_empty() or not current_run.is_empty():
+		return
+	current_run = record.duplicate(true)
+	if last_run.get("run_id", "") == current_run.get("run_id", ""):
+		last_run = current_run
+	_repository().update(current_run)
+
+
 ## Marks the current run as completed. The run is only cleared and run_ended
 ## only emitted after the completed record is saved; if saving fails, the run
 ## stays in progress and end_run can be called again.
