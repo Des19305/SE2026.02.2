@@ -9,12 +9,17 @@ const MIN_DUNGEON_SIZE := 20
 const MAX_DUNGEON_SIZE := 200
 const MIN_ROOMS := 2
 const MIN_ROOM_SIZE := 3
+## Same limit as RunManager.MAX_FLOORS (kept here to avoid a preload cycle).
+const MAX_FLOORS := 9
 
 
 ## Returns an empty string when the input is valid, otherwise the first error.
 static func validate(run_seed: int, config: Dictionary) -> String:
 	if run_seed < 0:
 		return "Seed must be non-negative"
+	if config.has("floors") and (typeof(config["floors"]) != TYPE_INT
+			or config["floors"] < 1 or config["floors"] > MAX_FLOORS):
+		return "Config key floors must be an integer from 1 to %d" % MAX_FLOORS
 	if config.has("layout"):
 		return _validate_room_grid(config)
 	for key in REQUIRED_KEYS:

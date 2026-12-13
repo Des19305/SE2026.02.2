@@ -41,13 +41,15 @@ func _ready() -> void:
 
 
 ## Starts a new run. Call after Main builds the run's RoomController.
-func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node) -> void:
+## [param keep_coins]: next floor of the same run (coins carry over).
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false) -> void:
 	_run_seed = run_seed
 	_room_controller = room_controller
 	_grid = grid
 	_fought_rooms.clear()
 	_drops.clear()
-	coins = 0
+	if not keep_coins:
+		coins = 0
 	coins_changed.emit(coins)
 	if _player != player:
 		if _player != null and _player.moved.is_connected(_on_player_moved):

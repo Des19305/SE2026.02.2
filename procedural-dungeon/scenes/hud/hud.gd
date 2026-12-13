@@ -13,6 +13,8 @@ var _current_hp: int = 100
 var _max_hp: int = 100
 var _speed_multiplier: float = 1.0
 var _seed: String = "—"
+## "Floor 2/3" next to the seed; empty for one-floor runs.
+var _floor_text: String = ""
 var _inventory_used: int = 0
 var _inventory_capacity: int = 12
 var _equipment: Dictionary = {}
@@ -149,6 +151,16 @@ func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_refresh_initial_state()
 
 
+## Shows the current floor (Main calls it whenever a floor is built).
+func set_floor(floor_number: int, floor_count: int) -> void:
+	_floor_text = "Floor %d/%d" % [floor_number, floor_count] if floor_count > 1 else ""
+	_refresh_ui()
+
+
+func get_floor_text() -> String:
+	return _floor_text
+
+
 func set_interaction_prompt(prompt_text: String) -> void:
 	if _interaction_prompt == prompt_text:
 		return
@@ -196,6 +208,8 @@ func _refresh_ui() -> void:
 			roundi(_speed_multiplier * 100.0),
 			_seed,
 		]
+		if not _floor_text.is_empty():
+			speed_seed_label.text += " | " + _floor_text
 
 	var bag_gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearLabel")
 	if bag_gear_label != null:

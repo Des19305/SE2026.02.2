@@ -7,11 +7,15 @@ extends Node
 
 signal run_started(seed: int, dungeon: Dictionary)
 signal run_ended(won: bool, reason: String)
+## A later floor of the current run was generated (floor 1 comes with
+## run_started). [param floor_seed] is SeedUtils.floor_seed(run seed, floor).
+signal floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary)
 
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
@@ -20,6 +24,11 @@ const ACTION_TYPES := ["take", "offer", "take_all"]
 ## Same value as the generator, so a run record always names the algorithm
 ## that produced its layout (review on PR #6: one source for the version).
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
+## Config key "floors": how many floors a run has (boss of each floor opens
+## the stairs to the next one; the last boss wins the run). Missing = 1, so
+## configs and run records from before floors existed keep one floor.
+const FLOORS_KEY := "floors"
+const MAX_FLOORS := 9
 
 var records_dir := "user://runs"
 ## Returns the current Unix time in seconds; replaceable in tests.
@@ -28,6 +37,8 @@ var current_run := {}
 var last_run := {}
 var replay_source_record := {}
 var _replay_source_override := {}
+## Floor of the current run (1-based); 0 when no run has started.
+var current_floor := 0
 
 
 func _ready() -> void:
@@ -53,10 +64,64 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return _rejected(run_seed, save_error)
 
 	current_run = record
+	current_floor = 1
 	if not is_replay_start:
 		last_run = record
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}
+
+
+## Number of floors of the current run (config key "floors", default 1).
+func get_floor_count() -> int:
+	return floor_count_of(current_run.get("config", {}))
+
+
+static func floor_count_of(config: Dictionary) -> int:
+	return clampi(int(config.get(FLOORS_KEY, 1)), 1, MAX_FLOORS)
+
+
+## True while the current run is on its last floor (its boss ends the run).
+func is_last_floor() -> bool:
+	return current_floor >= get_floor_count()
+
+
+## Generates the next floor of the run in progress from
+## SeedUtils.floor_seed(run seed, floor) and floor_config(), stores the floor
+## in the record and emits floor_started. Called when the player takes the
+## stairs; inputs keep being recorded on the same tick timeline, so replay
+## reaches the same floors. Returns {"ok", "error", "floor", "seed", "dungeon"}.
+func start_next_floor() -> Dictionary:
+	var fail := {"ok": false, "error": "", "floor": current_floor, "seed": 0, "dungeon": {}}
+	if current_run.get("status", "") != "in_progress":
+		fail["error"] = "No run in progress"
+		return fail
+	if is_last_floor():
+		fail["error"] = "Already on the last floor"
+		return fail
+	var next_floor := current_floor + 1
+	var next_seed := SeedUtils.floor_seed(int(current_run["seed"]), next_floor)
+	var generated := _generate_valid_dungeon(next_seed, floor_config(current_run["config"], next_floor))
+	if generated["error"] != "":
+		fail["error"] = generated["error"]
+		return fail
+	current_floor = next_floor
+	current_run["floor"] = next_floor
+	floor_started.emit(next_floor, next_seed, generated["dungeon"])
+	return {"ok": true, "error": "", "floor": next_floor, "seed": next_seed, "dungeon": generated["dungeon"]}
+
+
+## Generation config of floor [param floor_number]: room-grid floors get one
+## more room per floor (min and max), capped by the grid. Floor 1 is the run
+## config unchanged.
+static func floor_config(config: Dictionary, floor_number: int) -> Dictionary:
+	var floor_cfg := config.duplicate(true)
+	if floor_number <= 1 or floor_cfg.get("layout", "") != RoomGridGenerator.LAYOUT:
+		return floor_cfg
+	var extra := floor_number - 1
+	var slots: int = int(floor_cfg["grid_cols"]) * int(floor_cfg["grid_rows"])
+	floor_cfg["max_rooms"] = mini(int(floor_cfg["max_rooms"]) + extra, slots)
+	floor_cfg["min_rooms"] = mini(int(floor_cfg["min_rooms"]) + extra, int(floor_cfg["max_rooms"]))
+	return floor_cfg
 
 
 ## Starts a fresh run with the previous run's seed and configuration.
@@ -283,6 +348,7 @@ func restore_abandoned_run(record: Dictionary) -> void:
 	if record.is_empty() or not current_run.is_empty():
 		return
 	current_run = record.duplicate(true)
+	current_floor = int(current_run.get("floor", 1))
 	if last_run.get("run_id", "") == current_run.get("run_id", ""):
 		last_run = current_run
 	_repository().update(current_run)
@@ -369,6 +435,7 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"inputs_by_tick": [],
 		"actions": [],
 		"replay_source_run_id": "",
+		"floor": 1,
 	}
 	if not _replay_source_override.is_empty():
 		record["run_id"] = "%s_replay_%s" % [
