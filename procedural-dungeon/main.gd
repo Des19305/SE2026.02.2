@@ -142,6 +142,8 @@ const DEFAULT_RUN_CONFIG := {
 	"min_rooms": 7,
 	"max_rooms": 9,
 	"min_boss_distance": 3,
+	"corridor_length": 4,
+	"corridor_width": 3,
 	"floors": 3,
 }
 ## Difficulty added per floor after the first (floor 1 is unchanged).
