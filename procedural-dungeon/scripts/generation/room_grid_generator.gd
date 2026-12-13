@@ -1,9 +1,12 @@
 extends RefCounted
 ## Seeded room-grid floor generator ("room by room" layout).
 ##
-## The floor is a grid of equally sized rooms. Neighbouring rooms share one wall
-## and connect through a single door tile in the middle of that wall; there are
-## no corridors. The result uses the same keys as the BSP generator
+## The floor is a grid of equally sized rooms. Without "corridor_length" (old
+## configs) neighbouring rooms share one wall and connect through a single door
+## tile in the middle of that wall. With "corridor_length" > 0 every room has its
+## own walls, rooms sit apart and each pair of neighbours is joined by a narrow
+## walled corridor ("corridor_width" tiles wide) with a door at each end.
+## The result uses the same keys as the BSP generator
 ## (docs/architecture.md §7.2) so DungeonGrid, Player and enemy spawning work
 ## unchanged, plus room-grid extras (layout, doors, room_neighbors, ...).
 ## Pure data: no scenes or nodes.
@@ -27,17 +30,23 @@ const ERR_INVALID_CONFIG := "INVALID_CONFIG"
 const ERR_GENERATION_FAILED := "GENERATION_FAILED"
 
 const CONFIG_KEYS := ["grid_cols", "grid_rows", "room_width", "room_height", "min_rooms", "max_rooms"]
-## Optional: "min_boss_distance" (room steps from start to boss, default 0) and
-## "max_attempts". Leaving a key out keeps the layout of older configs.
+## Optional: "min_boss_distance" (room steps from start to boss, default 0),
+## "corridor_length" (floor tiles between the two door walls, default 0 = shared
+## wall), "corridor_width" (odd, default 3) and "max_attempts". Leaving a key out
+## keeps the layout of older configs. Corridors draw no random numbers, so the
+## room graph of a seed is the same with or without them.
 const MIN_GRID := 3
 const MIN_ROOM_SIDE := 3
 ## Start + boss + one more dead end need at least three rooms.
 const MIN_ROOMS := 3
+const DEFAULT_CORRIDOR_WIDTH := 3
+const MAX_CORRIDOR_LENGTH := 12
 
 ## Default floor: 7-9 rooms (start, treasure, boss + 4-6 combat), so one run
 ## lasts a few minutes instead of ~30 seconds. min_boss_distance 3 keeps at
 ## least two rooms between start and boss. A 5x5 grid still leaves room for
 ## branchy layouts; old run records keep their own config, so replay is unchanged.
+## Rooms are joined by 4-tile walled corridors, 3 tiles wide.
 const DEFAULT_CONFIG := {
 	"layout": LAYOUT,
 	"grid_cols": 5,
@@ -47,6 +56,8 @@ const DEFAULT_CONFIG := {
 	"min_rooms": 7,
 	"max_rooms": 9,
 	"min_boss_distance": 3,
+	"corridor_length": 4,
+	"corridor_width": 3,
 }
 
 ## Fixed neighbour order; changing it changes layouts (bump GENERATOR_VERSION).
@@ -102,7 +113,26 @@ static func check_config(config: Dictionary) -> String:
 		return "min_boss_distance must be an integer from 0 to min_rooms - 1"
 	if config.has("max_attempts") and (typeof(config["max_attempts"]) != TYPE_INT or config["max_attempts"] <= 0):
 		return "max_attempts must be a positive integer"
+	if config.has("corridor_length") and (typeof(config["corridor_length"]) != TYPE_INT
+			or config["corridor_length"] < 0 or config["corridor_length"] > MAX_CORRIDOR_LENGTH):
+		return "corridor_length must be an integer from 0 to %d" % MAX_CORRIDOR_LENGTH
+	if config.has("corridor_width"):
+		var corridor_width: Variant = config["corridor_width"]
+		if typeof(corridor_width) != TYPE_INT or corridor_width < 1 or corridor_width % 2 == 0:
+			return "corridor_width must be an odd positive integer"
+		# Keep a wall tile on each side of the doorway (room corners stay solid).
+		if corridor_width > mini(config["room_width"], config["room_height"]) - 2:
+			return "corridor_width must leave a wall tile on each side of the door"
 	return ""
+
+
+## Floor tiles between the two door walls of a corridor; 0 = shared wall.
+static func corridor_length(config: Dictionary) -> int:
+	return config.get("corridor_length", 0)
+
+
+static func corridor_width(config: Dictionary) -> int:
+	return config.get("corridor_width", DEFAULT_CORRIDOR_WIDTH) if corridor_length(config) > 0 else 1
 
 
 ## Runs the shared BSP validity rules (tiles, rooms in bounds / walkable /
@@ -241,8 +271,13 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 	if distance[boss_room] < min_boss_distance:
 		return {"ok": false, "error_message": "boss room only %d rooms from start, need %d" % [distance[boss_room], min_boss_distance]}
 
-	var width := cols * (room_w + 1) + 1
-	var height := rows * (room_h + 1) + 1
+	var gap := corridor_length(config)
+	# Shared wall without corridors; otherwise wall + corridor + wall.
+	var pitch := Vector2i(room_w + 1, room_h + 1)
+	if gap > 0:
+		pitch += Vector2i(gap + 1, gap + 1)
+	var width := (cols - 1) * pitch.x + room_w + 2
+	var height := (rows - 1) * pitch.y + room_h + 2
 	var tiles := []
 	for y in height:
 		var row := []
@@ -252,7 +287,7 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 
 	var rooms := []
 	for slot in slots:
-		var position := Vector2i(1 + slot.x * (room_w + 1), 1 + slot.y * (room_h + 1))
+		var position := Vector2i(1 + slot.x * pitch.x, 1 + slot.y * pitch.y)
 		var size := Vector2i(room_w, room_h)
 		rooms.append({"position": position, "size": size, "slot": slot})
 		for y in range(position.y, position.y + size.y):
@@ -260,13 +295,30 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 				tiles[y][x] = FLOOR
 
 	var doors := []
+	var corridors := []
+	var lane := corridor_width(config)
 	for i in slots.size():
 		for j in neighbors[i]:
 			if j <= i:
 				continue
-			var cell := _door_cell(rooms[i], slots[j] - slots[i])
-			tiles[cell.y][cell.x] = FLOOR
-			doors.append({"cell": cell, "rooms": [i, j]})
+			var step: Vector2i = slots[j] - slots[i]
+			if gap == 0:
+				var cell := _door_cell(rooms[i], step)
+				tiles[cell.y][cell.x] = FLOOR
+				doors.append({"cell": cell, "rooms": [i, j]})
+				continue
+			# Carve from the left / upper room of the pair.
+			var ends: Array = [i, j] if step.x + step.y > 0 else [j, i]
+			var corridor := _carve_corridor(tiles, rooms[ends[0]], rooms[ends[1]],
+				Vector2i(absi(step.x), absi(step.y)), gap, lane)
+			corridor["rooms"] = [i, j]
+			corridors.append(corridor)
+			# Each end of the corridor is a door of the room it opens into, so
+			# a fight only closes that room's own doors.
+			for k in 2:
+				var owner: int = ends[k]
+				for cell in corridor["door_cells"][k]:
+					doors.append({"cell": cell, "rooms": [i, j], "room": owner})
 
 	return {
 		"ok": true,
@@ -278,6 +330,7 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 		"tiles": tiles,
 		"rooms": rooms,
 		"doors": doors,
+		"corridors": corridors,
 		"room_neighbors": neighbors,
 		"room_distance": distance,
 		"start_room": 0,
@@ -328,6 +381,44 @@ static func _door_cell(room: Dictionary, step: Vector2i) -> Vector2i:
 	return Vector2i(position.x + size.x / 2, position.y - 1)
 
 
+## Carves the corridor from [param room_a] to its neighbour [param room_b] in
+## direction [param step] (right or down): [param lane] tiles wide, centred on the
+## wall, door cells in both rooms' walls and [param gap] floor tiles between them.
+## The tiles around the corridor stay walls, so it is closed on both sides.
+## Returns {"rect": Rect2i (floor between the doors), "horizontal": bool,
+## "door_cells": [[a], [b]]}.
+static func _carve_corridor(tiles: Array, room_a: Dictionary, room_b: Dictionary, step: Vector2i,
+		gap: int, lane: int) -> Dictionary:
+	var a_pos: Vector2i = room_a["position"]
+	var a_size: Vector2i = room_a["size"]
+	var half := lane / 2
+	var rect: Rect2i
+	var door_a: Array[Vector2i] = []
+	var door_b: Array[Vector2i] = []
+	if step.x != 0:
+		var mid_y := a_pos.y + a_size.y / 2
+		var wall_a := a_pos.x + a_size.x
+		var wall_b: int = room_b["position"].x - 1
+		rect = Rect2i(wall_a + 1, mid_y - half, gap, lane)
+		for y in range(mid_y - half, mid_y + half + 1):
+			door_a.append(Vector2i(wall_a, y))
+			door_b.append(Vector2i(wall_b, y))
+	else:
+		var mid_x := a_pos.x + a_size.x / 2
+		var wall_a := a_pos.y + a_size.y
+		var wall_b: int = room_b["position"].y - 1
+		rect = Rect2i(mid_x - half, wall_a + 1, lane, gap)
+		for x in range(mid_x - half, mid_x + half + 1):
+			door_a.append(Vector2i(x, wall_a))
+			door_b.append(Vector2i(x, wall_b))
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			tiles[y][x] = FLOOR
+	for cell in door_a + door_b:
+		tiles[cell.y][cell.x] = FLOOR
+	return {"rect": rect, "horizontal": step.x != 0, "door_cells": [door_a, door_b]}
+
+
 static func _center(room: Dictionary) -> Vector2i:
 	return room["position"] + room["size"] / 2
 
@@ -344,6 +435,7 @@ static func _failure(dungeon_seed: int, code: String, message: String) -> Dictio
 		"tiles": [],
 		"rooms": [],
 		"doors": [],
+		"corridors": [],
 		"start_cell": Vector2i.ZERO,
 		"boss_cell": Vector2i.ZERO,
 		"generator_version": GENERATOR_VERSION,

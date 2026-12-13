@@ -1465,7 +1465,9 @@ func test_main_room_lock_reevaluates_player_entry_and_exit() -> void:
 		if main.dungeon_grid.is_walkable(candidate):
 			if rect.has_point(candidate):
 				inside_cell = candidate
-			elif main.room_controller.room_at(candidate) != room_index:
+			elif main.room_controller.room_at(candidate) != room_index \
+					and not main.room_controller.is_door(candidate):
+				# Corridor doors are several tiles wide: step out, not sideways.
 				outside_cell = candidate
 
 	check(inside_cell != Vector2i(-1, -1) and outside_cell != Vector2i(-1, -1),

@@ -203,8 +203,15 @@ the config, so replay works for both layouts.
    two are needed (boss + treasure), otherwise the attempt fails.
 5. Boss room = dead end with the largest BFS room distance from the start
    (ties: lowest index).
-6. Each pair of neighbouring rooms gets one door: a FLOOR tile in the middle of
-   the shared wall. There are no corridors.
+6. Without `corridor_length` (or 0): each pair of neighbouring rooms gets one
+   door, a FLOOR tile in the middle of the shared wall, and there are no
+   corridors. With `corridor_length` = L > 0 every room has its own wall ring,
+   slots are `L + 1` tiles further apart (`width = (grid_cols - 1) * (room_width
+   + L + 2) + room_width + 2`), and each pair of neighbours gets a corridor:
+   `corridor_width` tiles wide, L tiles long, centred on the wall, closed by wall
+   tiles on both long sides, with a door of `corridor_width` cells in each
+   room's wall. Corridors draw no random numbers, so a seed keeps the same room
+   graph, boss and room types with or without them.
 
 Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 `seed + k * 1_000_003`; after `max_attempts` (default 10) the result is
@@ -218,6 +225,8 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `grid_cols`, `grid_rows` | 5, 5 | >= 3 (run validator: <= 15) |
 | `room_width`, `room_height` | 13, 9 | >= 3 (run validator: 5..25) |
 | `min_rooms`, `max_rooms` | 4, 5 | `3 <= min <= max <= grid_cols * grid_rows` |
+| `corridor_length` | 4 | optional, 0..12; 0 / missing = shared walls |
+| `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
 | `max_attempts` | 10 | optional, positive |
 
 ### Result
@@ -225,7 +234,9 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 All BSP result keys (`ok, error, seed, width, height, tiles, rooms, start_cell,
 boss_cell, generator_version`), so `DungeonGrid`, Player and enemy spawning work
 unchanged. `rooms[0]` is the start room; each room also has `slot`. Extra keys:
-`layout`, `doors` (`[{cell, rooms: [a, b]}]`, a < b, stable order),
+`layout`, `doors` (`[{cell, rooms: [a, b]}]`, a < b, stable order; corridor
+doors also have `room`, the room whose wall they are in), `corridors`
+(`[{rect, horizontal, rooms: [a, b], door_cells}]`, empty without corridors),
 `room_neighbors`, `room_distance`, `start_room`, `boss_room`.
 
 `validate_dungeon()` runs the BSP validity rules (tiles, rooms in bounds and
@@ -243,7 +254,11 @@ dead end.
   Entering a combat or boss room with living enemies locks its doors through the
   `DungeonGrid` lock overlay (`set_cell_locked`); generator tiles never change.
   The last enemy dying unlocks them. Start, treasure and empty rooms are cleared
-  on entry and never lock. BSP layouts get doors from `find_doors()`.
+  on entry and never lock. BSP layouts get doors from `find_doors()`. A
+  corridor door only locks with its own room (`door.room`), so a fight closes
+  the near end of each corridor. `rooms_of_passage(cell)` names the two rooms of
+  a door or corridor cell (camera doorway view); the minimap draws the corridors
+  next to visited rooms.
 - `room_decor.gd` — visual-only decorations per room type (rocks and mushrooms
   in the start room, bones and blood in combat rooms, jars in the treasure room,
   coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
