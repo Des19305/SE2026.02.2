@@ -3,20 +3,27 @@ extends Node2D
 ## Interactive Treasure Room chest: renders closed vs. open sprite (with headless
 ## fallback) and holds persistent seeded loot_items that transfer atomically
 ## into InventoryManager.
+##
+## A chest spawned by Main holds 3 TreasureChoice offers: the player picks one
+## with choose_offer() and the other two disappear. A chest whose loot_items
+## are plain {"item_id", "amount"} entries keeps the old take/take-all rules.
 
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
+const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 
 const FALLBACK_CLOSED_COLOR := Color("#ebcb8b")
 const FALLBACK_OPEN_COLOR := Color("#7c6f55")
 const FALLBACK_OPEN_INNER_COLOR := Color("#2e3440")
 
 signal opened(chest: TreasureChest, initial_items: Array)
+signal offer_chosen(chest: TreasureChest, offer_id: String)
 
 var room_index: int = -1
 var cell: Vector2i = Vector2i.ZERO
 var loot_items: Array[Dictionary] = []
 var _opened: bool = false
+var _chosen_offer_id: String = ""
 var _tileset_override: Texture2D = null
 
 
@@ -63,11 +70,47 @@ func setup(
 	room_index = p_room_index
 	cell = p_cell
 	_opened = false
+	_chosen_offer_id = ""
 	_tileset_override = tileset
 	position = Vector2(cell * DungeonGrid.CELL_SIZE) + Vector2.ONE * (DungeonGrid.CELL_SIZE * 0.5)
 	var rng := TreasureLootScript.chest_rng(run_seed, room_index, cell)
-	loot_items = TreasureLootScript.roll_loot(rng)
+	loot_items = TreasureChoiceScript.roll_offers(rng)
 	queue_redraw()
+
+
+## True while the chest holds "choose 1 of 3" offers (or after one was taken).
+func is_choice_chest() -> bool:
+	if not _chosen_offer_id.is_empty():
+		return true
+	for entry in loot_items:
+		if TreasureChoiceScript.is_offer_entry(entry):
+			return true
+	return false
+
+
+## offer_id the player took, or "" before a choice.
+func get_chosen_offer_id() -> String:
+	return _chosen_offer_id
+
+
+## Takes offer [param index] and discards the rest. [param context] is passed
+## to TreasureChoice.apply_offer (inventory_manager, player, reward_manager).
+## On failure (bag full, HP already full, ...) every offer stays.
+func choose_offer(index: int, context: Dictionary) -> Dictionary:
+	if not _chosen_offer_id.is_empty():
+		return {"ok": false, "error": "already_chosen", "offer_id": _chosen_offer_id}
+	if index < 0 or index >= loot_items.size():
+		return {"ok": false, "error": "invalid_index", "offer_id": ""}
+	var offer_id: String = str(loot_items[index].get("offer_id", ""))
+	if not TreasureChoiceScript.has_offer(offer_id):
+		return {"ok": false, "error": "not_an_offer", "offer_id": offer_id}
+	var res: Dictionary = TreasureChoiceScript.apply_offer(offer_id, context)
+	if not bool(res.get("ok", false)):
+		return res
+	_chosen_offer_id = offer_id
+	loot_items.clear()
+	offer_chosen.emit(self, offer_id)
+	return res
 
 
 func is_opened() -> bool:
@@ -124,6 +167,8 @@ func take_item(index: int, inventory_manager: InventoryManager) -> Dictionary:
 		return {"ok": false, "error": "missing_inventory", "item_id": "", "added": 0, "remainder": 0}
 	if index < 0 or index >= loot_items.size():
 		return {"ok": false, "error": "invalid_index", "item_id": "", "added": 0, "remainder": 0}
+	if is_choice_chest():
+		return {"ok": false, "error": "choose_one", "item_id": "", "added": 0, "remainder": 0}
 
 	var entry: Dictionary = loot_items[index]
 	var item_id: String = str(entry.get("item_id", ""))
@@ -170,6 +215,8 @@ func take_item(index: int, inventory_manager: InventoryManager) -> Dictionary:
 func take_all(inventory_manager: InventoryManager) -> Dictionary:
 	if inventory_manager == null:
 		return {"ok": false, "error": "missing_inventory", "taken": [], "inventory_full": false, "remaining": get_loot_items()}
+	if is_choice_chest():
+		return {"ok": false, "error": "choose_one", "taken": [], "inventory_full": false, "remaining": get_loot_items()}
 
 	var taken: Array[Dictionary] = []
 	var had_full_failure := false

@@ -60,6 +60,14 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 	queue_redraw()
 
 
+## Adds coins from outside a room drop (e.g. a Treasure Room "Coin Pouch").
+func add_coins(amount: int) -> void:
+	if amount <= 0:
+		return
+	coins += amount
+	coins_changed.emit(coins)
+
+
 ## Copy of the drops on the floor: cell -> {"kind", "amount"}.
 func get_drops() -> Dictionary:
 	return _drops.duplicate(true)
