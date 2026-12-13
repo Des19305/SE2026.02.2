@@ -27,20 +27,26 @@ const ERR_INVALID_CONFIG := "INVALID_CONFIG"
 const ERR_GENERATION_FAILED := "GENERATION_FAILED"
 
 const CONFIG_KEYS := ["grid_cols", "grid_rows", "room_width", "room_height", "min_rooms", "max_rooms"]
+## Optional: "min_boss_distance" (room steps from start to boss, default 0) and
+## "max_attempts". Leaving a key out keeps the layout of older configs.
 const MIN_GRID := 3
 const MIN_ROOM_SIDE := 3
 ## Start + boss + one more dead end need at least three rooms.
 const MIN_ROOMS := 3
 
-## Small floor: 4-5 hand-detailed rooms (start, treasure, boss + 1-2 combat).
+## Default floor: 7-9 rooms (start, treasure, boss + 4-6 combat), so one run
+## lasts a few minutes instead of ~30 seconds. min_boss_distance 3 keeps at
+## least two rooms between start and boss. A 5x5 grid still leaves room for
+## branchy layouts; old run records keep their own config, so replay is unchanged.
 const DEFAULT_CONFIG := {
 	"layout": LAYOUT,
 	"grid_cols": 5,
 	"grid_rows": 5,
 	"room_width": 13,
 	"room_height": 9,
-	"min_rooms": 4,
-	"max_rooms": 5,
+	"min_rooms": 7,
+	"max_rooms": 9,
+	"min_boss_distance": 3,
 }
 
 ## Fixed neighbour order; changing it changes layouts (bump GENERATOR_VERSION).
@@ -91,6 +97,9 @@ static func check_config(config: Dictionary) -> String:
 		return "min_rooms must not exceed max_rooms"
 	if config["max_rooms"] > config["grid_cols"] * config["grid_rows"]:
 		return "max_rooms must not exceed the number of grid slots"
+	if config.has("min_boss_distance") and (typeof(config["min_boss_distance"]) != TYPE_INT
+			or config["min_boss_distance"] < 0 or config["min_boss_distance"] >= config["min_rooms"]):
+		return "min_boss_distance must be an integer from 0 to min_rooms - 1"
 	if config.has("max_attempts") and (typeof(config["max_attempts"]) != TYPE_INT or config["max_attempts"] <= 0):
 		return "max_attempts must be a positive integer"
 	return ""
@@ -155,6 +164,11 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		errors.append("start and boss share a room")
 	elif dungeon["room_neighbors"][boss_room].size() != 1:
 		errors.append("boss room %d is not a dead end" % boss_room)
+	elif not config.is_empty() and dungeon.get("room_distance") is Array:
+		var min_distance: int = config.get("min_boss_distance", 0)
+		var boss_distance: int = dungeon["room_distance"][boss_room]
+		if boss_distance < min_distance:
+			errors.append("boss room is %d rooms from start, need at least %d" % [boss_distance, min_distance])
 	return {"valid": errors.is_empty(), "errors": errors}
 
 
@@ -223,6 +237,9 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 	for i in dead_ends:
 		if distance[i] > distance[boss_room]:
 			boss_room = i
+	var min_boss_distance: int = config.get("min_boss_distance", 0)
+	if distance[boss_room] < min_boss_distance:
+		return {"ok": false, "error_message": "boss room only %d rooms from start, need %d" % [distance[boss_room], min_boss_distance]}
 
 	var width := cols * (room_w + 1) + 1
 	var height := rows * (room_h + 1) + 1

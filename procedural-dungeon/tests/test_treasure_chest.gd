@@ -44,13 +44,16 @@ func _find_adjacent_walkable_cell(grid: DungeonGrid, target: Vector2i) -> Vector
 	return Vector2i(-1, -1)
 
 
+## Walkable cell 3-4 tiles from [param target]. Staying this close keeps the
+## player inside the chest's own room, so no combat room locks and blocks
+## equipping later in the test (larger floors put combat rooms first in scan order).
 func _find_far_walkable_cell(grid: DungeonGrid, target: Vector2i) -> Vector2i:
-	for y in grid.height:
-		for x in grid.width:
-			var candidate := Vector2i(x, y)
+	for dy in range(-4, 5):
+		for dx in range(-4, 5):
+			var candidate := target + Vector2i(dx, dy)
 			if not grid.is_walkable(candidate):
 				continue
-			if maxi(absi(candidate.x - target.x), absi(candidate.y - target.y)) >= 3:
+			if maxi(absi(dx), absi(dy)) >= 3:
 				return candidate
 	return Vector2i(-1, -1)
 

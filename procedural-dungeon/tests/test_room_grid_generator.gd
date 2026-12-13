@@ -173,7 +173,7 @@ func test_validator_rejects_door_between_distant_rooms() -> void:
 	check(not RoomGridGenerator.validate_dungeon(broken, CONFIG)["valid"], "validator must reject the door")
 
 
-func test_default_config_gives_four_to_five_rooms() -> void:
+func test_default_config_gives_seven_to_nine_rooms() -> void:
 	var counts := {}
 	for seed_value in 200:
 		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
@@ -183,4 +183,36 @@ func test_default_config_gives_four_to_five_rooms() -> void:
 			check(RoomGridGenerator.validate_dungeon(dungeon, RoomGridGenerator.DEFAULT_CONFIG)["valid"],
 				"default config seed %d should be valid" % seed_value)
 	for count in counts:
-		check(count >= 4 and count <= 5, "room count %d outside 4-5" % count)
+		check(count >= 7 and count <= 9, "room count %d outside 7-9" % count)
+
+
+func test_default_config_keeps_boss_at_least_three_rooms_away() -> void:
+	for seed_value in 200:
+		var dungeon := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		if not dungeon["ok"]:
+			continue
+		var boss_distance: int = dungeon["room_distance"][dungeon["boss_room"]]
+		check(boss_distance >= 3, "seed %d boss only %d rooms from start" % [seed_value, boss_distance])
+
+
+func test_validator_rejects_boss_closer_than_min_boss_distance() -> void:
+	var dungeon := RoomGridGenerator.generate_dungeon(42, RoomGridGenerator.DEFAULT_CONFIG)
+	var strict := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	strict["min_boss_distance"] = dungeon["room_distance"][dungeon["boss_room"]] + 1
+	check(not RoomGridGenerator.validate_dungeon(dungeon, strict)["valid"], "validator must enforce min_boss_distance")
+
+
+func test_config_without_min_boss_distance_keeps_old_layout() -> void:
+	var legacy := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	legacy.erase("min_boss_distance")
+	var with_zero := legacy.duplicate()
+	with_zero["min_boss_distance"] = 0
+	var a := RoomGridGenerator.generate_dungeon(77, legacy)
+	var b := RoomGridGenerator.generate_dungeon(77, with_zero)
+	check_eq(a["tiles"], b["tiles"], "missing min_boss_distance behaves like 0")
+
+
+func test_invalid_min_boss_distance_is_rejected() -> void:
+	var bad := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	bad["min_boss_distance"] = bad["min_rooms"]
+	check(RoomGridGenerator.check_config(bad) != "", "min_boss_distance >= min_rooms is rejected")
