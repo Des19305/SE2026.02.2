@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -45,6 +46,98 @@ func _find_adjacent_walkable(grid: DungeonGrid, origin: Vector2i) -> Vector2i:
 		if grid.is_walkable(candidate):
 			return candidate
 	return Vector2i(-1, -1)
+
+
+func test_boss_uses_big_demon_atlas_frames() -> void:
+	var boss := BossScript.new()
+	boss._ready()
+	check_eq(boss._sprite_sheet, Atlas.get_texture(), "Boss should load the shared atlas")
+	check_eq(boss.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "Boss should use nearest filtering")
+	check_eq(boss._get_archetype_frames(), Atlas.BIG_DEMON_IDLE_FRAMES, "A stationary Boss should use big demon idle frames")
+
+	boss._move_cooldown = Enemy.MOVE_INTERVAL
+	check_eq(boss._get_archetype_frames(), Atlas.BIG_DEMON_RUN_FRAMES, "A moving Boss should use big demon run frames")
+	boss._set_facing(Vector2i.LEFT)
+	check(boss._facing_left, "Boss should flip its sprite when facing left")
+	boss.free()
+
+
+func test_boss_visual_sprite_reuses_enemy_interpolation_and_bobbing() -> void:
+	var grid := _create_open_boss_test_grid(
+		12,
+		9,
+		Vector2i(1, 4),
+		Vector2i(8, 4)
+	)
+	var boss := BossScript.new()
+	var setup_result: Dictionary = boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	check(setup_result.get("ok", false), "Boss visual interpolation test setup should succeed")
+	if not setup_result.get("ok", false):
+		boss.free()
+		return
+
+	boss._move_cooldown = Enemy.MOVE_INTERVAL
+	boss._set_facing(Vector2i.LEFT)
+	boss._anim_frame = 0
+	boss._update_visual_sprite()
+
+	check(boss._visual_sprite != null,
+		"Boss should use the inherited Enemy VisualSprite")
+	check(boss._visual_sprite.region_rect in Atlas.BIG_DEMON_RUN_FRAMES,
+		"Boss VisualSprite should use BIG_DEMON_RUN_FRAMES")
+	check(boss._visual_sprite.flip_h,
+		"Boss VisualSprite should preserve left-facing")
+
+	var side: float = DungeonGrid.CELL_SIZE * 0.85
+	var region: Rect2 = boss._visual_sprite.region_rect
+	var expected_draw_size := region.size * (side / maxf(region.size.x, region.size.y))
+	check(
+		absf(boss._visual_sprite.scale.x - expected_draw_size.x / region.size.x) < 0.001
+			and absf(boss._visual_sprite.scale.y - expected_draw_size.y / region.size.y) < 0.001,
+		"Boss VisualSprite should preserve its existing 0.85-cell proportional size"
+	)
+
+	var gameplay_position: Vector2 = grid.cell_center(Vector2i(6, 4))
+	var previous_visual_world: Vector2 = grid.cell_center(Vector2i(7, 4))
+	boss.position = gameplay_position
+	boss.cell = Vector2i(6, 4)
+	boss._visual_world_position = previous_visual_world
+	boss._visual_move_active = true
+	boss._visual_bob_time = 0.125
+	boss._update_visual_sprite()
+
+	var bob_offset: float = boss._get_visual_bob_offset()
+	check(absf(bob_offset) > 0.1,
+		"Boss movement bobbing should produce a non-zero visual offset")
+	var health_offset: Vector2 = boss._get_visual_health_bar_offset()
+	check(health_offset.x == previous_visual_world.x - gameplay_position.x,
+		"Boss health bar should follow interpolation horizontally")
+	check(absf(health_offset.y - bob_offset) < 0.001,
+		"Boss health bar should follow movement bobbing vertically")
+
+	var rendered_position: Vector2 = boss._get_rendered_movement_world_position()
+	boss._start_visual_move(rendered_position, gameplay_position, 0.5)
+	boss._update_visual_move(0.25)
+	boss._update_visual_sprite()
+
+	check(
+		boss._visual_world_position != previous_visual_world
+			and boss._visual_world_position != gameplay_position,
+		"Boss VisualSprite should interpolate between rendered and gameplay positions"
+	)
+	check(boss.position == gameplay_position,
+		"Boss gameplay position must remain tick-driven")
+	check(boss.cell == Vector2i(6, 4),
+		"Boss gameplay cell must remain unchanged by visual interpolation")
+
+	boss._update_visual_move(0.25)
+	boss._update_visual_sprite()
+	check(boss._visual_world_position == gameplay_position,
+		"Boss visual interpolation should finish at the gameplay cell center")
+	check(not boss._visual_move_active,
+		"Boss visual interpolation should become inactive at completion")
+
+	boss.free()
 
 
 func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
@@ -257,6 +350,29 @@ func test_boss_resets_and_respawns_on_replay() -> void:
 	check_eq(main.boss.get_current_hp(), BossScript.BOSS_MAX_HP, "Replayed boss must have full HP")
 	check_eq(main.boss.get_cell(), main.dungeon_grid.boss_cell, "Replayed boss must spawn at boss_cell")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Replayed run must be in progress")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_boss_visibility_follows_room_entry() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_fog/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+	var boss := main.boss as Boss
+	check(main.is_room_grid_run() and boss != null, "Fog test requires a room-grid Boss")
+	if boss != null:
+		check(not boss.is_visible_in_tree(), "Unentered Boss room should hide the sprite and HP label")
+		var entry_cell := _find_adjacent_walkable(main.dungeon_grid, boss.get_cell())
+		check(
+			main.room_controller.room_at(entry_cell) == main.room_controller.room_at(boss.get_cell()),
+			"Entry cell should be inside the Boss room"
+		)
+		main.player.cell = entry_cell
+		main.player.position = main.dungeon_grid.cell_center(entry_cell)
+		main.player.moved.emit(entry_cell)
+		check(boss.is_visible_in_tree(), "Entering the Boss room should reveal the sprite and HP label")
 
 	main.queue_free()
 	await tree.process_frame

@@ -67,5 +67,24 @@ static func seed_report(seed_value: int, config: Dictionary) -> String:
 		format_seed(seed_value), DungeonGenerator.GENERATOR_VERSION, ", ".join(parts)]
 
 
+## Seed of floor [param floor_number] (1-based) of a run. Floor 1 uses the run
+## seed itself, so a one-floor run (and every run recorded before floors
+## existed) generates exactly the same layout as before. Later floors mix the
+## run seed and the floor number into another seed in 0..MAX_SEED. Pure and
+## deterministic: replay and a typed seed always rebuild the same floors.
+static func floor_seed(run_seed: int, floor_number: int) -> int:
+	if floor_number <= 1:
+		return run_seed
+	# 31-bit integer hash (multiply-xorshift); every product stays below 2^58.
+	var h: int = (run_seed ^ (floor_number * 0x45D9F3B)) & MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & MAX_SEED
+	h = (h >> 16) ^ h
+	# Never hand floor 2+ the run seed itself (it would repeat floor 1).
+	if h == run_seed:
+		h = (h + floor_number) & MAX_SEED
+	return h
+
+
 static func _parse_error(message: String) -> Dictionary:
 	return {"ok": false, "seed": 0, "error": message}

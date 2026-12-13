@@ -1,42 +1,56 @@
 extends RefCounted
-## Decoration layout for rooms (visual only: bones, rocks, blood, jars, coffins...).
+## Decoration layout for rooms (visual only: skulls, flasks, bombs...).
+## Spikes are real traps now (SpikeTraps), so decor never draws harmless ones.
 ##
 ## Pure function of the dungeon, the room types and the run seed. It uses its own
 ## RNG stream (seed + DECOR_RNG_SALT), so it never changes layouts, room types,
 ## spawns or loot. Decorations do not block movement; they are drawn by
-## DungeonRenderer with the 32rogues sheet (sheet cells below, see tiles.txt).
+## DungeonRenderer with 0x72's DungeonTileset II v1.7 sheet (CC0).
+## Crates are not decor any more: a crate always means a solid, breakable
+## obstacle (RoomObstacles), so the player can trust what they see.
 
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const DECOR_RNG_SALT := 3_571_000
 
-## Sheet cells (column, row) of tiles.png.
-const ROCKS := [Vector2i(0, 18), Vector2i(1, 18)]                 # 19.a-b large rocks
-const MUSHROOMS := [Vector2i(0, 20), Vector2i(1, 20)]             # 21.a-b mushrooms
-const BONES := [Vector2i(0, 21), Vector2i(1, 21)]                 # 22.a-b corpse bones
-const BLOOD := [Vector2i(0, 22), Vector2i(1, 22)]                 # 23.a-b blood spatter
-const SLIME := [Vector2i(2, 22), Vector2i(3, 22)]                 # 23.c-d slime
-const JARS := [Vector2i(2, 17), Vector2i(3, 17), Vector2i(4, 17), Vector2i(5, 17)]  # 18.c-f jars, barrel, sack
-const COFFINS := [Vector2i(0, 23), Vector2i(1, 23), Vector2i(2, 23), Vector2i(3, 23)]  # 24.a-d coffins, sarcophagus
+## Sprite pixel regions in 0x72_DungeonTilesetII_v1.7.png.
+const BOMBS: Array[Rect2] = [Atlas.BOMB]
+const SKULLS: Array[Rect2] = [Atlas.SKULL]
+const FLASKS: Array[Rect2] = [
+	Atlas.FLASK_RED,
+	Atlas.FLASK_BLUE,
+	Atlas.FLASK_GREEN,
+	Atlas.FLASK_YELLOW,
+]
+const TREASURE_PROPS: Array[Rect2] = [
+	Atlas.FLASK_BIG_RED,
+	Atlas.FLASK_BIG_BLUE,
+	Atlas.FLASK_BIG_YELLOW,
+]
+const BOSS_EDGE: Array[Rect2] = [
+	Atlas.SKULL,
+	Atlas.BOMB,
+]
 
 ## Per room type: sprites along the walls ("edge") and anywhere ("floor"),
 ## each with an inclusive [min, max] count.
 const STYLE := {
 	RoomTypes.Type.START: {
-		"edge": MUSHROOMS, "edge_count": [2, 3],
-		"floor": ROCKS, "floor_count": [1, 2],
+		"edge": FLASKS, "edge_count": [2, 3],
+		"floor": SKULLS, "floor_count": [1, 2],
 	},
 	RoomTypes.Type.COMBAT: {
-		"edge": ROCKS + MUSHROOMS, "edge_count": [3, 5],
-		"floor": BONES + BLOOD, "floor_count": [4, 6],
+		"edge": SKULLS + BOMBS, "edge_count": [3, 5],
+		"floor": SKULLS, "floor_count": [3, 5],
 	},
 	RoomTypes.Type.TREASURE: {
-		"edge": JARS, "edge_count": [4, 6],
-		"floor": ROCKS, "floor_count": [0, 1],
+		"edge": TREASURE_PROPS, "edge_count": [4, 6],
+		"floor": FLASKS, "floor_count": [1, 2],
 	},
 	RoomTypes.Type.BOSS: {
-		"edge": COFFINS, "edge_count": [4, 6],
-		"floor": BONES + BLOOD + SLIME, "floor_count": [6, 9],
+		"edge": BOSS_EDGE, "edge_count": [4, 6],
+		"floor": SKULLS, "floor_count": [5, 7],
 	},
 }
 

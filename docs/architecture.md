@@ -95,7 +95,7 @@ Responsibilities:
 - Create rooms and connect them with corridors.
 - Determine valid starting and boss positions.
 - Validate generated dungeon data.
-- Report generation failure when a valid dungeon cannot be produced within the configured retry limit.
+- Report generation failure when the configured attempt limit is exhausted.
 
 The generator should not depend on visual rendering in order to generate and validate dungeon data.
 
@@ -221,7 +221,7 @@ A 30 × 30 map may be used for early development and debugging. Room side length
 
 All configuration values must be positive integers. `min_rooms <= max_rooms` and `min_room_size <= max_room_size`.
 
-The retry limit is provisional. The implementation must use a clearly defined limit and report failure when it is reached. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
+The generator accepts an optional positive integer `max_attempts` and defaults to 10 total attempts. See §6.4 for the current retry behavior and pending decision. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
 
 ### 5.3. Dungeon Validity Requirements
 
@@ -251,9 +251,9 @@ A change to the generation algorithm may change the resulting layout for an exis
 
 The generator must validate its output before the game uses it.
 
-If a generated dungeon is invalid, the generator may retry using the configured retry limit. Each attempt must follow the documented seed-handling strategy so that failures and results can be reproduced.
+After a failed layout build or validation check, the generator retries if an attempt remains, using the deterministic seed strategy in §6.4.
 
-If a valid configuration cannot produce a compliant dungeon within the retry limit, return an explicit failure; do not silently return invalid data or a dungeon with too few rooms, and do not start gameplay.
+If a valid configuration produces no compliant dungeon within the attempt limit, the generator returns `GENERATION_FAILED` and the caller must stop run initialization.
 
 The caller must check the generation result before initializing the dungeon scene or placing gameplay entities.
 
@@ -270,20 +270,22 @@ The same seed, equivalent generation configuration, and same generation algorith
 The generation configuration must retain the complete effective configuration used for the run, including the agreed width, height, room-count, and room-size keys.
 
 ### 6.2. Replay
-
-For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It does not restore the previous gameplay state.
+For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It also records and injects the movement held-state and attack press-edge inputs for each fixed tick.
 
 The replay process consists of:
 
 1. Retaining the seed used by the original run.
 2. Retaining the generation configuration used by the original run.
-3. Passing the retained seed and configuration to the generator.
-4. Generating and validating the dungeon.
-5. Starting a new run only if generation and validation succeed.
+3. Retaining `tick_rate`, `tick_count`, and `inputs_by_tick` in the completed RunRecord.
+4. Passing the retained seed and configuration to the generator.
+5. Generating and validating the dungeon.
+6. Starting a new run only if generation, replay metadata, and input validation succeed.
+7. Injecting recorded movement and attack inputs instead of live keyboard input.
 
 The project must make the current run's seed available for inspection and debugging. The seed and complete effective generation configuration must be retained for as long as they are needed to support replay.
 
-Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+Replay does not record inventory, Hotbar, consumable, equipment, camera, or other UI actions. Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+The replay RunRecord uses 60 fixed ticks per second. Each input entry represents held movement and an attack press edge for one tick.
 
 ### 6.3. Configuration and Compatibility
 
@@ -297,13 +299,13 @@ Recording a `generator_version` is proposed for identifying algorithm changes, b
 
 ### 6.4. Random Number Generation and Retry Behavior
 
-The generator must follow a consistent random-number generation strategy so that generation behavior can be reproduced during debugging and testing.
+**ACCEPTED.** The default retry budget is 10 total attempts, including the first.
 
-For the MVP, the generator should initialize its controlled RNG from the supplied seed. Retries must use a documented deterministic RNG strategy and must not silently switch to an unrecorded random seed. The final retry limit and exact retry/RNG strategy remain unsettled.
+The generator creates a fresh `RandomNumberGenerator` for each attempt. Attempt `k`, counted from zero, seeds it with `seed + k * 1_000_003`. The first attempt uses the supplied seed directly.
 
-If generation fails and a retry is required, the retry process must follow the strategy defined in Section 5. The implementation must not introduce uncontrolled randomness between attempts.
+`max_attempts` includes the initial attempt. A failed layout build or validation check advances to the next attempt when one remains. The first validated layout is returned with `attempts` set to the number of attempts taken.
 
-A generation failure must be reported explicitly. The game must not start a run with an invalid dungeon.
+Exhausting the attempt limit returns `GENERATION_FAILED`. Invalid configuration returns `INVALID_CONFIG` before any attempt. Run initialization requires a successful result.
 
 ### 6.5. Testing Requirements
 
@@ -313,6 +315,7 @@ The following tests should be included as the generator and replay functionality
 - **Configuration test:** Verify that the generator respects the supplied configuration.
 - **Multiple-seed validity test:** Generate dungeons using multiple seeds and verify that they satisfy the dungeon validity requirements.
 - **Replay test:** Verify that replay uses the original seed and configuration and produces the same layout while starting a fresh run.
+- **Input replay test:** Verify that replay validation accepts a 60 Hz record and that a completed combat run reproduces fixed-tick Player/Boss state and the final result under different frame schedules.
 
 These tests should be automated where practical and included in the project's verification workflow.
 
@@ -347,7 +350,7 @@ On success, the result dictionary contains `ok: bool`, `error: String`, `seed: i
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
 
-On failure, return `ok = false` and a stable `error` code: `INVALID_CONFIG`, `GENERATION_FAILED`, or `INVALID_DUNGEON`. An `error_message` field may be added for a human-readable explanation. A valid configuration that cannot produce a compliant dungeon within the retry limit must fail, not silently return a map with too few rooms. Callers must not use failed dungeon data as a valid layout.
+On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). Callers must check `ok` before using the layout.
 
 `validate_dungeon(dungeon: Dictionary) -> Dictionary`
 
@@ -372,7 +375,15 @@ Requests dungeon generation and validation. Returns a result containing `ok: boo
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run using the previous run's seed and complete effective generation configuration. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, or combat progress.
+Starts a fresh run using the previous completed run's seed and complete effective generation configuration. Replay validates and injects its tick-indexed movement and attack inputs. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, combat progress, or UI/action state.
+
+Completed RunRecords contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
+`tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
+`inputs_by_tick` must contain exactly one dictionary per tick. Each entry contains
+integer `move.x`/`move.y` values in the range `-1..1` and a Boolean `attack` press edge.
+Invalid replay metadata or input entries must reject replay without starting or resetting a run.
+Starting replay must not replace `last_run.json`; `last_run.json` is updated only when
+the replay run ends and `end_run` persistence succeeds.
 
 `end_run(won: bool, reason: String) -> Dictionary`
 
@@ -769,6 +780,7 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
+| Main | Room | Enemy waves (#71): `hold_room_clear(room_index)` while a later wave is still to come, then `release_room_clear(room_index)` in the same tick, right after the last wave's enemies are registered. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE rooms stay peaceful. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
@@ -840,7 +852,7 @@ The same seed set and configuration should be used when comparing different impl
 
 Every generated dungeon in the benchmark seed set must satisfy the validity requirements defined in Section 5.
 
-Report separately: 100% of successful outputs must pass validation, and the seed success rate is the percentage of tested seeds generating valid dungeons within the retry limit. Record failures; no minimum seed success-rate target is agreed.
+All successful outputs must pass validation. The seed success rate is the percentage of tested seeds generating valid dungeons within the attempt limit. Record final seed failures separately from failed attempts. The minimum seed success rate remains open.
 
 For determinism testing, repeated runs with the same seed/configuration must produce identical `tiles`, `rooms`, `start_cell`, and `boss_cell` under the same generator version and compatible Godot environment. Room ordering must be stable.
 
