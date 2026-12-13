@@ -829,7 +829,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if room_index != -1:
 		if room_index != _camera_room:
 			_focus_room(room_index, ROOM_ZOOM_TIME)
-	elif room_controller.is_door(cell):
+	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
 
 
@@ -886,8 +886,8 @@ func _set_room_lock_aggro(
 ## Camera for room-grid runs. Three views:
 ##  - room view: zoomed in on the player and following them smoothly, kept
 ##    inside the room (fog hides everything else);
-##  - doorway view: still following the player, kept inside the two rooms the
-##    door joins (and their neighbours, shown dimmed);
+##  - doorway view (door or corridor): still following the player, kept inside
+##    the two rooms the passage joins (and their neighbours, shown dimmed);
 ##  - floor view: every room of the floor (run intro, and while Tab is held).
 ## The camera is visual only: it never touches the fixed-tick gameplay state.
 func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
@@ -898,7 +898,7 @@ func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
 
 
 func _focus_doorway(cell: Vector2i) -> void:
-	var joined: Array = room_controller.rooms_of_door(cell)
+	var joined: Array = room_controller.rooms_of_passage(cell)
 	if joined.is_empty():
 		return
 	# Keep the camera over both rooms of the door and the rooms next to them.
