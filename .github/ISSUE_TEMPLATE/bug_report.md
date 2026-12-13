@@ -33,15 +33,16 @@ Copy nguyên khối `"config"` (và `"seed"` ở mục 1) trực tiếp từ t�
   "grid_rows": 5,
   "room_width": 13,
   "room_height": 9,
-  "min_rooms": 4,
-  "max_rooms": 5
+  "min_rooms": 7,
+  "max_rooms": 9,
+  "min_boss_distance": 3
 }
 ```
 
 <details>
 <summary>Tham khảo schema cấu hình hợp lệ (Valid config schemas)</summary>
 
-- **Room-grid (`DEFAULT_RUN_CONFIG`):** `layout` chỉ nhận `"room_grid"` cùng các khóa `grid_cols`, `grid_rows`, `room_width`, `room_height`, `min_rooms`, `max_rooms`:
+- **Room-grid (`DEFAULT_RUN_CONFIG`):** `layout` chỉ nhận `"room_grid"` cùng các khóa `grid_cols`, `grid_rows`, `room_width`, `room_height`, `min_rooms`, `max_rooms` (tùy chọn `min_boss_distance`):
 
 ```json
 {
@@ -50,8 +51,9 @@ Copy nguyên khối `"config"` (và `"seed"` ở mục 1) trực tiếp từ t�
   "grid_rows": 5,
   "room_width": 13,
   "room_height": 9,
-  "min_rooms": 4,
-  "max_rooms": 5
+  "min_rooms": 7,
+  "max_rooms": 9,
+  "min_boss_distance": 3
 }
 ```
 

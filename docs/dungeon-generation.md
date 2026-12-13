@@ -249,8 +249,11 @@ dead end.
   coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
   next to a door or on the room centre; does not block movement.
 
-The default floor is small on purpose (4-5 rooms: start, treasure, boss and
-1-2 combat rooms) so each room can be detailed. The camera opens on the whole
+The default floor has 7-9 rooms (start, treasure, boss and 4-6 combat rooms)
+on a 5x5 slot grid, so one run lasts a few minutes. The optional config key
+`min_boss_distance` (default config: 3) makes the generator retry until the boss
+room is at least that many room steps from the start room; leaving it out (or 0)
+keeps the old behaviour, so stored run records still replay the same floor. The camera opens on the whole
 floor, zooms out over neighbouring rooms in a doorway, zooms into a room when
 the player enters it, and shows the whole floor while Tab is held.
 
