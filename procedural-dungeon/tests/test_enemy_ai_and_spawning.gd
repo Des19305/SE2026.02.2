@@ -506,8 +506,31 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Rusher should remain stunned for 1 second")
 	enemy.step_ai(0.1)
-	check(enemy.get_state() == EnemyScript.State.IDLE,
-		"Rusher should leave stunned state after 1 second")
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Rusher should resume hunting after the stun ends")
+
+	enemy.free()
+	player.free()
+	combat.free()
+
+
+func test_rusher_keeps_chasing_after_stun_when_player_is_far() -> void:
+	var grid := _create_open_grid(20, Vector2i(3, 3))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(15, 15), 30)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.setup_ai(player, combat)
+
+	enemy._begin_rusher_stun()
+	enemy.step_ai(EnemyScript.RUSHER_STUN_DURATION)
+	check(enemy.get_state() == EnemyScript.State.AGGRO,
+		"Stunned Rusher should return to AGGRO even with the Player out of detection range")
+	var start_cell := enemy.cell
+	enemy.step_ai(0.1)
+	check(enemy.cell != start_cell, "Rusher should keep closing in on a distant Player")
 
 	enemy.free()
 	player.free()

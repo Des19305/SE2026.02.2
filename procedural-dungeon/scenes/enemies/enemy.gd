@@ -711,10 +711,9 @@ func _step_rusher(
 		_rusher_stun_timer = maxf(_rusher_stun_timer - delta, 0.0)
 		queue_redraw()
 		if _rusher_stun_timer <= 0.0:
-			if _should_force_room_aggro():
-				_state = State.AGGRO
-			else:
-				_state = State.IDLE
+			# It was already hunting the Player; dropping to IDLE would leave it
+			# stuck whenever the Player is outside the detection range.
+			_state = State.AGGRO
 			queue_redraw()
 		return
 
