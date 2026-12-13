@@ -584,6 +584,7 @@ func damage_obstacle(cell: Vector2i) -> bool:
 			room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
+	return true
 
 
 func _is_node_living_occupant(node: Variant) -> bool:

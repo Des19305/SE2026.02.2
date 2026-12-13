@@ -1486,8 +1486,22 @@ func test_main_room_lock_reevaluates_player_entry_and_exit() -> void:
 	main.player.position = main.dungeon_grid.cell_center(outside_cell)
 	main.player._cooldown = 0.0
 
+	var enemy_cell := Vector2i(-1, -1)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if candidate != inside_cell \
+					and main.dungeon_grid.is_walkable(candidate) \
+					and main._get_attack_target_at_cell(candidate) == null:
+				enemy_cell = candidate
+				break
+		if enemy_cell != Vector2i(-1, -1):
+			break
+	check(enemy_cell != Vector2i(-1, -1),
+		"Room-lock fixture should find a walkable room cell separate from inside_cell")
+
 	var enemy_result: Dictionary = main._spawn_enemy_for_archetype(
-		inside_cell,
+		enemy_cell,
 		30,
 		EnemyScript.Archetype.CRAWLER,
 		room_index
