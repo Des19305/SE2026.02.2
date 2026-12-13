@@ -47,3 +47,15 @@ Muốn mở game mà chưa chạy lượt nào (menu che lên trước): đặt 
 
 Kết quả trả về giống `start_run()`: `{"ok", "error", "seed", "dungeon"}`.
 Test: `procedural-dungeon/tests/test_start_seed_api.gd`.
+
+## Nhiều tầng
+
+Cấu hình mặc định (`Main.DEFAULT_RUN_CONFIG`) có thêm khóa `"floors": 3`. Cấu hình hoặc run record không có khóa này vẫn là lượt 1 tầng như cũ, nên replay cũ không đổi.
+
+- Tầng `n` sinh từ `SeedUtils.floor_seed(seed, n)`; tầng 1 chính là `seed`. Cấu hình tầng `n` là `RunManager.floor_config(config, n)` (thêm `n - 1` phòng).
+- Hạ Boss tầng chưa phải cuối: mở cửa, đặt cầu thang (`Main.get_staircase_cell()`) ở ô Boss. Bước lên cầu thang thì cuối tick đó gọi `RunManager.start_next_floor()`. Bộ đếm tick không reset, input vẫn ghi tiếp vào cùng run record, nên replay đi qua đúng các tầng.
+- Hạ Boss tầng cuối: `end_run(true, "boss defeated")` như trước.
+- Tín hiệu cho UI và âm thanh: `Main.floor_changed(floor_number, floor_count)` (phát cả lúc bắt đầu lượt), `RunManager.floor_started(floor_number, floor_seed, dungeon)` (chỉ tầng 2 trở đi).
+- Màn kết quả: `run_manager.last_run["floor"]` là tầng đã tới. Đang chơi: `main.current_floor`, `main.floor_count`.
+
+Test: `procedural-dungeon/tests/test_floors.gd`.

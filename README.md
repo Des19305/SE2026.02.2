@@ -14,7 +14,8 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình. Phòng kho báu có rương mở bằng `F` để lấy vật phẩm vào túi đồ.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
-- Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng một tầng và cùng phần thưởng.
+- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng; bước lên để xuống tầng sau, được hồi một nửa máu và giữ nguyên túi đồ, trang bị, buff từ rương và xu. Mỗi tầng sau thêm một phòng, quái nhiều máu và đánh đau hơn, Boss trâu hơn. Hạ Boss tầng 3 mới thắng. HUD hiện `Floor 2/3`.
+- Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng các tầng và cùng phần thưởng. Tầng 1 dùng đúng seed của lượt, các tầng sau dùng seed phụ suy ra từ seed gốc (`SeedUtils.floor_seed`).
 - Gameplay chạy theo tick cố định 60 Hz. Input mỗi tick được ghi vào run record dưới `user://runs/` cùng seed và cấu hình, nên có thể phát lại nguyên lượt chơi.
 - HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
 

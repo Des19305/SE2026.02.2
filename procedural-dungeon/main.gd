@@ -38,6 +38,10 @@ const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
+const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
+
+## A new floor was built: floor 1 at run start, later floors after the stairs.
+signal floor_changed(floor_number: int, floor_count: int)
 
 var run_manager
 var item_database: ItemDatabase
@@ -121,8 +125,36 @@ var _attack_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
 
-## Config of the run started when the game opens: room-by-room layout.
-const DEFAULT_RUN_CONFIG := RoomGridGeneratorScript.DEFAULT_CONFIG
+## Config of the run started when the game opens: the room-by-room floor of
+## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
+## bosses of floors 1 and 2 open stairs down, the boss of floor 3 wins the run.
+const DEFAULT_RUN_CONFIG := {
+	"layout": RoomGridGeneratorScript.LAYOUT,
+	"grid_cols": 5,
+	"grid_rows": 5,
+	"room_width": 13,
+	"room_height": 9,
+	"min_rooms": 7,
+	"max_rooms": 9,
+	"min_boss_distance": 3,
+	"floors": 3,
+}
+## Difficulty added per floor after the first (floor 1 is unchanged).
+const FLOOR_ENEMY_HP_STEP := 0.4
+const FLOOR_ENEMY_DAMAGE_STEP := 0.25
+const FLOOR_BOSS_HP_STEP := 0.5
+## Extra enemies rolled per combat room for each floor after the first.
+const FLOOR_EXTRA_ENEMIES := 1
+## Share of max HP healed when the player takes the stairs.
+const FLOOR_HEAL_FRACTION := 0.5
+
+## Floor of the current run (1-based) and how many floors the run has.
+var current_floor := 1
+var floor_count := 1
+## Stairs placed on the boss cell once a non-final boss dies (null otherwise).
+var staircase: Node2D = null
+var _floor_boss_cell := Vector2i(-1, -1)
+var _descend_pending := false
 ## Seed of the run started when main.tscn opens with no menu request.
 const DEFAULT_START_SEED := 42
 ## Pass to start_run_with_seed() / queue_start_seed() to pick a random seed.
@@ -194,6 +226,7 @@ func _ready() -> void:
 
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
+	run_manager.floor_started.connect(_on_floor_started)
 	player.died.connect(_on_player_died)
 	player.moved.connect(_on_player_moved)
 	player.projectile_fired.connect(_on_player_projectile_fired)
@@ -398,6 +431,10 @@ func advance_fixed_tick() -> void:
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
 	_advance_boss_victory_retry(FIXED_TICK_SECONDS)
+	# Stairs are taken at the end of the tick the player stepped on them, so
+	# live play and replay switch floors on the same tick.
+	if _descend_pending:
+		descend_stairs()
 
 	tick_counter += 1
 	current_tick = tick_counter
@@ -478,7 +515,32 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_tick_accumulator = 0.0
 	_tick_lagging = false
 	_attack_pressed_pending = false
+	current_floor = 1
+	floor_count = run_manager.get_floor_count() if run_manager != null else 1
+	_load_floor(run_seed, dungeon, false)
 
+
+## Next floor of the run (RunManager.start_next_floor): same run, same tick
+## timeline and replay record; HP, items, equipment, boons and coins carry
+## over, and the player heals FLOOR_HEAL_FRACTION of max HP.
+func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) -> void:
+	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+		chest_loot_ui.close_chest()
+	current_floor = floor_number
+	_load_floor(floor_seed, dungeon, true)
+	if player != null and player.is_alive():
+		player.heal(maxi(1, int(ceil(player.get_max_hp() * FLOOR_HEAL_FRACTION))))
+	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
+		hud.show_loot_status("Floor %d / %d" % [current_floor, floor_count])
+
+
+## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
+## seeded system of the floor (rooms, decor, obstacles, chests, rewards,
+## enemies) uses the floor seed, so each floor is reproducible on its own.
+func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) -> void:
+	_descend_pending = false
+	_clear_staircase()
+	_clear_projectiles()
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -496,7 +558,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_boss_victory_retry_timer = 0.0
 	_reset_combat_state()
 	dungeon_grid = new_grid
-	_setup_rooms(run_seed, dungeon, new_grid)
+	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_update_chest_prompt()
@@ -509,9 +571,90 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
 	var boss_cell_var: Variant = dungeon.get("boss_cell", Vector2i(-1, -1))
+	_floor_boss_cell = Vector2i(-1, -1)
 	if boss_cell_var is Vector2i and new_grid.in_bounds(boss_cell_var):
-		spawn_boss(boss_cell_var, BossScript.BOSS_MAX_HP)
+		_floor_boss_cell = boss_cell_var
+		var boss_result: Dictionary = spawn_boss(boss_cell_var, get_floor_boss_hp())
+		var new_boss: Node = boss_result.get("boss")
+		if new_boss != null and current_floor > 1:
+			new_boss._damage_multiplier = get_floor_damage_multiplier()
+			new_boss._pool_damage_multiplier = get_floor_damage_multiplier()
 	room_controller.on_player_moved(player.cell)
+	if is_instance_valid(hud) and hud.has_method("set_floor"):
+		hud.set_floor(current_floor, floor_count)
+	floor_changed.emit(current_floor, floor_count)
+
+
+## --- Floors ------------------------------------------------------------------
+## Enemy HP multiplier of the current floor (1.0 on floor 1).
+func get_floor_hp_multiplier() -> float:
+	return 1.0 + FLOOR_ENEMY_HP_STEP * float(current_floor - 1)
+
+
+func get_floor_damage_multiplier() -> float:
+	return 1.0 + FLOOR_ENEMY_DAMAGE_STEP * float(current_floor - 1)
+
+
+func get_floor_boss_hp() -> int:
+	return int(ceil(BossScript.BOSS_MAX_HP * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
+
+
+func is_last_floor() -> bool:
+	return current_floor >= floor_count
+
+
+## Cell of the stairs down, or (-1, -1) while they are closed.
+func get_staircase_cell() -> Vector2i:
+	return staircase.cell if is_instance_valid(staircase) else Vector2i(-1, -1)
+
+
+## Opens the stairs on the boss cell of this floor (after its boss died).
+func _open_staircase() -> void:
+	_clear_staircase()
+	if dungeon_renderer == null or _floor_boss_cell.x < 0:
+		return
+	staircase = StaircaseScript.new()
+	staircase.name = "Staircase"
+	dungeon_renderer.add_child(staircase)
+	staircase.setup(_floor_boss_cell)
+	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
+		hud.show_loot_status("Stairs opened: step on them to reach floor %d" % (current_floor + 1))
+	if player != null and player.cell == _floor_boss_cell:
+		_descend_pending = true
+
+
+func _clear_staircase() -> void:
+	if is_instance_valid(staircase):
+		if staircase.get_parent() != null:
+			staircase.get_parent().remove_child(staircase)
+		staircase.queue_free()
+	staircase = null
+
+
+## Takes the stairs: RunManager generates the next floor and floor_started
+## rebuilds the world. If that floor cannot be generated, the run ends as a
+## victory instead of leaving the player stuck. Returns start_next_floor()'s
+## result (ok = false when there are no stairs).
+func descend_stairs() -> Dictionary:
+	_descend_pending = false
+	if not is_instance_valid(staircase) or _player_defeat_handled:
+		return {"ok": false, "error": "No stairs on this floor", "floor": current_floor}
+	if run_manager == null:
+		return {"ok": false, "error": "Production composition is not ready", "floor": current_floor}
+	var result: Dictionary = run_manager.start_next_floor()
+	if not bool(result.get("ok", false)):
+		_clear_staircase()
+		_try_record_boss_victory()
+	return result
+
+
+func _clear_projectiles() -> void:
+	if not is_inside_tree():
+		return
+	for projectile in get_tree().get_nodes_in_group("projectiles"):
+		if is_instance_valid(projectile):
+			projectile.remove_from_group("projectiles")
+			projectile.queue_free()
 
 
 ## Zooms out over the whole floor while [param held] is true, then back in.
@@ -529,7 +672,7 @@ func set_floor_overview(held: bool) -> void:
 
 
 ## Builds room types and the RoomController for a new run.
-func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
+func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_coins: bool = false) -> void:
 	_enemies_by_room.clear()
 	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
 	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
@@ -552,7 +695,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void
 	if sound_manager != null:
 		sound_manager.watch_rooms(room_controller)
 	if room_reward_manager != null:
-		room_reward_manager.setup(run_seed, room_controller, grid, player)
+		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins)
 
 
 func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
@@ -637,6 +780,8 @@ func is_room_grid_run() -> bool:
 
 func _on_player_moved(cell: Vector2i) -> void:
 	_update_chest_prompt()
+	if is_instance_valid(staircase) and cell == staircase.cell and not _player_defeat_handled:
+		_descend_pending = true
 	if room_controller == null:
 		return
 	var previous_room: int = room_controller.get_current_room()
@@ -887,6 +1032,12 @@ func _on_boss_died(_source: Node) -> void:
 			boss.visible = false
 			_pending_defeated_boss = boss
 		boss = null
+	# Not the last floor: the run goes on through the stairs.
+	if run_manager != null and not run_manager.current_run.is_empty() \
+			and not run_manager.is_last_floor():
+		_free_pending_defeated_boss()
+		_open_staircase()
+		return
 	_try_record_boss_victory()
 
 
@@ -1253,7 +1404,8 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
 			continue
 
-		var target_count: int = _roll_room_enemy_count(rect.size, position_rng)
+		var target_count: int = _roll_room_enemy_count(rect.size, position_rng) \
+			+ FLOOR_EXTRA_ENEMIES * (current_floor - 1)
 		var candidates: Array[Vector2i] = []
 		for y in range(rect.position.y, rect.end.y):
 			for x in range(rect.position.x, rect.end.x):
@@ -1280,6 +1432,8 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 				archetype,
 				boss_adjacent
 			)
+			if current_floor > 1:
+				initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
 			var res: Dictionary = _spawn_enemy_for_archetype(
 				candidates[idx],
 				initial_hp,
@@ -1291,6 +1445,9 @@ func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
 				if boss_adjacent:
 					enemy._damage_multiplier = 1.25
 					enemy._pool_damage_multiplier = 1.25
+				if current_floor > 1:
+					enemy._damage_multiplier *= get_floor_damage_multiplier()
+					enemy._pool_damage_multiplier *= get_floor_damage_multiplier()
 				spawned.append(enemy)
 
 	return spawned
