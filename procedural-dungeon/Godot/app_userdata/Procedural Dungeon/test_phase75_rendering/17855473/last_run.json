@@ -1,0 +1,30 @@
+{
+	"actions": [],
+	"config": {
+		"corridor_length": 4,
+		"corridor_width": 3,
+		"floors": 3,
+		"grid_cols": 5,
+		"grid_rows": 5,
+		"layout": "room_grid",
+		"max_attempts": 10,
+		"max_rooms": 9,
+		"min_boss_distance": 3,
+		"min_rooms": 7,
+		"room_height": 9,
+		"room_width": 13
+	},
+	"created_at": 1797158371,
+	"expires_at": 1803206371,
+	"floor": 1,
+	"generation_version": 1,
+	"inputs_by_tick": [],
+	"reason": "",
+	"replay_source_run_id": "",
+	"run_id": "1797158371_42",
+	"seed": 42,
+	"status": "in_progress",
+	"tick_count": 0,
+	"tick_rate": 60,
+	"won": false
+}

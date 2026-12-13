@@ -347,19 +347,21 @@ func test_spitter_flips_sprite_when_shooting_left() -> void:
 	var player := PlayerScript.new()
 	player.setup(grid)
 	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(5, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
 
 	check(not enemy._facing_left, "Spitter should start with an unflipped sprite")
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.SHOOTING, "Spitter should shoot in place")
-	check(player.get_current_hp() == 99, "Spitter should hit the Player to its left")
+	check(_active_projectiles(parent).size() == 1, "Spitter should fire a projectile to its left")
 	check(enemy.facing_direction == Vector2i.LEFT, "Spitter should aim left")
 	check(enemy._facing_left, "A leftward shot should flip the Spitter sprite")
 
-	enemy.free()
+	parent.free()
 	player.free()
 	combat.free()
 

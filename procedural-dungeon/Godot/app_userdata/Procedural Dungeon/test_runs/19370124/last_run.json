@@ -1,0 +1,25 @@
+{
+	"actions": [],
+	"config": {
+		"height": 50,
+		"max_attempts": 10,
+		"max_room_size": 10,
+		"max_rooms": 12,
+		"min_room_size": 5,
+		"min_rooms": 8,
+		"width": 50
+	},
+	"created_at": 1797158341,
+	"expires_at": 1803206341,
+	"floor": 1,
+	"generation_version": 1,
+	"inputs_by_tick": [],
+	"reason": "player died",
+	"replay_source_run_id": "",
+	"run_id": "1797158341_5",
+	"seed": 5,
+	"status": "completed",
+	"tick_count": 0,
+	"tick_rate": 60,
+	"won": false
+}

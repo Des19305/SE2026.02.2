@@ -1,0 +1,25 @@
+{
+	"actions": [],
+	"config": {
+		"height": 40,
+		"max_attempts": 10,
+		"max_room_size": 8,
+		"max_rooms": 10,
+		"min_room_size": 4,
+		"min_rooms": 6,
+		"width": 60
+	},
+	"created_at": 1797158435,
+	"expires_at": 1803206435,
+	"floor": 1,
+	"generation_version": 1,
+	"inputs_by_tick": [],
+	"reason": "multi-seed test",
+	"replay_source_run_id": "",
+	"run_id": "1797158435_7",
+	"seed": 7,
+	"status": "completed",
+	"tick_count": 0,
+	"tick_rate": 60,
+	"won": true
+}
