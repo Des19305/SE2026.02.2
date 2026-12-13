@@ -6,9 +6,15 @@ extends Node
 ## know about audio. Sounds are output only: nothing here changes gameplay
 ## state, so a replay plays the same sounds and reaches the same result.
 ##
+## Background music: a calm loop in normal rooms, a faster one while the boss
+## room is being fought, crossfaded by MusicPlayer and silenced when the run
+## ends. Volume and mute apply to music and sounds alike.
+##
 ## Keys (handled by Main): N mute / unmute, - and = volume down / up.
 
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
+const MusicPlayerScript := preload("res://scripts/audio/music_player.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 signal played(sound_name: String)
 signal volume_changed(volume: float, muted: bool)
@@ -31,6 +37,8 @@ var _player_node: Node = null
 var _player_last_hp := -1
 var _locked_rooms: Dictionary = {}
 var _room_controller: Object = null
+## Background music; created in _ready.
+var music: Node = null
 
 
 func _ready() -> void:
@@ -41,6 +49,9 @@ func _ready() -> void:
 		audio_player.name = "Sfx%d" % i
 		add_child(audio_player)
 		_players.append(audio_player)
+	music = MusicPlayerScript.new()
+	music.name = "Music"
+	add_child(music)
 	_apply_volume()
 
 
@@ -86,6 +97,8 @@ func _apply_volume() -> void:
 		audio_player.volume_db = db
 		if muted:
 			audio_player.stop()
+	if music != null:
+		music.set_volume(volume, muted)
 	volume_changed.emit(volume, muted)
 
 
@@ -113,17 +126,20 @@ func watch_rooms(room_controller: Object) -> void:
 	_room_controller = room_controller
 	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
 	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
+	room_controller.room_entered.connect(_on_room_entered.bind(room_controller))
+	_play_music("explore")
 
 
 func watch_run(run_manager: Node) -> void:
 	if run_manager.has_signal("run_started"):
 		run_manager.run_started.connect(func(_s: int, _d: Dictionary) -> void: reset_run_state())
 	if run_manager.has_signal("run_ended"):
-		run_manager.run_ended.connect(func(won: bool, _r: String) -> void: play("victory" if won else "defeat"))
+		run_manager.run_ended.connect(_on_run_ended)
 
 
 func reset_run_state() -> void:
 	_locked_rooms.clear()
+	_play_music("explore")
 	_player_last_hp = -1
 	if _player_node != null and _player_node.has_method("get_current_hp"):
 		_player_last_hp = int(_player_node.get_current_hp())
@@ -156,8 +172,36 @@ func _on_room_locked(room_index: int, room_controller: Object) -> void:
 	play("door_close")
 
 
+func _on_run_ended(won: bool, _reason: String) -> void:
+	_play_music("")
+	play("victory" if won else "defeat")
+
+
+func _play_music(track: String) -> void:
+	if music != null:
+		music.play_track(track)
+
+
+func _is_boss_room(room_index: int, room_controller: Object) -> bool:
+	var types: Array = room_controller.room_types
+	return room_index >= 0 and room_index < types.size() and types[room_index] == RoomTypes.Type.BOSS
+
+
+## Boss music while the boss room is not cleared yet; normal music elsewhere.
+func _on_room_entered(room_index: int, room_controller: Object) -> void:
+	if room_controller != _room_controller:
+		return
+	var fighting_boss: bool = _is_boss_room(room_index, room_controller) \
+		and room_controller.get_state(room_index) != room_controller.State.CLEARED
+	_play_music("boss" if fighting_boss else "explore")
+
+
 func _on_room_cleared(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller or not _locked_rooms.has(room_index):
+	if room_controller != _room_controller:
+		return
+	if _is_boss_room(room_index, room_controller):
+		_play_music("explore")
+	if not _locked_rooms.has(room_index):
 		return
 	_locked_rooms.erase(room_index)
 	play("door_open")
