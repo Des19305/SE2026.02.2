@@ -12,6 +12,9 @@ signal closed_ui()
 signal items_taken(taken_items: Array)
 ## A "choose 1 of 3" offer was taken (TreasureChoice offer_id).
 signal offer_taken(offer_id: String)
+## A successful take, for the run's replay record:
+## {"type": "take" | "offer" | "take_all", "chest": room_index, "index": int}.
+signal action_done(action: Dictionary)
 
 var inventory_manager: InventoryManager
 var item_database: ItemDatabase
@@ -133,6 +136,7 @@ func take_item_at(index: int) -> Dictionary:
 		_status_message = "Looted: +%d %s" % [added, _display_name(item_id)]
 	if added > 0:
 		items_taken.emit([{"item_id": item_id, "amount": added}])
+		_emit_action("take", index)
 	_refresh()
 	return res
 
@@ -153,6 +157,7 @@ func choose_offer_at(index: int) -> Dictionary:
 		if str(offer.get("kind", "")) == "item":
 			items_taken.emit([{"item_id": str(offer["item_id"]), "amount": int(offer["amount"])}])
 		offer_taken.emit(offer_id)
+		_emit_action("offer", index)
 	else:
 		match str(res.get("error", "")):
 			"inventory_full":
@@ -185,8 +190,14 @@ func take_all() -> Dictionary:
 		_status_message = ""
 	if not taken.is_empty():
 		items_taken.emit(taken)
+		_emit_action("take_all", -1)
 	_refresh()
 	return res
+
+
+func _emit_action(type: String, index: int) -> void:
+	if is_instance_valid(_current_chest):
+		action_done.emit({"type": type, "chest": _current_chest.room_index, "index": index})
 
 
 func get_ui_state() -> Dictionary:

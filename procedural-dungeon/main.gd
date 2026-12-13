@@ -30,6 +30,7 @@ const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
 const RoomObstaclesScript := preload("res://scripts/rooms/room_obstacles.gd")
+const SpikeTrapsScript := preload("res://scripts/rooms/spike_traps.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
@@ -85,6 +86,8 @@ var treasure_chests: Array[TreasureChest] = []
 var room_obstacles: Array = []
 ## cell -> entry of room_obstacles, for live (unbroken) obstacles only.
 var _obstacle_at: Dictionary = {}
+## SpikeTraps node (child of the renderer, under the player): rhythmic floor spikes.
+var spike_traps: SpikeTraps
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
 var _camera_tween: Tween = null
@@ -121,6 +124,8 @@ var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
 var _replay_inputs_by_tick: Array = []
+## Chest actions of the replayed record, applied at the start of their tick.
+var _replay_actions: Array = []
 var _attack_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -196,6 +201,11 @@ func _ready() -> void:
 	dungeon_camera = Camera2D.new()
 	add_child(dungeon_camera)
 	dungeon_camera.make_current()
+
+	# Added before the player so the spikes are drawn under it (fog stays on top).
+	spike_traps = SpikeTrapsScript.new()
+	spike_traps.name = "SpikeTraps"
+	dungeon_renderer.add_child(spike_traps)
 
 	player = PlayerScript.new()
 	dungeon_renderer.add_child(player)
@@ -287,6 +297,7 @@ func _ready() -> void:
 	chest_loot_ui.player = player
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
+	chest_loot_ui.action_done.connect(_on_chest_action_done)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -407,8 +418,13 @@ func advance_fixed_tick() -> void:
 			}
 		)
 
+	if _replay_mode:
+		_apply_replay_actions(current_tick)
+
 	if player != null and is_instance_valid(player):
 		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
+		if spike_traps != null:
+			spike_traps.step_tick(current_tick, player)
 
 	if is_inside_tree():
 		for projectile in get_tree().get_nodes_in_group("projectiles"):
@@ -480,9 +496,10 @@ func clear_tick_input() -> void:
 	_attack_pressed_pending = false
 
 
-func set_replay_input_sequence(inputs_by_tick: Array) -> void:
+func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
+	_replay_actions = actions.duplicate(true)
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -682,6 +699,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
+	_setup_spike_traps(run_seed, dungeon)
 	room_controller.room_entered.connect(_on_room_entered)
 	room_controller.room_locked.connect(_on_room_locked)
 	if dungeon_renderer != null:
@@ -707,6 +725,18 @@ func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> 
 		_obstacle_at[entry["cell"]] = entry
 	# Decor never sits under an obstacle.
 	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not _obstacle_at.has(item["cell"]))
+
+
+func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
+	var traps: Array = SpikeTrapsScript.build(dungeon, room_types, room_obstacles,
+		SpikeTrapsScript.trap_rng(run_seed))
+	var trap_cells := {}
+	for entry in traps:
+		trap_cells[entry["cell"]] = true
+	# Decor never sits on a trap.
+	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not trap_cells.has(item["cell"]))
+	if spike_traps != null:
+		spike_traps.setup(traps)
 
 
 func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void:
@@ -1096,6 +1126,7 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Production composition is not ready"}
 	_replay_mode = false
 	_replay_inputs_by_tick.clear()
+	_replay_actions.clear()
 	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
@@ -1173,9 +1204,11 @@ func replay_last_run() -> Dictionary:
 	if bool(replay_result.get("ok", false)):
 		_replay_mode = true
 		_replay_inputs_by_tick = run_manager.get_replay_inputs()
+		_replay_actions = run_manager.get_replay_actions()
 	else:
 		_replay_mode = false
 		_replay_inputs_by_tick.clear()
+		_replay_actions.clear()
 	return replay_result
 
 
@@ -1864,6 +1897,51 @@ func try_interact_with_chest() -> Dictionary:
 			chest_loot_ui.open_chest(chest)
 		_update_chest_prompt()
 	return result
+
+
+## Chest takes happen while the game is paused, between two ticks, so they are
+## recorded against the tick that runs next and replayed before its input.
+func _on_chest_action_done(action: Dictionary) -> void:
+	if _replay_mode or run_manager == null:
+		return
+	run_manager.record_action(current_tick, action)
+
+
+func _apply_replay_actions(tick: int) -> void:
+	for action in _replay_actions:
+		if action is Dictionary and int(action.get("tick", -1)) == tick:
+			apply_chest_action(action)
+
+
+## Repeats a recorded chest action on the chest model, without opening the UI.
+## Returns the chest's result, or {"ok": false, "error": ...}.
+func apply_chest_action(action: Dictionary) -> Dictionary:
+	var chest: TreasureChest = null
+	for candidate in treasure_chests:
+		if is_instance_valid(candidate) and candidate.room_index == int(action.get("chest", -1)):
+			chest = candidate
+			break
+	if chest == null:
+		return {"ok": false, "error": "no_chest"}
+	if player != null and is_instance_valid(player):
+		chest.open_chest(player.cell)
+	var index := int(action.get("index", -1))
+	var res: Dictionary
+	match str(action.get("type", "")):
+		"offer":
+			res = chest.choose_offer(index, {
+				"inventory_manager": inventory_manager,
+				"player": player,
+				"reward_manager": room_reward_manager,
+			})
+		"take":
+			res = chest.take_item(index, inventory_manager)
+		"take_all":
+			res = chest.take_all(inventory_manager)
+		_:
+			res = {"ok": false, "error": "unknown_action"}
+	_update_chest_prompt()
+	return res
 
 
 func _update_chest_prompt() -> void:

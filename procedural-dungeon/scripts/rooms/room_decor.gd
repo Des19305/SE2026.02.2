@@ -1,5 +1,6 @@
 extends RefCounted
-## Decoration layout for rooms (visual only: skulls, flasks, bombs, spikes...).
+## Decoration layout for rooms (visual only: skulls, flasks, bombs...).
+## Spikes are real traps now (SpikeTraps), so decor never draws harmless ones.
 ##
 ## Pure function of the dungeon, the room types and the run seed. It uses its own
 ## RNG stream (seed + DECOR_RNG_SALT), so it never changes layouts, room types,
@@ -27,10 +28,6 @@ const TREASURE_PROPS: Array[Rect2] = [
 	Atlas.FLASK_BIG_BLUE,
 	Atlas.FLASK_BIG_YELLOW,
 ]
-const SPIKES: Array[Rect2] = [
-	Atlas.FLOOR_SPIKES_IDLE,
-	Atlas.FLOOR_SPIKES_LOW,
-]
 const BOSS_EDGE: Array[Rect2] = [
 	Atlas.SKULL,
 	Atlas.BOMB,
@@ -45,7 +42,7 @@ const STYLE := {
 	},
 	RoomTypes.Type.COMBAT: {
 		"edge": SKULLS + BOMBS, "edge_count": [3, 5],
-		"floor": SKULLS + SPIKES, "floor_count": [3, 5],
+		"floor": SKULLS, "floor_count": [3, 5],
 	},
 	RoomTypes.Type.TREASURE: {
 		"edge": TREASURE_PROPS, "edge_count": [4, 6],
@@ -53,7 +50,7 @@ const STYLE := {
 	},
 	RoomTypes.Type.BOSS: {
 		"edge": BOSS_EDGE, "edge_count": [4, 6],
-		"floor": SKULLS + SPIKES, "floor_count": [5, 7],
+		"floor": SKULLS, "floor_count": [5, 7],
 	},
 }
 

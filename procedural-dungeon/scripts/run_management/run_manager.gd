@@ -19,6 +19,8 @@ const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
+## Chest actions kept in a record's "actions" list (see record_action).
+const ACTION_TYPES := ["take", "offer", "take_all"]
 ## Same value as the generator, so a run record always names the algorithm
 ## that produced its layout (review on PR #6: one source for the version).
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
@@ -182,7 +184,66 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 		if typeof(entry.get("attack")) != TYPE_BOOL:
 			return {"ok": false, "error": "Invalid replay record: attack at tick %d must be a boolean" % tick}
 
+	# "actions" is optional: records made before it existed have no chest actions.
+	var actions: Variant = record.get("actions", [])
+	if not (actions is Array):
+		return {"ok": false, "error": "Invalid replay record: actions must be an array"}
+	for i in (actions as Array).size():
+		if not _is_valid_action(actions[i], tick_count):
+			return {"ok": false, "error": "Invalid replay record: action %d is malformed" % i}
+
 	return {"ok": true, "error": ""}
+
+
+## Records a UI action that changes the run outside the per-tick input (taking
+## from a chest while the game is paused). [param action] keys: "type" (one of
+## ACTION_TYPES), "chest" (the chest's room index) and "index" (slot, -1 for
+## take_all). Replay applies it at the start of [param tick], before that tick's
+## input. Returns false and changes nothing when no run is in progress or the
+## action is malformed.
+func record_action(tick: int, action: Dictionary) -> bool:
+	if current_run.is_empty() or tick < 0:
+		return false
+	var normalized := {
+		"tick": tick,
+		"type": str(action.get("type", "")),
+		"chest": int(action.get("chest", -1)),
+		"index": int(action.get("index", -1)),
+	}
+	if not _is_valid_action(normalized, -1):
+		return false
+	var actions: Array = current_run.get("actions", []).duplicate(true)
+	actions.append(normalized)
+	current_run["actions"] = actions
+	return true
+
+
+## Actions of the record being replayed, in recorded order.
+func get_replay_actions() -> Array:
+	var source: Dictionary = replay_source_record if not replay_source_record.is_empty() else last_run
+	return source.get("actions", []).duplicate(true)
+
+
+## [param tick_count] -1 skips the upper bound (run still in progress).
+static func _is_valid_action(action: Variant, tick_count: int) -> bool:
+	if not (action is Dictionary):
+		return false
+	if not ACTION_TYPES.has(str(action.get("type", ""))):
+		return false
+	for key in ["tick", "chest", "index"]:
+		if not _is_whole_number(action.get(key)):
+			return false
+	var tick := int(action["tick"])
+	if tick < 0 or (tick_count >= 0 and tick >= tick_count):
+		return false
+	return int(action["chest"]) >= 0 and int(action["index"]) >= -1
+
+
+## JSON loads every number as float, so 3.0 counts as a whole number too.
+static func _is_whole_number(value: Variant) -> bool:
+	if typeof(value) == TYPE_INT:
+		return true
+	return typeof(value) == TYPE_FLOAT and is_equal_approx(value, roundf(value))
 
 
 ## Records one normalized live/replay input snapshot at a fixed tick.
@@ -301,6 +362,7 @@ func end_run(won: bool, reason: String) -> Dictionary:
 	if current_run.is_empty():
 		return {"ok": false, "error": "No run in progress"}
 	var finished := current_run.duplicate(true)
+	_trim_to_tick_count(finished)
 	finished["status"] = "completed"
 	finished["won"] = won
 	finished["reason"] = reason
@@ -311,6 +373,22 @@ func end_run(won: bool, reason: String) -> Dictionary:
 	last_run = finished
 	run_ended.emit(won, reason)
 	return {"ok": true, "error": ""}
+
+
+## A replay copies the source's inputs before it starts; if it ends sooner than
+## the source, the extra inputs (and actions) past tick_count are dropped so the
+## replay record itself passes validate_replay_record.
+static func _trim_to_tick_count(record: Dictionary) -> void:
+	var tick_count := int(record.get("tick_count", 0))
+	var inputs: Array = record.get("inputs_by_tick", [])
+	if inputs.size() > tick_count:
+		inputs.resize(tick_count)
+		record["inputs_by_tick"] = inputs
+	var kept: Array = []
+	for action in record.get("actions", []):
+		if action is Dictionary and int(action.get("tick", 0)) < tick_count:
+			kept.append(action)
+	record["actions"] = kept
 
 
 func _with_defaults(config: Dictionary) -> Dictionary:
@@ -355,6 +433,7 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"tick_rate": 60,
 		"tick_count": 0,
 		"inputs_by_tick": [],
+		"actions": [],
 		"replay_source_run_id": "",
 		"floor": 1,
 	}
@@ -366,6 +445,7 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		record["tick_rate"] = int(_replay_source_override.get("tick_rate", 60))
 		record["tick_count"] = int(_replay_source_override.get("tick_count", 0))
 		record["inputs_by_tick"] = _replay_source_override.get("inputs_by_tick", []).duplicate(true)
+		record["actions"] = _replay_source_override.get("actions", []).duplicate(true)
 		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
 	return record
 
