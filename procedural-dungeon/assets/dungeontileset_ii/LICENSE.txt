@@ -1,0 +1,8 @@
+16x16 DungeonTileset II (v1.7) by 0x72 (Robert)
+Source: https://0x72.itch.io/dungeontileset-ii
+
+License: CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+"You can use this tileset for whatever you like (CC-0)."
+Credit is not required, and is given here in appreciation of 0x72.

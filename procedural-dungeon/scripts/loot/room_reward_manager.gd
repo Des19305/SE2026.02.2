@@ -1,0 +1,181 @@
+extends Node2D
+## Drops rewards in a combat room once it is cleared, and lets the player pick
+## them up by walking over them (Issue #69, group 2).
+##
+## Add it as a child of the DungeonRenderer (same local space as the Player).
+## Everything happens inside the fixed tick: a room is cleared when its last
+## enemy dies in Enemy.step_tick, and pickups happen on Player.moved, so the
+## same seed and the same inputs give the same coins and HP in a replay.
+##
+## Only rooms that actually locked their doors give rewards; START, TREASURE,
+## empty rooms and rooms opened by the boss's death give nothing.
+
+const RoomReward := preload("res://scripts/loot/room_reward.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+
+signal rewards_dropped(room_index: int, drops: Array)
+## kind is RoomReward.Kind; amount is coins gained or HP healed.
+signal pickup_collected(kind: int, amount: int)
+signal coins_changed(coins: int)
+## A helmet or armour piece went into the Inventory.
+signal equipment_collected(item_id: String)
+
+const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
+
+var coins: int = 0
+## Where equipment pickups go. Without it, equipment stays on the floor.
+var inventory_manager: InventoryManager = null
+
+var _run_seed := 0
+var _room_controller: Object = null
+var _grid: DungeonGrid = null
+var _player: Node = null
+var _fought_rooms: Dictionary = {}
+## cell -> {"kind": RoomReward.Kind, "amount": int}
+var _drops: Dictionary = {}
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+## Starts a new run. Call after Main builds the run's RoomController.
+## [param keep_coins]: next floor of the same run (coins carry over).
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false) -> void:
+	_run_seed = run_seed
+	_room_controller = room_controller
+	_grid = grid
+	_fought_rooms.clear()
+	_drops.clear()
+	if not keep_coins:
+		coins = 0
+	coins_changed.emit(coins)
+	if _player != player:
+		if _player != null and _player.moved.is_connected(_on_player_moved):
+			_player.moved.disconnect(_on_player_moved)
+		_player = player
+		if _player != null:
+			_player.moved.connect(_on_player_moved)
+	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
+	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
+	queue_redraw()
+
+
+## Adds coins from outside a room drop (e.g. a Treasure Room "Coin Pouch").
+func add_coins(amount: int) -> void:
+	if amount <= 0:
+		return
+	coins += amount
+	coins_changed.emit(coins)
+
+
+## Copy of the drops on the floor: cell -> {"kind", "amount"}.
+func get_drops() -> Dictionary:
+	return _drops.duplicate(true)
+
+
+func _on_room_locked(room_index: int, room_controller: Object) -> void:
+	if room_controller == _room_controller:
+		_fought_rooms[room_index] = true
+
+
+func _on_room_cleared(room_index: int, room_controller: Object) -> void:
+	if room_controller != _room_controller or not _fought_rooms.has(room_index):
+		return
+	_fought_rooms.erase(room_index)
+	if room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
+		return
+	var drops: Array = RoomReward.room_reward(_run_seed, room_index)
+	var cells := RoomReward.drop_cells(
+		room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
+	var placed: Array = []
+	for i in cells.size():
+		_drops[cells[i]] = drops[i]
+		var entry: Dictionary = drops[i].duplicate()
+		entry["cell"] = cells[i]
+		placed.append(entry)
+	rewards_dropped.emit(room_index, placed)
+	queue_redraw()
+
+
+## Puts one drop ({"kind", "amount"}) on [param cell], e.g. from a broken crate.
+## A drop already on that cell is kept. If the player stands there, it is
+## picked up on their next step onto it, like any other drop.
+func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
+	if _drops.has(cell):
+		return
+	_drops[cell] = {"kind": drop["kind"], "amount": drop["amount"]}
+	queue_redraw()
+
+
+func _is_free_drop_cell(cell: Vector2i) -> bool:
+	if _grid == null or not _grid.is_walkable(cell) or _drops.has(cell):
+		return false
+	return _player == null or cell != _player.cell
+
+
+func _on_player_moved(cell: Vector2i) -> void:
+	if not _drops.has(cell):
+		return
+	var drop: Dictionary = _drops[cell]
+	var kind: int = drop["kind"]
+	var amount: int = drop["amount"]
+	if kind == RoomReward.Kind.COIN:
+		coins += amount
+		coins_changed.emit(coins)
+	elif kind == RoomReward.Kind.EQUIPMENT:
+		# A full Inventory leaves the piece on the floor to come back for.
+		var item_id: String = drop["item_id"]
+		if inventory_manager == null or not inventory_manager.add_item(item_id, 1):
+			return
+		equipment_collected.emit(item_id)
+	else:
+		# Healing stays on the floor while HP is full, so it is not wasted.
+		if _player.get_current_hp() >= _player.get_max_hp():
+			return
+		_player.heal(amount)
+	_drops.erase(cell)
+	pickup_collected.emit(kind, amount)
+	queue_redraw()
+
+
+func _draw() -> void:
+	if _drops.is_empty():
+		return
+	var texture := Atlas.get_texture()
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	for cell in _drops:
+		var kind: int = _drops[cell]["kind"]
+		if kind == RoomReward.Kind.EQUIPMENT:
+			_draw_equipment(Vector2(cell) * cell_size + Vector2.ONE * cell_size * 0.5,
+				String(_drops[cell].get("item_id", "")))
+			continue
+		var region := RoomReward.sprite_region(kind)
+		var size := region.size * 2.0
+		var top_left := Vector2(cell) * cell_size + (Vector2.ONE * cell_size - size) * 0.5
+		if texture != null:
+			draw_texture_rect_region(texture, Rect2(top_left, size), region)
+		else:
+			var colour := Color.GOLD if kind == RoomReward.Kind.COIN else Color.CRIMSON
+			draw_circle(top_left + size * 0.5, size.x * 0.4, colour)
+
+
+## No helmet or armour sprite exists in DungeonTileset II, so draw a simple one.
+func _draw_equipment(center: Vector2, item_id: String) -> void:
+	var item := EquipmentRewards.find(item_id)
+	var metal := item_id.begins_with("iron") or item_id.begins_with("chain")
+	var colour := Color(0.75, 0.78, 0.85) if metal else Color(0.62, 0.40, 0.22)
+	var outline := Color(0.1, 0.08, 0.08)
+	if item.get("slot", "") == "helmet":
+		draw_circle(center + Vector2(0, 2), 9.0, outline)
+		draw_circle(center + Vector2(0, 2), 7.5, colour)
+		draw_rect(Rect2(center + Vector2(-10, 3), Vector2(20, 7)), outline)
+		draw_rect(Rect2(center + Vector2(-8.5, 4), Vector2(17, 5)), colour)
+	else:
+		var body := PackedVector2Array([
+			center + Vector2(-10, -8), center + Vector2(-4, -10), center + Vector2(0, -6),
+			center + Vector2(4, -10), center + Vector2(10, -8), center + Vector2(8, 10),
+			center + Vector2(-8, 10)])
+		draw_colored_polygon(body, colour)
+		draw_polyline(body + PackedVector2Array([body[0]]), outline, 1.5)

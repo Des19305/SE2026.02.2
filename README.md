@@ -1,9 +1,171 @@
-# SE2026.02.2
-## Sprites
+# Procedural Dungeon — SE2026.02.2
 
-Map tiles, characters, projectiles, and bosses use **DungeonTileset II v1.7** by **0x72** (https://0x72.itch.io/dungeontileset-ii), licensed under **CC0 1.0 Universal (Public Domain)**.
-The sprite assets are included in `procedural-dungeon/assets/0x72_dungeon/`.
-If sprite files are unavailable, the game falls back to flat geometric shapes; tests and CI work with or without assets.
+## 1. Giới thiệu
+
+**GAME-2D-02** là đề tài roguelike 2D với dungeon được sinh thủ tục theo seed.
+Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố cục dungeon.
+
+- Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
+- Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng. Quái và thanh máu ở phòng chưa kích hoạt bị ẩn cho tới khi người chơi bước vào.
+- Camera bám theo nhân vật ở mức zoom gần, di chuyển mượt và không trượt ra ngoài phòng đang đứng. Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát.
+- Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
+- Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
+- Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
+- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình. Phòng kho báu có rương mở bằng `F` để lấy vật phẩm vào túi đồ.
+- Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
+- Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
+- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng; bước lên để xuống tầng sau, được hồi một nửa máu và giữ nguyên túi đồ, trang bị, buff từ rương và xu. Mỗi tầng sau thêm một phòng, quái nhiều máu và đánh đau hơn, Boss trâu hơn. Hạ Boss tầng 3 mới thắng. HUD hiện `Floor 2/3`.
+- Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng các tầng và cùng phần thưởng. Tầng 1 dùng đúng seed của lượt, các tầng sau dùng seed phụ suy ra từ seed gốc (`SeedUtils.floor_seed`).
+- Gameplay chạy theo tick cố định 60 Hz. Input mỗi tick được ghi vào run record dưới `user://runs/` cùng seed và cấu hình, nên có thể phát lại nguyên lượt chơi.
+- HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
+
+## 2. Yêu cầu
+
+- **Godot 4.7.2 Stable** bản thường, không dùng bản .NET. [Tải Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/)
+- Các ví dụ PowerShell chạy từ thư mục gốc của repo và dùng lệnh `godot` có trong `PATH`.
+
+## 3. Cách chạy game
+
+### Trong Godot Editor
+
+1. Mở Godot Project Manager và chọn **Import**.
+2. Chọn tệp [`procedural-dungeon/project.godot`](procedural-dungeon/project.godot) rồi mở dự án.
+3. Nhấn `F5` để chạy scene chính `res://main.tscn`.
+
+### Từ PowerShell
+
+```powershell
+godot --path procedural-dungeon
+```
+
+### Điều khiển
+
+| Phím | Thao tác |
+| --- | --- |
+| `W`, `A`, `S`, `D` hoặc các phím mũi tên | Di chuyển. Giữ hai hướng vuông góc để đi chéo. |
+| `J` hoặc chuột trái | Bắn đạn (`attack`). |
+| `E` | Mở hoặc đóng túi đồ. |
+| `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
+| `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
+| Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
+| `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
+| `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
+| `N` | Tắt hoặc bật âm thanh. |
+| `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
+
+### Seed và cấu hình mặc định
+
+Khi mở game, `main.gd` gọi `start_run(42, DEFAULT_RUN_CONFIG)`.
+`DEFAULT_RUN_CONFIG` lấy từ `RoomGridGenerator.DEFAULT_CONFIG`.
+
+| Tham số | Giá trị |
+| --- | --- |
+| `layout` | `room_grid` |
+| `grid_cols`, `grid_rows` | `5`, `5` |
+| `room_width`, `room_height` | `13`, `9` ô |
+| `min_rooms`, `max_rooms` | `4`, `5` |
+
+Khi hạ Boss hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
+**Watch Replay** chạy lại lượt vừa chơi với cùng seed, cấu hình và phát lại input đã ghi theo từng tick (không cần bấm phím).
+**New Run** tạo seed mới tự động.
+
+## 4. Cách chạy test
+
+Chạy hai bước headless như trong [workflow CI](.github/workflows/ci.yml).
+Lệnh đầu nhập tài nguyên và kiểm tra dự án. Lệnh sau chạy bộ test tự động.
+
+```powershell
+Push-Location procedural-dungeon
+godot --headless --editor --path . --quit
+godot --headless --path . -s res://tests/run_tests.gd
+Pop-Location
+```
+
+`run_tests.gd` tự tìm các tệp `test_*.gd` và trả mã thoát `1` nếu có test thất bại.
+GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kích hoạt workflow thủ công.
+
+- [`test_dungeon_generator.gd`](procedural-dungeon/tests/test_dungeon_generator.gd) kiểm tra BSP với 200 seed cho cấu hình chuẩn, 100 seed cho cấu hình debug nhỏ và có test riêng về tính tất định.
+- [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd) chạy property test trên 1.000 seed, kiểm tra tính hợp lệ, khả năng đi tới các phòng, vị trí phòng Boss và quan hệ giữa cửa với các phòng kề nhau.
+
+## 5. Benchmark
+
+Benchmark đo thời gian và bộ nhớ sinh map ở 3 kích thước (nhỏ/vừa/lớn) cho cả generator room-grid (game đang dùng) và BSP.
+
+```powershell
+godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd -- --generator=all --seeds=1000
+```
+
+Kết quả đo (1000 seed mỗi preset, 0 lỗi), room-grid:
+
+| Kích thước | Map (ô) | TB (ms) | P95 (ms) | Bộ nhớ TB (KB) |
+| --- | --- | ---: | ---: | ---: |
+| Nhỏ | 71×51 | 1.27 | 1.60 | 98.7 |
+| Vừa | 99×71 | 2.72 | 3.64 | 189.3 |
+| Lớn | 141×101 | 6.38 | 7.93 | 384.8 |
+
+Bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh: [`docs/benchmark.md`](docs/benchmark.md). CI chạy benchmark mỗi push và đính kèm artifact `dungeon-generation-benchmark`.
+
+## 6. Tài liệu
+
+| Tệp | Nội dung |
+| --- | --- |
+| [`docs/dungeon-generation.md`](docs/dungeon-generation.md) | Thuật toán sinh map BSP và room-grid, cấu hình, kiểm tra tính hợp lệ và cơ chế thử lại. |
+| [`docs/architecture.md`](docs/architecture.md) | Kiến trúc, trách nhiệm và giao diện của các mô-đun. |
+| [`docs/requirements.md`](docs/requirements.md) | Yêu cầu chức năng, yêu cầu phi chức năng và ràng buộc của đề tài. |
+| [`docs/mvp-scope.md`](docs/mvp-scope.md) | Phạm vi MVP và mức ưu tiên của các hạng mục. |
+| [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) | Tiêu chí nghiệm thu cho gameplay, tái tạo dungeon và kiểm thử. |
+| [`docs/workflow.md`](docs/workflow.md) | Phân công, quy trình làm việc với branch, pull request và CI. |
+| [`docs/reading-guide.md`](docs/reading-guide.md) | Hướng dẫn đọc tài liệu theo vai trò trong nhóm. |
+| [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
+| [`docs/equipment_contract_decisions.md`](docs/equipment_contract_decisions.md) | Quy ước về ô trang bị, chuyển vật phẩm và hiệu ứng lên chỉ số. |
+| [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark thời gian/bộ nhớ ở 3 kích thước. |
+| [`docs/team-assignment.md`](docs/team-assignment.md) | Bảng phân công và người chịu trách nhiệm từng đầu ra của đề. |
+
+## 7. Cấu trúc thư mục
+
+```text
+.
+├── .github/workflows/     # Cấu hình GitHub Actions
+├── docs/                  # Tài liệu dự án
+└── procedural-dungeon/    # Dự án Godot
+    ├── project.godot      # Cấu hình và scene khởi động
+    ├── main.gd            # Khởi tạo và điều phối lượt chơi
+    ├── scenes/            # Map, nhân vật, quái và giao diện
+    ├── scripts/           # Generation, rooms, combat, inventory, loot, audio và run management
+    └── tests/             # Test runner và các bộ test
+```
+
+## 8. Báo lỗi
+
+Mỗi báo cáo lỗi trên GitHub Issues cần có đủ các mục sau.
+
+1. **Seed** hiển thị trên HUD hoặc popup kết quả.
+2. **Commit hoặc phiên bản game** gặp lỗi. Dùng `git rev-parse --short HEAD` nếu chạy từ mã nguồn.
+3. **Cấu hình sinh dungeon**, gồm `layout` và thông số áp dụng. Có thể lấy trường `config` từ `user://runs/last_run.json` nếu đó là lượt gặp lỗi.
+4. **Các bước tái hiện**, gồm các thao tác dẫn tới lỗi.
+5. **Kết quả mong đợi** và **kết quả thực tế**.
+
+Khi tạo issue mới, chọn mẫu **Bug Report / Báo lỗi** ([`.github/ISSUE_TEMPLATE/bug_report.md`](.github/ISSUE_TEMPLATE/bug_report.md)); mẫu đã có sẵn các mục trên. Ví dụ đầy đủ: [issue #77](https://github.com/Des19305/SE2026.02.2/issues/77).
+
+## 9. Bảng phân công
+
+Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assignment.md). Phân công theo [quy trình nhóm](docs/workflow.md) và [đầu việc giai đoạn cuối trong issue #58](https://github.com/Des19305/SE2026.02.2/issues/58).
+
+| Thành viên | Mảng phụ trách | Đầu việc giai đoạn cuối |
+| --- | --- | --- |
+| Hiển Long (@Des19305) | Trưởng nhóm, điều phối kiến trúc, tích hợp, CI và review. Phụ trách Inventory Manager, Equipment Manager và giao diện túi đồ/trang bị. | Hành vi cốt lõi của quái, màn kết quả thắng/thua (#36), tick cố định và replay theo input. |
+| Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room (đã xong), mẫu báo lỗi (đã xong), sửa ngắm bắn (#77). |
+| Chí Kiên (@presence17) | Kiểm thử và phát hành theo phân công giai đoạn cuối. | Hiệu ứng và đạn địch, cân bằng quái, smoke test E2E (#37), bản build Windows/Web và GitHub Release. |
+| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Đã xong: sprite DungeonTileset II, fog-of-war, benchmark 3 kích thước, README, minimap, âm thanh, phần thưởng sau phòng, mũ/giáp, camera bám nhân vật, vật cản. Còn lại: phòng kho báu chọn 1 trong 3, tầng 7–9 phòng, API seed cho menu. |
+
+## 10. Giấy phép tài nguyên
+
+- **DungeonTileset II v1.7** của **0x72 (Robert)** dùng giấy phép **CC0 1.0 Universal**. [Trang tài nguyên](https://0x72.itch.io/dungeontileset-ii)
+- Map tiles, room props, Ranger, projectile, enemy và boss sử dụng bộ sprite này.
+- Sprite sheet nằm tại `procedural-dungeon/assets/dungeontileset_ii/` (kèm `LICENSE.txt`).
+- Khi thiếu tài nguyên đồ họa, game dùng hình khối đơn giản để hiển thị. Test và CI hỗ trợ cả trường hợp có và không có sprite.
+- **Âm thanh**: mọi hiệu ứng âm thanh hiện được tổng hợp bằng code trong `procedural-dungeon/scripts/audio/sfx_library.gd` (sóng vuông, tam giác, răng cưa, sin và nhiễu), không dùng file của bên thứ ba nên không cần ghi nguồn. Đặt file `procedural-dungeon/assets/audio/<tên>.ogg` hoặc `.wav` (tên trong `SfxLibrary.NAMES`, ví dụ `shoot`, `hit`, `coin`) để thay tiếng tổng hợp; khi đó ghi nguồn và giấy phép của file vào mục này.
+- **Nhạc nền**: có 2 vòng lặp, `explore` (nhịp chậm, cung La thứ) phát ở các phòng thường và `boss` (nhịp nhanh, có trống) phát khi vào phòng boss chưa hạ; đổi bài thì chuyển mượt (crossfade 1,5 giây), hạ boss thì về nhạc thường, kết thúc lượt thì nhạc tắt dần. Cả hai bài cũng tổng hợp bằng code trong `procedural-dungeon/scripts/audio/music_library.gd` nên không cần ghi nguồn. Phím N (tắt tiếng) và `-`/`=` (âm lượng) áp dụng cho cả nhạc. Muốn dùng nhạc thật thì đặt `procedural-dungeon/assets/audio/music_explore.ogg` hoặc `music_boss.ogg` (game tự cho lặp lại) và ghi nguồn, giấy phép vào mục này. Nhạc chỉ là đầu ra, không đụng tới trạng thái chơi nên không ảnh hưởng replay.
 
 ## Builds and releases
 
