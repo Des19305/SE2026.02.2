@@ -117,6 +117,8 @@ var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
 var _replay_inputs_by_tick: Array = []
+## Chest actions of the replayed record, applied at the start of their tick.
+var _replay_actions: Array = []
 var _attack_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -254,6 +256,7 @@ func _ready() -> void:
 	chest_loot_ui.player = player
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
+	chest_loot_ui.action_done.connect(_on_chest_action_done)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -374,6 +377,9 @@ func advance_fixed_tick() -> void:
 			}
 		)
 
+	if _replay_mode:
+		_apply_replay_actions(current_tick)
+
 	if player != null and is_instance_valid(player):
 		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
 
@@ -443,9 +449,10 @@ func clear_tick_input() -> void:
 	_attack_pressed_pending = false
 
 
-func set_replay_input_sequence(inputs_by_tick: Array) -> void:
+func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
+	_replay_actions = actions.duplicate(true)
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -945,6 +952,7 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Production composition is not ready"}
 	_replay_mode = false
 	_replay_inputs_by_tick.clear()
+	_replay_actions.clear()
 	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
@@ -1022,9 +1030,11 @@ func replay_last_run() -> Dictionary:
 	if bool(replay_result.get("ok", false)):
 		_replay_mode = true
 		_replay_inputs_by_tick = run_manager.get_replay_inputs()
+		_replay_actions = run_manager.get_replay_actions()
 	else:
 		_replay_mode = false
 		_replay_inputs_by_tick.clear()
+		_replay_actions.clear()
 	return replay_result
 
 
@@ -1707,6 +1717,51 @@ func try_interact_with_chest() -> Dictionary:
 			chest_loot_ui.open_chest(chest)
 		_update_chest_prompt()
 	return result
+
+
+## Chest takes happen while the game is paused, between two ticks, so they are
+## recorded against the tick that runs next and replayed before its input.
+func _on_chest_action_done(action: Dictionary) -> void:
+	if _replay_mode or run_manager == null:
+		return
+	run_manager.record_action(current_tick, action)
+
+
+func _apply_replay_actions(tick: int) -> void:
+	for action in _replay_actions:
+		if action is Dictionary and int(action.get("tick", -1)) == tick:
+			apply_chest_action(action)
+
+
+## Repeats a recorded chest action on the chest model, without opening the UI.
+## Returns the chest's result, or {"ok": false, "error": ...}.
+func apply_chest_action(action: Dictionary) -> Dictionary:
+	var chest: TreasureChest = null
+	for candidate in treasure_chests:
+		if is_instance_valid(candidate) and candidate.room_index == int(action.get("chest", -1)):
+			chest = candidate
+			break
+	if chest == null:
+		return {"ok": false, "error": "no_chest"}
+	if player != null and is_instance_valid(player):
+		chest.open_chest(player.cell)
+	var index := int(action.get("index", -1))
+	var res: Dictionary
+	match str(action.get("type", "")):
+		"offer":
+			res = chest.choose_offer(index, {
+				"inventory_manager": inventory_manager,
+				"player": player,
+				"reward_manager": room_reward_manager,
+			})
+		"take":
+			res = chest.take_item(index, inventory_manager)
+		"take_all":
+			res = chest.take_all(inventory_manager)
+		_:
+			res = {"ok": false, "error": "unknown_action"}
+	_update_chest_prompt()
+	return res
 
 
 func _update_chest_prompt() -> void:
