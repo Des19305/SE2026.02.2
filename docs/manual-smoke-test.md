@@ -18,7 +18,7 @@ Related documents: `docs/acceptance-criteria.md` (AC-* IDs referenced below), `d
 | OS | |
 | Git commit of `main` | |
 | Automated suite result on this commit | `___ tests, ___ passed, ___ failed` |
-| Seeds used | 42 (default), 1, 3, 7 (see 3.2) |
+| Seed used | 42 (default; no manual CLI picker in the player UI) |
 
 ## 3. How to run
 
@@ -27,19 +27,9 @@ Related documents: `docs/acceptance-criteria.md` (AC-* IDs referenced below), `d
 2. The game starts a room-by-room run immediately. The default seed is **42**.
 
 ### 3.2 Choosing a seed
-The default seed is always 42, so every F5 gives the same dungeon. Use another seed by passing `--seed=N` (or `--seed=random`):
-- Editor: **Debug > Customize Run Instances… > Main Run Args**, e.g. `--seed=7`.
-- Fallback: change `DEFAULT_STARTUP_SEED` at the top of `main.gd` (do not commit this).
+The player-facing build starts with seed **42** on F5. There is no `--seed=N` command-line option or seed field in the current UI. Changing the startup seed for a special manual run requires a code/API handoff (`Main.start_run_from_seed_text()` or `Main.queue_start_seed()`), and is outside the normal player steps in this checklist.
 
-Enemy mix per seed, counted from a headless run (use these to find a specific enemy type; re-check if the generator changes):
-
-| Seed | Enemies spawned |
-|---|---|
-| 42 | 5 Crawler, 1 Poison Slime, 1 Rusher, 1 Spitter, **no Exploder** |
-| 1 | 4 Poison Slime, 1 Crawler, 2 Spitter, 1 Exploder |
-| 2 | 2 Rusher, 1 Poison Slime, 1 Spitter, no Exploder |
-| 3 | 1 Rusher, 1 Crawler, 1 Spitter, 1 Exploder |
-| 7 | 1 Rusher, 3 Spitter, 3 Crawler, 2 Exploder |
+Do not claim that `--seed=N`, `--seed=random`, or `DEFAULT_STARTUP_SEED` is supported.
 
 ### 3.3 Controls (read from the code)
 | Key | Action |
@@ -52,7 +42,7 @@ Enemy mix per seed, counted from a headless run (use these to find a specific en
 | T | **Debug:** spawn/remove a test target in front of the player |
 
 ### 3.4 What is on screen
-HUD labels: `HP`, `Speed`, `Seed`, `Inventory`, `Equipment`, `Attack` status, and a run status line (`Victory: <reason>` / `Defeat: <reason>`). Run records are written to `user://runs/` (`last_run.json` and one JSON file per run). In the editor use **Project > Open User Data Folder** to find them.
+HUD labels include `HP`, `Speed`, `Seed`, `Inventory`, `Equipment`, and `Attack` status. Finished runs show a result popup; run records are written to `user://runs/` (`last_run.json` and one JSON file per run). In the editor use **Project > Open User Data Folder** to find them.
 
 ## 4. Result codes
 - **Passed** — actual result matches the expected result.
@@ -65,9 +55,7 @@ Found by reading the code on `main`. Confirm each in play; they decide which cas
 | ID | Observation | Effect on this checklist |
 |---|---|---|
 | L-1 | No production code registers item definitions (`Main.register_item_definition` is only called from tests) and nothing adds items to the inventory or drops loot. Treasure rooms only have different decor. | Inventory/equipment/hotbar cases beyond open/close/empty state are expected to be **Blocked**. |
-| L-2 | `Main.replay_last_run()` exists, but no key, button or UI calls it. | Replay in the same session cannot be triggered by a player; see SMK-RUN-05. |
-| L-3 | Win/lose is shown only as the HUD status line; there is no result screen or restart prompt. | SMK-RUN-02/03 check the HUD line and the saved record only. |
-| L-4 | Two automated tests fail on `main` before any manual testing: `test_run_manager.gd::test_expired_records_are_pruned_and_fresh_ones_kept` and `::test_failed_last_run_write_leaves_no_run_record`. | Do not report these as new regressions. |
+| L-2 | A finished run opens a Victory/Defeat result popup with **Watch Replay** and **New Run** actions. | Use the popup for SMK-RUN-02/03/05; verify that replay uses the finished run and that New Run starts a fresh run. |
 
 ## 6. Checklist
 
@@ -78,9 +66,9 @@ Steps assume a fresh F5 start unless stated. "Expected" is what a tester can obs
 | ID | Steps | Expected | Result | Notes |
 |---|---|---|---|---|
 | SMK-GEN-01 | Press F5. | Game opens without errors in the Godot Output panel; a dungeon is drawn and the player is visible in the start room. | | |
-| SMK-GEN-02 | Read the HUD seed line. | `Seed: 42` (or the seed passed with `--seed=`). | | |
-| SMK-GEN-03 | Stop the game, press F5 again with the same seed. Compare room layout, door positions and enemy positions with the first run (use Tab to see the whole floor). | Identical dungeon and identical enemy placement. | | |
-| SMK-GEN-04 | Run with `--seed=7`, then `--seed=3`. | Both start and render a valid dungeon; layouts differ from seed 42. | | |
+| SMK-GEN-02 | Read the HUD seed line. | `Seed: 42` for the default F5 start. | | |
+| SMK-GEN-03 | Stop the game, press F5 again with the default seed. Compare room layout, door positions and enemy positions with the first run (use Tab to see the whole floor). | Identical dungeon and identical enemy placement. | | |
+| SMK-GEN-04 | Start the game with seed 42, then use a seed selected through the approved seed API or test start-menu handoff, if available. | A valid dungeon renders and the HUD reports the selected seed; record **Blocked** if no manual API/start-menu handoff is available. | | |
 | SMK-GEN-05 | Hold Tab, then release. | Camera zooms out over the whole floor while held and returns to the current room on release. | | |
 | SMK-GEN-06 | Open `user://runs/last_run.json` after starting. | Contains the seed and generation config of the current run, and the run is marked in progress. | | |
 
@@ -108,7 +96,7 @@ Steps assume a fresh F5 start unless stated. "Expected" is what a tester can obs
 | SMK-ROOM-05 | Enter the treasure room (if the seed has one). | Room is peaceful: no lock, no enemies. | | |
 
 ### 6.4 Enemies (AC-GAME-03) and balance
-Run each case in a seed that contains the enemy (section 3.2). Record observations for the balance table in section 7 while doing this.
+Run these cases in seed 42 or a reviewed seed handoff. Record observations for the balance table in section 7 while doing this.
 
 | ID | Enemy | Steps | Expected | Result | Notes |
 |---|---|---|---|---|---|
@@ -146,10 +134,10 @@ See limitation L-1: expect most of these to be Blocked on `main`. Run them anywa
 | ID | Steps | Expected | Result | Notes |
 |---|---|---|---|---|
 | SMK-RUN-01 | Start a run and look at `user://runs/last_run.json`. | Record exists with the seed and config; marked in progress. | | |
-| SMK-RUN-02 | **Win only after the boss.** Reach the boss room and enter it without killing the boss, and clear the other rooms. Then defeat the boss. | No Victory is shown until the boss is dead. After the boss dies the HUD shows `Victory: boss defeated` and the record is saved as won. | | |
-| SMK-RUN-03 | **Defeat.** Let enemies reduce HP to 0. | HUD shows `Defeat: player died`; the record is saved as lost; no Victory appears afterwards. | | |
-| SMK-RUN-04 | After a win or defeat, try to keep playing. | State is unambiguous: no second result is recorded, and the HUD keeps a single outcome. | | |
-| SMK-RUN-05 | **Same-session replay.** Try to restart the same seed without closing the game (look for a button or key). | If a replay trigger exists, the same dungeon is regenerated. If none exists (limitation L-2): **Blocked**, and restart with F5 + same seed (SMK-GEN-03) is the only available substitute. | | |
+| SMK-RUN-02 | **Win only after the boss.** Reach the boss room and enter it without killing the boss, and clear the other rooms. Then defeat the boss. | The result popup is not shown until the boss is dead. It shows **Victory**, the boss-defeated reason and seed, and the record is saved as won. | | |
+| SMK-RUN-03 | **Defeat.** Let enemies reduce HP to 0. | The result popup shows **Defeat**, the player-died reason and seed; the record is saved as lost; no Victory appears afterwards. | | |
+| SMK-RUN-04 | After a win or defeat, try to keep playing. | The result popup keeps the run in a single, unambiguous finished state and no second result is recorded. | | |
+| SMK-RUN-05 | **Replay/New run.** Click **Watch Replay** in the result popup, then complete or reload and use **New Run**. | Watch Replay starts the replay of the finished run with the same recorded seed/input sequence; New Run starts a fresh run with a new seed and resets the player and scene state. | | |
 | SMK-RUN-06 | Start a new run after a finished one (F5). | Previous enemies, projectiles and pools do not appear in the new run; HP and position are reset. | | |
 
 ## 7. Enemy balance review (AC-GAME-03, "improved balancing")

@@ -26,10 +26,16 @@ const FACING_INDICATOR_HALF_WIDTH: float = 4.5
 const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
 const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
+const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
+const INVULNERABILITY_BLINK_ALPHA: float = 0.25
 const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
-const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const IDLE_ANIM_FPS: float = 6.0
+const RUN_ANIM_FPS: float = 10.0
+const VISUAL_BOB_AMPLITUDE: float = 1.5
+const VISUAL_BOB_FREQUENCY: float = 10.0
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
@@ -37,10 +43,8 @@ var facing_direction: Vector2i = Vector2i.DOWN
 var player_class: String = "ranger"
 var auto_target_enabled: bool = true
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
-var _sprite_texture: Texture2D = null
-var _idle_frames: Array[Texture2D] = []
-var _run_frames: Array[Texture2D] = []
-var _hit_frames: Array[Texture2D] = []
+var _sprite_sheet: Texture2D = null
+var _sprite_region: Rect2 = Rect2()
 var _anim_state: String = "idle"
 var _anim_time: float = 0.0
 var _anim_frame_index: int = 0
@@ -54,16 +58,30 @@ var _invulnerability_timer: float = 0.0
 var _current_hp: int = _INITIAL_MAX_HP
 var _max_hp: int = _INITIAL_MAX_HP
 var _max_hp_effects: Dictionary = {}
+## Run-long boons picked in Treasure Rooms. Cleared by reset_hp() on a new run.
+var _attack_damage_bonus: int = 0
+var _attack_interval_multiplier: float = 1.0
 var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
 var _target_list_provider: Callable = Callable()
 var _locked_target: Node = null
+var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
 var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+var _fixed_tick_managed: bool = false
+var _visual_sprite: Sprite2D = null
+var _visual_world_position: Vector2 = Vector2.ZERO
+var _visual_move_from: Vector2 = Vector2.ZERO
+var _visual_move_to: Vector2 = Vector2.ZERO
+var _visual_move_elapsed: float = 0.0
+var _visual_move_duration: float = 0.0
+var _visual_move_active: bool = false
+var _visual_bob_time: float = 0.0
+var _redraw_request_count: int = 0
 
 
 func get_current_hp() -> int:
@@ -112,6 +130,10 @@ func clear_movement_slow(source_id: String) -> Dictionary:
 	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
 
 
+func clear_all_movement_slows() -> void:
+	_movement_slow_sources.clear()
+
+
 func get_movement_speed_multiplier() -> float:
 	var speed_multiplier: float = 1.0
 	for value in _movement_slow_sources.values():
@@ -120,7 +142,30 @@ func get_movement_speed_multiplier() -> float:
 
 
 func get_attack_damage() -> int:
-	return BASE_ATTACK_DAMAGE
+	return BASE_ATTACK_DAMAGE + _attack_damage_bonus
+
+
+## Seconds between attacks, after Treasure Room boons.
+func get_attack_interval() -> float:
+	return ATTACK_INTERVAL * _attack_interval_multiplier
+
+
+## Adds a run-long boon: "attack_damage" adds [param value] damage,
+## "attack_interval" multiplies the time between attacks by [param value]
+## (0 < value < 1 means faster attacks, floored at 40% of ATTACK_INTERVAL).
+func add_run_boon(stat: String, value: float) -> Dictionary:
+	match stat:
+		"attack_damage":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_attack_damage_bonus += int(value)
+		"attack_interval":
+			if value <= 0.0 or value >= 1.0:
+				return {"ok": false, "error": "invalid_value"}
+			_attack_interval_multiplier = maxf(_attack_interval_multiplier * value, 0.4)
+		_:
+			return {"ok": false, "error": "unknown_stat"}
+	return {"ok": true, "error": ""}
 
 
 func get_attack_range() -> int:
@@ -141,16 +186,25 @@ func set_facing_direction(direction: Vector2i) -> bool:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
-	queue_redraw()
+	_request_redraw()
 	return true
 
 
 func has_sprite_texture() -> bool:
-	return _sprite_texture != null
+	return _sprite_sheet != null
 
 
 func is_sprite_flipped_h() -> bool:
 	return _sprite_flip_h
+
+
+func _request_redraw() -> void:
+	_redraw_request_count += 1
+	queue_redraw()
+
+
+func get_redraw_request_count() -> int:
+	return _redraw_request_count
 
 
 func get_animation_state() -> String:
@@ -162,39 +216,62 @@ func get_animation_frame_index() -> int:
 
 
 func _refresh_sprite_texture() -> void:
-	DungeonTilesetSpritesScript.apply_nearest_filter(self)
-	_idle_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "idle")
-	_run_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "run")
-	_hit_frames = DungeonTilesetSpritesScript.get_player_frames(player_class, "hit")
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 	_update_active_sprite_frame()
+	_ensure_visual_sprite()
+	_update_visual_sprite()
+
+
+func _ensure_visual_sprite() -> void:
+	if _visual_sprite != null and is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite = Sprite2D.new()
+	_visual_sprite.name = "VisualSprite"
+	_visual_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_visual_sprite.centered = true
+	add_child(_visual_sprite)
+
+
+func _update_visual_sprite() -> void:
+	if _visual_sprite == null or not is_instance_valid(_visual_sprite):
+		return
+	_visual_sprite.texture = _sprite_sheet
+	_visual_sprite.region_enabled = _sprite_region != Rect2()
+	_visual_sprite.region_rect = _sprite_region
+	_visual_sprite.flip_h = _sprite_flip_h
+	var draw_size := _sprite_region.size * 1.45
+	var base_position := Vector2(
+		0.0,
+		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
+	)
+	var bob_offset := _get_visual_bob_offset()
+	_visual_sprite.position = base_position \
+		+ (_visual_world_position - position) \
+		+ Vector2(0.0, bob_offset)
 
 
 func _update_active_sprite_frame() -> void:
 	var next_state := "idle"
-	if _invulnerability_timer > 0.0 and not _hit_frames.is_empty():
+	if _invulnerability_timer > 0.0:
 		next_state = "hit"
-	elif _move_anim_timer > 0.0 and not _run_frames.is_empty():
+	elif _move_anim_timer > 0.0:
 		next_state = "run"
 
 	if next_state != _anim_state:
 		_anim_state = next_state
 		_anim_time = 0.0
 
-	var frames: Array[Texture2D] = _idle_frames
-	var fps: float = DungeonTilesetSpritesScript.PLAYER_IDLE_FPS
-	if _anim_state == "run" and not _run_frames.is_empty():
-		frames = _run_frames
-		fps = DungeonTilesetSpritesScript.PLAYER_RUN_FPS
-	elif _anim_state == "hit" and not _hit_frames.is_empty():
-		frames = _hit_frames
-
-	if frames.is_empty():
-		_anim_frame_index = 0
-		_sprite_texture = null
-		return
+	var frames: Array[Rect2] = Atlas.PLAYER_IDLE_FRAMES
+	var fps: float = IDLE_ANIM_FPS
+	if _anim_state == "run":
+		frames = Atlas.PLAYER_RUN_FRAMES
+		fps = RUN_ANIM_FPS
+	elif _anim_state == "hit":
+		frames = Atlas.PLAYER_HIT_FRAMES
 
 	_anim_frame_index = int(floor(_anim_time * fps)) % frames.size()
-	_sprite_texture = frames[_anim_frame_index]
+	_sprite_region = frames[_anim_frame_index]
 
 
 func set_cell_blocked_checker(checker: Callable) -> void:
@@ -218,6 +295,16 @@ func is_cell_passable(target_cell: Vector2i) -> bool:
 	return true
 
 
+## Line-of-sight passability only blocks on static terrain (walls and locked doors),
+## not living entity occupancy, so adjacent enemies do not block diagonal auto-target LOS.
+func _is_cell_los_passable(target_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(target_cell):
+		return false
+	if _locked_doors.has(target_cell):
+		return false
+	return true
+
+
 func setup_combat(
 	combat_manager: Node,
 	target_provider: Callable = Callable()
@@ -229,7 +316,7 @@ func setup_combat(
 func set_target_provider(provider: Callable) -> void:
 	_target_list_provider = provider
 	update_aim()
-	queue_redraw()
+	_request_redraw()
 
 
 func set_invulnerability_duration(duration: float) -> void:
@@ -249,6 +336,55 @@ func get_invulnerability_timer() -> float:
 
 func get_locked_target() -> Node:
 	return _locked_target
+
+
+func has_lock_on_reticle() -> bool:
+	if not is_alive() or grid == null or _locked_target == null:
+		return false
+	if not is_instance_valid(_locked_target):
+		return false
+	if _locked_target.has_method("is_alive") and not bool(_locked_target.is_alive()):
+		return false
+	var target_cell := _read_node_cell(_locked_target)
+	return target_cell != Vector2i(-1, -1)
+
+
+func get_lock_on_reticle_cell() -> Vector2i:
+	if not has_lock_on_reticle():
+		return Vector2i(-1, -1)
+	return _read_node_cell(_locked_target)
+
+
+static func ensure_attack_input_action() -> void:
+	if not InputMap.has_action("attack"):
+		InputMap.add_action("attack", 0.2)
+	var events: Array[InputEvent] = InputMap.action_get_events("attack")
+	var has_left_click := false
+	var has_j_key := false
+	var has_space_key := false
+	for event in events:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			has_left_click = true
+		elif event is InputEventKey:
+			var key_event := event as InputEventKey
+			if key_event.physical_keycode == KEY_J or key_event.keycode == KEY_J:
+				has_j_key = true
+			if key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
+				has_space_key = true
+	if not has_left_click:
+		var mouse_ev := InputEventMouseButton.new()
+		mouse_ev.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("attack", mouse_ev)
+	if not has_j_key:
+		var j_ev := InputEventKey.new()
+		j_ev.physical_keycode = KEY_J
+		j_ev.keycode = KEY_J
+		InputMap.action_add_event("attack", j_ev)
+	if not has_space_key:
+		var space_ev := InputEventKey.new()
+		space_ev.physical_keycode = KEY_SPACE
+		space_ev.keycode = KEY_SPACE
+		InputMap.action_add_event("attack", space_ev)
 
 
 func get_aim_direction() -> Vector2i:
@@ -311,9 +447,9 @@ func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+				if not _is_cell_los_passable(side_x) or not _is_cell_los_passable(side_y):
 					return false
-			if not is_cell_passable(next_cell):
+			if not _is_cell_los_passable(next_cell):
 				return false
 			prev_cell = next_cell
 		if prev_cell == to_cell:
@@ -399,7 +535,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif invulnerability_duration > 0.0:
 		_invulnerability_timer = invulnerability_duration
-		queue_redraw()
+		modulate.a = INVULNERABILITY_BLINK_ALPHA
+		_request_redraw()
 
 	return {
 		"ok": true,
@@ -468,6 +605,8 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	_max_hp_effects.clear()
+	_attack_damage_bonus = 0
+	_attack_interval_multiplier = 1.0
 	_max_hp = _INITIAL_MAX_HP
 	_current_hp = _INITIAL_MAX_HP
 	_is_dead = false
@@ -476,7 +615,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
 	modulate.a = 1.0
-	queue_redraw()
+	_request_redraw()
 
 	var current_hp_changed := _current_hp != previous_current_hp
 	var max_value_changed := _max_hp != previous_max_hp
@@ -552,6 +691,14 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	if not new_grid.is_walkable(new_grid.start_cell):
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
+	_cooldown = 0.0
+	_attack_cooldown = 0.0
+	_attack_flash_timer = 0.0
+	_attack_flash_dir = Vector2i.ZERO
+	_invulnerability_timer = 0.0
+	_move_anim_timer = 0.0
+	_anim_time = 0.0
+	_anim_frame_index = 0
 	grid = new_grid
 	cell = grid.start_cell
 	_sprite_flip_h = facing_direction.x < 0
@@ -561,7 +708,13 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_aim_direction = facing_direction
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
-	queue_redraw()
+	_visual_world_position = position
+	_visual_move_active = false
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = 0.0
+	_visual_bob_time = 0.0
+	_update_visual_sprite()
+	_request_redraw()
 	return {"ok": true, "error": ""}
 
 
@@ -583,7 +736,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	facing_direction = direction
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
-	queue_redraw()
+	_request_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
 		return {"ok": false, "cell": cell, "error": "blocked"}
@@ -596,7 +749,9 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	cell = target
 	_move_anim_timer = MOVE_INTERVAL * 1.1
 	_update_active_sprite_frame()
+	var from_visual_world := _get_rendered_movement_world_position()
 	position = grid.cell_center(cell)
+	_start_visual_move(from_visual_world, position, MOVE_INTERVAL / get_movement_speed_multiplier())
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
 	return {"ok": true, "cell": cell, "error": ""}
@@ -639,7 +794,7 @@ func try_attack(
 		get_attack_damage()
 	)
 	if result.get("ok", false):
-		_attack_cooldown = ATTACK_INTERVAL
+		_attack_cooldown = get_attack_interval()
 		_trigger_attack_flash(facing_direction)
 		attack_triggered.emit(facing_direction)
 	return result
@@ -648,7 +803,7 @@ func try_attack(
 func _trigger_attack_flash(direction: Vector2i) -> void:
 	_attack_flash_dir = direction
 	_attack_flash_timer = ATTACK_FLASH_DURATION
-	queue_redraw()
+	_request_redraw()
 
 
 func _attack_failure(error: String) -> Dictionary:
@@ -699,56 +854,156 @@ func fire_projectile(
 		projectile.free()
 		return {"ok": false, "error": str(setup_res.get("error", "projectile_setup_failed")), "projectile": null}
 
+	projectile.set_fixed_tick_managed(true)
 	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
 	if parent_node != null:
 		parent_node.add_child(projectile)
 
-	_attack_cooldown = ATTACK_INTERVAL
-	_trigger_attack_flash(fire_dir)
+	_attack_cooldown = get_attack_interval()
 	attack_triggered.emit(fire_dir)
 	projectile_fired.emit(projectile, fire_dir)
 	return {"ok": true, "error": "", "projectile": projectile}
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if not is_alive():
-		return
-	if event.is_action_pressed("attack") and not event.is_echo():
-		var result: Dictionary = fire_projectile()
-		if result.get("ok", false):
-			get_viewport().set_input_as_handled()
-
-
 func _process(delta: float) -> void:
-	_cooldown = maxf(_cooldown - delta, 0.0)
-	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
-	if _attack_flash_timer > 0.0:
-		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
-		queue_redraw()
-	if _invulnerability_timer > 0.0:
-		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
-		queue_redraw()
-	if _move_anim_timer > 0.0:
-		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
-	var prev_tex := _sprite_texture
+	if not _fixed_tick_managed:
+		_cooldown = maxf(_cooldown - delta, 0.0)
+		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+		if _attack_flash_timer > 0.0:
+			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
+		if _invulnerability_timer > 0.0:
+			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
+			modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
+			queue_redraw()
+		else:
+			modulate.a = 1.0
+		if _move_anim_timer > 0.0:
+			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+
+	# Gameplay timers and movement run from Main.fixed ticks. This callback is visual-only.
+	_sync_visual_position_after_external_reset()
+	_update_visual_move(delta)
+	var previous_region := _sprite_region
 	_anim_time += delta
 	_update_active_sprite_frame()
-	if _sprite_texture != prev_tex:
-		queue_redraw()
-	if not is_alive():
-		return
+	if _sprite_sheet != null and _sprite_region != previous_region:
+		_request_redraw()
+	_update_visual_sprite()
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
-		queue_redraw()
-	if _cooldown > 0.0:
-		return
-	var direction := _read_direction()
-	if direction != Vector2i.ZERO:
-		try_move(direction, true)
-		_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+		_request_redraw()
+	if not _fixed_tick_managed and _cooldown <= 0.0 and is_alive():
+		var direction := _read_direction()
+		if direction != Vector2i.ZERO:
+			try_move(direction, true)
+			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
+
+
+func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: float) -> void:
+	_visual_move_from = from_world - Vector2(0.0, _get_visual_bob_offset())
+	_visual_move_to = target_world
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = maxf(duration, 0.001)
+	_visual_move_active = true
+	_visual_world_position = _visual_move_from
+	_update_visual_sprite()
+
+
+func _update_visual_move(delta: float) -> void:
+	if _visual_move_active:
+		_visual_move_elapsed = minf(_visual_move_elapsed + delta, _visual_move_duration)
+		var ratio := _visual_move_elapsed / _visual_move_duration
+		_visual_world_position = _visual_move_from.lerp(_visual_move_to, ratio)
+		if ratio >= 1.0:
+			_visual_world_position = _visual_move_to
+			_visual_move_active = false
+			_visual_bob_time = 0.0
+	if _visual_move_active or _move_anim_timer > 0.0:
+		_visual_bob_time += delta
+	elif _visual_bob_time != 0.0:
+		_visual_bob_time = 0.0
+
+
+func _get_visual_bob_offset() -> float:
+	if _visual_move_active or _move_anim_timer > 0.0:
+		return sin(_visual_bob_time * TAU * VISUAL_BOB_FREQUENCY) * VISUAL_BOB_AMPLITUDE
+	return 0.0
+
+
+func _get_rendered_movement_world_position() -> Vector2:
+	return _visual_world_position + Vector2(0.0, _get_visual_bob_offset())
+
+
+func _sync_visual_position_after_external_reset() -> void:
+	if _visual_move_active:
+		if position != _visual_move_to:
+			_visual_world_position = position
+			_visual_move_active = false
+			_visual_move_elapsed = 0.0
+			_visual_move_duration = 0.0
+			_visual_bob_time = 0.0
+	elif _visual_world_position != position:
+		_visual_world_position = position
+		_visual_bob_time = 0.0
+
+
+## Advances gameplay state once for a fixed tick.
+func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed: bool = false) -> Dictionary:
+	if delta <= 0.0:
+		return {"ok": false, "error": "invalid_tick_delta"}
+
+	_fixed_tick_managed = true
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	if _attack_flash_timer > 0.0:
+		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
+		_request_redraw()
+	if _invulnerability_timer > 0.0:
+		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
+		modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
+		_request_redraw()
+	if _move_anim_timer > 0.0:
+		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+	var previous_region := _sprite_region
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_sheet != null and _sprite_region != previous_region:
+		_request_redraw()
+	if not is_alive():
+		return {"ok": false, "error": "player is defeated"}
+
+	var prev_target := _locked_target
+	var prev_target_cell := _last_locked_target_cell
+	var prev_aim := _aim_direction
+	update_aim()
+	var current_target_cell := get_lock_on_reticle_cell()
+	_last_locked_target_cell = current_target_cell
+	if _locked_target != prev_target or _aim_direction != prev_aim or current_target_cell != prev_target_cell:
+		_request_redraw()
+
+	var moved := false
+	if _cooldown <= 0.0 and direction != Vector2i.ZERO:
+		var move_result: Dictionary = try_move(direction, true)
+		moved = bool(move_result.get("ok", false))
+		if moved:
+			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+
+	var attack_result: Dictionary = {}
+	if attack_pressed:
+		attack_result = fire_projectile()
+
+	return {
+		"ok": true,
+		"error": "",
+		"moved": moved,
+		"attack": attack_result,
+	}
 
 
 func _read_direction() -> Vector2i:
@@ -780,6 +1035,7 @@ static func combine_direction_inputs(
 
 
 func _ready() -> void:
+	ensure_attack_input_action()
 	_refresh_sprite_texture()
 
 
@@ -808,19 +1064,38 @@ func _draw_facing_indicator() -> void:
 	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
 
 
+func _draw_lock_on_reticle() -> void:
+	if not has_lock_on_reticle():
+		return
+	var target_cell := get_lock_on_reticle_cell()
+	var offset := grid.cell_center(target_cell) - position
+	var radius := float(DungeonGrid.CELL_SIZE) * 0.46
+	draw_arc(offset, radius, 0.0, TAU, 32, LOCK_RETICLE_COLOR, 2.0, true)
+	var tick_inner := radius - 3.0
+	var tick_outer := radius + 4.0
+	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		draw_line(offset + dir * tick_inner, offset + dir * tick_outer, LOCK_RETICLE_COLOR, 2.0, true)
+
+
 func _draw() -> void:
-	if _sprite_texture != null:
-		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
-		var rect := Rect2(-draw_size * 0.5, draw_size)
-		if _sprite_flip_h:
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
-		draw_texture_rect(_sprite_texture, rect, false)
-		if _sprite_flip_h:
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	else:
-		var side := DungeonGrid.CELL_SIZE * 0.6
-		draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if _visual_sprite == null:
+		if _sprite_sheet != null:
+			var draw_size := _sprite_region.size * 1.45
+			var draw_position := Vector2(
+				-draw_size.x * 0.5,
+				float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y
+			)
+			var rect := Rect2(draw_position, draw_size)
+			if _sprite_flip_h:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2(-1.0, 1.0))
+			draw_texture_rect_region(_sprite_sheet, rect, _sprite_region)
+			if _sprite_flip_h:
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			var side := DungeonGrid.CELL_SIZE * 0.6
+			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	_draw_facing_indicator()
+	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8

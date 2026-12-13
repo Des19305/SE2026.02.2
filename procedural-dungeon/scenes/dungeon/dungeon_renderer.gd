@@ -3,14 +3,15 @@ extends Node2D
 ## Draws a DungeonGrid. It only reads the grid: all walkable/wall decisions come from
 ## DungeonGrid.is_walkable() / is_floor(), the same data the player's collision uses.
 ##
-## Uses the "32rogues" tile sheet by Seth Boyles when it is present locally at
-## TILESET_PATH. The sheet's licence forbids redistributing it, so it is NOT in the
-## repository (see .gitignore and README); without it the renderer falls back to
-## flat colours, which is also what headless tests and CI use.
+## Uses 0x72's "16x16 DungeonTileset II v1.7" (CC0) bundled at TILESET_PATH;
+## falls back cleanly to flat colours if the texture is unavailable.
 
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 
-const TILESET_PATH := "res://assets/32rogues/tiles.png"
+const TILESET_PATH := Atlas.SHEET_PATH
 const TILE := 32
 
 const FLOOR_COLOR := Color("#3b4252")
@@ -19,32 +20,21 @@ const VOID_COLOR := Color("#0b0d11")
 const START_COLOR := Color("#a3be8c")
 const DOOR_OPEN_COLOR := Color("#8f6a3a")
 const DOOR_LOCKED_COLOR := Color("#bf616a")
+const WALL_TOP_MODULATE := Color(0.56, 0.54, 0.62, 1.0)
 const TYPE_TINTS := {
-	RoomTypes.Type.START: Color(0.64, 0.75, 0.55, 0.18),
-	RoomTypes.Type.TREASURE: Color(0.92, 0.80, 0.55, 0.22),
-	RoomTypes.Type.BOSS: Color(0.75, 0.38, 0.42, 0.25),
+	RoomTypes.Type.START: Color(0.64, 0.75, 0.55, 0.14),
+	RoomTypes.Type.TREASURE: Color(0.92, 0.78, 0.42, 0.16),
+	RoomTypes.Type.BOSS: Color(0.80, 0.28, 0.34, 0.22),
 }
-
-## Sheet cells (column, row) in tiles.png, named after tiles.txt.
-const WALL_TOP := Vector2i(0, 2)        # 3.a stone brick wall (top)
-const WALL_SIDE := Vector2i(1, 2)       # 3.b stone brick wall (side 1)
-const FLOOR_ROW := {
-	RoomTypes.Type.START: 6,             # 7.x grey stone floor
-	RoomTypes.Type.COMBAT: 6,
-	RoomTypes.Type.TREASURE: 12,         # 13.x blue stone floor
-	RoomTypes.Type.BOSS: 11,             # 12.x red stone floor
-}
-const DOOR_SHUT := Vector2i(2, 16)      # 17.c framed door (shut)
-const DOOR_OPEN := Vector2i(3, 16)      # 17.d framed door (open)
-const STAIRS_UP := Vector2i(8, 16)      # 17.i staircase up (start)
-const PENTAGRAM := Vector2i(14, 16)     # 17.o pentagram (boss room)
-const CHEST := Vector2i(0, 17)          # 18.a chest (closed)
 
 var grid: DungeonGrid = null
 ## Optional RoomController: room types, doors and lock state.
 var rooms = null
 var tileset: Texture2D = null
 var decor: Array = []
+var managed_chest_cells: Dictionary = {}
+## RoomObstacles.build() entries (shared with Main, which marks broken crates).
+var obstacles: Array = []
 ## Tiles the camera shows. In room view everything outside is covered by fog;
 ## in overview the rooms around stay visible, unvisited ones dimmed.
 ## An empty rect means no fog (BSP runs).
@@ -52,7 +42,7 @@ var view_rect := Rect2i()
 var view_is_overview := false
 var _fog: Node2D = null
 
-const FOG_COLOR := Color(0.03, 0.035, 0.05, 0.92)
+const FOG_COLOR := Color(0.03, 0.035, 0.05, 0.96)
 const UNVISITED_DIM := Color(0.03, 0.035, 0.05, 0.6)
 
 
@@ -96,16 +86,20 @@ func _tiles_rect(rect: Rect2i) -> Rect2:
 
 
 ## [param room_decor] comes from RoomDecor.build(): visual-only decorations.
-func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []) -> void:
+## [param room_obstacles] comes from RoomObstacles.build(): solid pillars/crates.
+func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = [],
+		room_obstacles: Array = []) -> void:
 	grid = new_grid
 	rooms = room_controller
 	decor = room_decor
+	managed_chest_cells.clear()
+	obstacles = room_obstacles
 	view_rect = Rect2i()
 	view_is_overview = false
 	if _fog != null:
 		_fog.queue_redraw()
-	if tileset == null and ResourceLoader.exists(TILESET_PATH):
-		tileset = load(TILESET_PATH) as Texture2D
+	if tileset == null:
+		tileset = Atlas.get_texture()
 	queue_redraw()
 
 
@@ -123,10 +117,11 @@ func _draw() -> void:
 			if grid.is_floor(cell):
 				_draw_floor(cell, room_of.get(cell, -1))
 			else:
-				_draw_wall(cell)
+				_draw_wall(cell, room_of)
 	_draw_decor()
 	_draw_doors()
 	_draw_room_props()
+	_draw_obstacles()
 	if _fog != null:
 		_fog.queue_redraw()
 
@@ -157,23 +152,49 @@ func _draw_floor(cell: Vector2i, room_index: int) -> void:
 		if TYPE_TINTS.has(type) and room_index >= 0:
 			draw_rect(_cell_rect(cell), TYPE_TINTS[type])
 		return
-	# Mostly plain floor with a few stone variants. The variant is a fixed hash
-	# of the cell (not an RNG draw), so it never touches gameplay randomness.
-	var variant := _cell_hash(cell) % 7
-	var column := variant if variant <= 3 else 0
-	_draw_sheet(cell, Vector2i(column, FLOOR_ROW.get(type, 6)))
+	# Mostly plain stone floor with subtle weathered tile variants (deterministic hash).
+	var h := _cell_hash(cell) % 24
+	var tile_index := h if h < Atlas.FLOOR_TILES.size() else 0
+	draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index])
+	if TYPE_TINTS.has(type) and room_index >= 0:
+		draw_rect(_cell_rect(cell), TYPE_TINTS[type])
 
 
-func _draw_wall(cell: Vector2i) -> void:
+func _draw_wall(cell: Vector2i, room_of: Dictionary) -> void:
 	if not _touches_floor(cell):
 		draw_rect(_cell_rect(cell), VOID_COLOR)
 		return
 	if tileset == null:
 		draw_rect(_cell_rect(cell), WALL_COLOR)
 		return
-	# Walls with floor right below show their face; the rest show the top.
 	var below := cell + Vector2i.DOWN
-	_draw_sheet(cell, WALL_SIDE if grid.is_floor(below) else WALL_TOP)
+	if grid.is_floor(below):
+		var below_room: int = room_of.get(below, -1)
+		var region := _pick_north_wall_region(cell, below_room)
+		draw_texture_rect_region(tileset, _cell_rect(cell), region)
+	else:
+		# Side / south / corner walls use darkened stone brick so room bounds stay crisp.
+		draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.WALL_MID, WALL_TOP_MODULATE)
+
+
+func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:
+	if room_index >= 0 and rooms != null:
+		var rect: Rect2i = rooms.get_room_rect(room_index)
+		var dx := cell.x - (rect.position.x + rect.size.x / 2)
+		if absi(dx) == 3:
+			match _room_type(room_index):
+				RoomTypes.Type.START:
+					return Atlas.WALL_BANNER_BLUE
+				RoomTypes.Type.TREASURE:
+					return Atlas.WALL_BANNER_YELLOW
+				RoomTypes.Type.BOSS:
+					return Atlas.WALL_BANNER_RED
+	var h := _cell_hash(cell) % 17
+	if h == 0:
+		return Atlas.WALL_HOLE_1
+	if h == 1:
+		return Atlas.WALL_HOLE_2
+	return Atlas.WALL_MID
 
 
 ## Decorations need the sprite sheet; without it the flat-colour map stays clean.
@@ -181,7 +202,43 @@ func _draw_decor() -> void:
 	if tileset == null:
 		return
 	for item in decor:
-		_draw_sheet(item["cell"], item["sprite"])
+		var sprite: Variant = item.get("sprite")
+		if sprite is Rect2:
+			_draw_fitted_region(item["cell"], sprite as Rect2)
+
+
+const OBSTACLE_SHADOW := Color(0.0, 0.0, 0.0, 0.35)
+const PILLAR_FALLBACK := Color("#6b7280")
+const CRATE_FALLBACK := Color("#a0703c")
+const CRATE_DAMAGED := Color(1.0, 0.7, 0.6, 1.0)
+
+
+## Pillars and crates, top rows first so a tall pillar overlaps the row above it.
+## A pillar is drawn one tile wide and three tall (sprite ratio), standing on its cell.
+func _draw_obstacles() -> void:
+	var ordered := obstacles.duplicate()
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["cell"].y < b["cell"].y or (a["cell"].y == b["cell"].y and a["cell"].x < b["cell"].x))
+	for entry in ordered:
+		if entry.get("broken", false):
+			continue
+		var cell: Vector2i = entry["cell"]
+		var rect := _cell_rect(cell)
+		var is_pillar: bool = entry["kind"] == RoomObstacles.Kind.PILLAR
+		draw_rect(Rect2(rect.position + Vector2(3, TILE - 8), Vector2(TILE - 6, 6)), OBSTACLE_SHADOW)
+		var damaged: bool = not is_pillar and entry["hits"] < RoomObstacles.CRATE_HITS
+		if tileset == null:
+			draw_rect(rect.grow(-3.0), PILLAR_FALLBACK if is_pillar else CRATE_FALLBACK)
+			continue
+		var region := RoomObstacles.sprite_region(entry["kind"])
+		if is_pillar:
+			var size := Vector2(TILE, TILE * region.size.y / region.size.x)
+			draw_texture_rect_region(tileset, Rect2(rect.end - size, size), region)
+		else:
+			var size := region.size * (float(TILE) / region.size.y)
+			var pos := Vector2(rect.position.x + (TILE - size.x) * 0.5, rect.end.y - size.y)
+			draw_texture_rect_region(tileset, Rect2(pos, size), region,
+				CRATE_DAMAGED if damaged else Color.WHITE)
 
 
 func _draw_doors() -> void:
@@ -198,7 +255,9 @@ func _draw_doors() -> void:
 				var inset := _cell_rect(door).grow(-6.0)
 				draw_rect(inset, DOOR_LOCKED_COLOR if locked else DOOR_OPEN_COLOR)
 			else:
-				_draw_sheet(door, DOOR_SHUT if locked else DOOR_OPEN)
+				var region := Atlas.DOOR_CLOSED if locked else Atlas.DOOR_OPEN
+				var mod := Color(1.0, 0.72, 0.72, 1.0) if locked else Color.WHITE
+				draw_texture_rect_region(tileset, _cell_rect(door), region, mod)
 
 
 func _draw_room_props() -> void:
@@ -211,19 +270,44 @@ func _draw_room_props() -> void:
 		var center := rect.position + rect.size / 2
 		match _room_type(i):
 			RoomTypes.Type.START:
-				# Stairs sit next to the spawn cell so the player is not drawn over them.
-				_draw_prop(center + Vector2i(0, -2), STAIRS_UP, START_COLOR)
+				# Ladder sits above the spawn cell so the player is not drawn over it.
+				_draw_prop(center + Vector2i(0, -2), Atlas.FLOOR_LADDER, START_COLOR)
 			RoomTypes.Type.TREASURE:
-				_draw_prop(center + Vector2i(0, -2), CHEST, Color("#ebcb8b"))
+				var chest_cell: Vector2i = get_treasure_chest_cell_for_room(i)
+				if chest_cell.x >= 0 and chest_cell.y >= 0 and not managed_chest_cells.has(chest_cell):
+					_draw_prop(chest_cell, Atlas.CHEST_CLOSED, Color("#ebcb8b"))
 			RoomTypes.Type.BOSS:
-				_draw_prop(center, PENTAGRAM, Color("#bf616a"))
+				var cell_rect := _cell_rect(center)
+				if tileset != null:
+					draw_arc(cell_rect.get_center(), TILE * 0.48, 0.0, TAU, 24, Color(0.85, 0.25, 0.30, 0.75), 2.0)
+				_draw_prop(center, Atlas.SKULL, Color("#bf616a"))
 
 
-func _draw_prop(cell: Vector2i, sheet_cell: Vector2i, fallback: Color) -> void:
+func get_treasure_chest_cell_for_room(room_index: int) -> Vector2i:
+	var rect: Rect2i = rooms.get_room_rect(room_index)
+	return TreasureChestScript.get_chest_cell_for_room(rect, grid)
+
+
+func _draw_prop(cell: Vector2i, region: Rect2, fallback: Color) -> void:
 	if tileset == null:
 		draw_rect(_cell_rect(cell).grow(-8.0), fallback)
 	else:
-		_draw_sheet(cell, sheet_cell)
+		_draw_fitted_region(cell, region)
+
+
+## Draws a sprite region scaled proportionally inside the cell (bottom-aligned for tall props).
+func _draw_fitted_region(cell: Vector2i, region: Rect2) -> void:
+	var cell_rect := _cell_rect(cell)
+	if is_equal_approx(region.size.x, region.size.y):
+		draw_texture_rect_region(tileset, cell_rect, region)
+		return
+	var scale_factor := float(TILE) / maxf(region.size.x, region.size.y)
+	var draw_size := region.size * scale_factor
+	var pos := Vector2(
+		cell_rect.position.x + (float(TILE) - draw_size.x) * 0.5,
+		cell_rect.end.y - draw_size.y
+	)
+	draw_texture_rect_region(tileset, Rect2(pos, draw_size), region)
 
 
 func _touches_floor(cell: Vector2i) -> bool:
@@ -232,10 +316,6 @@ func _touches_floor(cell: Vector2i) -> bool:
 			if grid.is_floor(cell + Vector2i(dx, dy)):
 				return true
 	return false
-
-
-func _draw_sheet(cell: Vector2i, sheet_cell: Vector2i) -> void:
-	draw_texture_rect_region(tileset, _cell_rect(cell), Rect2(Vector2(sheet_cell * TILE), Vector2.ONE * TILE))
 
 
 func _cell_rect(cell: Vector2i) -> Rect2:

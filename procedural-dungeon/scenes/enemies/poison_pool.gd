@@ -3,6 +3,7 @@ extends Node2D
 
 const DAMAGE_PER_SECOND: int = 5
 const POOL_DURATION: float = 5.0
+const GROUP_NAME: StringName = &"poison_pools"
 
 var grid: DungeonGrid = null
 var center_cell: Vector2i = Vector2i.ZERO
@@ -12,6 +13,7 @@ var _remaining: float = POOL_DURATION
 var _inside: bool = false
 var _damage_elapsed: float = 0.0
 var _damage_multiplier: float = 1.0
+var _fixed_tick_managed: bool = false
 
 
 func setup(
@@ -42,7 +44,31 @@ func setup(
 	return {"ok": true, "error": ""}
 
 
+func _enter_tree() -> void:
+	add_to_group(GROUP_NAME)
+
+
+func _exit_tree() -> void:
+	# Whatever removes the pool (expiry, reset, parent freed), never leave its slow behind.
+	_clear_slow()
+
+
 func _process(delta: float) -> void:
+	# Preserve direct-characterization behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		_step(delta)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
+	_step(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
+
+
+func _step(delta: float) -> void:
 	if grid == null or player == null or not is_instance_valid(player):
 		_clear_slow()
 		queue_free()
@@ -98,11 +124,24 @@ func clear_and_free() -> void:
 	queue_free()
 
 
-func _draw() -> void:
+## Cells of the 3x3 area that are actually walkable; walls and closed doors are skipped.
+func get_visible_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
 	if grid == null:
-		return
-	var side := float(DungeonGrid.CELL_SIZE) * 3.0
-	draw_rect(
-		Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side),
-		Color(0.45, 0.18, 0.62, 0.45)
-	)
+		return cells
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var cell := center_cell + Vector2i(dx, dy)
+			if grid.is_walkable(cell):
+				cells.append(cell)
+	return cells
+
+
+func _draw() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	for cell in get_visible_cells():
+		var top_left := Vector2(cell - center_cell) * cell_size - Vector2.ONE * (cell_size * 0.5)
+		draw_rect(
+			Rect2(top_left, Vector2.ONE * cell_size),
+			Color(0.45, 0.18, 0.62, 0.45)
+		)

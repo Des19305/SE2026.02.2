@@ -95,7 +95,7 @@ Responsibilities:
 - Create rooms and connect them with corridors.
 - Determine valid starting and boss positions.
 - Validate generated dungeon data.
-- Report generation failure when a valid dungeon cannot be produced within the configured retry limit.
+- Report generation failure when the configured attempt limit is exhausted.
 
 The generator should not depend on visual rendering in order to generate and validate dungeon data.
 
@@ -106,7 +106,9 @@ Responsibilities:
 - Handle player movement and collision.
 - Maintain player-specific state.
 - Interact with enemies, combat, and inventory through defined interfaces.
-- Apply equipment effects to Player stats through an agreed interface; the Equipment Manager coordinates updates but does not directly modify Player stat internals.
+- Own base Player stats and apply active equipment effects through the approved Player effect interface.
+- Preserve base stats independently from equipment effects and recalculate HP effects from the active effect list.
+- The Equipment Manager coordinates equipment-effect updates but does not directly modify Player stat internals.
 
 ### 4.4 Combat
 
@@ -179,7 +181,9 @@ Responsibilities:
 - Validate equipment operations using Item Database metadata.
 - Coordinate item transfers with Inventory through public interfaces and preserve atomic operation behavior.
 - Implementation owner: Nguyễn Trọng Hiển Long (Equipment Manager / Issue #20).
-- Aggregate active equipment effects and coordinate updates with Player/Stat handling without directly modifying Player stat internals.
+- Aggregate active equipment effects and coordinate updates with Player/Stat handling through the approved Player effect interface.
+- Recalculate the active effect set from the current equipment state instead of repeatedly stacking or retaining stale effects.
+- Do not directly modify Player stat internals.
 
 ## 5. Dungeon Generation
 
@@ -217,7 +221,7 @@ A 30 × 30 map may be used for early development and debugging. Room side length
 
 All configuration values must be positive integers. `min_rooms <= max_rooms` and `min_room_size <= max_room_size`.
 
-The retry limit is provisional. The implementation must use a clearly defined limit and report failure when it is reached. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
+The generator accepts an optional positive integer `max_attempts` and defaults to 10 total attempts. See §6.4 for the current retry behavior and pending decision. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
 
 ### 5.3. Dungeon Validity Requirements
 
@@ -247,9 +251,9 @@ A change to the generation algorithm may change the resulting layout for an exis
 
 The generator must validate its output before the game uses it.
 
-If a generated dungeon is invalid, the generator may retry using the configured retry limit. Each attempt must follow the documented seed-handling strategy so that failures and results can be reproduced.
+After a failed layout build or validation check, the generator retries if an attempt remains, using the deterministic seed strategy in §6.4.
 
-If a valid configuration cannot produce a compliant dungeon within the retry limit, return an explicit failure; do not silently return invalid data or a dungeon with too few rooms, and do not start gameplay.
+If a valid configuration produces no compliant dungeon within the attempt limit, the generator returns `GENERATION_FAILED` and the caller must stop run initialization.
 
 The caller must check the generation result before initializing the dungeon scene or placing gameplay entities.
 
@@ -266,20 +270,22 @@ The same seed, equivalent generation configuration, and same generation algorith
 The generation configuration must retain the complete effective configuration used for the run, including the agreed width, height, room-count, and room-size keys.
 
 ### 6.2. Replay
-
-For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It does not restore the previous gameplay state.
+For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It also records and injects the movement held-state and attack press-edge inputs for each fixed tick.
 
 The replay process consists of:
 
 1. Retaining the seed used by the original run.
 2. Retaining the generation configuration used by the original run.
-3. Passing the retained seed and configuration to the generator.
-4. Generating and validating the dungeon.
-5. Starting a new run only if generation and validation succeed.
+3. Retaining `tick_rate`, `tick_count`, and `inputs_by_tick` in the completed RunRecord.
+4. Passing the retained seed and configuration to the generator.
+5. Generating and validating the dungeon.
+6. Starting a new run only if generation, replay metadata, and input validation succeed.
+7. Injecting recorded movement and attack inputs instead of live keyboard input.
 
 The project must make the current run's seed available for inspection and debugging. The seed and complete effective generation configuration must be retained for as long as they are needed to support replay.
 
-Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+Replay does not record inventory, Hotbar, consumable, equipment, camera, or other UI actions. Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
+The replay RunRecord uses 60 fixed ticks per second. Each input entry represents held movement and an attack press edge for one tick.
 
 ### 6.3. Configuration and Compatibility
 
@@ -293,13 +299,13 @@ Recording a `generator_version` is proposed for identifying algorithm changes, b
 
 ### 6.4. Random Number Generation and Retry Behavior
 
-The generator must follow a consistent random-number generation strategy so that generation behavior can be reproduced during debugging and testing.
+**ACCEPTED.** The default retry budget is 10 total attempts, including the first.
 
-For the MVP, the generator should initialize its controlled RNG from the supplied seed. Retries must use a documented deterministic RNG strategy and must not silently switch to an unrecorded random seed. The final retry limit and exact retry/RNG strategy remain unsettled.
+The generator creates a fresh `RandomNumberGenerator` for each attempt. Attempt `k`, counted from zero, seeds it with `seed + k * 1_000_003`. The first attempt uses the supplied seed directly.
 
-If generation fails and a retry is required, the retry process must follow the strategy defined in Section 5. The implementation must not introduce uncontrolled randomness between attempts.
+`max_attempts` includes the initial attempt. A failed layout build or validation check advances to the next attempt when one remains. The first validated layout is returned with `attempts` set to the number of attempts taken.
 
-A generation failure must be reported explicitly. The game must not start a run with an invalid dungeon.
+Exhausting the attempt limit returns `GENERATION_FAILED`. Invalid configuration returns `INVALID_CONFIG` before any attempt. Run initialization requires a successful result.
 
 ### 6.5. Testing Requirements
 
@@ -309,6 +315,7 @@ The following tests should be included as the generator and replay functionality
 - **Configuration test:** Verify that the generator respects the supplied configuration.
 - **Multiple-seed validity test:** Generate dungeons using multiple seeds and verify that they satisfy the dungeon validity requirements.
 - **Replay test:** Verify that replay uses the original seed and configuration and produces the same layout while starting a fresh run.
+- **Input replay test:** Verify that replay validation accepts a 60 Hz record and that a completed combat run reproduces fixed-tick Player/Boss state and the final result under different frame schedules.
 
 These tests should be automated where practical and included in the project's verification workflow.
 
@@ -343,7 +350,7 @@ On success, the result dictionary contains `ok: bool`, `error: String`, `seed: i
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
 
-On failure, return `ok = false` and a stable `error` code: `INVALID_CONFIG`, `GENERATION_FAILED`, or `INVALID_DUNGEON`. An `error_message` field may be added for a human-readable explanation. A valid configuration that cannot produce a compliant dungeon within the retry limit must fail, not silently return a map with too few rooms. Callers must not use failed dungeon data as a valid layout.
+On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). Callers must check `ok` before using the layout.
 
 `validate_dungeon(dungeon: Dictionary) -> Dictionary`
 
@@ -368,7 +375,15 @@ Requests dungeon generation and validation. Returns a result containing `ok: boo
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run using the previous run's seed and complete effective generation configuration. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, or combat progress.
+Starts a fresh run using the previous completed run's seed and complete effective generation configuration. Replay validates and injects its tick-indexed movement and attack inputs. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, combat progress, or UI/action state.
+
+Completed RunRecords contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
+`tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
+`inputs_by_tick` must contain exactly one dictionary per tick. Each entry contains
+integer `move.x`/`move.y` values in the range `-1..1` and a Boolean `attack` press edge.
+Invalid replay metadata or input entries must reject replay without starting or resetting a run.
+Starting replay must not replace `last_run.json`; `last_run.json` is updated only when
+the replay run ends and `end_run` persistence succeeds.
 
 `end_run(won: bool, reason: String) -> Dictionary`
 
@@ -420,6 +435,13 @@ The amount must be a positive integer. An invalid amount fails without changing 
 
 The result uses the shared `Dictionary` convention with `ok: bool` and `error: String`.
 
+Player equipment-effect APIs:
+
+- `validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+- `set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+
+The effect map is keyed by a non-empty source ID (`String`) and contains effect dictionaries. `validate_max_hp_effects()` validates the complete proposed effect set without changing HP. `set_max_hp_effects()` validates and applies the complete active effect set. Both APIs return the shared `{"ok": bool, "error": String}` convention. Success returns `{"ok": true, "error": ""}`. Invalid effects fail with `{"ok": false, "error": "invalid_effect"}` and preserve Player HP state and HP effects.
+
 Player HP getters:
 
 - `get_current_hp() -> int`
@@ -451,6 +473,8 @@ Combat signal:
 An entity emits `health_changed(current_hp, max_hp)` only when its current HP actually changes. The emitted values reflect the updated state. No signal is emitted when an operation fails or leaves current HP unchanged. Entities emit `died` once when they transition from alive to defeated. Combat emits `attack_resolved` after a successful attack. The entity's `died` signal is the authoritative notification that it has been defeated; Combat must not emit a duplicate death event.
 
 The Player emits `max_hp_changed(max_hp)` only when its Max HP changes. If an operation changes both Max HP and Current HP, the Player emits both `max_hp_changed` and `health_changed`; a Max HP change alone does not emit `health_changed`.
+
+For equipment effects, `max_hp_changed(max_hp)` emits only when Max HP changes. `health_changed(current_hp, max_hp)` emits only when Current HP changes.
 
 Cooldowns, attack range, and damage calculation must follow the gameplay rules agreed by the team.
 
@@ -546,7 +570,35 @@ Item Definitions distinguish `item_type` from `tags`. `item_type` is the primary
 
 Do not use `is_two_handed`; `slots_required` defines the number of slots an item needs. The Item Database provides metadata only and does not validate compatibility or calculate or apply effects.
 
-Item Definitions may also contain an `effects` collection. The documented basic effect fields are `type`, `stat`, `operation`, and `value`; additional fields such as `hp_behavior` may be used when required. The exact effect schema and value vocabulary remain unresolved.
+Item Definitions may contain an `effects` collection. The official effect schema for the current scope is limited to exactly five fields:
+
+| Field | Required type/value |
+|---|---|
+| `type` | `String`, exactly `"stat"` |
+| `stat` | `String`, exactly `"max_hp"` |
+| `operation` | `String`, exactly `"add"` |
+| `value` | Positive `int` |
+| `hp_behavior` | `"increase_max_only"` or `"increase_max_and_current"` |
+
+Example:
+
+```gdscript
+{
+	"type": "stat",
+	"stat": "max_hp",
+	"operation": "add",
+	"value": 20,
+	"hp_behavior": "increase_max_and_current",
+}
+```
+
+The current supported scope contains only:
+
+- Stat: `max_hp`
+- Operation: `add`
+- HP behavior: `increase_max_only` or `increase_max_and_current`
+
+No additional supported stats, operations, or HP behaviors are defined by this contract.
 
 The relationship between the existing `category` field and `item_type` is not defined by this contract.
 
@@ -582,7 +634,18 @@ The Equipment Manager validates that the item exists, can be equipped, and is co
 
 Equip, unequip, replace, and their Inventory transfers must be atomic. If an operation fails, Inventory and Equipment must remain in their pre-operation states; no item may be lost or left in a partially changed state. A replaced item must be returned to Inventory as part of a successful operation. If a safe transfer or replacement cannot be completed, the operation fails without partial mutation. The modules must use their public interfaces; no transaction API or direct internal-state access is defined by this contract.
 
-Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. The existing `main.gd` implementation calls `player.start_combat()` when an enemy enters its aggro state and starts an end-combat grace countdown when the combat group is empty; `player.end_combat()` ends the state after the countdown or during run reset. `Player.reset_hp()` also calls `end_combat()`. These existing APIs and calls do not belong to EquipmentManager. Future encounter-specific rules, boss behavior, and broader encounter-driven gameplay remain separate combat/enemy scopes. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls.
+For a rejection from `set_max_hp_effects()`, the approved compensating rollback mechanism is Option A:
+
+- The mechanism is private to `EquipmentManager` and Inventory batch APIs; it does not add a public transaction or rollback API.
+- Before committing the Inventory batch and resulting Equipment state, `EquipmentManager` retains the pre-operation Inventory quantities, Equipment state, effect-source mappings, and `_next_effect_source_id`.
+- If `set_max_hp_effects()` rejects the resulting effect set, `EquipmentManager` restores Inventory quantities with compensating `preflight_transfer_batch()` and `commit_transfer_batch()` operations.
+- It restores the pre-operation Equipment item mapping, effect-source mapping, and `_next_effect_source_id`.
+- `_inventory_mutation_version` may increase as Inventory state changes during compensation; exact restoration of that private version is not required.
+- Failed equipment changes publish no Inventory success mutation signal, `equipment_changed`, `equipment_slots_changed`, or Player HP success signal.
+- Compensation must be verified by checking restored Inventory quantities for every item ID represented in the before/after snapshots.
+- If compensating Inventory restoration cannot be completed or verified, the operation returns `rollback_failed` and explicitly reports that the original operation was not fully rolled back. It must not report or claim success.
+
+Player owns an explicit Combat-state contract: `start_combat()`, `end_combat()`, `is_in_combat()`, and `combat_state_changed(is_in_combat: bool)`. The existing `main.gd` implementation calls `player.start_combat()` when an enemy enters its aggro state and starts an end-combat grace countdown when the combat group is empty; `player.end_combat()` ends the state after the countdown or during run reset. `Player.reset_hp()` also calls `end_combat()`. These existing APIs and calls do not belong to EquipmentManager. Future encounter-specific rules, boss behavior, and broader encounter-driven gameplay remain separate combat/enemy scopes. EquipmentManager enforces an `in_combat` failure in `equip_item()` and `unequip_item()`, covering replacement, Accessories, dynamic slots, and same-item equip calls. Combat detection and encounter lifecycle remain outside EquipmentManager's responsibility.
 
 #### Signals
 
@@ -593,7 +656,33 @@ Both signals have no payload. Emit `equipment_changed` only after a successful o
 
 #### Equipment effects and Player integration
 
-The Equipment Manager aggregates effects from active equipment and coordinates their updates when equipment changes. Effects must reflect the current equipment state without being applied repeatedly or left stale. Player/Stat handling owns applying effects to Player stats; the Equipment Manager must not directly modify Player stat internals. The integration method and signature are unresolved.
+The Equipment Manager aggregates effects from active equipment and coordinates their updates when equipment changes. Effects must reflect the complete current equipment state without repeated application or stale effects. Player/Stat handling owns applying effects to Player stats; the Equipment Manager must not directly modify Player stat internals.
+
+The approved integration API is:
+
+- `validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+- `set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary`
+
+Before an equipment mutation, the Equipment Manager must validate:
+
+- the Inventory batch; and
+- the complete resulting active equipment-effect set through `validate_max_hp_effects()`.
+
+After validation, the Equipment Manager supplies the complete active effect set to the Player through `set_max_hp_effects()`. The Player validates the complete set again, recalculates `Max HP` from base stats plus active effects, and updates Current HP according to the effect behaviors.
+
+Equipment effect aggregation uses one contribution per active effect source:
+
+- All valid effects that affect `max_hp` are added together.
+- A multi-slot item has one effect source even if it occupies multiple equipment slots.
+- Re-equipping or replacing equipment must produce the resulting source/effect set once, not stack duplicate contributions.
+- Player base Max HP is independent of equipment effects.
+- The Player recalculates `Max HP = base Max HP + sum(active equipment effects)` whenever `set_max_hp_effects()` receives the complete active set.
+
+If `validate_max_hp_effects()` or `set_max_hp_effects()` rejects the update, the operation is a failure:
+
+- Inventory state, Equipment state, and Player HP/effects must remain synchronized and unchanged.
+- No Inventory success mutation signal, `equipment_changed`, `equipment_slots_changed`, or Player HP success signal may be published for that failed operation.
+- Where `set_max_hp_effects()` rejection occurs after an Inventory batch commit, apply the approved Option A compensating rollback described above. Return `rollback_failed` instead of `effect_sync_failed` if Inventory compensation cannot be completed or verified.
 
 Max HP effects use the following behaviors:
 
@@ -606,10 +695,7 @@ When removing effects decreases Max HP, Current HP must not be increased automat
 
 - `get_equipment()` snapshot fields.
 - Public APIs for retrieving slot definitions and adding dynamic slots.
-- The Player/Stat effect integration method and signature.
-- Exact effect-schema details and value vocabulary.
 - The relationship between `category` and `item_type`.
-- Any transaction API or implementation mechanism for atomic cross-module transfers.
 
 #### Scope Boundaries
 
@@ -694,6 +780,7 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
+| Main | Room | Enemy waves (#71): `hold_room_clear(room_index)` while a later wave is still to come, then `release_room_clear(room_index)` in the same tick, right after the last wave's enemies are registered. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE rooms stay peaceful. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
@@ -765,7 +852,7 @@ The same seed set and configuration should be used when comparing different impl
 
 Every generated dungeon in the benchmark seed set must satisfy the validity requirements defined in Section 5.
 
-Report separately: 100% of successful outputs must pass validation, and the seed success rate is the percentage of tested seeds generating valid dungeons within the retry limit. Record failures; no minimum seed success-rate target is agreed.
+All successful outputs must pass validation. The seed success rate is the percentage of tested seeds generating valid dungeons within the attempt limit. Record final seed failures separately from failed attempts. The minimum seed success rate remains open.
 
 For determinism testing, repeated runs with the same seed/configuration must produce identical `tiles`, `rooms`, `start_cell`, and `boss_cell` under the same generator version and compatible Godot environment. Room ordering must be stable.
 

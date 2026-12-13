@@ -215,6 +215,67 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	)
 
 
+func test_inventory_layout_displays_default_equipment_without_overlap() -> void:
+	var hotbar_scene := preload("res://scenes/ui/hotbar_ui.tscn")
+	var hotbar = hotbar_scene.instantiate()
+	root_container.add_child(hotbar)
+	hotbar.setup(inventory_manager, item_database, player)
+
+	check(inventory_ui.open_inventory(), "Inventory opens for layout verification")
+	var tree := Engine.get_main_loop() as SceneTree
+	await tree.process_frame
+
+	var viewport_size: Vector2 = inventory_ui.get_viewport().get_visible_rect().size
+	var margin: MarginContainer = inventory_ui.get_node("MarginContainer") as MarginContainer
+	var item_scroll: ScrollContainer = inventory_ui.get_node(
+		"MarginContainer/VBoxContainer/ScrollContainer"
+	) as ScrollContainer
+	var equipment_section: VBoxContainer = inventory_ui.get_node(
+		"MarginContainer/VBoxContainer/EquipmentSection"
+	) as VBoxContainer
+	var equipment_scroll: ScrollContainer = inventory_ui.get_node(
+		"MarginContainer/VBoxContainer/EquipmentSection/EquipmentScrollContainer"
+	) as ScrollContainer
+	var grid: GridContainer = inventory_ui.get_node(
+		"MarginContainer/VBoxContainer/EquipmentSection/EquipmentScrollContainer/EquipmentSlotsGrid"
+	) as GridContainer
+
+	check_eq(grid.columns, 2, "Equipment remains arranged in two columns")
+	check_eq(grid.get_child_count(), 7, "layout test starts with seven default equipment slots")
+	check(margin.global_position.y <= viewport_size.y * 0.05, "Inventory has reduced top whitespace")
+	check(margin.get_global_rect().size.y > 0.0, "Inventory has a usable panel height")
+	check(item_scroll.get_global_rect().size.y >= 120.0, "Inventory item list has sufficient height")
+	check(equipment_section.get_global_rect().size.y >= 184.0, "Equipment section reserves the default slot height")
+
+	var equipment_scroll_rect := equipment_scroll.get_global_rect()
+	var grid_rect := grid.get_global_rect()
+	check(grid_rect.size.y <= equipment_scroll_rect.size.y, "four equipment rows fit within the equipment viewport")
+	check(grid_rect.position.y >= equipment_scroll_rect.position.y - 0.5, "Equipment grid starts inside the equipment viewport")
+	check(grid_rect.end.y <= equipment_scroll_rect.end.y + 0.5, "all Equipment rows end inside the equipment viewport")
+
+	for child in grid.get_children():
+		if child is Button:
+			var slot_button: Button = child
+			var slot_rect := slot_button.get_global_rect()
+			check(slot_rect.position.y >= equipment_scroll_rect.position.y - 0.5, "Equipment slot stays inside viewport")
+			check(slot_rect.end.y <= equipment_scroll_rect.end.y + 0.5, "Equipment slot is not clipped at the bottom")
+
+	var hotbar_margin: MarginContainer = hotbar.get_node("MarginContainer") as MarginContainer
+	check(hotbar_margin.get_global_rect().end.y <= viewport_size.y, "Hotbar remains inside the viewport")
+	var slots: HBoxContainer = hotbar.get_node("MarginContainer/VBoxContainer/Slots") as HBoxContainer
+	check_eq(slots.get_child_count(), 4, "layout test retains all four Hotbar slots")
+	for child in slots.get_children():
+		if child is Button:
+			check(child.get_global_rect().end.y <= viewport_size.y, "Hotbar slot is fully visible")
+
+	check(
+		margin.get_global_rect().end.y <= hotbar_margin.get_global_rect().position.y,
+		"Inventory panel does not overlap the Hotbar"
+	)
+
+	inventory_ui.close_inventory()
+
+
 func test_equipment_slot_pressed_signals_select_without_recreating_buttons() -> void:
 	var initial_buttons := _get_slot_buttons()
 	check_eq(initial_buttons.size(), 7, "test starts with all 7 default slot buttons")

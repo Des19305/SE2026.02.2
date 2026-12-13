@@ -184,6 +184,12 @@ func _commit_equipment_change(
 	if not effect_preflight["ok"]:
 		return _failure(effect_preflight["error"])
 
+	var inventory_counts_before: Dictionary = _snapshot_inventory_counts()
+	var equipment_before: Dictionary = _equipped_item_ids_by_slot.duplicate()
+	var effect_sources_before: Dictionary = _equipped_effect_source_ids_by_slot.duplicate()
+	var next_effect_source_id_before: int = _next_effect_source_id
+	_inventory_manager._begin_inventory_publication_scope("equipment")
+
 	var inventory_changed: bool = _inventory_manager.commit_transfer_batch(
 		removals,
 		additions
@@ -195,12 +201,80 @@ func _commit_equipment_change(
 	_equipped_item_ids_by_slot = resulting_equipment
 	if equipment_state_changed:
 		_equipped_effect_source_ids_by_slot = resulting_effect_sources
-		_sync_player_effects()
+		var effect_sync: Dictionary = _sync_player_effects()
+		if not effect_sync["ok"]:
+			var inventory_counts_after_effect: Dictionary = _snapshot_inventory_counts()
+			var inventory_rolled_back := _rollback_inventory(
+				inventory_counts_before,
+				inventory_counts_after_effect
+			)
+			_equipped_item_ids_by_slot = equipment_before
+			_equipped_effect_source_ids_by_slot = effect_sources_before
+			_next_effect_source_id = next_effect_source_id_before
+			if not inventory_rolled_back:
+				_inventory_manager._end_inventory_publication_scope(
+					"rollback_failed",
+					false,
+					true
+				)
+				return _failure("rollback_failed")
+			_inventory_manager._end_inventory_publication_scope("failure")
+			return _failure("effect_sync_failed")
 
-	_inventory_manager.publish_transfer_batch(inventory_changed)
 	if equipment_state_changed:
-		equipment_changed.emit()
+		_inventory_manager._queue_inventory_post_callable(
+			Callable(self, "_publish_equipment_changed")
+		)
+	_inventory_manager._end_inventory_publication_scope("success", inventory_changed)
 	return _success()
+
+
+func _snapshot_inventory_counts() -> Dictionary:
+	var counts: Dictionary = {}
+	for item in _inventory_manager.get_items():
+		var item_id: String = item["item_id"]
+		counts[item_id] = (
+			counts.get(item_id, 0)
+			+ int(item["amount"])
+		)
+	return counts
+
+
+func _rollback_inventory(
+	counts_before: Dictionary,
+	counts_after_effect: Dictionary
+) -> bool:
+	var removals: Dictionary = {}
+	var additions: Dictionary = {}
+	var item_ids: Dictionary = counts_before.duplicate()
+	for item_id in counts_after_effect:
+		item_ids[item_id] = true
+
+	for item_id in item_ids:
+		var count_before: int = counts_before.get(item_id, 0)
+		var count_after_effect: int = counts_after_effect.get(item_id, 0)
+		if count_after_effect > count_before:
+			removals[item_id] = count_after_effect - count_before
+		elif count_after_effect < count_before:
+			additions[item_id] = count_before - count_after_effect
+
+	if not removals.is_empty() or not additions.is_empty():
+		var rollback_preflight: Dictionary = _inventory_manager.preflight_transfer_batch(
+			removals,
+			additions
+		)
+		if not rollback_preflight["ok"]:
+			return false
+
+		_inventory_manager.commit_transfer_batch(
+			removals,
+			additions
+		)
+
+	for item_id in item_ids:
+		if _inventory_manager.get_item_count(item_id) != counts_before.get(item_id, 0):
+			return false
+	return true
 
 
 func _reset_to_default_slots() -> void:
@@ -250,7 +324,7 @@ func _new_effect_source_id(item_id: String) -> String:
 	return source_id
 
 
-func _sync_player_effects() -> void:
+func _sync_player_effects() -> Dictionary:
 	var effects_by_source: Dictionary = {}
 	var processed_sources: Dictionary = {}
 	for slot_id in _equipped_item_ids_by_slot:
@@ -261,7 +335,8 @@ func _sync_player_effects() -> void:
 		processed_sources[item_source_id] = true
 
 		var lookup: Dictionary = _item_database.get_item_definition(item_id)
-		assert(lookup["ok"], "Equipped item must have a definition")
+		if not lookup["ok"]:
+			return _failure("invalid_item")
 		var definition: ItemData = lookup["definition"]
 		for effect_index in range(definition.effects.size()):
 			effects_by_source["%s_effect_%d" % [item_source_id, effect_index]] = (
@@ -269,7 +344,9 @@ func _sync_player_effects() -> void:
 			)
 
 	var result: Dictionary = _player.set_max_hp_effects(effects_by_source)
-	assert(result["ok"], "Equipment effects must use the approved Max HP effect schema")
+	if not (result is Dictionary) or not result.get("ok", false):
+		return _failure("effect_sync_failed")
+	return _success()
 
 
 func _validate_resulting_effects(resulting_equipment: Dictionary) -> Dictionary:
@@ -318,6 +395,10 @@ func _publish_run_reset_signals(
 		equipment_changed.emit()
 	if slots_changed:
 		equipment_slots_changed.emit()
+
+
+func _publish_equipment_changed() -> void:
+	equipment_changed.emit()
 
 
 func _success() -> Dictionary:

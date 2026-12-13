@@ -6,12 +6,15 @@ signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
 signal expired()
 
+const GROUP_NAME: StringName = &"projectiles"
+
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
+const ENEMY_BODY_COLOR := Color("#ff6b6b")
 const RADIUS: float = 5.0
-const DungeonTilesetSpritesScript := preload("res://scripts/visuals/dungeon_tileset_sprites.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 var owner_actor: Node = null
 var direction: Vector2i = Vector2i.ZERO
@@ -28,7 +31,9 @@ var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _active: bool = false
-var _sprite_texture: Texture2D = null
+var _sprite_sheet: Texture2D = null
+var _fixed_tick_managed: bool = false
+var is_enemy_projectile: bool = false
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional vector.
@@ -73,8 +78,8 @@ func setup(
 
 	position = new_grid.cell_center(cell)
 	_active = true
-	DungeonTilesetSpritesScript.apply_nearest_filter(self)
-	_sprite_texture = DungeonTilesetSpritesScript.get_arrow_texture()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sprite_sheet = Atlas.get_texture()
 	queue_redraw()
 	return {"ok": true, "error": ""}
 
@@ -84,11 +89,8 @@ func is_active() -> bool:
 
 
 func is_alive() -> bool:
-	if not _active:
-		return false
-	if owner_actor != null and owner_actor.has_method("is_alive"):
-		return bool(owner_actor.is_alive())
-	return true
+	# An in-flight shot stays live after its owner dies or is freed.
+	return _active
 
 
 func get_cell() -> Vector2i:
@@ -104,8 +106,28 @@ func get_attack_range() -> int:
 
 
 func _process(delta: float) -> void:
+	# Preserve direct-characterization behavior outside Main fixed-tick mode.
+	if not _fixed_tick_managed:
+		if _active:
+			advance(delta)
+
+
+func _enter_tree() -> void:
+	add_to_group(GROUP_NAME)
+
+
+func _exit_tree() -> void:
+	remove_from_group(GROUP_NAME)
+
+
+func step_tick(delta: float) -> void:
+	_fixed_tick_managed = true
 	if _active:
 		advance(delta)
+
+
+func set_fixed_tick_managed(enabled: bool) -> void:
+	_fixed_tick_managed = enabled
 
 
 ## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
@@ -130,15 +152,11 @@ func advance(delta: float) -> void:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not _is_cell_passable(side_x) or not _is_cell_passable(side_y):
+				if _is_static_obstacle(side_x) or _is_static_obstacle(side_y):
 					hit_obstacle.emit(next_cell)
 					_despawn()
 					return
 			cell = next_cell
-			if not _is_cell_passable(cell):
-				hit_obstacle.emit(cell)
-				_despawn()
-				return
 
 		if cell != start_cell:
 			var target: Node = _find_target_at_cell(cell)
@@ -146,6 +164,11 @@ func advance(delta: float) -> void:
 				_resolve_hit(target)
 				_despawn()
 				return
+
+		if cell != prev_cell and not _is_cell_passable(cell):
+			hit_obstacle.emit(cell)
+			_despawn()
+			return
 
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
@@ -163,6 +186,12 @@ func _is_cell_passable(target_cell: Vector2i) -> bool:
 	if _cell_passable_checker.is_valid():
 		return bool(_cell_passable_checker.call(target_cell))
 	return grid != null and grid.is_walkable(target_cell)
+
+
+func _is_static_obstacle(target_cell: Vector2i) -> bool:
+	if _is_cell_passable(target_cell):
+		return false
+	return _find_target_at_cell(target_cell) == null
 
 
 func _find_target_at_cell(target_cell: Vector2i) -> Node:
@@ -198,15 +227,23 @@ func _despawn() -> void:
 		queue_free()
 
 
+func _get_sprite_rotation() -> float:
+	return velocity_dir.angle() + PI * 0.5
+
+
 func _draw() -> void:
 	if not _active:
 		return
-	if _sprite_texture != null:
-		var draw_size := _sprite_texture.get_size() * DungeonTilesetSpritesScript.PIXEL_SCALE
+	if is_enemy_projectile:
+		draw_circle(Vector2.ZERO, RADIUS + 1.5, ENEMY_BODY_COLOR)
+		draw_circle(Vector2.ZERO, RADIUS * 0.55, Color("#ffd166"))
+		return
+	if _sprite_sheet != null:
+		var region := Atlas.WEAPON_ARROW
+		var draw_size := region.size * 1.15
 		var rect := Rect2(-draw_size * 0.5, draw_size)
-		var angle := DungeonTilesetSpritesScript.arrow_rotation_for_direction(direction)
-		draw_set_transform(Vector2.ZERO, angle, Vector2.ONE)
-		draw_texture_rect(_sprite_texture, rect, false)
+		draw_set_transform(Vector2.ZERO, _get_sprite_rotation(), Vector2.ONE)
+		draw_texture_rect_region(_sprite_sheet, rect, region)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
 		draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)
