@@ -9,6 +9,7 @@ const PANEL_SIZE := Vector2(160.0, 120.0)
 ## which sit in the same top-right corner.
 const PANEL_MARGIN := Vector2(12.0, 80.0)
 const MAP_PADDING := 8.0
+const CORRIDOR_COLOR := Color(0.62, 0.64, 0.70)
 const ROOM_COLORS := {
 	RoomTypes.Type.START: Color(0.31, 0.66, 0.50),
 	RoomTypes.Type.COMBAT: Color(0.36, 0.49, 0.69),
@@ -47,6 +48,19 @@ func refresh() -> void:
 	queue_redraw()
 
 
+## Corridors next to a room the player has entered: [{"rooms", "rect"}].
+func get_corridor_display_states() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if _room_controller == null:
+		return result
+	for corridor in _room_controller.corridors:
+		for room_index in corridor["rooms"]:
+			if _room_controller.has_visited_room(room_index):
+				result.append(corridor)
+				break
+	return result
+
+
 ## Snapshot of rooms the player has entered, in dungeon order.
 func get_room_display_states() -> Array[Dictionary]:
 	var rooms: Array[Dictionary] = []
@@ -73,6 +87,13 @@ func _draw() -> void:
 	var available_size := size - Vector2.ONE * MAP_PADDING * 2.0
 	var cell_scale := minf(available_size.x / _grid_size.x, available_size.y / _grid_size.y)
 	var origin := (size - Vector2(_grid_size) * cell_scale) * 0.5
+	# Corridors first (grown by one tile into the door walls) so rooms cover the ends.
+	for corridor in get_corridor_display_states():
+		var lane: Rect2i = corridor["rect"]
+		lane = lane.grow_individual(1, 0, 1, 0) if corridor["horizontal"] \
+			else lane.grow_individual(0, 1, 0, 1)
+		draw_rect(Rect2(origin + Vector2(lane.position) * cell_scale,
+			Vector2(lane.size) * cell_scale), CORRIDOR_COLOR)
 	for room in get_room_display_states():
 		var rect: Rect2i = room["rect"]
 		var map_rect := Rect2(

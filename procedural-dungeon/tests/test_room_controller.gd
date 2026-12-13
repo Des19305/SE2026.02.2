@@ -39,7 +39,45 @@ func test_doors_come_from_generator() -> void:
 	var total := 0
 	for doors in controller.room_doors:
 		total += doors.size()
-	check_eq(total, dungeon["doors"].size() * 2, "each door belongs to two rooms")
+	check_eq(total, dungeon["doors"].size(), "each corridor door belongs to the room it opens into")
+	for door in dungeon["doors"]:
+		check(controller.room_doors[door["room"]].has(door["cell"]), "door %s listed for its room" % door["cell"])
+
+
+func test_shared_wall_doors_belong_to_both_rooms() -> void:
+	var config: Dictionary = RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	config.erase("corridor_length")
+	config.erase("corridor_width")
+	var shared: Dictionary = RoomGridGenerator.generate_dungeon(321, config)
+	var shared_controller = RoomController.new()
+	shared_controller.setup(shared, GridScript.from_dungeon(shared)["grid"],
+		RoomTypes.assign_room_types(shared, RoomTypes.room_rng(321)))
+	var total := 0
+	for doors in shared_controller.room_doors:
+		total += doors.size()
+	check_eq(total, shared["doors"].size() * 2, "each shared-wall door belongs to two rooms")
+	check(shared_controller.corridors.is_empty(), "no corridors without corridor_length")
+
+
+func test_corridor_cells_join_their_two_rooms() -> void:
+	check(not controller.corridors.is_empty(), "default floor has corridors")
+	for corridor in controller.corridors:
+		var rect: Rect2i = corridor["rect"]
+		var middle: Vector2i = rect.position + rect.size / 2
+		check(controller.is_corridor(middle), "corridor cell %s" % middle)
+		check(not controller.is_door(middle), "corridor floor is not a door")
+		check_eq(controller.room_at(middle), -1, "corridor is outside every room")
+		check_eq(controller.rooms_of_passage(middle), corridor["rooms"], "corridor joins its rooms")
+	check(controller.rooms_of_passage(_center(0)).is_empty(), "room interior is no passage")
+
+
+func test_combat_lock_closes_only_the_rooms_own_corridor_ends() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	controller.register_enemy(1, room)
+	controller.on_player_moved(_center(room))
+	for door in dungeon["doors"]:
+		check_eq(grid.is_cell_locked(door["cell"]), door["room"] == room,
+			"door %s of room %d locked only with its own room" % [door["cell"], door["room"]])
 
 
 func test_entering_combat_room_locks_its_doors_until_cleared() -> void:
