@@ -672,11 +672,12 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player)
+		Enemy._projectile_target_at.bind(weakref(target_player))
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
+	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
@@ -685,8 +686,9 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	return true
 
 
-func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
-	if target_player == null or not is_instance_valid(target_player):
+static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target_player := target_ref.get_ref() as Node
+	if target_player == null:
 		return null
 	if _read_entity_cell(target_player) != target_cell:
 		return null
@@ -1009,7 +1011,7 @@ func _update_facing(target_cell: Vector2i) -> void:
 		_set_facing(Vector2i(0, signi(dy)))
 
 
-func _read_entity_cell(entity: Node) -> Vector2i:
+static func _read_entity_cell(entity: Node) -> Vector2i:
 	if entity.has_method("get_cell"):
 		var val: Variant = entity.get_cell()
 		if val is Vector2i:

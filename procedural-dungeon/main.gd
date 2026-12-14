@@ -349,7 +349,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 			return
 		try_interact_with_chest()
-	elif key_event.keycode == KEY_T:
+	elif key_event.keycode == KEY_T and _can_toggle_test_target():
 		get_viewport().set_input_as_handled()
 		toggle_test_target_in_front()
 	elif sound_manager != null and key_event.keycode in [KEY_N, KEY_MINUS, KEY_EQUAL]:
@@ -1687,15 +1687,23 @@ func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 
 
 func toggle_test_target_in_front() -> Node:
-	if player == null:
+	if not _can_toggle_test_target() or not is_instance_valid(player):
 		return null
 	var target_cell: Vector2i = player.cell + player.facing_direction
 	var existing: Node = _get_attack_target_at_cell(target_cell)
-	if existing != null:
+	if existing is CombatDummy:
 		_combat_targets_by_cell.erase(target_cell)
 		existing.queue_free()
+	if existing != null:
 		return null
 	return spawn_test_target(target_cell)
+
+
+func _can_toggle_test_target() -> bool:
+	return (
+		OS.is_debug_build() and not _replay_mode and is_instance_valid(run_manager)
+		and run_manager.current_run.get("status") == "in_progress"
+	)
 
 
 func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> void:
