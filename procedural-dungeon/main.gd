@@ -70,6 +70,7 @@ var minimap: MinimapScript
 var sound_manager
 var room_reward_manager
 var boss: Node = null
+var _boss_minions: Array = []
 var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
@@ -594,7 +595,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_floor_boss_cell = Vector2i(-1, -1)
 	if boss_cell_var is Vector2i and new_grid.in_bounds(boss_cell_var):
 		_floor_boss_cell = boss_cell_var
-		var boss_result: Dictionary = spawn_boss(boss_cell_var, get_floor_boss_hp())
+		var boss_result: Dictionary = spawn_boss(boss_cell_var, get_floor_boss_hp(), run_seed)
 		var new_boss: Node = boss_result.get("boss")
 		if new_boss != null and current_floor > 1:
 			new_boss._damage_multiplier = get_floor_damage_multiplier()
@@ -1367,7 +1368,8 @@ func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
 
 func spawn_boss(
 	target_cell: Vector2i,
-	initial_hp: int = BossScript.BOSS_MAX_HP
+	initial_hp: int = BossScript.BOSS_MAX_HP,
+	encounter_seed: int = 0
 ) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
@@ -1404,9 +1406,15 @@ func spawn_boss(
 			"boss": null,
 		}
 
+	new_boss.set_encounter_seed(encounter_seed)
+	if room_controller != null:
+		var boss_room_idx: int = room_controller.room_at(target_cell)
+		if boss_room_idx >= 0:
+			new_boss.set_room_bounds(room_controller.get_room_rect(boss_room_idx))
 	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_boss_died)
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
+	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	boss = new_boss
@@ -1419,6 +1427,112 @@ func spawn_boss(
 		"error": "",
 		"boss": new_boss,
 	}
+
+
+func get_boss_minions() -> Array:
+	var living: Array = []
+	for minion in _boss_minions:
+		if _is_node_living_occupant(minion):
+			living.append(minion)
+	return living
+
+
+func _on_boss_summon_minions_requested(
+	spawn_cells: Array[Vector2i],
+	seed_value: int,
+	boss_node: Node
+) -> void:
+	if dungeon_grid == null or dungeon_renderer == null:
+		return
+	if boss_node == null or not is_instance_valid(boss_node):
+		return
+	if boss_node.has_method("is_alive") and not bool(boss_node.is_alive()):
+		return
+
+	var boss_room_idx: int = (
+		room_controller.room_at(boss_node.get_cell()) if room_controller != null else -1
+	)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 1
+	var minion_pool: Array[EnemyScript.Archetype] = [
+		EnemyScript.Archetype.CRAWLER,
+		EnemyScript.Archetype.SPITTER,
+	]
+
+	var candidate_cells: Array[Vector2i] = []
+	for c in spawn_cells:
+		if not candidate_cells.has(c):
+			candidate_cells.append(c)
+
+	if candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
+		var fallback_rect: Rect2i = (
+			room_controller.get_room_rect(boss_room_idx)
+			if boss_room_idx >= 0 and room_controller != null
+			else Rect2i(boss_node.get_cell() - Vector2i(6, 4), Vector2i(13, 9))
+		)
+		var extra: Array[Vector2i] = []
+		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
+			for x in range(maxi(fallback_rect.position.x, 0), mini(fallback_rect.end.x, dungeon_grid.width)):
+				var c := Vector2i(x, y)
+				if candidate_cells.has(c):
+					continue
+				if not dungeon_grid.is_walkable(c):
+					continue
+				if player != null and c == player.cell:
+					continue
+				if _get_attack_target_at_cell(c) != null:
+					continue
+				extra.append(c)
+		for i in range(extra.size() - 1, 0, -1):
+			var j: int = rng.randi_range(0, i)
+			var tmp: Vector2i = extra[i]
+			extra[i] = extra[j]
+			extra[j] = tmp
+		for c in extra:
+			candidate_cells.append(c)
+
+	var spawned_count := 0
+	for spawn_cell in candidate_cells:
+		if spawned_count >= BossScript.BOSS_PHASE2_MINION_COUNT:
+			break
+		if not dungeon_grid.is_walkable(spawn_cell):
+			continue
+		if player != null and spawn_cell == player.cell:
+			continue
+		if _get_attack_target_at_cell(spawn_cell) != null:
+			continue
+		var archetype: EnemyScript.Archetype = minion_pool[rng.randi_range(0, minion_pool.size() - 1)]
+		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
+		if current_floor > 1:
+			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
+		var res: Dictionary = _spawn_enemy_for_archetype(
+			spawn_cell,
+			initial_hp,
+			archetype,
+			boss_room_idx
+		)
+		if not res.get("ok", false) or res.get("enemy") == null:
+			continue
+		var minion: Enemy = res["enemy"] as Enemy
+		if current_floor > 1:
+			minion._damage_multiplier *= get_floor_damage_multiplier()
+			minion._pool_damage_multiplier *= get_floor_damage_multiplier()
+		_boss_minions.append(minion)
+		if is_room_grid_run() and room_controller != null and boss_room_idx >= 0:
+			if room_controller.get_state(boss_room_idx) == RoomControllerScript.State.IN_COMBAT:
+				minion.show()
+				minion.process_mode = Node.PROCESS_MODE_INHERIT
+				minion.set_room_lock_aggro(true, true)
+			elif boss_node.visible or (boss_node.has_method("is_aggro") and bool(boss_node.is_aggro())):
+				if boss_node.visible:
+					minion.show()
+					minion.process_mode = Node.PROCESS_MODE_INHERIT
+				minion._enter_aggro()
+		else:
+			minion.show()
+			minion.process_mode = Node.PROCESS_MODE_INHERIT
+			minion._enter_aggro()
+		spawned_count += 1
 
 
 func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
@@ -1799,6 +1913,7 @@ func _clear_poison_pools() -> void:
 
 func _clear_combat_targets() -> void:
 	_clearing_combat_targets = true
+	_boss_minions.clear()
 	for target in _combat_targets_by_cell.values():
 		if is_instance_valid(target):
 			target.queue_free()
