@@ -1,23 +1,21 @@
 extends SceneTree
-## Headless benchmark for three BSP map sizes, with room-grid presets available on request.
+## Headless benchmark for three room-grid run sizes and three BSP floor sizes.
 
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const BenchmarkStats := preload("res://scripts/generation/benchmark_stats.gd")
+const RunManager := preload("res://scripts/run_management/run_manager.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const GENERATORS := {
 	"room_grid": {
-		"small": {
-			"layout": "room_grid", "grid_cols": 5, "grid_rows": 5,
-			"room_width": 13, "room_height": 9, "min_rooms": 4, "max_rooms": 5,
-		},
+		# Overrides to Main.DEFAULT_RUN_CONFIG. Small is the config used by the game.
+		"small": {},
 		"medium": {
-			"layout": "room_grid", "grid_cols": 7, "grid_rows": 7,
-			"room_width": 13, "room_height": 9, "min_rooms": 8, "max_rooms": 12,
+			"grid_cols": 7, "grid_rows": 7, "min_rooms": 8, "max_rooms": 12,
 		},
 		"large": {
-			"layout": "room_grid", "grid_cols": 10, "grid_rows": 10,
-			"room_width": 13, "room_height": 9, "min_rooms": 20, "max_rooms": 30,
+			"grid_cols": 10, "grid_rows": 10, "min_rooms": 20, "max_rooms": 30,
 		},
 	},
 	"bsp": {
@@ -65,8 +63,9 @@ func _run_benchmark() -> void:
 		for size: String in BenchmarkStats.SIZES:
 			if options["size"] != "all" and options["size"] != size:
 				continue
-			var config: Dictionary = GENERATORS[generator_name][size].duplicate()
-			config["max_attempts"] = max_attempts
+			var config := Main.DEFAULT_RUN_CONFIG.duplicate() if room_grid else {}
+			config.merge(GENERATORS[generator_name][size], true)
+			config.get_or_add("max_attempts", max_attempts)
 			var size_report := _benchmark_size(generator_name, size, config,
 				options, godot_version)
 			sizes[size] = size_report
@@ -121,47 +120,61 @@ func _benchmark_size(generator_name: String, size: String,
 	var seed_count: int = options["seed_count"]
 	var max_attempts: int = config["max_attempts"]
 	var room_grid := generator_name == "room_grid"
+	var floor_configs: Array[Dictionary] = []
+	for floor_number in range(1, RunManager.floor_count_of(config) + 1):
+		floor_configs.append(RunManager.floor_config(config, floor_number))
 	for i: int in seed_count:
 		var seed_value := start_seed + i
-		var memory_before := OS.get_static_memory_usage()
-		var started_usec := Time.get_ticks_usec()
-		var dungeon := (RoomGridGenerator.generate_dungeon(seed_value, config) if room_grid
-			else DungeonGenerator.generate_dungeon(seed_value, config))
-		var elapsed_usec := Time.get_ticks_usec() - started_usec
-		var memory_after := OS.get_static_memory_usage()
-		durations_usec.append(elapsed_usec)
-		memory_deltas.append(memory_after - memory_before)
-
-		var validated := false
-		if dungeon["ok"]:
-			var validation := (RoomGridGenerator.validate_dungeon(dungeon, config) if room_grid
-				else DungeonGenerator.validate_dungeon(dungeon, config))
-			validated = validation["valid"]
-			if not validated:
-				printerr("%s/%s seed %d failed benchmark validation: %s" % [
-					generator_name, size, seed_value, "; ".join(validation["errors"]),
+		var elapsed_usec := 0
+		var max_memory_delta := 0
+		var generated := true
+		var validated := true
+		for floor_index in floor_configs.size():
+			var floor_config := floor_configs[floor_index]
+			var floor_seed := SeedUtils.floor_seed(seed_value, floor_index + 1)
+			var memory_before := OS.get_static_memory_usage()
+			var started_usec := Time.get_ticks_usec()
+			var dungeon := (RoomGridGenerator.generate_dungeon(floor_seed, floor_config) if room_grid
+				else DungeonGenerator.generate_dungeon(floor_seed, floor_config))
+			elapsed_usec += Time.get_ticks_usec() - started_usec
+			var memory_delta := OS.get_static_memory_usage() - memory_before
+			max_memory_delta = memory_delta if floor_index == 0 else maxi(max_memory_delta, memory_delta)
+			var outcome := BenchmarkStats.outcome_counts(dungeon, true, max_attempts)
+			counts["total_attempts"] += outcome["total_attempts"]
+			counts["total_retries"] += outcome["total_retries"]
+			if not dungeon["ok"]:
+				generated = false
+				printerr("%s/%s seed %d floor %d returned %s: %s" % [
+					generator_name, size, seed_value, floor_index + 1, dungeon["error"], dungeon["error_message"],
 				])
-		else:
-			printerr("%s/%s seed %d returned %s: %s" % [
-				generator_name, size, seed_value, dungeon["error"], dungeon["error_message"],
-			])
-		var outcome := BenchmarkStats.outcome_counts(dungeon, validated, max_attempts)
-		for key: String in counts:
-			counts[key] += outcome[key]
-		# Release the measured layout before taking the next baseline.
-		dungeon.clear()
+				break
+			var validation := (RoomGridGenerator.validate_dungeon(dungeon, floor_config) if room_grid
+				else DungeonGenerator.validate_dungeon(dungeon, floor_config))
+			if not validation["valid"]:
+				validated = false
+				printerr("%s/%s seed %d floor %d failed benchmark validation: %s" % [
+					generator_name, size, seed_value, floor_index + 1, "; ".join(validation["errors"]),
+				])
+			# Release the measured layout before taking the next baseline.
+			dungeon.clear()
+		counts["final_failures"] += int(not generated)
+		counts["success_count"] += int(generated)
+		counts["validated_success_count"] += int(generated and validated)
+		counts["validation_failures"] += int(not validated)
+		durations_usec.append(elapsed_usec)
+		memory_deltas.append(max_memory_delta)
 	return BenchmarkStats.build_size_report(config, options, godot_version, counts,
 		durations_usec, memory_deltas)
 
 
 func _print_table(sizes: Dictionary) -> void:
-	print("| Size | Map (tiles) | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Est. grid KB |")
-	print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	print("| Size | Map (tiles/floor) | Floors/sample | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Est. grid KB/floor |")
+	print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 	for size: String in sizes:
 		var row: Dictionary = sizes[size]
 		var dims := BenchmarkStats.grid_dimensions(row["config"])
-		print("| %s | %dx%d | %.3f | %.3f | %.3f | %d | %d | %d | %d | %d | %d | %.2f%% | %.3f | %.3f | %.3f |" % [
-			size, dims.x, dims.y, row["average_ms"], row["p95_ms"], row["max_ms"],
+		print("| %s | %dx%d | %d | %.3f | %.3f | %.3f | %d | %d | %d | %d | %d | %d | %.2f%% | %.3f | %.3f | %.3f |" % [
+			size, dims.x, dims.y, RunManager.floor_count_of(row["config"]), row["average_ms"], row["p95_ms"], row["max_ms"],
 			row["total_attempts"], row["total_retries"], row["final_failures"],
 			row["success_count"], row["validated_success_count"], row["validation_failures"],
 			row["success_rate"] * 100.0, row["average_static_memory_delta_kb"],

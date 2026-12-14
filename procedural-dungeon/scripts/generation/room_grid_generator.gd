@@ -135,6 +135,19 @@ static func corridor_width(config: Dictionary) -> int:
 	return config.get("corridor_width", DEFAULT_CORRIDOR_WIDTH) if corridor_length(config) > 0 else 1
 
 
+## Distance in tiles between the origins of adjacent room interiors.
+static func _room_pitch(config: Dictionary) -> Vector2i:
+	var gap := corridor_length(config)
+	var spacing := gap + 2 if gap > 0 else 1
+	return Vector2i(config["room_width"], config["room_height"]) + Vector2i.ONE * spacing
+
+
+static func grid_dimensions(config: Dictionary) -> Vector2i:
+	var slots := Vector2i(config["grid_cols"], config["grid_rows"])
+	var room_size := Vector2i(config["room_width"], config["room_height"])
+	return (slots - Vector2i.ONE) * _room_pitch(config) + room_size + Vector2i.ONE * 2
+
+
 ## Runs the shared BSP validity rules (tiles, rooms in bounds / walkable /
 ## non-overlapping, full connectivity) plus the room-grid rules: room count,
 ## doors only between adjacent rooms, boss room is a dead end.
@@ -272,12 +285,10 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 		return {"ok": false, "error_message": "boss room only %d rooms from start, need %d" % [distance[boss_room], min_boss_distance]}
 
 	var gap := corridor_length(config)
-	# Shared wall without corridors; otherwise wall + corridor + wall.
-	var pitch := Vector2i(room_w + 1, room_h + 1)
-	if gap > 0:
-		pitch += Vector2i(gap + 1, gap + 1)
-	var width := (cols - 1) * pitch.x + room_w + 2
-	var height := (rows - 1) * pitch.y + room_h + 2
+	var pitch := _room_pitch(config)
+	var dimensions := grid_dimensions(config)
+	var width := dimensions.x
+	var height := dimensions.y
 	var tiles := []
 	for y in height:
 		var row := []
