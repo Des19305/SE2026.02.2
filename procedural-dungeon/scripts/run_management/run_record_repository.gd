@@ -1,7 +1,6 @@
 extends RefCounted
 ## Stores run records as JSON files and removes records past their expires_at.
-## Knows nothing about seeds, configs or run rules beyond the record fields it
-## reads (run_id, created_at, expires_at).
+## Restores integer fields on load so callers receive the same types they saved.
 
 const LAST_RUN_FILE := "last_run.json"
 
@@ -12,9 +11,8 @@ func _init(dir: String) -> void:
 	records_dir = dir
 
 
-## Prunes expired records, then writes the new record and last_run.json.
-## All or nothing: if last_run.json cannot be written, the new record file is
-## removed again so no half-saved run is left behind.
+## Prunes expired records and writes the new record. Until a run has completed,
+## last_run.json may point to the latest attempt. A failed write rolls it back.
 ## Returns an empty string on success, otherwise an error message.
 func save_new_run(record: Dictionary, write_last_run: bool = true) -> String:
 	var err := DirAccess.make_dir_recursive_absolute(records_dir)
@@ -25,7 +23,7 @@ func save_new_run(record: Dictionary, write_last_run: bool = true) -> String:
 	var write_error := _write(record_file, record)
 	if write_error != "":
 		return write_error
-	if not write_last_run:
+	if not write_last_run or load_last_run().get("status", "") == "completed":
 		return ""
 	write_error = _write(LAST_RUN_FILE, record)
 	if write_error != "":
@@ -38,6 +36,8 @@ func save_new_run(record: Dictionary, write_last_run: bool = true) -> String:
 func update(record: Dictionary) -> String:
 	var record_file: String = record["run_id"] + ".json"
 	var record_path: String = records_dir.path_join(record_file)
+	if record["status"] != "completed" and load_last_run().get("status", "") == "completed":
+		return _write(record_file, record)
 	var old_record_text: String = ""
 	var last_run_path: String = records_dir.path_join(LAST_RUN_FILE)
 	var old_last_run_text: String = ""
@@ -74,25 +74,47 @@ func update(record: Dictionary) -> String:
 ## Loads last_run.json for replay after process restart.
 ## Returns an empty Dictionary when no valid saved record exists.
 func load_last_run() -> Dictionary:
-	var path := records_dir.path_join(LAST_RUN_FILE)
-	if not FileAccess.file_exists(path):
-		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if parsed is Dictionary:
-		return parsed
-	return {}
+	return _read(LAST_RUN_FILE)
 
 
 func load_run(run_id: String) -> Dictionary:
 	if run_id.is_empty():
 		return {}
-	var path := records_dir.path_join(run_id + ".json")
+	return _read(run_id + ".json")
+
+
+func _read(file_name: String) -> Dictionary:
+	var path := records_dir.path_join(file_name)
 	if not FileAccess.file_exists(path):
 		return {}
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if parsed is Dictionary:
-		return parsed
-	return {}
+	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (record is Dictionary):
+		return {}
+	_restore_integers(record, ["seed", "generation_version", "gameplay_version", "created_at", "expires_at", "floor", "tick_rate", "tick_count"])
+	var config: Variant = record.get("config")
+	if config is Dictionary:
+		# The layout selector is a string. The numeric config keys are integers.
+		_restore_integers(config, config.keys())
+	var inputs: Variant = record.get("inputs_by_tick")
+	if inputs is Array:
+		for entry in inputs:
+			if entry is Dictionary and entry.get("move") is Dictionary:
+				_restore_integers(entry["move"], ["x", "y"])
+	var actions: Variant = record.get("actions")
+	if actions is Array:
+		for action in actions:
+			if action is Dictionary:
+				_restore_integers(action, ["tick", "chest", "index", "slot", "amount"])
+	return record
+
+
+## JSON parses numbers as floats. Keep fractions and out-of-range values for
+## validation to reject instead of rounding them into valid input.
+static func _restore_integers(fields: Dictionary, keys: Array) -> void:
+	for key in keys:
+		var value: Variant = fields.get(key)
+		if typeof(value) == TYPE_FLOAT and absf(value) <= 9_007_199_254_740_991.0 and value == floorf(value):
+			fields[key] = int(value)
 
 
 func prune_expired(now: int) -> void:

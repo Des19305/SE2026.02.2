@@ -11,12 +11,12 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
-- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình. Phòng kho báu có rương mở bằng `F` để lấy vật phẩm vào túi đồ.
+- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Người chơi nhặt đồ khi đi qua và xem số xu ở góc màn hình. Mở rương phòng kho báu bằng `F` để chọn một trong ba phần thưởng.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
-- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng; bước lên để xuống tầng sau, được hồi một nửa máu và giữ nguyên túi đồ, trang bị, buff từ rương và xu. Mỗi tầng sau thêm một phòng, quái nhiều máu và đánh đau hơn, Boss trâu hơn. Hạ Boss tầng 3 mới thắng. HUD hiện `Floor 2/3`.
+- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng. Bước lên để xuống tầng sau, hồi một nửa máu và mang theo túi đồ, trang bị, buff từ rương và xu. Giới hạn số phòng tăng thêm một ở mỗi tầng sau. Hạ Boss tầng 3 để thắng lượt chơi. HUD hiện số tầng, ví dụ `Floor 2/3`.
 - Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng các tầng và cùng phần thưởng. Tầng 1 dùng đúng seed của lượt, các tầng sau dùng seed phụ suy ra từ seed gốc (`SeedUtils.floor_seed`).
-- Gameplay chạy theo tick cố định 60 Hz. Input mỗi tick được ghi vào run record dưới `user://runs/` cùng seed và cấu hình, nên có thể phát lại nguyên lượt chơi.
+- Gameplay chạy theo tick cố định 60 Hz. Run record trong `user://runs/` lưu seed, cấu hình, phiên bản generator và luật chơi, cùng input di chuyển, tấn công và các thao tác rương, túi đồ, trang bị, hotbar theo tick.
 - HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
 
 ## 2. Yêu cầu
@@ -46,7 +46,7 @@ godot --path procedural-dungeon
 | `J` hoặc chuột trái | Bắn đạn (`attack`). |
 | `E` | Mở hoặc đóng túi đồ. |
 | `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
-| `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
+| `1`–`4` | Dùng vật phẩm ở ô hotbar tương ứng. Khi mở túi, hiệu ứng chờ đến lúc đóng túi. Phím tắt bị khóa khi mở rương, hiện kết quả hoặc đang phát lại. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
 | `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
 | `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
@@ -55,18 +55,20 @@ godot --path procedural-dungeon
 
 ### Seed và cấu hình mặc định
 
-Khi mở game, `main.gd` gọi `start_run(42, DEFAULT_RUN_CONFIG)`.
-`DEFAULT_RUN_CONFIG` lấy từ `RoomGridGenerator.DEFAULT_CONFIG`.
+Khi tự khởi động lượt chơi, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CONFIG`. API `start_run_with_seed()` nhận seed cụ thể hoặc tạo seed ngẫu nhiên.
 
 | Tham số | Giá trị |
 | --- | --- |
 | `layout` | `room_grid` |
 | `grid_cols`, `grid_rows` | `5`, `5` |
 | `room_width`, `room_height` | `13`, `9` ô |
-| `min_rooms`, `max_rooms` | `4`, `5` |
+| `min_rooms`, `max_rooms` | `7`, `9` ở tầng 1, `8`, `10` ở tầng 2, `9`, `11` ở tầng 3 |
+| `min_boss_distance` | `3` bước trên đồ thị phòng |
+| `corridor_length`, `corridor_width` | `4`, `3` ô |
+| `floors` | `3` |
 
-Khi hạ Boss hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Watch Replay** chạy lại lượt vừa chơi với cùng seed, cấu hình và phát lại input đã ghi theo từng tick (không cần bấm phím).
+Khi hạ Boss tầng cuối hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
+**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
 **New Run** tạo seed mới tự động.
 
 ## 4. Cách chạy test
@@ -85,25 +87,25 @@ Pop-Location
 GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kích hoạt workflow thủ công.
 
 - [`test_dungeon_generator.gd`](procedural-dungeon/tests/test_dungeon_generator.gd) kiểm tra BSP với 200 seed cho cấu hình chuẩn, 100 seed cho cấu hình debug nhỏ và có test riêng về tính tất định.
-- [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd) chạy property test trên 1.000 seed, kiểm tra tính hợp lệ, khả năng đi tới các phòng, vị trí phòng Boss và quan hệ giữa cửa với các phòng kề nhau.
+- Property test chạy 1.000 seed trên cả ba tầng mặc định. Mỗi tầng được kiểm tra tính liên thông, phòng không chồng nhau, một phòng Start, một phòng Boss và số phòng trong giới hạn. [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd)
 
 ## 5. Benchmark
 
-Benchmark đo thời gian và bộ nhớ sinh map ở 3 kích thước (nhỏ/vừa/lớn) cho cả generator room-grid (game đang dùng) và BSP.
+Benchmark có ba kích thước cho mỗi generator. Mỗi mẫu room-grid sinh ba tầng, trong đó preset nhỏ dùng `Main.DEFAULT_RUN_CONFIG`. Mỗi mẫu BSP sinh một tầng.
 
 ```powershell
-godot --headless --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd -- --generator=all --seeds=1000
+godot --headless --audio-driver Dummy --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd '--' '--generator=all' '--seeds=1000'
 ```
 
-Kết quả đo (1000 seed mỗi preset, 0 lỗi), room-grid:
+Kết quả room-grid trên Godot 4.7.2 headless, Windows, Intel Core i5-11400H. Cả ba preset đều sinh và kiểm tra đủ 1.000 lượt. Thời gian tính cho cả ba tầng của một lượt.
 
-| Kích thước | Map (ô) | TB (ms) | P95 (ms) | Bộ nhớ TB (KB) |
+| Kích thước | Ô mỗi tầng | TB (ms) | P95 (ms) | Mức tăng bộ nhớ TB (KB) |
 | --- | --- | ---: | ---: | ---: |
-| Nhỏ | 71×51 | 1.27 | 1.60 | 98.7 |
-| Vừa | 99×71 | 2.72 | 3.64 | 189.3 |
-| Lớn | 141×101 | 6.38 | 7.93 | 384.8 |
+| Nhỏ (mặc định) | 91×71 | 7,795 | 8,424 | 222,998 |
+| Vừa | 129×101 | 10,892 | 12,271 | 396,876 |
+| Lớn | 186×146 | 24,094 | 26,347 | 842,034 |
 
-Bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh: [`docs/benchmark.md`](docs/benchmark.md). CI chạy benchmark mỗi push và đính kèm artifact `dungeon-generation-benchmark`.
+CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeon-generation-benchmark`. Xem bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh trong tài liệu benchmark. [`docs/benchmark.md`](docs/benchmark.md)
 
 ## 6. Tài liệu
 
@@ -156,7 +158,7 @@ Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assign
 | Hiển Long (@Des19305) | Trưởng nhóm, điều phối kiến trúc, tích hợp, CI và review. Phụ trách Inventory Manager, Equipment Manager và giao diện túi đồ/trang bị. | Hành vi cốt lõi của quái, màn kết quả thắng/thua (#36), tick cố định và replay theo input. |
 | Văn Duy (@duy-tranvan) | Player, chỉ số, di chuyển, va chạm, Combat và Boss. | Giai đoạn 2 và thanh máu Boss, rương Treasure Room (đã xong), mẫu báo lỗi (đã xong), sửa ngắm bắn (#77). |
 | Chí Kiên (@presence17) | Kiểm thử và phát hành theo phân công giai đoạn cuối. | Hiệu ứng và đạn địch, cân bằng quái, smoke test E2E (#37), bản build Windows/Web và GitHub Release. |
-| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Đã xong: sprite DungeonTileset II, fog-of-war, benchmark 3 kích thước, README, minimap, âm thanh, phần thưởng sau phòng, mũ/giáp, camera bám nhân vật, vật cản. Còn lại: phòng kho báu chọn 1 trong 3, tầng 7–9 phòng, API seed cho menu. |
+| Thanh Hùng (@n4tuh) | Dungeon generator, Room/Map, kiểm tra khả năng tái tạo theo seed và Run Management Backend. | Room-grid 3 tầng với hành lang có tường, API seed, replay từ record lưu đĩa, property test 1.000 seed và benchmark 3 kích thước. Sprite DungeonTileset II, fog-of-war, minimap, camera, âm thanh, vật cản, phần thưởng phòng, mũ/giáp và rương chọn 1 trong 3. |
 
 ## 10. Giấy phép tài nguyên
 

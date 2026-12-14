@@ -124,8 +124,10 @@ var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
 var _replay_inputs_by_tick: Array = []
-## Chest actions of the replayed record, applied at the start of their tick.
+## Actions of the replayed record, applied at the start of their tick.
 var _replay_actions: Array = []
+var _next_replay_action := 0
+var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -219,12 +221,16 @@ func _ready() -> void:
 	player.set_target_provider(_get_auto_target_candidates)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
+	inventory_manager.can_change_items_checker = func() -> bool:
+		return not _replay_mode or _applying_replay_action
+	inventory_manager.action_done.connect(_on_run_action_done)
 	equipment_manager = EquipmentManagerScript.new(
 		item_database,
 		inventory_manager,
 		run_manager,
 		player
 	)
+	equipment_manager.action_done.connect(_on_run_action_done)
 	player_run_reset = PlayerRunResetScript.new(player, run_manager)
 	hud = HUDScene.instantiate()
 	add_child(hud)
@@ -259,10 +265,14 @@ func _ready() -> void:
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
+	hotbar_ui.can_use_checker = func() -> bool:
+		return inventory_manager.can_change_items() and not chest_loot_ui.is_chest_open() \
+			and not result_popup.visible
+	hotbar_ui.action_done.connect(_on_run_action_done)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 	inventory_ui.set_can_open_checker(
 		func() -> bool:
-			return not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open()
+			return not _replay_mode and (not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open())
 	)
 
 	result_popup = ResultPopupScene.instantiate()
@@ -300,7 +310,7 @@ func _ready() -> void:
 	chest_loot_ui.player = player
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
-	chest_loot_ui.action_done.connect(_on_chest_action_done)
+	chest_loot_ui.action_done.connect(_on_run_action_done)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -503,6 +513,7 @@ func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> vo
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
 	_replay_actions = actions.duplicate(true)
+	_next_replay_action = 0
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -525,6 +536,18 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	clear_tick_input()
+	_replay_mode = not run_manager.replay_source_record.is_empty()
+	if _replay_mode:
+		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
+	else:
+		_replay_inputs_by_tick.clear()
+		_replay_actions.clear()
+		_next_replay_action = 0
+	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		inventory_ui.close_inventory()
+	if is_instance_valid(hotbar_ui):
+		hotbar_ui.reset_slots()
 	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
 		chest_loot_ui.close_chest()
 	if is_instance_valid(result_popup):
@@ -1138,10 +1161,6 @@ func _frame_camera(grid: DungeonGrid) -> void:
 func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
-	_replay_mode = false
-	_replay_inputs_by_tick.clear()
-	_replay_actions.clear()
-	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
 
@@ -1210,20 +1229,7 @@ static func take_queued_start_seed() -> int:
 func replay_last_run() -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
-	var source: Dictionary = run_manager.last_run.duplicate(true)
-	if source.is_empty():
-		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
-	clear_tick_input()
-	var replay_result: Dictionary = run_manager.replay_last_run()
-	if bool(replay_result.get("ok", false)):
-		_replay_mode = true
-		_replay_inputs_by_tick = run_manager.get_replay_inputs()
-		_replay_actions = run_manager.get_replay_actions()
-	else:
-		_replay_mode = false
-		_replay_inputs_by_tick.clear()
-		_replay_actions.clear()
-	return replay_result
+	return run_manager.replay_last_run()
 
 
 func _on_result_popup_replay_requested() -> void:
@@ -1895,6 +1901,8 @@ func get_adjacent_chest() -> TreasureChest:
 
 
 func try_interact_with_chest() -> Dictionary:
+	if _replay_mode:
+		return {"ok": false, "error": "replay_active", "items": []}
 	if player == null or not is_instance_valid(player) or not player.is_alive():
 		return {"ok": false, "error": "player_unavailable", "items": []}
 	if is_inside_tree() and get_tree().paused:
@@ -1914,17 +1922,43 @@ func try_interact_with_chest() -> Dictionary:
 	return result
 
 
-## Chest takes happen while the game is paused, between two ticks, so they are
-## recorded against the tick that runs next and replayed before its input.
-func _on_chest_action_done(action: Dictionary) -> void:
+## Changes made between ticks are recorded against the tick that runs next.
+func _on_run_action_done(action: Dictionary) -> void:
 	if _replay_mode or run_manager == null:
 		return
 	run_manager.record_action(current_tick, action)
 
 
 func _apply_replay_actions(tick: int) -> void:
-	for action in _replay_actions:
-		if action is Dictionary and int(action.get("tick", -1)) == tick:
+	while _next_replay_action < _replay_actions.size():
+		var action: Dictionary = _replay_actions[_next_replay_action]
+		if int(action["tick"]) != tick:
+			break
+		_next_replay_action += 1
+		_applying_replay_action = true
+		_apply_replay_action(action)
+		_applying_replay_action = false
+
+
+func _apply_replay_action(action: Dictionary) -> void:
+	match action["type"]:
+		"use":
+			inventory_manager.use_item(action["item"], player)
+		"queue_use":
+			inventory_manager.queue_consumable_use(action["item"], player)
+		"flush_uses":
+			inventory_manager.flush_deferred_effects(player)
+		"drop":
+			inventory_manager.remove_item(action["item"], int(action["amount"]))
+		"equip":
+			equipment_manager.equip_item(action["item"], action["slot"])
+		"unequip":
+			equipment_manager.unequip_item(action["slot"])
+		"hotbar_assign":
+			hotbar_ui.assign_item(int(action["slot"]), action["item"])
+		"hotbar_use":
+			hotbar_ui.use_slot(int(action["slot"]), action["deferred"])
+		_:
 			apply_chest_action(action)
 
 

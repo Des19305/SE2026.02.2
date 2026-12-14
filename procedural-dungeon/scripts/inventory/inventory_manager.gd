@@ -5,11 +5,14 @@ signal inventory_changed(items: Array)
 signal item_used(item_id: String, result: Dictionary)
 signal deferred_effect_applied(request_id: int, item_id: String, result: Dictionary)
 signal deferred_effect_failed(request_id: int, item_id: String, result: Dictionary)
+signal action_done(action: Dictionary)
 
 const _INITIAL_CAPACITY := 12
 const MAX_CONSUMABLE_STACK := 3
 const _UPGRADE_AMOUNT := 2
 const _MAX_CAPACITY_UPGRADES := 2
+
+var can_change_items_checker: Callable
 
 var _item_database: ItemDatabase
 var _run_manager: Node
@@ -97,6 +100,8 @@ func _effective_max_stack(definition: ItemData) -> int:
 
 
 func remove_item(item_id: String, amount: int = 1) -> bool:
+	if not can_change_items():
+		return false
 	var lookup: Dictionary = _item_database.get_item_definition(item_id)
 	if not lookup["ok"]:
 		return false
@@ -115,6 +120,7 @@ func remove_item(item_id: String, amount: int = 1) -> bool:
 		_item_counts[item_id] = updated_amount
 
 	_inventory_mutation_version += 1
+	action_done.emit({"type": "drop", "item": item_id, "amount": amount})
 	_emit_inventory_changed()
 	return true
 
@@ -141,13 +147,20 @@ func publish_transfer_batch(changed: bool) -> void:
 		_emit_inventory_changed()
 
 
-func use_item(item_id: String, user: Node) -> Dictionary:
+func can_change_items() -> bool:
+	return not can_change_items_checker.is_valid() or can_change_items_checker.call()
+
+
+func use_item(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
 	var result := {
 		"ok": false,
 		"error": "",
 		"item_id": item_id,
 		"consumed": false,
 	}
+	if not can_change_items():
+		result["error"] = "replay_active"
+		return result
 	var validation: Dictionary = _validate_consumable_request(item_id, user)
 	if not validation["ok"]:
 		result["error"] = validation["error"]
@@ -185,6 +198,7 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 	if heal_result.get("ok", false):
 		result["ok"] = true
 		result["consumed"] = true
+		_record_consumable_action(item_id, hotbar_slot, false)
 		_finish_item_use(item_id, result, use_generation)
 		_end_inventory_publication_scope("success", true)
 
@@ -243,7 +257,9 @@ func use_item(item_id: String, user: Node) -> Dictionary:
 	return result
 
 
-func queue_consumable_use(item_id: String, user: Node) -> Dictionary:
+func queue_consumable_use(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
+	if not can_change_items():
+		return _deferred_rejected_result(item_id, "replay_active")
 	var validation: Dictionary = _validate_consumable_request(item_id, user)
 	if not validation["ok"]:
 		return _deferred_rejected_result(
@@ -275,6 +291,7 @@ func queue_consumable_use(item_id: String, user: Node) -> Dictionary:
 	}
 	_deferred_effect_queue.append(entry)
 
+	_record_consumable_action(item_id, hotbar_slot, true)
 	publish_transfer_batch(true)
 
 	if _deferred_generation != request_generation:
@@ -298,11 +315,19 @@ func queue_consumable_use(item_id: String, user: Node) -> Dictionary:
 	return accepted.duplicate(true)
 
 
+func _record_consumable_action(item_id: String, hotbar_slot: int, deferred: bool) -> void:
+	if hotbar_slot >= 0:
+		action_done.emit({"type": "hotbar_use", "slot": hotbar_slot, "deferred": deferred})
+	else:
+		action_done.emit({"type": "queue_use" if deferred else "use", "item": item_id})
+
+
 func flush_deferred_effects(user: Node) -> Dictionary:
-	if _deferred_flush_active:
+	var can_flush := can_change_items()
+	if _deferred_flush_active or not can_flush:
 		return {
 			"ok": false,
-			"error": "flush_already_in_progress",
+			"error": "flush_already_in_progress" if can_flush else "replay_active",
 			"applied": [],
 			"failed": [],
 			"remaining": _deferred_effect_queue.size(),
@@ -312,6 +337,8 @@ func flush_deferred_effects(user: Node) -> Dictionary:
 	var flush_generation := _deferred_generation
 	var applied: Array = []
 	var failed: Array = []
+	if not _deferred_effect_queue.is_empty():
+		action_done.emit({"type": "flush_uses"})
 
 	while not _deferred_effect_queue.is_empty():
 		if _deferred_generation != flush_generation:
