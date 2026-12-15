@@ -1,0 +1,304 @@
+extends "res://tests/test_case.gd"
+
+const MainScene := preload("res://main.tscn")
+const PlayerScript := preload("res://scenes/player/player.gd")
+const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
+const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
+
+const SEED_42_CONFIG := {
+	"width": 50,
+	"height": 50,
+	"min_rooms": 8,
+	"max_rooms": 12,
+	"min_room_size": 5,
+	"max_room_size": 10,
+}
+
+
+func _open_grid(w: int = 10, h: int = 10) -> DungeonGrid:
+	var tiles: Array = []
+	for y in range(h):
+		var row: Array = []
+		for x in range(w):
+			row.append(0 if (x == 0 or y == 0 or x == w - 1 or y == h - 1) else 1)
+		tiles.append(row)
+	var dungeon := {
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": w,
+		"height": h,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(1, 1),
+		"boss_cell": Vector2i(w - 2, h - 2),
+	}
+	return GridScript.from_dungeon(dungeon)["grid"]
+
+
+func _spawn_main_with_config(run_seed: int, config: Dictionary, records_dir: String) -> Main:
+	var main: Main = MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.records_dir = records_dir
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	await tree.process_frame
+	main.start_run(run_seed, config)
+	await tree.process_frame
+	return main
+
+
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file_name in dir.get_files():
+		dir.remove(file_name)
+	DirAccess.remove_absolute(path)
+
+
+func _find_unvisited_room_threshold(main: Main) -> Dictionary:
+	var grid: DungeonGrid = main.dungeon_grid
+	var rc = main.room_controller
+	if grid == null or rc == null:
+		return {}
+
+	var max_range_sq: float = PlayerScript.PROJECTILE_RANGE * PlayerScript.PROJECTILE_RANGE
+	for room_idx in rc.rooms.size():
+		if rc.get_state(room_idx) != RoomControllerScript.State.UNVISITED:
+			continue
+		var enemies: Array = main._enemies_by_room.get(room_idx, [])
+		if enemies.is_empty():
+			continue
+		var rect: Rect2i = rc.get_room_rect(room_idx)
+		# Scan perimeter cells inside the room and adjacent cells outside the room
+		# so we find a direct 1-step entry across the doorway/threshold.
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var inside_cell := Vector2i(x, y)
+				if not grid.is_walkable(inside_cell):
+					continue
+				for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+					var outside_cell: Vector2i = inside_cell + dir
+					if not grid.in_bounds(outside_cell) or not grid.is_walkable(outside_cell):
+						continue
+					if rc.room_at(outside_cell) == room_idx:
+						continue
+					if main._get_attack_target_at_cell(inside_cell) != null:
+						continue
+					if main._get_attack_target_at_cell(outside_cell) != null:
+						continue
+					for enemy in enemies:
+						if not is_instance_valid(enemy) or not enemy.is_alive():
+							continue
+						var enemy_cell: Vector2i = enemy.get_cell()
+						if Vector2(enemy_cell - outside_cell).length_squared() > max_range_sq:
+							continue
+						if Vector2(enemy_cell - inside_cell).length_squared() > max_range_sq:
+							continue
+						if main.player._has_line_of_sight(outside_cell, enemy_cell) \
+								and main.player._has_line_of_sight(inside_cell, enemy_cell):
+							return {
+								"room_index": room_idx,
+								"outside_cell": outside_cell,
+								"inside_cell": inside_cell,
+								"enemy": enemy,
+							}
+	return {}
+
+
+func test_player_lock_on_respects_target_visibility_checker_and_defaults_true() -> void:
+	var grid := _open_grid(10, 10)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	player.set_facing_direction(Vector2i.LEFT)
+
+	var dummy := CombatDummyScript.new()
+	dummy.setup(Vector2i(4, 1), grid, 20)
+	player.set_target_provider(func() -> Array: return [dummy])
+
+	# Backward compatibility: without visibility checker, target locks normally.
+	check_eq(player.get_locked_target(), dummy, "Default visibility checker must keep standalone lock-on working")
+	check(player.has_lock_on_reticle(), "Default visibility checker must keep lock-on reticle active")
+
+	# Fogged/unexplored checker hides lock-on and reticle.
+	var visibility_state := {"visible": false}
+	player.set_target_visibility_checker(func(_target: Node) -> bool: return bool(visibility_state["visible"]))
+	check(player.get_locked_target() == null, "Fog-hidden target must clear _locked_target")
+	check(not player.has_lock_on_reticle(), "Fog-hidden target must deactivate lock-on reticle")
+	check_eq(player.get_lock_on_reticle_cell(), Vector2i(-1, -1), "Fog-hidden reticle cell must be (-1, -1)")
+
+	# Revealing target enables lock-on and reticle.
+	visibility_state["visible"] = true
+	player.update_aim()
+	check_eq(player.get_locked_target(), dummy, "Revealed target must lock on")
+	check(player.has_lock_on_reticle(), "Revealed target must activate lock-on reticle")
+	check_eq(player.get_lock_on_reticle_cell(), Vector2i(4, 1), "Revealed reticle cell must match target")
+
+	# Re-hiding target must clear an active _locked_target in update_aim().
+	visibility_state["visible"] = false
+	player.update_aim()
+	check(player.get_locked_target() == null, "update_aim() must clear active _locked_target when hidden by fog")
+	check(not player.has_lock_on_reticle(), "Lock-on reticle must deactivate when target becomes hidden by fog")
+
+	dummy.free()
+	player.free()
+
+
+func test_issue_105_seed_42_lock_on_ignores_unexplored_room_enemies() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_issue_105_seed42/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, SEED_42_CONFIG, records_dir)
+
+	var setup_info := _find_unvisited_room_threshold(main)
+	if setup_info.is_empty():
+		# Fallback: if no spawned enemy happened to have direct doorway LOS on Seed 42,
+		# place one inside an UNVISITED room with direct LOS to a doorway threshold.
+		for room_idx in main.room_controller.rooms.size():
+			if main.room_controller.get_state(room_idx) != RoomControllerScript.State.UNVISITED:
+				continue
+			if main.room_types[room_idx] == RoomTypesScript.Type.TREASURE:
+				continue
+			var rect: Rect2i = main.room_controller.get_room_rect(room_idx)
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					var inside_cell := Vector2i(x, y)
+					if not main.dungeon_grid.is_walkable(inside_cell):
+						continue
+					for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+						var outside_cell: Vector2i = inside_cell + dir
+						var deep_cell: Vector2i = inside_cell - dir * 2
+						if not main.dungeon_grid.in_bounds(outside_cell) or not main.dungeon_grid.is_walkable(outside_cell):
+							continue
+						if main.room_controller.room_at(outside_cell) == room_idx:
+							continue
+						if rect.has_point(deep_cell) and main.dungeon_grid.is_walkable(deep_cell) \
+								and main._get_attack_target_at_cell(deep_cell) == null \
+								and main._get_attack_target_at_cell(inside_cell) == null \
+								and main._get_attack_target_at_cell(outside_cell) == null:
+							var spawned: Dictionary = main._spawn_enemy_for_archetype(
+								deep_cell, 30, Enemy.Archetype.CRAWLER, room_idx
+							)
+							if spawned.get("ok", false) and spawned.get("enemy") != null:
+								setup_info = {
+									"room_index": room_idx,
+									"outside_cell": outside_cell,
+									"inside_cell": inside_cell,
+									"enemy": spawned["enemy"],
+								}
+								break
+					if not setup_info.is_empty():
+						break
+				if not setup_info.is_empty():
+					break
+			if not setup_info.is_empty():
+				break
+
+	check(not setup_info.is_empty(), "Seed 42 (50x50, 8..12 rooms) must provide an unvisited room with doorway LOS to an enemy")
+	if not setup_info.is_empty():
+		var room_idx: int = setup_info["room_index"]
+		var outside_cell: Vector2i = setup_info["outside_cell"]
+		var inside_cell: Vector2i = setup_info["inside_cell"]
+		var enemy: Enemy = setup_info["enemy"]
+		var enemy_cell: Vector2i = enemy.get_cell()
+
+		# Position player right outside the unexplored room while Fog of War still covers it.
+		main.player.cell = outside_cell
+		main.player.position = main.dungeon_grid.cell_center(outside_cell)
+		main._on_player_moved(outside_cell)
+		main.player.update_aim()
+
+		check_eq(
+			main.room_controller.get_state(room_idx),
+			RoomControllerScript.State.UNVISITED,
+			"Target room must remain UNVISITED while player stands outside"
+		)
+		check(
+			not main.dungeon_renderer.is_cell_visible_in_fog(enemy_cell),
+			"Enemy cell inside unexplored room must be hidden by Fog of War"
+		)
+		check(
+			main.player._has_line_of_sight(outside_cell, enemy_cell),
+			"Precondition: doorway has clear geometric LOS so only Fog of War blocks lock-on"
+		)
+		check(
+			main.player.get_locked_target() == null,
+			"Issue #105: Player must NOT lock onto enemy inside unexplored fog-covered room"
+		)
+		check(
+			not main.player.has_lock_on_reticle(),
+			"Issue #105: Lock-on reticle must stay hidden when enemy is in unexplored room"
+		)
+		check_eq(
+			main.player.get_lock_on_reticle_cell(),
+			Vector2i(-1, -1),
+			"Issue #105: Lock-on reticle cell must be (-1, -1) while unexplored"
+		)
+
+		# Step across the threshold into the room, revealing it from Fog of War.
+		var step_dir: Vector2i = inside_cell - outside_cell
+		var move_res: Dictionary = main.player.try_move(step_dir, true)
+		check(move_res.get("ok", false), "Player should step from outside threshold into the unexplored room")
+		check(
+			main.room_controller.get_state(room_idx) != RoomControllerScript.State.UNVISITED,
+			"Entering the room must mark it explored"
+		)
+		check(
+			main.dungeon_renderer.is_cell_visible_in_fog(enemy_cell),
+			"Enemy cell must be visible in Fog of War after entering the room"
+		)
+		var locked_after_entry: Node = main.player.get_locked_target()
+		check(
+			locked_after_entry != null,
+			"Player should lock onto enemy once the room is explored and LOS is clear"
+		)
+		check(
+			main.player.has_lock_on_reticle(),
+			"Lock-on reticle should activate once the room is explored"
+		)
+		if locked_after_entry != null:
+			check_eq(
+				main.player.get_lock_on_reticle_cell(),
+				locked_after_entry.get_cell(),
+				"Lock-on reticle cell should match the locked enemy's cell"
+			)
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_room_grid_lock_fog/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+
+	var setup_info := _find_unvisited_room_threshold(main)
+	check(not setup_info.is_empty(), "Room-grid Seed 42 should provide an unvisited room with doorway LOS to an enemy")
+	if not setup_info.is_empty():
+		var outside_cell: Vector2i = setup_info["outside_cell"]
+		var inside_cell: Vector2i = setup_info["inside_cell"]
+		var enemy: Enemy = setup_info["enemy"]
+
+		main.player.cell = outside_cell
+		main.player.position = main.dungeon_grid.cell_center(outside_cell)
+		main._on_player_moved(outside_cell)
+		main.player.update_aim()
+
+		check(not enemy.is_visible_in_tree(), "Dormant enemy in unvisited room-grid room must stay hidden")
+		check(main.player.get_locked_target() == null, "Room-grid Fog of War must prevent lock-on before room entry")
+		check(not main.player.has_lock_on_reticle(), "Room-grid lock-on reticle must stay hidden before room entry")
+
+		var move_res: Dictionary = main.player.try_move(inside_cell - outside_cell, true)
+		check(move_res.get("ok", false), "Player should enter the room-grid room")
+		check(enemy.is_visible_in_tree(), "Entering room-grid room must reveal enemy")
+		check(main.player.get_locked_target() != null, "Entering room-grid room must allow lock-on")
+		check(main.player.has_lock_on_reticle(), "Entering room-grid room must activate lock-on reticle")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
