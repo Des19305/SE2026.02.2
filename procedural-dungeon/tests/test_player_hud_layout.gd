@@ -1,0 +1,251 @@
+extends "res://tests/test_case.gd"
+## Player HUD layout, state sync, and non-overlap geometry tests (Issue #87).
+
+const MainScene := preload("res://main.tscn")
+const HUDScene := preload("res://scenes/hud/hud.tscn")
+const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
+const ItemDatabaseScript := preload("res://scripts/inventory/item_database.gd")
+const InventoryManagerScript := preload("res://scripts/inventory/inventory_manager.gd")
+const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manager.gd")
+const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
+const PlayerScript := preload("res://scenes/player/player.gd")
+const RoomReward := preload("res://scripts/loot/room_reward.gd")
+
+
+func _spawn_main(records_dir: String) -> Main:
+	var tree := Engine.get_main_loop() as SceneTree
+	var main := MainScene.instantiate() as Main
+	main.records_dir = records_dir
+	tree.root.add_child(main)
+	await tree.process_frame
+	await tree.process_frame
+	return main
+
+
+func _cleanup_main(main: Main, records_dir: String) -> void:
+	if is_instance_valid(main):
+		main.queue_free()
+		await (Engine.get_main_loop() as SceneTree).process_frame
+	_remove_dir(records_dir)
+
+
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file_name in dir.get_files():
+		dir.remove(file_name)
+	DirAccess.remove_absolute(path)
+
+
+func test_player_hp_bar_and_label_update_on_damage_heal_and_max_hp() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var item_db := ItemDatabaseScript.new()
+	var run_manager := RunManagerScript.new()
+	var player: Player = PlayerScript.new()
+	player.invulnerability_duration = 0.0
+	var inventory := InventoryManagerScript.new(item_db, run_manager)
+	var equipment := EquipmentManagerScript.new(item_db, inventory, run_manager, player)
+	var hud: HUD = HUDScene.instantiate() as HUD
+	tree.root.add_child(hud)
+	hud.setup(player, equipment, inventory, run_manager)
+	await tree.process_frame
+
+	var hp_label: Label = hud.get_node("MarginContainer/VBoxContainer/HPLabel")
+	var hp_bar: ProgressBar = hud.get_node("MarginContainer/VBoxContainer/HPBar")
+	var buffs_label: Label = hud.get_node("MarginContainer/VBoxContainer/BuffsLabel")
+
+	check_eq(hp_label.text, "HP: 100 / 100", "Initial HP label shows 100 / 100")
+	check_eq(int(hp_bar.value), 100, "Initial HP bar value is 100")
+	check_eq(int(hp_bar.max_value), 100, "Initial HP bar max_value is 100")
+	var fill_style := hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	check(fill_style != null, "HPBar has a StyleBoxFlat fill")
+	if fill_style != null:
+		check_eq(fill_style.bg_color, HUD.HP_COLOR_HIGH, "Full HP uses high-HP bar color")
+
+	player.take_damage(50)
+	check_eq(hp_label.text, "HP: 50 / 100", "Damage updates HPLabel to 50 / 100")
+	check_eq(int(hp_bar.value), 50, "Damage updates HPBar value to 50")
+	fill_style = hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill_style != null:
+		check_eq(fill_style.bg_color, HUD.HP_COLOR_MID, "50% HP switches bar color to mid")
+
+	player.take_damage(30)
+	check_eq(hp_label.text, "HP: 20 / 100", "Damage updates HPLabel to 20 / 100")
+	check_eq(int(hp_bar.value), 20, "Damage updates HPBar value to 20")
+	fill_style = hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill_style != null:
+		check_eq(fill_style.bg_color, HUD.HP_COLOR_LOW, "20% HP switches bar color to low")
+
+	player.heal(60)
+	check_eq(hp_label.text, "HP: 80 / 100", "Healing updates HPLabel to 80 / 100")
+	check_eq(int(hp_bar.value), 80, "Healing updates HPBar value to 80")
+	fill_style = hp_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill_style != null:
+		check_eq(fill_style.bg_color, HUD.HP_COLOR_HIGH, "80% HP restores high-HP bar color")
+
+	player.set_max_hp_effects({
+		"test_helm": {
+			"type": "stat",
+			"stat": "max_hp",
+			"operation": "add",
+			"value": 20,
+			"hp_behavior": "increase_max_only",
+		}
+	})
+	check_eq(hp_label.text, "HP: 80 / 120", "Max HP change updates HPLabel to 80 / 120")
+	check_eq(int(hp_bar.max_value), 120, "Max HP change updates HPBar max_value to 120")
+	check_eq(int(hp_bar.value), 80, "Max-only change keeps HPBar value at 80")
+	check(buffs_label.visible and buffs_label.text.contains("Max HP +20"), "BuffsLabel shows Max HP +20")
+
+	hud.queue_free()
+	await tree.process_frame
+	player.free()
+	run_manager.free()
+
+
+func test_coins_display_updates_on_collection_and_run_reset() -> void:
+	var records_dir := "user://test_player_hud_coins/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(records_dir)
+
+	var coins_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/CoinsLabel")
+	var reward_label := main.get_node("RewardStatusUI").get_child(0) as Label
+
+	check_eq(coins_label.text, "Coins: 0", "CoinsLabel starts at 0")
+	check_eq(main.hud.get_coins(), 0, "HUD get_coins starts at 0")
+	check(not reward_label.text.contains("Coins:"), "Top-right RewardStatusLabel no longer duplicates Coins")
+
+	main.room_reward_manager.add_coins(15)
+	check_eq(coins_label.text, "Coins: 15", "add_coins updates HUD CoinsLabel")
+	check_eq(main.hud.get_coins(), 15, "add_coins updates HUD get_coins")
+	check_eq(reward_label.get_coins(), 15, "RewardStatusLabel keeps _coins synced")
+
+	main.room_reward_manager._drops[Vector2i(1, 1)] = {"kind": RoomReward.Kind.COIN, "amount": 7}
+	main.player.moved.emit(Vector2i(1, 1))
+	check_eq(coins_label.text, "Coins: 22", "Picking up floor coins updates HUD CoinsLabel")
+	check_eq(main.hud.get_coins(), 22, "Picking up floor coins updates HUD get_coins")
+
+	main.run_manager.end_run(false, "reset coins test")
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG).get("ok", false), "New run should start")
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	check_eq(coins_label.text, "Coins: 0", "New run resets HUD CoinsLabel to 0")
+	check_eq(main.hud.get_coins(), 0, "New run resets HUD get_coins to 0")
+
+	await _cleanup_main(main, records_dir)
+
+
+func test_active_buffs_display_updates_with_run_boons_and_clears_on_reset() -> void:
+	var records_dir := "user://test_player_hud_buffs/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(records_dir)
+
+	var buffs_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/BuffsLabel")
+	check(not buffs_label.visible, "BuffsLabel starts hidden with no active boons")
+	check_eq(buffs_label.text, "", "BuffsLabel text starts empty")
+	check(main.hud.get_active_buffs().is_empty(), "Active buffs list starts empty")
+
+	check(main.player.add_run_boon("attack_damage", 5)["ok"], "Damage boon should apply")
+	check(buffs_label.visible, "BuffsLabel becomes visible when damage boon is active")
+	check(buffs_label.text.contains("Damage +5"), "BuffsLabel displays Damage +5")
+	check(main.hud.get_active_buffs().has("Damage +5"), "get_active_buffs includes Damage +5")
+
+	check(main.player.add_run_boon("attack_interval", 0.75)["ok"], "Fire rate boon should apply")
+	check(buffs_label.text.contains("Damage +5"), "BuffsLabel retains Damage +5")
+	check(buffs_label.text.contains("Fire Rate +33%"), "BuffsLabel displays Fire Rate +33%")
+
+	main.player.reset_hp()
+	check(not buffs_label.visible, "BuffsLabel hides after player.reset_hp()")
+	check_eq(buffs_label.text, "", "BuffsLabel clears text after player.reset_hp()")
+	check(main.hud.get_active_buffs().is_empty(), "Active buffs list clears after player.reset_hp()")
+
+	check(main.player.add_run_boon("attack_damage", 8)["ok"], "Second damage boon should apply")
+	check(buffs_label.visible and buffs_label.text.contains("Damage +8"), "BuffsLabel displays Damage +8")
+
+	main.run_manager.end_run(false, "reset boons test")
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG).get("ok", false), "New run should start")
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	check(not buffs_label.visible, "BuffsLabel stays hidden after new run")
+	check_eq(buffs_label.text, "", "BuffsLabel text clears on new run")
+	check(main.hud.get_active_buffs().is_empty(), "Active buffs clear on new run")
+
+	await _cleanup_main(main, records_dir)
+
+
+func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutions() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var original_size := tree.root.size
+	var records_dir := "user://test_player_hud_geometry/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(records_dir)
+
+	# Populate all top-left HUD sections (boons, max HP, prompt, loot, boss banner) to stress layout bounds.
+	main.player.add_run_boon("attack_damage", 10)
+	main.player.add_run_boon("attack_interval", 0.75)
+	main.player.set_max_hp_effects({
+		"stress_armor": {
+			"type": "stat",
+			"stat": "max_hp",
+			"operation": "add",
+			"value": 30,
+			"hp_behavior": "increase_max_and_current",
+		}
+	})
+	main.room_reward_manager.add_coins(250)
+	main.hud.set_interaction_prompt("[F] Open Chest")
+	main.hud.show_loot_status("Looted: +1 Vital Armor, +2 Healing Potion")
+	main.hud.show_boss_health_bar()
+
+	var boss_banner: Control = main.hud.get_node("BossHealthBanner")
+	var reward_label: Control = main.get_node("RewardStatusUI").get_child(0) as Control
+
+	for viewport_size in [Vector2i(1152, 648), Vector2i(1280, 720)]:
+		tree.root.size = viewport_size
+		await tree.process_frame
+		await tree.process_frame
+
+		var player_hud_rect: Rect2 = main.hud.get_player_hud_rect()
+		var minimap_rect: Rect2 = main.minimap.get_global_rect()
+		var boss_banner_rect: Rect2 = boss_banner.get_global_rect()
+		var reward_label_rect: Rect2 = reward_label.get_global_rect()
+
+		check(player_hud_rect.size.x > 0.0 and player_hud_rect.size.y > 0.0,
+			"Player HUD rect must be non-empty at %s" % str(viewport_size))
+		check(minimap_rect.size.x > 0.0 and minimap_rect.size.y > 0.0,
+			"Minimap rect must be non-empty at %s" % str(viewport_size))
+		check(not player_hud_rect.intersects(minimap_rect),
+			"Player HUD %s must not intersect Minimap %s at %s" % [str(player_hud_rect), str(minimap_rect), str(viewport_size)])
+		check(player_hud_rect.end.x < minimap_rect.position.x,
+			"Player HUD right edge (%.1f) must stay left of Minimap (%.1f) at %s" % [player_hud_rect.end.x, minimap_rect.position.x, str(viewport_size)])
+		check(not player_hud_rect.intersects(boss_banner_rect),
+			"Player HUD %s must not intersect BossHealthBanner %s at %s" % [str(player_hud_rect), str(boss_banner_rect), str(viewport_size)])
+		check(not reward_label_rect.intersects(minimap_rect),
+			"RewardStatusLabel %s must not intersect Minimap %s at %s" % [str(reward_label_rect), str(minimap_rect), str(viewport_size)])
+		check(not reward_label_rect.intersects(boss_banner_rect),
+			"RewardStatusLabel %s must not intersect BossHealthBanner %s at %s" % [str(reward_label_rect), str(boss_banner_rect), str(viewport_size)])
+
+	tree.root.size = original_size
+	await _cleanup_main(main, records_dir)
+
+
+func test_player_hud_controls_ignore_mouse_clicks() -> void:
+	var hud: HUD = HUDScene.instantiate() as HUD
+	var paths := [
+		"MarginContainer",
+		"MarginContainer/Background",
+		"MarginContainer/VBoxContainer",
+		"MarginContainer/VBoxContainer/HPLabel",
+		"MarginContainer/VBoxContainer/HPBar",
+		"MarginContainer/VBoxContainer/CoinsLabel",
+		"MarginContainer/VBoxContainer/BuffsLabel",
+		"MarginContainer/VBoxContainer/SpeedSeedLabel",
+		"MarginContainer/VBoxContainer/BagGearLabel",
+		"MarginContainer/VBoxContainer/AttackLabel",
+		"MarginContainer/VBoxContainer/PromptLabel",
+		"MarginContainer/VBoxContainer/LootLabel",
+	]
+	for path in paths:
+		var ctrl := hud.get_node_or_null(path) as Control
+		check(ctrl != null, "HUD node %s should exist" % path)
+		if ctrl != null:
+			check_eq(ctrl.mouse_filter, Control.MOUSE_FILTER_IGNORE, "%s must ignore mouse clicks" % path)
+	hud.free()

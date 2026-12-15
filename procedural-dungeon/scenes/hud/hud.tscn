@@ -1,4 +1,4 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scenes/hud/hud.gd" id="1_hud"]
 
@@ -12,6 +12,32 @@ expand_margin_left = 8.0
 expand_margin_top = 8.0
 expand_margin_right = 8.0
 expand_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_hud"]
+bg_color = Color(0.06, 0.07, 0.09, 0.8)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.24, 0.28, 0.36, 0.85)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_bar_bg"]
+bg_color = Color(0.14, 0.14, 0.18, 0.95)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_bar_fill"]
+bg_color = Color(0.26, 0.75, 0.41, 1.0)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_boss_bar_bg"]
 bg_color = Color(0.14, 0.14, 0.18, 0.9)
@@ -31,45 +57,87 @@ corner_radius_bottom_left = 4
 script = ExtResource("1_hud")
 
 [node name="MarginContainer" type="MarginContainer" parent="." unique_id=908675430]
-offset_left = 20.0
-offset_top = 18.0
+custom_minimum_size = Vector2(280, 0)
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 336.0
+offset_bottom = 136.0
 mouse_filter = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
 
 [node name="Background" type="Panel" parent="MarginContainer"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_hud")
+theme_override_styles/panel = SubResource("StyleBoxFlat_player_hud")
 
 [node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=337312932]
 layout_mode = 2
 mouse_filter = 2
+theme_override_constants/separation = 4
 
 [node name="HPLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=111126334]
 layout_mode = 2
+mouse_filter = 2
 text = "HP: 100 / 100"
+
+[node name="HPBar" type="ProgressBar" parent="MarginContainer/VBoxContainer"]
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_player_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_player_bar_fill")
+value = 100.0
+show_percentage = false
+
+[node name="CoinsLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.98, 0.84, 0.32, 1.0)
+text = "Coins: 0"
+
+[node name="BuffsLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.56, 0.88, 0.72, 1.0)
+text = ""
+autowrap_mode = 3
 
 [node name="SpeedSeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
+mouse_filter = 2
 text = "Speed: 100% | Seed: —"
+autowrap_mode = 3
 
 [node name="BagGearLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
+mouse_filter = 2
 text = "Bag: 0/12 | Gear: 0"
+autowrap_mode = 3
 
 [node name="AttackLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587848]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="PromptLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="LootLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="BossHealthBanner" type="MarginContainer" parent="."]
 visible = false
