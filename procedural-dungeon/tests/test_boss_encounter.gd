@@ -701,11 +701,18 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 
 	var boss_ref: Node = main.boss
 	var banner: Control = main.hud.get_node("BossHealthBanner")
+	var title_label: Label = main.hud.get_node("BossHealthBanner/VBoxContainer/BossTitleLabel")
 	var bar: ProgressBar = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPBar")
 	var hp_label: Label = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPLabel")
 
 	check(not banner.visible, "BossHealthBanner must start hidden before Boss aggro")
 	check(not boss_ref.is_phase_two(), "Boss must start in Phase 1")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must start in Phase 1")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar must start with Phase 1 fill color")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must start in Phase 1 color")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must start in Phase 1 text")
+	check_eq(main.hud.get_display_state()["boss_phase"], 1, "HUD display state must report boss_phase 1")
+	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE1_FILL_COLOR, "HUD display state must report Phase 1 bar color")
 	var p1_move: float = boss_ref.get_effective_move_interval()
 	var p1_atk: float = boss_ref.get_effective_attack_interval()
 
@@ -714,6 +721,8 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	boss_ref.aggro_entered.emit(boss_ref)
 	check(banner.visible, "BossHealthBanner must appear when Boss enters AGGRO")
 	check_eq(hp_label.text, "%d / %d" % [BossScript.BOSS_MAX_HP, BossScript.BOSS_MAX_HP], "BossHPLabel must show full HP")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 on initial aggro")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 color on aggro")
 
 	# At exactly 50% HP (50/100), Boss must remain in Phase 1.
 	var phase_events: Array = []
@@ -723,8 +732,11 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(boss_ref.get_current_hp(), 50, "Boss HP should be 50 after 50 damage")
 	check(not boss_ref.is_phase_two(), "Boss must stay in Phase 1 at exactly 50% HP (50/100)")
 	check(phase_events.is_empty(), "phase_changed must not emit at 50/100 HP")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 at exactly 50% HP")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 at 50% HP")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel stays Phase 1 at 50% HP")
 
-	# Drop Boss strictly below 50% HP (49/100) -> Phase 2 + HUD update.
+	# Drop Boss strictly below 50% HP (49/100) -> Phase 2 + HUD color & title update.
 	boss_ref.take_damage(1, main.player)
 	var expected_hp: int = 49
 
@@ -734,20 +746,107 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check(boss_ref.get_effective_attack_interval() < p1_atk * 0.8, "Phase 2 attack interval must be reduced by ~25-30%")
 	check_eq(int(bar.value), expected_hp, "BossHPBar value must update on health_changed")
 	check_eq(hp_label.text, "%d / %d" % [expected_hp, BossScript.BOSS_MAX_HP], "BossHPLabel must update on health_changed")
+	check(HUD.BOSS_PHASE2_FILL_COLOR != HUD.BOSS_PHASE1_FILL_COLOR, "Phase 2 fill color must differ from Phase 1 fill color")
+	check_eq(main.hud.get_boss_bar_phase(), 2, "HUD Boss bar must switch to Phase 2")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE2_FILL_COLOR, "HUD Boss bar fill getter must report Phase 2 color")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "BossHPBar StyleBox fill must switch to Phase 2 color")
+	check_eq(title_label.text, "BOSS [PHASE 2]", "BossTitleLabel must display Phase 2 indicator")
+	check_eq(main.hud.get_display_state()["boss_phase"], 2, "HUD display state must report boss_phase 2")
+	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE2_FILL_COLOR, "HUD display state must report Phase 2 bar color")
 
-	# Defeat Boss -> BossHealthBanner hides.
+	# Defeat Boss -> BossHealthBanner hides and resets to Phase 1 styling.
 	boss_ref.take_damage(expected_hp, main.player)
 	check(not banner.visible, "BossHealthBanner must hide when Boss dies")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar phase must reset to Phase 1 after Boss dies")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar color must reset to Phase 1 after Boss dies")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must reset to Phase 1 after Boss dies")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must reset to Phase 1 text after Boss dies")
 
-	# Replay -> BossHealthBanner remains hidden until aggro again.
+	# Replay -> BossHealthBanner remains hidden and Phase 1 styling stays intact until aggro again.
 	var replay_res: Dictionary = main.replay_last_run()
 	check(replay_res.get("ok", false), "replay_last_run should succeed")
 	await tree.process_frame
 	check(not banner.visible, "BossHealthBanner must stay hidden after run replay until aggro")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must stay Phase 1 after replay")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must stay Phase 1 after replay")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must stay Phase 1 after replay")
+
+	# Replayed Boss aggro starts in Phase 1, then transitions cleanly to Phase 2 again.
+	main.boss._state = main.boss.State.AGGRO
+	main.boss.aggro_entered.emit(main.boss)
+	check(banner.visible, "BossHealthBanner must appear for replayed Boss")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "Replayed Boss aggro must start in Phase 1")
+	main.boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, main.player)
+	check_eq(main.hud.get_boss_bar_phase(), 2, "Replayed Boss crossing below 50% HP must trigger Phase 2 HUD bar")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Replayed Boss must switch bar fill color to Phase 2")
 
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_boss_bar_rebind_syncs_phase_and_disconnects_old_signals() -> void:
+	const HUDScene := preload("res://scenes/hud/hud.tscn")
+	var tree := Engine.get_main_loop() as SceneTree
+	var grid := _create_open_boss_test_grid(12, 9, Vector2i(1, 4), Vector2i(8, 4))
+
+	var hud := HUDScene.instantiate() as HUD
+	tree.root.add_child(hud)
+	await tree.process_frame
+
+	var title_label: Label = hud.get_node("BossHealthBanner/VBoxContainer/BossTitleLabel")
+	var bar: ProgressBar = hud.get_node("BossHealthBanner/VBoxContainer/BossHPBar")
+
+	var old_boss := BossScript.new()
+	old_boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	hud.bind_boss(old_boss)
+	check_eq(hud.get_boss_bar_phase(), 1, "Initial bound boss starts in Phase 1")
+
+	# Damage old boss below 50% to enter Phase 2.
+	old_boss.take_damage(55)
+	check_eq(hud.get_boss_bar_phase(), 2, "Bound boss below 50% triggers Phase 2 on HUD")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Bar fill switches to Phase 2")
+
+	# Rebind to a fresh Phase 1 boss -> HUD resets cleanly and disconnects old boss signals.
+	var fresh_boss := BossScript.new()
+	fresh_boss.setup(grid, Vector2i(8, 4), BossScript.BOSS_MAX_HP)
+	hud.bind_boss(fresh_boss)
+	check_eq(hud.get_boss_bar_phase(), 1, "Rebinding a fresh boss resets HUD phase to 1")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "Rebinding fresh boss resets bar fill color")
+	check_eq(title_label.text, "BOSS", "Rebinding fresh boss resets title label")
+	check(not old_boss.phase_changed.is_connected(hud._on_boss_phase_changed), "Old boss phase_changed signal must be disconnected on rebind")
+
+	# Old boss emitting phase_changed(2) must not affect HUD bound to fresh_boss.
+	old_boss.phase_changed.emit(2)
+	check_eq(hud.get_boss_bar_phase(), 1, "Old boss phase_changed must not mutate rebound HUD")
+
+	# Binding a boss that is already in Phase 2 must sync immediately.
+	var enraged_boss := BossScript.new()
+	enraged_boss.setup(grid, Vector2i(6, 4), BossScript.BOSS_MAX_HP)
+	enraged_boss.take_damage(60)
+	check(enraged_boss.is_phase_two(), "Pre-damaged boss should already be in Phase 2")
+	hud.bind_boss(enraged_boss)
+	check_eq(hud.get_boss_bar_phase(), 2, "Binding an already Phase 2 boss must sync HUD to Phase 2")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Already Phase 2 boss must apply Phase 2 bar fill")
+	check_eq(title_label.text, "BOSS [PHASE 2]", "Already Phase 2 boss must apply Phase 2 title")
+
+	# Direct set_boss_phase(1) / set_boss_phase(2) helper support.
+	hud.set_boss_phase(1)
+	check_eq(hud.get_boss_bar_phase(), 1, "set_boss_phase(1) resets phase")
+	hud.set_boss_phase(2)
+	check_eq(hud.get_boss_bar_phase(), 2, "set_boss_phase(2) sets Phase 2")
+
+	# Hiding clears Phase 2 styling.
+	hud.hide_boss_health_bar()
+	check_eq(hud.get_boss_bar_phase(), 1, "hide_boss_health_bar resets phase to 1")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "hide_boss_health_bar resets fill color")
+	check_eq(title_label.text, "BOSS", "hide_boss_health_bar resets title label")
+
+	old_boss.free()
+	fresh_boss.free()
+	enraged_boss.free()
+	hud.queue_free()
+	await tree.process_frame
 
 
 func test_boss_diagonal_corner_walls_block_los_and_ranged_attack() -> void:
