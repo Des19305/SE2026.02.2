@@ -72,6 +72,7 @@ var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
 var _visual_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -317,6 +318,10 @@ func set_target_provider(provider: Callable) -> void:
 	_target_list_provider = provider
 	update_aim()
 	_request_redraw()
+
+
+func set_projectile_boundary_checker(checker: Callable) -> void:
+	_projectile_boundary_checker = checker
 
 
 func set_invulnerability_duration(duration: float) -> void:
@@ -848,7 +853,8 @@ func fire_projectile(
 		get_attack_damage(),
 		PROJECTILE_RANGE,
 		active_provider,
-		Callable(self, "is_cell_passable")
+		Callable(self, "is_cell_passable"),
+		_projectile_boundary_checker
 	)
 	if not setup_res.get("ok", false):
 		projectile.free()
