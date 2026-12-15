@@ -243,10 +243,41 @@ func test_play_time_resets_on_new_run_and_stops_after_completion() -> void:
 	check(restart_result["ok"], "New run starts")
 	check_eq(main.get_play_time_seconds(), 0.0, "New run resets play time")
 
-	main.play_time_seconds = 125.0
+	main.advance_fixed_ticks(60)
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		60.0 * Main.FIXED_TICK_SECONDS
+	), "direct fixed-tick batches advance by fixed tick duration")
+
+	main._process(10.0)
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		70.0 * Main.FIXED_TICK_SECONDS
+	), "frame delta does not add wall-clock play time")
+
+	main.step_fixed_tick(Main.FIXED_TICK_SECONDS * 5.0)
+	var live_play_time := main.get_play_time_seconds()
+	check(is_equal_approx(
+		live_play_time,
+		75.0 * Main.FIXED_TICK_SECONDS
+	), "step_fixed_tick advances play time by fixed ticks")
+
 	check(main.run_manager.end_run(false, "player died")["ok"], "Run completes")
 	main._process(0.5)
-	check_eq(main.get_play_time_seconds(), 125.0, "Completed run stops accumulating play time")
+	main.advance_fixed_ticks(20)
+	main.step_fixed_tick()
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		live_play_time
+	), "Completed run stops all fixed-tick play-time advancement")
+
+	check(main.replay_last_run()["ok"], "Replay starts")
+	check_eq(main.get_play_time_seconds(), 0.0, "Replay reset preserves new-run reset behavior")
+	main.advance_fixed_ticks(75)
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		live_play_time
+	), "Replay play time matches live fixed-tick execution")
 
 	main.queue_free()
 	await tree.process_frame

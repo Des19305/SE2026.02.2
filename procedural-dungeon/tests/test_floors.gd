@@ -151,7 +151,10 @@ func test_play_time_carries_to_the_next_floor() -> void:
 	_kill_boss()
 	_take_stairs()
 	check_eq(main.current_floor, 2, "stairs reach floor 2")
-	check_eq(main.get_play_time_seconds(), 123.4, "Floor transition preserves play time")
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		123.4 + Main.FIXED_TICK_SECONDS
+	), "Floor transition preserves play time and advances the stairs fixed tick")
 
 
 func test_floors_are_reproducible_from_the_run_seed() -> void:

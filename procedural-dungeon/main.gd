@@ -381,8 +381,6 @@ func _on_equipment_collected(_item_id: String) -> void:
 
 
 func _process(delta: float) -> void:
-	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
-		play_time_seconds += maxf(delta, 0.0)
 	_tick_accumulator += maxf(delta, 0.0)
 	var steps_this_frame: int = 0
 	var hit_budget: bool = false
@@ -400,6 +398,9 @@ func _process(delta: float) -> void:
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
 func advance_fixed_tick() -> void:
+	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
+		play_time_seconds += FIXED_TICK_SECONDS
+
 	var movement := Vector2i.ZERO
 	var attack_pressed := false
 

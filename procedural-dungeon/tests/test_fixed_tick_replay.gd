@@ -116,6 +116,10 @@ func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:
 	check_eq(replay_30_final["boss_cell"], original_final["boss_cell"], "30 FPS replay Boss position matches original")
 	check_eq(replay_30_final["won"], original_result["won"], "30 FPS replay result matches original")
 	check_eq(replay_30_final["reason"], original_result["reason"], "30 FPS replay reason matches original")
+	check(is_equal_approx(
+		replay_30_final["play_time"],
+		original_final["play_time"]
+	), "30 FPS replay final play time matches live fixed-tick play time")
 
 	var replay_irregular: Dictionary = main.replay_last_run()
 	check(replay_irregular.get("ok", false), "irregular replay should start")
@@ -139,6 +143,10 @@ func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:
 	check_eq(irregular_final["boss_cell"], original_final["boss_cell"], "irregular replay Boss position matches original")
 	check_eq(irregular_final["won"], original_result["won"], "irregular replay result matches original")
 	check_eq(irregular_final["reason"], original_result["reason"], "irregular replay reason matches original")
+	check(is_equal_approx(
+		irregular_final["play_time"],
+		original_final["play_time"]
+	), "Irregular replay final play time matches live fixed-tick play time")
 
 
 func test_watch_replay_button_label() -> void:
@@ -185,6 +193,14 @@ func _assert_combat_checkpoint(original: Dictionary, replay_snapshot: Dictionary
 	check_eq(replay_snapshot["position"], original["position"], "Replay Player position at tick %d" % tick)
 	check_eq(replay_snapshot["boss_hp"], original["boss_hp"], "Replay Boss HP at tick %d" % tick)
 	check_eq(replay_snapshot["boss_cell"], original["boss_cell"], "Replay Boss position at tick %d" % tick)
+	check(is_equal_approx(
+		original["play_time"],
+		original["tick"] * Main.FIXED_TICK_SECONDS
+	), "Live snapshot play time is derived from fixed tick count")
+	check(is_equal_approx(
+		replay_snapshot["play_time"],
+		replay_snapshot["tick"] * Main.FIXED_TICK_SECONDS
+	), "Replay snapshot play time is derived from fixed tick count")
 
 
 func _find_adjacent_walkable(grid: DungeonGrid, center: Vector2i) -> Vector2i:
@@ -226,6 +242,7 @@ func _snapshot(target: Main) -> Dictionary:
 		"cell": target.player.cell,
 		"position": target.player.position,
 		"tick": target.tick_counter,
+		"play_time": target.play_time_seconds,
 		"boss_hp": boss_hp,
 		"boss_cell": boss_cell,
 		"won": won,
