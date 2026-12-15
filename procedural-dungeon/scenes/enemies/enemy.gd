@@ -8,6 +8,7 @@ const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal died(source: Node)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
@@ -402,6 +403,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
 		_state = State.DEAD

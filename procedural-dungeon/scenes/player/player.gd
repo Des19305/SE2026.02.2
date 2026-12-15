@@ -6,6 +6,7 @@ extends Node2D
 signal moved(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
@@ -528,6 +529,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
 		_invulnerability_timer = 0.0

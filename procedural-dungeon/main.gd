@@ -39,6 +39,7 @@ const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
+const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
@@ -53,6 +54,7 @@ var _combat_group: Array = []
 var _combat_end_timer: float = 0.0
 var _combat_end_countdown_active: bool = false
 var _clearing_combat_targets: bool = false
+var _damage_numbers: Array = []
 var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
@@ -241,6 +243,7 @@ func _ready() -> void:
 	run_manager.run_ended.connect(_on_run_ended)
 	run_manager.floor_started.connect(_on_floor_started)
 	player.died.connect(_on_player_died)
+	player.damaged.connect(_on_player_damaged)
 	player.moved.connect(_on_player_moved)
 	player.projectile_fired.connect(_on_player_projectile_fired)
 
@@ -561,6 +564,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_descend_pending = false
 	_clear_staircase()
 	_clear_projectiles()
+	_clear_damage_numbers()
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -1334,6 +1338,7 @@ func _spawn_enemy_for_archetype(
 	enemy._set_archetype(archetype)
 	enemy.set_fixed_tick_managed(true)
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
+	enemy.damaged.connect(_on_target_damaged.bind(enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
 	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
@@ -1406,6 +1411,7 @@ func spawn_boss(
 
 	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_boss_died)
+	new_boss.damaged.connect(_on_target_damaged.bind(new_boss))
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
@@ -1683,6 +1689,7 @@ func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 	dummy.setup(target_cell, dungeon_grid, initial_hp)
 	_combat_targets_by_cell[target_cell] = dummy
 	dummy.died.connect(_on_combat_target_died.bind(target_cell, dummy))
+	dummy.damaged.connect(_on_target_damaged.bind(dummy))
 	return dummy
 
 
@@ -1813,6 +1820,50 @@ func _clear_combat_targets() -> void:
 	if is_inside_tree():
 		for projectile in get_tree().get_nodes_in_group(EnemyScript.ENEMY_PROJECTILE_GROUP):
 			projectile.queue_free()
+
+
+## Spawns a purely visual floating damage number at [param world_position].
+func spawn_damage_number(
+	amount: int,
+	world_position: Vector2,
+	display_color: Color = DamageNumberScript.ENEMY_HIT_COLOR
+) -> Node:
+	if dungeon_renderer == null or amount <= 0:
+		return null
+	var indicator := DamageNumberScript.new()
+	indicator.setup(amount, world_position, display_color)
+	dungeon_renderer.add_child(indicator)
+	_damage_numbers.append(indicator)
+	return indicator
+
+
+## Returns currently alive floating damage number nodes (excluding freed/queued ones).
+func get_active_damage_numbers() -> Array:
+	var active: Array = []
+	for node in _damage_numbers:
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			active.append(node)
+	_damage_numbers = active.duplicate()
+	return active
+
+
+func _clear_damage_numbers() -> void:
+	for node in _damage_numbers:
+		if is_instance_valid(node):
+			node.queue_free()
+	_damage_numbers.clear()
+
+
+func _on_player_damaged(amount: int, _source: Node) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
+
+
+func _on_target_damaged(amount: int, _source: Node, target: Node) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
 
 
 func _ensure_interact_input_action() -> void:
