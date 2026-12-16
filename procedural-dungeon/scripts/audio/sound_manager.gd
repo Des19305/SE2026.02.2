@@ -37,6 +37,9 @@ var _player_node: Node = null
 var _player_last_hp := -1
 var _locked_rooms: Dictionary = {}
 var _room_controller: Object = null
+var _room_locked_callback: Callable = Callable()
+var _room_cleared_callback: Callable = Callable()
+var _room_entered_callback: Callable = Callable()
 ## Background music; created in _ready.
 var music: Node = null
 
@@ -68,6 +71,8 @@ func play(sound_name: String) -> bool:
 		return true
 	var audio_player := _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
+	if not is_inside_tree() or not audio_player.is_inside_tree():
+		return true
 	audio_player.stream = _streams[sound_name]
 	audio_player.play()
 	return true
@@ -123,11 +128,41 @@ func watch_combat(combat_manager: Node) -> void:
 ## Call again for every new run (Main builds a new RoomController each run).
 func watch_rooms(room_controller: Object) -> void:
 	_locked_rooms.clear()
+	_disconnect_room_controller()
 	_room_controller = room_controller
-	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
-	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
-	room_controller.room_entered.connect(_on_room_entered.bind(room_controller))
+	if room_controller == null:
+		_play_music("explore")
+		return
+	_room_locked_callback = _on_room_locked.bind(room_controller)
+	_room_cleared_callback = _on_room_cleared.bind(room_controller)
+	_room_entered_callback = _on_room_entered.bind(room_controller)
+	room_controller.room_locked.connect(_room_locked_callback)
+	room_controller.room_cleared.connect(_room_cleared_callback)
+	room_controller.room_entered.connect(_room_entered_callback)
 	_play_music("explore")
+
+
+func _disconnect_room_controller() -> void:
+	if not is_instance_valid(_room_controller):
+		_room_locked_callback = Callable()
+		_room_cleared_callback = Callable()
+		_room_entered_callback = Callable()
+		return
+	if _room_controller.has_signal("room_locked") \
+			and not _room_locked_callback.is_null() \
+			and _room_controller.room_locked.is_connected(_room_locked_callback):
+		_room_controller.room_locked.disconnect(_room_locked_callback)
+	if _room_controller.has_signal("room_cleared") \
+			and not _room_cleared_callback.is_null() \
+			and _room_controller.room_cleared.is_connected(_room_cleared_callback):
+		_room_controller.room_cleared.disconnect(_room_cleared_callback)
+	if _room_controller.has_signal("room_entered") \
+			and not _room_entered_callback.is_null() \
+			and _room_controller.room_entered.is_connected(_room_entered_callback):
+		_room_controller.room_entered.disconnect(_room_entered_callback)
+	_room_locked_callback = Callable()
+	_room_cleared_callback = Callable()
+	_room_entered_callback = Callable()
 
 
 func watch_run(run_manager: Node) -> void:

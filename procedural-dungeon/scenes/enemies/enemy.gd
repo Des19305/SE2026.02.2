@@ -623,7 +623,7 @@ func _step_crawler(
 
 
 func _step_spitter(
-	delta: float,
+	_delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
 	combat_manager_override: Node,
@@ -1047,6 +1047,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 ## settles back along its charge line onto the nearest free cell so that no two
 ## entities stay stacked.
 func _end_rusher_charge(occ_checker: Callable) -> void:
+	var settled: bool = false
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
@@ -1058,10 +1059,49 @@ func _end_rusher_charge(occ_checker: Callable) -> void:
 				cell = candidate
 				position = grid.cell_center(cell)
 				moved.emit(old_cell, cell)
+				settled = true
 				break
 			candidate += back
+		if not settled:
+			var nearest: Vector2i = _find_nearest_free_settlement_cell(occ_checker)
+			if nearest != Vector2i(-1, -1):
+				var old_cell := cell
+				cell = nearest
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				settled = true
+		if settled:
+			_rusher_overlapping = false
 	_rusher_overlapping = false
 	_begin_rusher_stun()
+
+
+## Finds a nearby walkable, unoccupied cell when the Rusher's charge line
+## does not provide a free settlement position. Capped to a room-sized radius
+## so fallback settlement never jumps across the dungeon.
+func _find_nearest_free_settlement_cell(occ_checker: Callable) -> Vector2i:
+	if grid == null:
+		return Vector2i(-1, -1)
+	var queue: Array[Vector2i] = [cell]
+	var visited: Dictionary = {cell: true}
+	var head: int = 0
+	while head < queue.size() and head < PATH_SEARCH_LIMIT:
+		var current: Vector2i = queue[head]
+		head += 1
+		for dir in CARDINAL_DIRS:
+			var candidate: Vector2i = current + dir
+			if visited.has(candidate):
+				continue
+			if absi(candidate.x - cell.x) + absi(candidate.y - cell.y) > TELEGRAPH_MAX_CELLS:
+				continue
+			visited[candidate] = true
+			if not grid.in_bounds(candidate) or not grid.is_walkable(candidate):
+				continue
+			if _is_cell_occupied(candidate, occ_checker):
+				queue.append(candidate)
+				continue
+			return candidate
+	return Vector2i(-1, -1)
 
 
 func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:

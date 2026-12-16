@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
@@ -206,6 +207,47 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		if is_instance_valid(projectile):
 			projectile.free()
 	check(main.boss.get_current_hp() < hp_before, "Auto-targeted projectile must damage the Boss")
+
+
+func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_live_auto_target/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Live auto-target test needs an adjacent walkable Player cell")
+	if adj == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+	main.clear_tick_input()
+	main.get_viewport().warp_mouse(Vector2.ZERO)
+
+	for _i in range(3):
+		main.advance_fixed_tick()
+
+	check(main.player.get_locked_target() == main.boss,
+		"Multiple live fixed ticks with mouse at (0, 0) must keep the Boss auto-target lock")
+	check_eq(main.player.get_aim_direction(), main.player.snap_vector_to_8dir(Vector2(boss_cell - adj)),
+		"Live neutral input must retain the auto-targeted 8-direction aim")
+
+	main.set_tick_input(Vector2i.ZERO, false, false, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == null,
+		"Explicit manual aim must clear the stale auto-target lock")
+	check_eq(main.player.get_aim_direction(), Vector2i.RIGHT,
+		"Explicit manual aim must remain authoritative")
+
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == main.boss,
+		"Clearing manual aim must restore live auto-target")
 
 	main.queue_free()
 	await tree.process_frame
@@ -479,11 +521,12 @@ func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
 	var boss_room_idx: int = main.room_controller.room_at(main.boss.get_cell())
 	var other_room_idx: int = -1
 	for i in main.room_controller.rooms.size():
-		if i != boss_room_idx and main.room_controller.get_living_enemy_count(i) > 0 \
+		if i != boss_room_idx \
+				and main.room_types[i] == RoomTypesScript.Type.COMBAT \
 				and main.room_controller.get_state(i) == RoomControllerScript.State.UNVISITED:
 			other_room_idx = i
 			break
-	check(other_room_idx != -1, "Should find an unvisited combat room with enemies")
+	check(other_room_idx != -1, "Should find an unvisited combat room")
 
 	# Defeat Boss via combat.
 	var boss_cell: Vector2i = main.boss.get_cell()
