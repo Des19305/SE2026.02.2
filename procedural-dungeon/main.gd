@@ -545,6 +545,7 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	_pending_run_result.clear()
 	clear_tick_input()
 	_replay_mode = not run_manager.replay_source_record.is_empty()
 	if _replay_mode:
@@ -615,9 +616,13 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_update_chest_prompt()
+	_cancel_camera_tween()
+	_camera_follow = false
+	_camera_room = -1
+	_camera_focus_rect = Rect2i()
+	_overview_held = false
 	if is_room_grid_run():
 		# Intro: show the whole floor, then zoom into the start room.
-		_overview_held = false
 		_focus_floor(0.0)
 		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
 	else:
@@ -962,6 +967,12 @@ func _focus_doorway(cell: Vector2i) -> void:
 	_follow_in(rect, DOORWAY_ZOOM_TIME, 0.0, true)
 
 
+func _cancel_camera_tween() -> void:
+	if _camera_tween != null:
+		_camera_tween.kill()
+		_camera_tween = null
+
+
 ## Switches to the follow camera kept inside [param rect] (tiles). If the camera
 ## is not following yet (floor view), it first zooms in on the player.
 func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
@@ -972,9 +983,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 		dungeon_renderer.set_view(rect, overview)
 		player.queue_redraw()
 		return
-	if _camera_tween != null:
-		_camera_tween.kill()
-		_camera_tween = null
+	_cancel_camera_tween()
 	var target_zoom := Vector2.ONE * get_follow_zoom()
 	var target_position := get_follow_camera_target()
 	var start_follow := func() -> void:
@@ -1061,9 +1070,7 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
 	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
 	var target_zoom := Vector2(zoom_scale, zoom_scale)
-	if _camera_tween != null:
-		_camera_tween.kill()
-		_camera_tween = null
+	_cancel_camera_tween()
 	var apply_view := func() -> void:
 		dungeon_renderer.set_view(rect, overview)
 		player.queue_redraw()
@@ -1152,7 +1159,8 @@ func _save_pending_run_result() -> void:
 		_pending_boss_victory_retry = true
 		_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
 	if is_instance_valid(result_popup):
-		result_popup.show_result(won, reason, int(run_manager.current_run["seed"]))
+		if not result_popup.visible:
+			result_popup.show_result(won, reason, int(run_manager.current_run["seed"]))
 		result_popup.set_save_error(str(result["error"]))
 
 
@@ -1267,7 +1275,8 @@ func _on_result_popup_new_run_requested() -> void:
 	if not is_instance_valid(result_popup):
 		return
 	var new_seed := SeedUtilsScript.new_seed()
-	var new_run_result: Dictionary = start_run(new_seed, DEFAULT_RUN_CONFIG)
+	var discard_current := not _pending_run_result.is_empty()
+	var new_run_result: Dictionary = run_manager.start_new_run(new_seed, DEFAULT_RUN_CONFIG, discard_current)
 	if not bool(new_run_result.get("ok", false)):
 		result_popup.set_error(String(new_run_result.get("error", "New run failed")))
 

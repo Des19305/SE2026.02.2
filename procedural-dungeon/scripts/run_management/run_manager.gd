@@ -47,8 +47,10 @@ func _ready() -> void:
 	load_last_run()
 
 
-func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
-	if current_run.get("status", "") == "in_progress":
+## A confirmed discard can replace an unsaved result even while storage is
+## unavailable. The previous replay stays in place until a result is saved.
+func start_new_run(run_seed: int, config: Dictionary, discard_current: bool = false) -> Dictionary:
+	if not discard_current and current_run.get("status", "") == "in_progress":
 		return _rejected(run_seed, "A run is already in progress")
 	var config_error := RunConfigValidator.validate(run_seed, config)
 	if config_error != "":
@@ -65,15 +67,15 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 			return _rejected(run_seed, "Floor %d: %s" % [floor_number, floor_result["error"]])
 
 	var record := _new_record(run_seed, run_config, clock.call())
-	var is_replay_start: bool = not _replay_source_override.is_empty()
-	var save_error := _repository().save_new_run(record, not is_replay_start)
-	if save_error != "":
+	var keep_last_run := discard_current or not _replay_source_override.is_empty()
+	var save_error := _repository().save_new_run(record, not keep_last_run)
+	if save_error != "" and not discard_current:
 		return _rejected(run_seed, save_error)
 
 	current_run = record
 	current_floor = 1
 	replay_source_record = _replay_source_override
-	if not is_replay_start and last_run.get("status", "") != "completed":
+	if not keep_last_run and last_run.get("status", "") != "completed":
 		last_run = record
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}

@@ -12,7 +12,8 @@ const SeedUtilsScript := preload(
 var _won := false
 var _reason := ""
 var _seed := 0
-var _save_retry_pending := false
+var _save_error := ""
+var _discard_confirmation_pending := false
 
 
 func _ready() -> void:
@@ -63,14 +64,23 @@ func set_error(error: String) -> void:
 
 
 func set_save_error(error: String) -> void:
-	set_error(error)
-	_save_retry_pending = not error.is_empty()
+	_save_error = error
+	if _save_error.is_empty():
+		_discard_confirmation_pending = false
+	_refresh_save_state()
+
+
+func _refresh_save_state() -> void:
+	var save_retry_pending := not _save_error.is_empty()
+	set_error("Discard this unsaved result?" if _discard_confirmation_pending else _save_error)
 	var replay_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/ReplayButton") as Button
 	if replay_button != null:
-		replay_button.text = "Retry Save" if _save_retry_pending else "Watch Replay"
+		replay_button.text = "Retry Save" if save_retry_pending else "Watch Replay"
 	var new_run_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/NewRunButton") as Button
 	if new_run_button != null:
-		new_run_button.disabled = _save_retry_pending
+		new_run_button.text = "Discard & New Run" if save_retry_pending else "New Run"
+		if _discard_confirmation_pending:
+			new_run_button.text = "Confirm Discard"
 
 
 func _refresh_ui() -> void:
@@ -90,11 +100,18 @@ func _refresh_ui() -> void:
 
 
 func _on_replay_pressed() -> void:
-	if _save_retry_pending:
+	if not _save_error.is_empty():
+		_discard_confirmation_pending = false
+		_refresh_save_state()
 		retry_save_requested.emit()
 	else:
 		replay_requested.emit()
 
 
 func _on_new_run_pressed() -> void:
+	if not _save_error.is_empty():
+		_discard_confirmation_pending = not _discard_confirmation_pending
+		_refresh_save_state()
+		if _discard_confirmation_pending:
+			return
 	new_run_requested.emit()

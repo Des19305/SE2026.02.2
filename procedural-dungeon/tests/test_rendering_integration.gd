@@ -318,13 +318,16 @@ func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> v
 	var retry_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/ReplayButton")
 	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
 	check_eq(retry_button.text, "Retry Save", "the result offers a save retry")
-	check(new_run_button.disabled, "starting a new run is disabled until the result is saved")
+	check(not new_run_button.disabled, "the result offers an enabled discard action")
+	check_eq(new_run_button.text, "Discard & New Run", "starting a new run requires discarding the result")
 	retry_button.pressed.emit()
 	check(ended_events.is_empty() and error_label.visible, "a failed retry preserves the result and error")
 	check(not main.start_run_with_seed(43)["ok"], "a seed change cannot discard the unsaved result")
 	main.advance_fixed_ticks(3)
 	check_eq(main.run_manager.current_run["tick_count"], end_tick, "waiting for storage must not add replay inputs")
 
+	new_run_button.pressed.emit()
+	check_eq(new_run_button.text, "Confirm Discard", "discard asks for confirmation")
 	DirAccess.remove_absolute(record_path)
 	retry_button.pressed.emit()
 	check_eq(ended_events, [[false, "player died"]], "retry emits one saved defeat")
@@ -333,8 +336,85 @@ func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> v
 	check_eq(saved.get("reason"), "player died", "retry writes the original reason to disk")
 	check(main.result_popup.visible and not error_label.visible, "saving clears the error and keeps the result")
 	check(not new_run_button.disabled, "new run is available again after saving")
+	check_eq(retry_button.text, "Watch Replay", "saving restores the replay action")
+	check_eq(new_run_button.text, "New Run", "saving clears the discard confirmation")
 
 	attacker.queue_free()
+	await _remove_fixture(fixture)
+
+
+func test_confirmed_discard_replaces_unsaved_run_and_preserves_previous_replay() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	main.set_process(false)
+	check(main.run_manager.end_run(false, "previous defeat")["ok"], "save a previous run")
+	var repo := RunRecordRepository.new(main.records_dir)
+	var last_run_path := main.records_dir.path_join("last_run.json")
+	var previous_text := FileAccess.get_file_as_string(last_run_path)
+	var previous := repo.load_last_run()
+	check(main.start_run_with_seed(43)["ok"], "start the next run")
+	var unsaved_id: String = main.run_manager.current_run["run_id"]
+	var record_path := main.records_dir.path_join(unsaved_id + ".json")
+	DirAccess.remove_absolute(record_path)
+	check_eq(DirAccess.make_dir_recursive_absolute(record_path), OK, "block writes to the current record")
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(
+		func(won: bool, reason: String) -> void: ended_events.append([won, reason])
+	)
+
+	main._finish_run(true, "boss defeated")
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(not new_run_button.disabled, "discard is available during a save failure")
+	new_run_button.pressed.emit()
+	check_eq(new_run_button.text, "Confirm Discard", "the first press asks for confirmation")
+	check(error_label.visible and error_label.text.contains("Discard this unsaved result?"), "confirmation appears on the popup")
+	check_eq(main.run_manager.current_run.get("run_id"), unsaved_id, "the first press keeps the current run")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "the first press keeps the previous file")
+	main.advance_fixed_ticks(30)
+	check_eq(new_run_button.text, "Confirm Discard", "failed automatic retries keep the confirmation")
+
+	new_run_button.pressed.emit()
+	check(not main.result_popup.visible, "confirming discard hides the popup")
+	check(main.run_manager.current_run.get("run_id") != unsaved_id, "confirming discard replaces the current run")
+	check_eq(main.run_manager.current_run.get("status"), "in_progress", "the replacement run is in progress")
+	main.advance_fixed_ticks(1)
+	check_eq(main.current_tick, 1, "the replacement run advances gameplay")
+	check(ended_events.is_empty(), "discard does not report a completed run")
+	check(not main.run_manager.validate_replay_record(repo.load_run(unsaved_id))["ok"], "the discarded run cannot be replayed")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "discard keeps last_run.json byte for byte")
+	check_eq(main.run_manager.last_run, previous, "discard keeps the previous replay in memory")
+
+	check(main.run_manager.abandon_run()["ok"], "leave the replacement run to replay the previous run")
+	check(main.run_manager.load_last_run()["ok"], "reload the previous replay from disk")
+	var replay: Dictionary = main.replay_last_run()
+	check(replay["ok"], "the previous completed run is still playable")
+	check_eq(replay.get("replay_source_run_id"), previous.get("run_id"), "replay uses the previous completed run")
+	await _remove_fixture(fixture)
+
+
+func test_confirmed_discard_starts_new_run_while_storage_is_unavailable() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	main.set_process(false)
+	var unsaved_id: String = main.run_manager.current_run["run_id"]
+	var last_run_path := main.records_dir.path_join("last_run.json")
+	var previous_text := FileAccess.get_file_as_string(last_run_path)
+	main.run_manager.records_dir = last_run_path.path_join("unavailable")
+	expect_error("Could not create directory")
+	main._on_player_died(null)
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	new_run_button.pressed.emit()
+	new_run_button.pressed.emit()
+
+	check(not main.result_popup.visible, "the player can leave despite the storage failure")
+	check(main.run_manager.current_run.get("run_id") != unsaved_id, "a fresh run starts without storage")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "discard preserves the existing index")
+	main.run_manager.records_dir = main.records_dir
+	main._on_player_died(null)
+	var saved := RunRecordRepository.new(main.records_dir).load_last_run()
+	check_eq(saved.get("status"), "completed", "the replacement run can save after storage recovers")
+	check(saved.get("run_id") != unsaved_id, "saving after recovery does not complete the discarded run")
 	await _remove_fixture(fixture)
 
 
@@ -507,6 +587,34 @@ func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> v
 					check(not move_result["ok"], "%s: blocked step to %s should fail" % [label, target])
 					check_eq(main.player.cell, before_cell, "%s: blocked step should keep player cell" % label)
 			check(moved, "%s: player should have at least one walkable neighbor from start" % label)
+
+	await _remove_fixture(fixture)
+
+
+func test_switching_layouts_cancels_previous_floor_camera_intro() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	if main == null:
+		await _remove_fixture(fixture)
+		return
+	var intro := main._camera_tween
+	if intro == null or not intro.is_valid():
+		check(false, "the starting room-grid floor should have an active camera intro")
+		await _remove_fixture(fixture)
+		return
+	intro.pause()
+
+	check(main.run_manager.end_run(true, "switch layouts")["ok"], "finish the room-grid run")
+	check(main.start_run(12345, CONFIG)["ok"], "start a run with the BSP layout")
+	check(not main.is_room_grid_run(), "the replacement run should use the BSP layout")
+	var camera := main.dungeon_camera
+	var frame_position := camera.position
+	var frame_zoom := camera.zoom
+	# Check the old animation past its zoom and callback without waiting on frames.
+	if intro.is_valid():
+		intro.custom_step(Main.FLOOR_INTRO_HOLD + Main.ROOM_ZOOM_TIME * 2.0 + 0.1)
+	check_eq(camera.position, frame_position, "the previous intro must not move the BSP camera")
+	check_eq(camera.zoom, frame_zoom, "the previous intro must not overwrite the BSP zoom")
 
 	await _remove_fixture(fixture)
 
