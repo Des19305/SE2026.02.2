@@ -189,6 +189,7 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		fallback_aim = Vector2i.UP
 	main.player.set_facing_direction(fallback_aim)
 
+	main.player.set_auto_target_enabled(true)
 	var candidates: Array = main._get_auto_target_candidates()
 	check(candidates.has(main.boss), "Boss must be included in auto-target candidates")
 

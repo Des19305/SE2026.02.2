@@ -115,6 +115,7 @@ func test_player_lock_on_respects_target_visibility_checker_and_defaults_true() 
 	var grid := _open_grid(10, 10)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.set_facing_direction(Vector2i.LEFT)
 
 	var dummy := CombatDummyScript.new()
@@ -207,6 +208,7 @@ func test_issue_105_seed_42_lock_on_ignores_unexplored_room_enemies() -> void:
 		var enemy_cell: Vector2i = enemy.get_cell()
 
 		# Position player right outside the unexplored room while Fog of War still covers it.
+		main.player.set_auto_target_enabled(true)
 		main.player.cell = outside_cell
 		main.player.position = main.dungeon_grid.cell_center(outside_cell)
 		main._on_player_moved(outside_cell)
@@ -284,6 +286,7 @@ func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
 		var inside_cell: Vector2i = setup_info["inside_cell"]
 		var enemy: Enemy = setup_info["enemy"]
 
+		main.player.set_auto_target_enabled(true)
 		main.player.cell = outside_cell
 		main.player.position = main.dungeon_grid.cell_center(outside_cell)
 		main._on_player_moved(outside_cell)
