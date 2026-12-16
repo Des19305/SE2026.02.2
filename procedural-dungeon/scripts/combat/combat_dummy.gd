@@ -3,6 +3,7 @@ extends Node2D
 ## Lightweight damageable target dummy for manual combat verification in Main.
 
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal died(source: Node)
 
 const BODY_COLOR := Color("#bf616a")
@@ -44,6 +45,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_hp = maxi(_hp - amount, 0)
 	health_changed.emit(_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _hp == 0:
 		_defeated = true
 		died.emit(source)
