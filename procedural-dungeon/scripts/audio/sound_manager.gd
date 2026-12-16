@@ -122,11 +122,15 @@ func watch_combat(combat_manager: Node) -> void:
 ## Doors closing when a fight starts and opening when the room is cleared.
 ## Call again for every new run (Main builds a new RoomController each run).
 func watch_rooms(room_controller: Object) -> void:
+	if _room_controller != null:
+		_room_controller.room_locked.disconnect(_on_room_locked)
+		_room_controller.room_cleared.disconnect(_on_room_cleared)
+		_room_controller.room_entered.disconnect(_on_room_entered)
 	_locked_rooms.clear()
 	_room_controller = room_controller
-	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
-	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
-	room_controller.room_entered.connect(_on_room_entered.bind(room_controller))
+	room_controller.room_locked.connect(_on_room_locked)
+	room_controller.room_cleared.connect(_on_room_cleared)
+	room_controller.room_entered.connect(_on_room_entered)
 	_play_music("explore")
 
 
@@ -165,9 +169,7 @@ func _on_attack_resolved(_attacker: Node, target: Node, _damage: int) -> void:
 		play("enemy_death")
 
 
-func _on_room_locked(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller:
-		return
+func _on_room_locked(room_index: int) -> void:
 	_locked_rooms[room_index] = true
 	play("door_close")
 
@@ -188,18 +190,14 @@ func _is_boss_room(room_index: int, room_controller: Object) -> bool:
 
 
 ## Boss music while the boss room is not cleared yet; normal music elsewhere.
-func _on_room_entered(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller:
-		return
-	var fighting_boss: bool = _is_boss_room(room_index, room_controller) \
-		and room_controller.get_state(room_index) != room_controller.State.CLEARED
+func _on_room_entered(room_index: int) -> void:
+	var fighting_boss: bool = _is_boss_room(room_index, _room_controller) \
+		and _room_controller.get_state(room_index) != _room_controller.State.CLEARED
 	_play_music("boss" if fighting_boss else "explore")
 
 
-func _on_room_cleared(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller:
-		return
-	if _is_boss_room(room_index, room_controller):
+func _on_room_cleared(room_index: int) -> void:
+	if _is_boss_room(room_index, _room_controller):
 		_play_music("explore")
 	if not _locked_rooms.has(room_index):
 		return

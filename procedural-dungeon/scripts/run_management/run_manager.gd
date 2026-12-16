@@ -212,7 +212,7 @@ func record_action(tick: int, action: Dictionary) -> bool:
 	}
 	if not _is_valid_action(normalized, -1):
 		return false
-	var actions: Array = current_run.get("actions", []).duplicate(true)
+	var actions: Array = current_run.get("actions", [])
 	actions.append(normalized)
 	current_run["actions"] = actions
 	return true
@@ -272,17 +272,13 @@ func record_input(tick: int, input: Dictionary) -> bool:
 		"move": normalized_move,
 		"attack": bool(input.get("attack", false)),
 	}
-	var inputs: Array = current_run.get("inputs_by_tick", []).duplicate(true)
+	# The run owns this array. Replay reads and saved records take their own copies.
+	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
+		var first_gap := inputs.size()
 		inputs.resize(tick + 1)
-		for index in range(tick + 1):
-			if index >= inputs.size():
-				continue
-			if not (inputs[index] is Dictionary):
-				inputs[index] = {
-					"move": {"x": 0, "y": 0},
-					"attack": false,
-				}
+		for index in range(first_gap, tick):
+			inputs[index] = {"move": {"x": 0, "y": 0}, "attack": false}
 	inputs[tick] = normalized
 	current_run["inputs_by_tick"] = inputs
 	current_run["tick_count"] = tick + 1

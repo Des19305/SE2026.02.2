@@ -50,6 +50,8 @@ var item_database: ItemDatabase
 var player: Player
 var combat_manager
 var _combat_targets_by_cell: Dictionary = {}
+## Rushers sharing an occupied cell still need fixed ticks to finish their charge.
+var _overlapping_rushers: Dictionary = {}
 var _combat_group: Array = []
 var _combat_end_timer: float = 0.0
 var _combat_end_countdown_active: bool = false
@@ -127,7 +129,7 @@ var _tick_lagging: bool = false
 var _replay_mode: bool = false
 var _replay_inputs_by_tick: Array = []
 ## Chest actions of the replayed record, applied at the start of their tick.
-var _replay_actions: Array = []
+var _replay_actions_by_tick: Dictionary = {}
 var _attack_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -217,7 +219,7 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
 	player.set_target_visibility_checker(_is_target_visible_in_fog)
 
@@ -443,7 +445,8 @@ func advance_fixed_tick() -> void:
 			if is_instance_valid(pool) and pool.has_method("step_tick"):
 				pool.step_tick(FIXED_TICK_SECONDS)
 
-	var enemy_targets: Array = _combat_targets_by_cell.values().duplicate()
+	var enemy_targets: Array = _combat_targets_by_cell.values()
+	enemy_targets.append_array(_overlapping_rushers.keys())
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
@@ -506,7 +509,17 @@ func clear_tick_input() -> void:
 func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
-	_replay_actions = actions.duplicate(true)
+	_index_replay_actions(actions)
+
+
+func _index_replay_actions(actions: Array) -> void:
+	_replay_actions_by_tick.clear()
+	for action in actions:
+		if action is Dictionary:
+			var tick := int(action.get("tick", -1))
+			if not _replay_actions_by_tick.has(tick):
+				_replay_actions_by_tick[tick] = []
+			_replay_actions_by_tick[tick].append(action.duplicate(true))
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -754,22 +767,10 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 		projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
 
 
-## Called inside the fixed tick (Projectile.step_tick), so crate damage and
-## crate loot replay exactly. A diagonal shot reports the cell it was heading
-## to; the crate may be one of the two side cells it clipped.
-func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
-	var candidates: Array[Vector2i] = [hit_cell]
-	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
-	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
-	if is_instance_valid(projectile) and "cell" in projectile:
-		var from: Vector2i = projectile.cell
-		candidates.append(Vector2i(hit_cell.x, from.y))
-		candidates.append(Vector2i(from.x, hit_cell.y))
-	for candidate in candidates:
-		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
-			continue
-		if damage_obstacle(candidate):
-			return
+## A projectile reports the actual obstacle tile it crossed on this tick.
+func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Projectile) -> void:
+	if _is_projectile_boundary_passable(projectile.get_origin_cell(), hit_cell):
+		damage_obstacle(hit_cell)
 
 
 ## Hits the crate at [param cell]. Returns true when there was a crate.
@@ -809,12 +810,7 @@ func _is_node_living_occupant(node: Variant) -> bool:
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
 		return true
-	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
-	if _is_node_living_occupant(target):
-		return true
-	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
-		return true
-	return false
+	return _get_attack_target_at_cell(target_cell) != null
 
 
 ## True when the current run uses the room-by-room layout.
@@ -1157,7 +1153,7 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Production composition is not ready"}
 	_replay_mode = false
 	_replay_inputs_by_tick.clear()
-	_replay_actions.clear()
+	_replay_actions_by_tick.clear()
 	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
@@ -1235,11 +1231,11 @@ func replay_last_run() -> Dictionary:
 	if bool(replay_result.get("ok", false)):
 		_replay_mode = true
 		_replay_inputs_by_tick = run_manager.get_replay_inputs()
-		_replay_actions = run_manager.get_replay_actions()
+		_index_replay_actions(run_manager.get_replay_actions())
 	else:
 		_replay_mode = false
 		_replay_inputs_by_tick.clear()
-		_replay_actions.clear()
+		_replay_actions_by_tick.clear()
 	return replay_result
 
 
@@ -1268,10 +1264,13 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 
 func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
-	if target != null and is_instance_valid(target):
+	if _is_node_living_occupant(target):
 		return target
-	if boss != null and is_instance_valid(boss) and boss.is_alive() and boss.get_cell() == target_cell:
+	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
 		return boss
+	for rusher in _overlapping_rushers:
+		if _is_node_living_occupant(rusher) and rusher.get_cell() == target_cell:
+			return rusher
 	return null
 
 
@@ -1279,12 +1278,6 @@ func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector
 	if room_controller == null:
 		return true
 	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
-
-
-func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
-	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
-		return null
-	return _get_attack_target_at_cell(target_cell)
 
 
 func _get_auto_target_candidates() -> Array:
@@ -1297,6 +1290,9 @@ func _get_auto_target_candidates() -> Array:
 		candidates.append(target)
 	if boss != null and is_instance_valid(boss) and boss.is_alive():
 		candidates.append(boss)
+	for rusher in _overlapping_rushers:
+		if _is_node_living_occupant(rusher) and _get_attack_target_at_cell(rusher.get_cell()) == rusher:
+			candidates.append(rusher)
 	return candidates
 
 
@@ -1311,7 +1307,7 @@ func _is_target_visible_in_fog(target: Node) -> bool:
 		return false
 	if target is CanvasItem and not (target as CanvasItem).visible:
 		return false
-	if dungeon_renderer == null:
+	if dungeon_grid == null or room_controller == null:
 		return true
 	var target_cell := Vector2i(-1, -1)
 	if target.has_method("get_cell"):
@@ -1322,9 +1318,15 @@ func _is_target_visible_in_fog(target: Node) -> bool:
 		var prop: Variant = target.get("cell")
 		if prop is Vector2i:
 			target_cell = prop
-	if target_cell == Vector2i(-1, -1):
+	if not dungeon_grid.in_bounds(target_cell):
 		return false
-	return dungeon_renderer.is_cell_visible_in_fog(target_cell)
+	var room_index: int = room_controller.room_at(target_cell)
+	if room_index != -1 and not room_controller.has_visited_room(room_index):
+		return false
+	# Use the player's gameplay room instead of the camera tween's current view.
+	var player_room: int = room_controller.room_at(player.cell)
+	return not is_room_grid_run() or player_room == -1 \
+		or room_controller.get_room_rect(player_room).grow(1).has_point(target_cell)
 
 
 func get_combat_group() -> Array:
@@ -1341,6 +1343,8 @@ func get_combat_end_timer() -> float:
 
 func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
+	if player != null and target_cell == player.cell:
 		return true
 	return _get_attack_target_at_cell(target_cell) != null
 
@@ -1376,6 +1380,8 @@ func _spawn_enemy_for_archetype(
 			"error": "cell_already_occupied",
 			"enemy": null,
 		}
+	if room_index != -1 and (room_controller == null or room_controller.room_at(target_cell) != room_index):
+		return {"ok": false, "error": "cell_outside_spawn_room", "enemy": null}
 
 	var enemy := EnemyScript.new()
 	var setup_result: Dictionary = enemy.setup(dungeon_grid, target_cell, initial_hp)
@@ -1413,6 +1419,8 @@ func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
 	if room_index < 0 or room_index >= room_controller.rooms.size():
 		return
 
+	if not enemy is BossScript:
+		enemy.room_bounds = room_controller.get_room_rect(room_index)
 	room_controller.register_enemy(enemy.get_instance_id(), room_index)
 	if not _enemies_by_room.has(room_index):
 		_enemies_by_room[room_index] = []
@@ -1762,9 +1770,10 @@ func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> voi
 		_combat_targets_by_cell.erase(old_cell)
 	if not is_instance_valid(enemy):
 		return
-	# A charging Rusher can pass through another entity; keep that entity registered.
-	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
-	if occupant != null and occupant != enemy and is_instance_valid(occupant):
+	_overlapping_rushers.erase(enemy)
+	# A charging Rusher can share a cell while passing through another actor.
+	if _get_attack_target_at_cell(new_cell) != null:
+		_overlapping_rushers[enemy] = true
 		return
 	_combat_targets_by_cell[new_cell] = enemy
 
@@ -1801,6 +1810,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 		_combat_targets_by_cell.erase(current_cell)
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
+	_overlapping_rushers.erase(target)
 	_remove_from_combat_group(target)
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
@@ -1821,7 +1831,9 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 			stale_keys.append(key)
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
+	_overlapping_rushers.erase(target)
 	_remove_from_combat_group(target)
+	_defer_unregistered_enemy(target)
 
 
 func _on_boss_tree_exiting(target: Node) -> void:
@@ -1832,6 +1844,21 @@ func _on_boss_tree_exiting(target: Node) -> void:
 	if _pending_defeated_boss == target:
 		_pending_defeated_boss = null
 	_remove_from_combat_group(target)
+	_defer_unregistered_enemy(target)
+
+
+func _defer_unregistered_enemy(target: Node) -> void:
+	if room_controller != null:
+		# External removals can happen while the scene is shutting down.
+		# Normal enemy deaths update the count immediately in their fixed tick.
+		_on_room_enemy_removed.call_deferred(
+			target.get_instance_id(), room_controller.get_instance_id()
+		)
+
+
+func _on_room_enemy_removed(enemy_id: int, controller_id: int) -> void:
+	if is_inside_tree() and room_controller != null and room_controller.get_instance_id() == controller_id:
+		room_controller.on_enemy_died(enemy_id)
 
 
 func _reset_combat_state() -> void:
@@ -1862,6 +1889,10 @@ func _clear_combat_targets() -> void:
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()
+	for rusher in _overlapping_rushers:
+		if is_instance_valid(rusher):
+			rusher.queue_free()
+	_overlapping_rushers.clear()
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
@@ -2026,9 +2057,8 @@ func _on_chest_action_done(action: Dictionary) -> void:
 
 
 func _apply_replay_actions(tick: int) -> void:
-	for action in _replay_actions:
-		if action is Dictionary and int(action.get("tick", -1)) == tick:
-			apply_chest_action(action)
+	for action in _replay_actions_by_tick.get(tick, []):
+		apply_chest_action(action)
 
 
 ## Repeats a recorded chest action on the chest model, without opening the UI.

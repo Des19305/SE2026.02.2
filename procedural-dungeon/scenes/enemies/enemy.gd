@@ -94,6 +94,7 @@ var _rusher_telegraph_timer: float = 0.0
 var _rusher_stun_timer: float = 0.0
 var _rusher_charge_direction: Vector2i = Vector2i.ZERO
 var _rusher_overlapping: bool = false
+var _rusher_charge_blocked: bool = false
 var _exploder_warning_timer: float = 0.0
 var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
@@ -105,6 +106,8 @@ var _facing_left: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var _room_locked: bool = false
+## The room that counts this enemy as alive also bounds its movement.
+var room_bounds := Rect2i()
 var _room_player_present: bool = false
 var _visual_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -190,12 +193,14 @@ func setup(
 	_rusher_telegraph_timer = 0.0
 	_rusher_stun_timer = 0.0
 	_rusher_charge_direction = Vector2i.ZERO
+	_rusher_overlapping = false
 	_exploder_warning_timer = 0.0
 	_exploder_warning_flash_timer = 0.0
 	_exploder_warning_flash_visible = false
 	_damage_multiplier = 1.0
 	_pool_damage_multiplier = 1.0
 	_room_locked = false
+	_rusher_charge_blocked = false
 	_room_player_present = false
 	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
@@ -312,31 +317,16 @@ func is_attack_target_in_range(target: Node) -> bool:
 func _has_line_of_sight(target_cell: Vector2i) -> bool:
 	if grid == null:
 		return false
-
-	var dx: int = target_cell.x - cell.x
-	var dy: int = target_cell.y - cell.y
-	var abs_dx: int = absi(dx)
-	var abs_dy: int = absi(dy)
-	var sx: int = signi(dx)
-	var sy: int = signi(dy)
-	var x: int = cell.x
-	var y: int = cell.y
-	var error: int = abs_dx - abs_dy
-
-	while x != target_cell.x or y != target_cell.y:
-		var doubled_error: int = 2 * error
-		if doubled_error > -abs_dy:
-			error -= abs_dy
-			x += sx
-		if doubled_error < abs_dx:
-			error += abs_dx
-			y += sy
-
-		var step: Vector2i = Vector2i(x, y)
-		if step == target_cell:
-			return true
-		if not grid.is_walkable(step):
+	var ray := target_cell - cell
+	var previous := cell
+	while previous != target_cell:
+		var next := ProjectileScript.next_ray_cell(cell, previous, ray)
+		if next.x != previous.x and next.y != previous.y:
+			if not grid.is_walkable(Vector2i(next.x, previous.y)) or not grid.is_walkable(Vector2i(previous.x, next.y)):
+				return false
+		if not grid.is_walkable(next):
 			return false
+		previous = next
 	return true
 
 
@@ -674,12 +664,16 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player)
+		Callable(self, "_projectile_target_at").bind(target_player),
+		Callable(),
+		Callable(),
+		_read_entity_cell(target_player) - cell
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.set_fixed_tick_managed(_fixed_tick_managed)
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
 	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
@@ -746,7 +740,8 @@ func _step_rusher(
 					_end_rusher_charge(occ_checker)
 					return
 
-			if not grid.is_walkable(next_cell):
+			if not _can_enter_cell(next_cell):
+				_rusher_charge_blocked = true
 				_end_rusher_charge(occ_checker)
 				return
 
@@ -764,7 +759,7 @@ func _step_rusher(
 		return
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
-	if not aligned:
+	if not aligned or (_rusher_charge_blocked and not _has_line_of_sight(player_cell)):
 		if _state == State.IDLE:
 			var distance: int = absi(player_cell.x - cell.x) + absi(player_cell.y - cell.y)
 			if distance <= get_detection_range():
@@ -785,7 +780,7 @@ func _step_rusher(
 		if entering_aggro:
 			_enter_aggro()
 		_rusher_charge_direction = _direction_toward(player_cell)
-		_rusher_overlapping = false
+		_rusher_charge_blocked = false
 		_set_facing(_rusher_charge_direction)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
@@ -942,7 +937,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 
 	for dir in preferred:
 		var next_cell: Vector2i = cell + dir
-		if not grid.is_walkable(next_cell):
+		if not _can_enter_cell(next_cell):
 			continue
 		if next_cell == player_cell:
 			continue
@@ -955,6 +950,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 		var from_visual_world := _get_rendered_movement_world_position()
 		position = grid.cell_center(cell)
 		_start_visual_move(from_visual_world, position, _move_interval)
+		_rusher_overlapping = false
 		_move_cooldown = _move_interval
 		queue_redraw()
 		moved.emit(old_cell, cell)
@@ -980,7 +976,7 @@ func _order_by_path(dirs: Array[Vector2i], player_cell: Vector2i) -> Array[Vecto
 		head += 1
 		for dir in CARDINAL_DIRS:
 			var next: Vector2i = current + dir
-			if dist.has(next) or (next != cell and not grid.is_walkable(next)):
+			if dist.has(next) or (next != cell and not _can_enter_cell(next)):
 				continue
 			dist[next] = dist[current] + 1
 			queue.append(next)
@@ -1036,7 +1032,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 	while path.size() < TELEGRAPH_MAX_CELLS:
 		if has_target and next_cell == target_cell:
 			break
-		if not grid.is_walkable(next_cell):
+		if not _can_enter_cell(next_cell):
 			break
 		path.append(next_cell)
 		next_cell += _rusher_charge_direction
@@ -1051,17 +1047,45 @@ func _end_rusher_charge(occ_checker: Callable) -> void:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
 		for _step in TELEGRAPH_MAX_CELLS:
-			if not grid.is_walkable(candidate):
+			if not _can_enter_cell(candidate):
 				break
 			if not _is_cell_occupied(candidate, occ_checker):
-				var old_cell := cell
-				cell = candidate
-				position = grid.cell_center(cell)
-				moved.emit(old_cell, cell)
+				_settle_charge_at(candidate)
 				break
 			candidate += back
-	_rusher_overlapping = false
+		if _rusher_overlapping:
+			_settle_charge_off_line(occ_checker)
 	_begin_rusher_stun()
+
+
+func _settle_charge_off_line(occ_checker: Callable) -> void:
+	var seen := {cell: true}
+	var queue: Array[Vector2i] = [cell]
+	var head := 0
+	while head < queue.size():
+		var current := queue[head]
+		head += 1
+		for direction in CARDINAL_DIRS:
+			var next := current + direction
+			if seen.has(next) or not _can_enter_cell(next):
+				continue
+			if not _is_cell_occupied(next, occ_checker):
+				_settle_charge_at(next)
+				return
+			seen[next] = true
+			queue.append(next)
+
+
+func _settle_charge_at(next_cell: Vector2i) -> void:
+	var old_cell := cell
+	cell = next_cell
+	position = grid.cell_center(cell)
+	_rusher_overlapping = false
+	moved.emit(old_cell, cell)
+
+
+func _can_enter_cell(target_cell: Vector2i) -> bool:
+	return grid.is_walkable(target_cell) and (not room_bounds.has_area() or room_bounds.has_point(target_cell))
 
 
 func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:

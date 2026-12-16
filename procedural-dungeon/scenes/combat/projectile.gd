@@ -1,6 +1,6 @@
 class_name Projectile
 extends Node2D
-## 8-directional grid-aware projectile with sub-stepping to prevent tunneling.
+## Grid-aware projectile that checks every tile boundary along its flight.
 
 signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
@@ -10,7 +10,6 @@ const GROUP_NAME: StringName = &"projectiles"
 
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
-const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const ENEMY_BODY_COLOR := Color("#ff6b6b")
 const RADIUS: float = 5.0
@@ -32,6 +31,7 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _combat_boundary_checker: Callable = Callable()
 var _origin_cell: Vector2i = Vector2i.ZERO
+var _ray: Vector2i = Vector2i.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
@@ -49,7 +49,8 @@ func setup(
 	range_cells: float = 8.0,
 	target_provider: Callable = Callable(),
 	passable_checker: Callable = Callable(),
-	combat_boundary_checker: Callable = Callable()
+	combat_boundary_checker: Callable = Callable(),
+	aim_offset: Vector2i = Vector2i.ZERO
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
@@ -62,7 +63,8 @@ func setup(
 
 	owner_actor = new_owner
 	direction = dir
-	velocity_dir = Vector2(dir).normalized()
+	_ray = dir if aim_offset == Vector2i.ZERO else aim_offset
+	velocity_dir = Vector2(_ray).normalized()
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
@@ -143,52 +145,51 @@ func set_combat_boundary_checker(checker: Callable) -> void:
 	_combat_boundary_checker = checker
 
 
-## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
-## or large delta values cannot tunnel through 1-tile walls, doors, or targets.
+## Returns the next tile of a ray from the center of origin. Compare the
+## two crossing distances as integers so exact corners stay exact in all quadrants.
+static func next_ray_cell(origin: Vector2i, current: Vector2i, ray: Vector2i) -> Vector2i:
+	var offset := current - origin
+	var x_crossing := (2 * absi(offset.x) + 1) * absi(ray.y)
+	var y_crossing := (2 * absi(offset.y) + 1) * absi(ray.x)
+	return current + Vector2i(
+		signi(ray.x) if x_crossing <= y_crossing else 0,
+		signi(ray.y) if y_crossing <= x_crossing else 0
+	)
+
+
 func advance(delta: float) -> void:
 	if not _active or delta <= 0.0 or grid == null:
 		return
 
-	var remaining_range := maxf(max_range_px - traveled_px, 0.0)
-	var remaining := minf(speed * delta, remaining_range)
-	var start_cell := cell
-
-	while remaining > 0.0 and _active:
-		var step := minf(remaining, MAX_SUBSTEP_PX)
-		var prev_cell := cell
-		position += velocity_dir * step
-		traveled_px += step
-		remaining -= step
-
-		var next_cell := _position_to_cell(position)
-		if next_cell != prev_cell:
-			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
-				var side_x := Vector2i(next_cell.x, prev_cell.y)
-				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if (
-					not _is_combat_boundary_passable(_origin_cell, side_x)
-					or not _is_combat_boundary_passable(_origin_cell, side_y)
-					or _is_static_obstacle(side_x)
-					or _is_static_obstacle(side_y)
-				):
-					hit_obstacle.emit(next_cell)
+	traveled_px = minf(traveled_px + speed * delta, max_range_px)
+	position = grid.cell_center(_origin_cell) + velocity_dir * traveled_px
+	while _active:
+		var next_cell := next_ray_cell(_origin_cell, cell, _ray)
+		var offset := next_cell - _origin_cell
+		var crossing_px: float
+		if next_cell.x != cell.x:
+			crossing_px = (absi(offset.x) - 0.5) * DungeonGrid.CELL_SIZE / absf(velocity_dir.x)
+		else:
+			crossing_px = (absi(offset.y) - 0.5) * DungeonGrid.CELL_SIZE / absf(velocity_dir.y)
+		if crossing_px > traveled_px:
+			break
+		if next_cell.x != cell.x and next_cell.y != cell.y:
+			for side in [Vector2i(next_cell.x, cell.y), Vector2i(cell.x, next_cell.y)]:
+				if not _is_combat_boundary_passable(_origin_cell, side) or _is_static_obstacle(side):
+					hit_obstacle.emit(side)
 					_despawn()
 					return
-			cell = next_cell
-
-		if cell != prev_cell and not _is_combat_boundary_passable(_origin_cell, cell):
+		cell = next_cell
+		if not _is_combat_boundary_passable(_origin_cell, cell) or not grid.is_walkable(cell):
 			hit_obstacle.emit(cell)
 			_despawn()
 			return
-
-		if cell != start_cell:
-			var target: Node = _find_target_at_cell(cell)
-			if target != null:
-				_resolve_hit(target)
-				_despawn()
-				return
-
-		if cell != prev_cell and not _is_cell_passable(cell):
+		var target := _find_target_at_cell(cell)
+		if target != null:
+			_resolve_hit(target)
+			_despawn()
+			return
+		if not _is_cell_passable(cell):
 			hit_obstacle.emit(cell)
 			_despawn()
 			return
@@ -196,13 +197,6 @@ func advance(delta: float) -> void:
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
 		_despawn()
-
-
-func _position_to_cell(pos: Vector2) -> Vector2i:
-	return Vector2i(
-		floori(pos.x / float(DungeonGrid.CELL_SIZE)),
-		floori(pos.y / float(DungeonGrid.CELL_SIZE))
-	)
 
 
 func _is_cell_passable(target_cell: Vector2i) -> bool:
@@ -218,6 +212,8 @@ func _is_combat_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) 
 
 
 func _is_static_obstacle(target_cell: Vector2i) -> bool:
+	if not grid.is_walkable(target_cell):
+		return true
 	if _is_cell_passable(target_cell):
 		return false
 	return _find_target_at_cell(target_cell) == null

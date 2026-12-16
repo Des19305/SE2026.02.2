@@ -40,6 +40,7 @@ var obstacles: Array = []
 ## An empty rect means no fog (BSP runs).
 var view_rect := Rect2i()
 var view_is_overview := false
+var _terrain: Node2D = null
 var _fog: Node2D = null
 
 const FOG_COLOR := Color(0.03, 0.035, 0.05, 0.96)
@@ -48,6 +49,11 @@ const UNVISITED_DIM := Color(0.03, 0.035, 0.05, 0.6)
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_terrain = Node2D.new()
+	_terrain.name = "Terrain"
+	_terrain.show_behind_parent = true
+	_terrain.draw.connect(_draw_terrain)
+	add_child(_terrain)
 	# Fog is a child drawn above the player and enemies (also children).
 	_fog = Node2D.new()
 	_fog.name = "RoomFog"
@@ -116,6 +122,8 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 		_fog.queue_redraw()
 	if tileset == null:
 		tileset = Atlas.get_texture()
+	if _terrain != null:
+		_terrain.queue_redraw()
 	queue_redraw()
 
 
@@ -126,6 +134,19 @@ func has_tileset() -> bool:
 func _draw() -> void:
 	if grid == null:
 		return
+	_draw_decor()
+	_draw_doors()
+	_draw_room_props()
+	_draw_obstacles()
+	if _fog != null:
+		_fog.queue_redraw()
+
+
+## Floor and wall tiles only change when a new grid is loaded. Doors and
+## destructible obstacles redraw independently on this node.
+func _draw_terrain() -> void:
+	if grid == null:
+		return
 	var room_of := _room_lookup()
 	for y in range(grid.height):
 		for x in range(grid.width):
@@ -134,12 +155,6 @@ func _draw() -> void:
 				_draw_floor(cell, room_of.get(cell, -1))
 			else:
 				_draw_wall(cell, room_of)
-	_draw_decor()
-	_draw_doors()
-	_draw_room_props()
-	_draw_obstacles()
-	if _fog != null:
-		_fog.queue_redraw()
 
 
 ## cell -> room index for every room interior cell (empty without rooms).
@@ -164,33 +179,33 @@ func _room_type(room_index: int) -> int:
 func _draw_floor(cell: Vector2i, room_index: int) -> void:
 	var type := _room_type(room_index)
 	if tileset == null:
-		draw_rect(_cell_rect(cell), FLOOR_COLOR)
+		_terrain.draw_rect(_cell_rect(cell), FLOOR_COLOR)
 		if TYPE_TINTS.has(type) and room_index >= 0:
-			draw_rect(_cell_rect(cell), TYPE_TINTS[type])
+			_terrain.draw_rect(_cell_rect(cell), TYPE_TINTS[type])
 		return
 	# Mostly plain stone floor with subtle weathered tile variants (deterministic hash).
 	var h := _cell_hash(cell) % 24
 	var tile_index := h if h < Atlas.FLOOR_TILES.size() else 0
-	draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index])
+	_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index])
 	if TYPE_TINTS.has(type) and room_index >= 0:
-		draw_rect(_cell_rect(cell), TYPE_TINTS[type])
+		_terrain.draw_rect(_cell_rect(cell), TYPE_TINTS[type])
 
 
 func _draw_wall(cell: Vector2i, room_of: Dictionary) -> void:
 	if not _touches_floor(cell):
-		draw_rect(_cell_rect(cell), VOID_COLOR)
+		_terrain.draw_rect(_cell_rect(cell), VOID_COLOR)
 		return
 	if tileset == null:
-		draw_rect(_cell_rect(cell), WALL_COLOR)
+		_terrain.draw_rect(_cell_rect(cell), WALL_COLOR)
 		return
 	var below := cell + Vector2i.DOWN
 	if grid.is_floor(below):
 		var below_room: int = room_of.get(below, -1)
 		var region := _pick_north_wall_region(cell, below_room)
-		draw_texture_rect_region(tileset, _cell_rect(cell), region)
+		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), region)
 	else:
 		# Side / south / corner walls use darkened stone brick so room bounds stay crisp.
-		draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.WALL_MID, WALL_TOP_MODULATE)
+		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.WALL_MID, WALL_TOP_MODULATE)
 
 
 func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:

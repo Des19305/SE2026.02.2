@@ -37,6 +37,23 @@ func after_each() -> void:
 
 # --- happy path -------------------------------------------------------------
 
+func test_recording_appends_in_place_and_preserves_sparse_tick_format() -> void:
+	manager.start_new_run(42, CONFIG)
+	var inputs: Array = manager.current_run["inputs_by_tick"]
+	var actions: Array = manager.current_run["actions"]
+	check(manager.record_tick_input(10000, Vector2i.LEFT, true), "record a tick after a gap")
+	check(manager.record_tick_input(10001, Vector2i.RIGHT), "append the next tick")
+	check(manager.record_action(10001, {"type": "take_all", "chest": 2, "index": -1}), "record an action")
+	check(is_same(inputs, manager.current_run["inputs_by_tick"]), "the input log keeps the same buffer")
+	check(is_same(actions, manager.current_run["actions"]), "the action log keeps the same buffer")
+	var recorded: Array = manager.get_replay_inputs()
+	check_eq(recorded.size(), 10002, "ticks remain a dense array")
+	check_eq(recorded[9999], {"move": {"x": 0, "y": 0}, "attack": false}, "gaps contain idle inputs")
+	check_eq(recorded[10000], {"move": {"x": -1, "y": 0}, "attack": true}, "saved input format")
+	recorded[10000]["move"]["x"] = 0
+	check_eq(manager.current_run["inputs_by_tick"][10000]["move"]["x"], -1, "replay getter returns a deep copy")
+
+
 func test_start_returns_valid_dungeon_and_emits_signal() -> void:
 	var result: Dictionary = manager.start_new_run(42, CONFIG)
 	check(result["ok"], "start failed: %s" % result["error"])
