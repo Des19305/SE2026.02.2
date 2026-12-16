@@ -24,6 +24,10 @@ corner_radius_top_left = 6
 corner_radius_top_right = 6
 corner_radius_bottom_right = 6
 corner_radius_bottom_left = 6
+expand_margin_left = 10.0
+expand_margin_top = 8.0
+expand_margin_right = 10.0
+expand_margin_bottom = 8.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_bar_bg"]
 bg_color = Color(0.14, 0.14, 0.18, 0.95)
@@ -58,10 +62,15 @@ script = ExtResource("1_hud")
 
 [node name="MarginContainer" type="MarginContainer" parent="." unique_id=908675430]
 custom_minimum_size = Vector2(280, 0)
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
 offset_left = 16.0
 offset_top = 16.0
 offset_right = 336.0
 offset_bottom = 136.0
+size_flags_vertical = 0
 mouse_filter = 2
 theme_override_constants/margin_left = 10
 theme_override_constants/margin_top = 8
@@ -75,6 +84,7 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_player_hud")
 
 [node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=337312932]
 layout_mode = 2
+size_flags_vertical = 0
 mouse_filter = 2
 theme_override_constants/separation = 4
 

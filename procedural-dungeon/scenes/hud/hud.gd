@@ -70,6 +70,9 @@ func _ready() -> void:
 	if is_inside_tree() and get_viewport() != null:
 		if not get_viewport().size_changed.is_connected(_enforce_layout_bounds):
 			get_viewport().size_changed.connect(_enforce_layout_bounds)
+	var margin_container := get_node_or_null("MarginContainer") as MarginContainer
+	if margin_container != null and not margin_container.minimum_size_changed.is_connected(_fit_player_hud_height):
+		margin_container.minimum_size_changed.connect(_fit_player_hud_height)
 	_refresh_ui()
 
 
@@ -607,10 +610,42 @@ func _enforce_layout_bounds() -> void:
 	var boss_clear_width := viewport_width * 0.5 - BOSS_BANNER_HALF_WIDTH - HUD_SAFE_GAP - PLAYER_HUD_MARGIN_LEFT
 	var minimap_clear_width := viewport_width - 188.0 - PLAYER_HUD_MARGIN_LEFT
 	var target_width := clampf(minf(boss_clear_width, minimap_clear_width), PLAYER_HUD_MIN_WIDTH, PLAYER_HUD_MAX_WIDTH)
+	margin_container.anchor_left = 0.0
+	margin_container.anchor_top = 0.0
+	margin_container.anchor_right = 0.0
+	margin_container.anchor_bottom = 0.0
+	margin_container.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	margin_container.offset_left = PLAYER_HUD_MARGIN_LEFT
 	margin_container.offset_top = PLAYER_HUD_MARGIN_TOP
 	margin_container.offset_right = PLAYER_HUD_MARGIN_LEFT + target_width
 	margin_container.custom_minimum_size.x = target_width
+	margin_container.size.x = target_width
+
+	var margin_left := margin_container.get_theme_constant("margin_left")
+	var margin_right := margin_container.get_theme_constant("margin_right")
+	var inner_width := maxf(target_width - float(margin_left + margin_right), 1.0)
+	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
+	if vbox != null:
+		vbox.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		vbox.size.x = inner_width
+		for child in vbox.get_children():
+			if child is Label:
+				var label := child as Label
+				if label.autowrap_mode != TextServer.AUTOWRAP_OFF and label.size.x < inner_width:
+					label.size.x = inner_width
+
+	_fit_player_hud_height()
+	if is_inside_tree():
+		call_deferred("_fit_player_hud_height")
+
+
+func _fit_player_hud_height() -> void:
+	var margin_container := get_node_or_null("MarginContainer") as MarginContainer
+	if margin_container == null or not is_instance_valid(margin_container):
+		return
+	var target_width := margin_container.custom_minimum_size.x
+	if target_width <= 0.0:
+		target_width = PLAYER_HUD_MAX_WIDTH
 	var target_height := maxf(margin_container.get_combined_minimum_size().y, 0.0)
 	margin_container.offset_bottom = PLAYER_HUD_MARGIN_TOP + target_height
 	margin_container.size = Vector2(target_width, target_height)

@@ -178,6 +178,19 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	var records_dir := "user://test_player_hud_geometry/%d" % Time.get_ticks_usec()
 	var main := await _spawn_main(records_dir)
 
+	var boss_banner: Control = main.hud.get_node("BossHealthBanner")
+	var reward_label: Control = main.get_node("RewardStatusUI").get_child(0) as Control
+	var hud_margin: MarginContainer = main.hud.get_node("MarginContainer") as MarginContainer
+
+	check_eq(hud_margin.anchor_left, 0.0, "Player HUD anchor_left must stay 0.0")
+	check_eq(hud_margin.anchor_top, 0.0, "Player HUD anchor_top must stay 0.0")
+	check_eq(hud_margin.anchor_right, 0.0, "Player HUD anchor_right must stay 0.0")
+	check_eq(hud_margin.anchor_bottom, 0.0, "Player HUD anchor_bottom must stay 0.0")
+
+	var initial_rect: Rect2 = main.hud.get_player_hud_rect()
+	check(initial_rect.size.y > 60.0 and initial_rect.size.y < 200.0,
+		"Initial Player HUD height (%.1f) must be compact and content-fitted" % initial_rect.size.y)
+
 	# Populate all top-left HUD sections (boons, max HP, prompt, loot, boss banner) to stress layout bounds.
 	main.player.add_run_boon("attack_damage", 10)
 	main.player.add_run_boon("attack_interval", 0.75)
@@ -195,9 +208,6 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	main.hud.show_loot_status("Looted: +1 Vital Armor, +2 Healing Potion")
 	main.hud.show_boss_health_bar()
 
-	var boss_banner: Control = main.hud.get_node("BossHealthBanner")
-	var reward_label: Control = main.get_node("RewardStatusUI").get_child(0) as Control
-
 	for viewport_size in [Vector2i(1152, 648), Vector2i(1280, 720)]:
 		tree.root.size = viewport_size
 		await tree.process_frame
@@ -207,9 +217,14 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 		var minimap_rect: Rect2 = main.minimap.get_global_rect()
 		var boss_banner_rect: Rect2 = boss_banner.get_global_rect()
 		var reward_label_rect: Rect2 = reward_label.get_global_rect()
+		var content_min_height: float = hud_margin.get_combined_minimum_size().y
 
-		check(player_hud_rect.size.x > 0.0 and player_hud_rect.size.y > 0.0,
-			"Player HUD rect must be non-empty at %s" % str(viewport_size))
+		check(player_hud_rect.size.x > 0.0 and player_hud_rect.size.x <= HUD.PLAYER_HUD_MAX_WIDTH,
+			"Player HUD width (%.1f) must stay bounded at %s" % [player_hud_rect.size.x, str(viewport_size)])
+		check(player_hud_rect.size.y > 60.0 and player_hud_rect.size.y <= content_min_height + 1.0,
+			"Player HUD height (%.1f) must match content minimum height (%.1f) at %s" % [player_hud_rect.size.y, content_min_height, str(viewport_size)])
+		check(player_hud_rect.end.y < float(viewport_size.y) * 0.5,
+			"Player HUD bottom (%.1f) must stay in the upper half of %s" % [player_hud_rect.end.y, str(viewport_size)])
 		check(minimap_rect.size.x > 0.0 and minimap_rect.size.y > 0.0,
 			"Minimap rect must be non-empty at %s" % str(viewport_size))
 		check(not player_hud_rect.intersects(minimap_rect),
@@ -222,6 +237,18 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 			"RewardStatusLabel %s must not intersect Minimap %s at %s" % [str(reward_label_rect), str(minimap_rect), str(viewport_size)])
 		check(not reward_label_rect.intersects(boss_banner_rect),
 			"RewardStatusLabel %s must not intersect BossHealthBanner %s at %s" % [str(reward_label_rect), str(boss_banner_rect), str(viewport_size)])
+
+	# Clearing temporary status lines and boons must shrink the panel tightly back down.
+	main.hud.set_interaction_prompt("")
+	main.hud.show_loot_status("")
+	main.player.reset_hp()
+	await tree.process_frame
+	await tree.process_frame
+	var compact_rect: Rect2 = main.hud.get_player_hud_rect()
+	check(compact_rect.size.y > 60.0 and compact_rect.size.y < 200.0,
+		"Player HUD height (%.1f) must shrink back tightly after clearing boons/prompts" % compact_rect.size.y)
+	check(compact_rect.size.y <= hud_margin.get_combined_minimum_size().y + 1.0,
+		"Compact Player HUD height (%.1f) must match content height (%.1f)" % [compact_rect.size.y, hud_margin.get_combined_minimum_size().y])
 
 	tree.root.size = original_size
 	await _cleanup_main(main, records_dir)
