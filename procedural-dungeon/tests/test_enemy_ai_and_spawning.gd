@@ -793,6 +793,78 @@ func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
 	combat.free()
 
 
+func test_auto_target_candidates_combat_group_fallback_and_deduplication() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_auto_target_candidates/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var enemy_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var candidate: Vector2i = main.player.cell + dir
+		if main.dungeon_grid.is_walkable(candidate) \
+				and main._get_attack_target_at_cell(candidate) == null:
+			enemy_cell = candidate
+			break
+	check(enemy_cell != Vector2i(-1, -1),
+		"Candidate fallback fixture needs an adjacent walkable cell")
+	if enemy_cell == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var spawn_result: Dictionary = main.spawn_enemy(enemy_cell, 30)
+	check(spawn_result.get("ok", false), "Candidate fallback enemy should spawn")
+	var enemy: Enemy = spawn_result.get("enemy") as Enemy
+	if enemy == null:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main._on_enemy_aggro_entered(enemy)
+	main._combat_targets_by_cell.erase(enemy_cell)
+
+	var combat_group_candidates: Array = main._get_auto_target_candidates()
+	check(combat_group_candidates.has(enemy),
+		"Alive combat-group enemy absent from the cell registry must remain a candidate")
+	var combat_group_enemy_count: int = 0
+	for candidate in combat_group_candidates:
+		if candidate == enemy:
+			combat_group_enemy_count += 1
+	check_eq(combat_group_enemy_count, 1,
+		"Combat-group-only enemy must appear once")
+
+	main._combat_targets_by_cell[enemy_cell] = enemy
+	var duplicate_candidates: Array = main._get_auto_target_candidates()
+	var duplicate_enemy_count: int = 0
+	for candidate in duplicate_candidates:
+		if candidate == enemy:
+			duplicate_enemy_count += 1
+	check_eq(duplicate_enemy_count, 1,
+		"Enemy registered in both sources must appear once")
+
+	var dead_enemy := EnemyScript.new()
+	main._combat_group.append(dead_enemy)
+	main._combat_targets_by_cell[Vector2i(-2, -2)] = dead_enemy
+	main._combat_targets_by_cell[Vector2i(-3, -3)] = null
+
+	var filtered_candidates: Array = main._get_auto_target_candidates()
+	check(not filtered_candidates.has(dead_enemy),
+		"Dead combat-group and registry candidate must be excluded")
+	check(not filtered_candidates.has(null),
+		"Null candidate must be excluded")
+
+	dead_enemy.free()
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_rusher_no_settlement_uses_fixed_tick_fallback_and_recovers() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_rusher_no_settlement/%d" % Time.get_ticks_usec()

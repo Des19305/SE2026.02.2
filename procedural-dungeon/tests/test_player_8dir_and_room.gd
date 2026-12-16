@@ -431,6 +431,10 @@ func test_auto_target_snaps_to_nearest_visible_enemy_and_falls_back() -> String:
 		message = "Auto-target should snap aim to Vector2i(1, 1), got %s" % str(aim_dir)
 	elif not fire_res.get("ok", false) or proj == null or proj.direction != Vector2i(1, 1):
 		message = "Projectile should fire along snapped auto-target direction (1, 1)"
+	elif not player.get_aim_vector().is_equal_approx(Vector2(1, 1).normalized()):
+		message = "Locked-target projectile vector should point toward the target center"
+	elif not proj.velocity_dir.is_equal_approx(player.get_aim_vector()):
+		message = "Projectile velocity should use the exact locked-target vector"
 	else:
 		player.auto_target_enabled = false
 		var fallback_dir: Vector2i = player.get_aim_direction()
@@ -1037,6 +1041,8 @@ func test_dash_rejects_diagonal_corner_cutting_and_manual_aim_controls_projectil
 				message = "Manual Aim should allow a projectile to fire"
 			elif "direction" in projectile and projectile.direction != Vector2i.RIGHT:
 				message = "Projectile should use manual Aim RIGHT"
+			elif "velocity_dir" in projectile and not projectile.velocity_dir.is_equal_approx(Vector2.RIGHT):
+				message = "Projectile should use the normalized manual free-aim vector RIGHT"
 			if projectile != null and is_instance_valid(projectile):
 				projectile.free()
 			combat.free()

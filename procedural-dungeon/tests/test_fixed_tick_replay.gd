@@ -36,6 +36,27 @@ func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> voi
 	check_eq(main.tick_counter, 2, "preserved remainder reaches the next fixed tick")
 
 
+func test_live_attack_hold_respects_fixed_tick_cooldown() -> void:
+	var fired: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		fired.append(projectile)
+	)
+	main.clear_tick_input()
+
+	Input.action_press("attack")
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack fires on the first live fixed tick")
+
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack does not fire again while cooldown is active")
+
+	main.player._attack_cooldown = 0.0
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 2, "Holding attack fires again after cooldown expires")
+
+	Input.action_release("attack")
+
+
 func test_fixed_tick_catch_up_budget_does_not_drop_elapsed_ticks() -> void:
 	main._process(1.0)
 	check_eq(main.tick_counter, Main.MAX_FIXED_STEPS_PER_FRAME,

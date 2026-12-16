@@ -440,8 +440,10 @@ func advance_fixed_tick() -> void:
 			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
-			aim_dir = _resolve_live_aim_direction()
-		attack_pressed = _attack_pressed_pending
+		if _live_input_override_active:
+			attack_pressed = _attack_pressed_pending
+		else:
+			attack_pressed = _attack_pressed_pending or Input.is_action_pressed("attack")
 		_attack_pressed_pending = false
 		if not _live_input_override_active:
 			dash_pressed = _dash_pressed_pending
@@ -557,17 +559,6 @@ func get_fixed_tick_state() -> Dictionary:
 
 
 ## Scripted input helper used by tests and replay setup.
-func _resolve_live_aim_direction() -> Vector2i:
-	if player == null or not is_instance_valid(player):
-		return Vector2i.ZERO
-	var viewport := get_viewport()
-	if viewport == null:
-		return Vector2i.ZERO
-	var mouse_screen: Vector2 = viewport.get_mouse_position()
-	var world_mouse: Vector2 = viewport.get_canvas_transform().affine_inverse() * mouse_screen
-	return PlayerScript.snap_vector_to_8dir(world_mouse - player.global_position)
-
-
 func set_tick_input(
 	direction: Vector2i,
 	attack_pressed: bool = false,
@@ -1361,14 +1352,30 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 
 func _get_auto_target_candidates() -> Array:
 	var candidates: Array = []
+	var seen_ids: Dictionary = {}
 	for target in _combat_targets_by_cell.values():
 		if target == null or not is_instance_valid(target):
 			continue
 		if target.has_method("is_alive") and not bool(target.is_alive()):
 			continue
-		candidates.append(target)
+		var target_id: int = target.get_instance_id()
+		if not seen_ids.has(target_id):
+			seen_ids[target_id] = true
+			candidates.append(target)
+	for target in _combat_group:
+		if target == null or not is_instance_valid(target):
+			continue
+		if target.has_method("is_alive") and not bool(target.is_alive()):
+			continue
+		var target_id: int = target.get_instance_id()
+		if not seen_ids.has(target_id):
+			seen_ids[target_id] = true
+			candidates.append(target)
 	if boss != null and is_instance_valid(boss) and boss.is_alive():
-		candidates.append(boss)
+		var boss_id: int = boss.get_instance_id()
+		if not seen_ids.has(boss_id):
+			seen_ids[boss_id] = true
+			candidates.append(boss)
 	return candidates
 
 
