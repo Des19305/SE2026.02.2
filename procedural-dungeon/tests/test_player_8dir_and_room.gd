@@ -893,3 +893,118 @@ func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 	run_manager.free()
 	combat.free()
 	return message
+
+
+func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> String:
+	# 1. Verify Projectile.setup supports arbitrary normalized Vector2 flight vectors
+	#    while keeping 8-directional Vector2i direction compatibility.
+	var grid := _open_grid(15, 11)
+	var combat := CombatManagerScript.new()
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(2, 2)
+	player.position = grid.cell_center(player.cell)
+
+	var off_axis_dummy := CombatDummyScript.new()
+	off_axis_dummy.setup(Vector2i(5, 4), grid, 30)  # delta (3, 2) -> snaps to (1, 1), which misses!
+	player.setup_combat(combat, func(c: Vector2i) -> Node:
+		return off_axis_dummy if c == off_axis_dummy.cell else null
+	)
+	player.set_target_provider(func() -> Array: return [off_axis_dummy])
+
+	var fire_res: Dictionary = player.fire_projectile()
+	var proj: Node2D = fire_res.get("projectile", null)
+	var expected_vec: Vector2 = (grid.cell_center(Vector2i(5, 4)) - grid.cell_center(Vector2i(2, 2))).normalized()
+	var message := ""
+	if not fire_res.get("ok", false) or proj == null:
+		message = "fire_projectile should succeed against off-axis locked target"
+	elif not proj.velocity_dir.is_equal_approx(expected_vec):
+		message = "projectile velocity_dir %s should match exact vector %s" % [str(proj.velocity_dir), str(expected_vec)]
+	elif proj.direction != Vector2i(1, 1):
+		message = "projectile direction should keep 8-way snapped Vector2i(1, 1), got %s" % str(proj.direction)
+	else:
+		for _i in range(40):
+			if not is_instance_valid(proj) or not proj.is_active():
+				break
+			proj.step_tick(1.0 / 60.0)
+		if off_axis_dummy.get_current_hp() != 20:
+			message = "off-axis projectile should hit dummy at (5, 4) reducing HP to 20, got %d" % off_axis_dummy.get_current_hp()
+
+	if proj != null and is_instance_valid(proj):
+		proj.free()
+	off_axis_dummy.free()
+	player.free()
+	combat.free()
+	if not message.is_empty():
+		return message
+
+	# 2. Seed 1000 regression: generate dungeon with seed = 1000, verify Crawler at (41, 14)
+	#    is locked onto from an off-axis cell in the same 13x9 room and hit cleanly at 60 Hz.
+	var main_scene: PackedScene = preload("res://main.tscn")
+	var tree := Engine.get_main_loop() as SceneTree
+	var temp_dir := "user://test_seed_1000_runs_%d" % Time.get_ticks_usec()
+	var main: Main = main_scene.instantiate() as Main
+	main.records_dir = temp_dir
+	tree.root.add_child(main)
+	await tree.process_frame
+	main.run_manager.end_run(false, "switch to seed 1000")
+	var start_res: Dictionary = main.start_run(1000, Main.DEFAULT_RUN_CONFIG)
+	await tree.process_frame
+
+	if not start_res.get("ok", false):
+		message = "Failed to start seed 1000 run: %s" % str(start_res)
+	else:
+		var candidates: Array = []
+		var preferred_cell := Vector2i(41, 14)
+		var preferred_enemy: Node = main._combat_targets_by_cell.get(preferred_cell, null)
+		if preferred_enemy != null and is_instance_valid(preferred_enemy):
+			candidates.append(preferred_enemy)
+		for enemy in main._combat_targets_by_cell.values():
+			if enemy != null and is_instance_valid(enemy) and enemy != preferred_enemy:
+				candidates.append(enemy)
+
+		var target_enemy: Node = null
+		var target_cell := Vector2i(-1, -1)
+		var shooter_cell := Vector2i(-1, -1)
+		for enemy in candidates:
+			var e_cell: Vector2i = enemy.get_cell()
+			for dy in range(-5, 6):
+				if shooter_cell != Vector2i(-1, -1):
+					break
+				for dx in range(-5, 6):
+					if dx == 0 or dy == 0 or absi(dx) == absi(dy):
+						continue
+					var candidate: Vector2i = e_cell + Vector2i(dx, dy)
+					if main.dungeon_grid.in_bounds(candidate) and main.dungeon_grid.is_walkable(candidate):
+						main.player.cell = candidate
+						main.player.position = main.dungeon_grid.cell_center(candidate)
+						main.player.update_aim()
+						if main.player.get_locked_target() == enemy:
+							target_enemy = enemy
+							target_cell = e_cell
+							shooter_cell = candidate
+							break
+			if shooter_cell != Vector2i(-1, -1):
+				break
+
+		if target_enemy == null or shooter_cell == Vector2i(-1, -1):
+			message = "Could not find off-axis walkable cell locking onto a seed 1000 enemy"
+		else:
+			var initial_hp: int = int(target_enemy.get_current_hp())
+			main.player.set_facing_direction(Vector2i.LEFT)
+			main.set_tick_input(Vector2i.ZERO, true)
+			main.advance_fixed_tick()
+			main.clear_tick_input()
+			main.advance_fixed_ticks(40)
+			if int(target_enemy.get_current_hp()) >= initial_hp:
+				message = "Seed 1000 enemy at %s was missed from %s (HP stayed %d)" % [str(target_cell), str(shooter_cell), int(target_enemy.get_current_hp())]
+
+	if is_instance_valid(main):
+		tree.root.remove_child(main)
+		main.free()
+	var dir := DirAccess.open(temp_dir)
+	if dir != null:
+		for f in dir.get_files():
+			dir.remove(f)
+		DirAccess.remove_absolute(temp_dir)
+	return message
