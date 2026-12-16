@@ -14,10 +14,12 @@ signal projectile_fired(projectile: Node, direction: Vector2i)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
+const MIN_ATTACK_INTERVAL: float = 1.0 / 60.0  # minimum 1 fixed tick at 60 Hz
 const ATTACK_FLASH_DURATION: float = 0.15  # seconds to highlight attacked cell
 const BASE_ATTACK_DAMAGE: int = 10
 const ATTACK_RANGE: int = 1
 const PROJECTILE_RANGE: float = 8.0
+const MULTISHOT_SPREAD_STEP_RAD: float = deg_to_rad(15.0)
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const FACING_INDICATOR_DISTANCE: float = 18.0
@@ -61,6 +63,16 @@ var _max_hp_effects: Dictionary = {}
 ## Run-long boons picked in Treasure Rooms. Cleared by reset_hp() on a new run.
 var _attack_damage_bonus: int = 0
 var _attack_interval_multiplier: float = 1.0
+var _boon_attack_speed_bonus: float = 0.0
+var _boon_fire_rate_multiplier: float = 1.0
+var _boon_cooldown_reduction: float = 0.0
+var _boon_projectile_count_bonus: int = 0
+var _boon_pierce_count_bonus: int = 0
+var _boon_bounce_count_bonus: int = 0
+var _boon_poison_arrows: bool = false
+var _boon_room_clear_heal: int = 0
+## Equipment-driven combat stat totals synced from EquipmentManager.
+var _equipment_combat_stats: Dictionary = {}
 var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
@@ -144,20 +156,184 @@ func get_movement_speed_multiplier() -> float:
 
 
 func get_attack_damage() -> int:
-	return BASE_ATTACK_DAMAGE + _attack_damage_bonus
+	var equip_damage: int = int(_equipment_combat_stats.get("attack_damage", 0))
+	var equip_mult: float = maxf(float(_equipment_combat_stats.get("damage_multiplier", 1.0)), 0.0)
+	var total: float = float(BASE_ATTACK_DAMAGE + _attack_damage_bonus + equip_damage) * equip_mult
+	return maxi(int(round(total)), 1)
 
 
-## Seconds between attacks, after Treasure Room boons.
+## Seconds between attacks, after equipment and Treasure Room boons, clamped to >= 1 fixed tick.
 func get_attack_interval() -> float:
-	return ATTACK_INTERVAL * _attack_interval_multiplier
+	var equip_interval_mult: float = float(_equipment_combat_stats.get("attack_interval_multiplier", 1.0))
+	if equip_interval_mult <= 0.0:
+		equip_interval_mult = 1.0
+	var equip_interval_add: float = float(_equipment_combat_stats.get("attack_interval_add", 0.0))
+	var equip_attack_speed: float = float(_equipment_combat_stats.get("attack_speed", 0.0))
+	var equip_fire_rate_mult: float = float(_equipment_combat_stats.get("fire_rate_multiplier", 1.0))
+	if equip_fire_rate_mult <= 0.0:
+		equip_fire_rate_mult = 1.0
+	var equip_cdr: float = float(_equipment_combat_stats.get("cooldown_reduction", 0.0))
+
+	var total_attack_speed_bonus: float = maxf(_boon_attack_speed_bonus + equip_attack_speed, -0.9)
+	var total_fire_rate_mult: float = maxf(
+		(1.0 + total_attack_speed_bonus) * _boon_fire_rate_multiplier * equip_fire_rate_mult,
+		0.1
+	)
+	var total_cdr: float = clampf(_boon_cooldown_reduction + equip_cdr, 0.0, 0.99)
+	var interval: float = (
+		(ATTACK_INTERVAL + equip_interval_add)
+		* _attack_interval_multiplier
+		* equip_interval_mult
+		* (1.0 - total_cdr)
+	) / total_fire_rate_mult
+	return maxf(interval, MIN_ATTACK_INTERVAL)
 
 
-## Adds a run-long boon: "attack_damage" adds [param value] damage,
-## "attack_interval" multiplies the time between attacks by [param value]
-## (0 < value < 1 means faster attacks, floored at 40% of ATTACK_INTERVAL).
+## Number of projectiles spawned per shot (default 1, clamped >= 1).
+func get_projectile_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("projectile_count", 0))
+	return maxi(1 + _boon_projectile_count_bonus + equip_bonus, 1)
+
+
+## Number of additional enemies a player projectile can pierce through (default 0, clamped >= 0).
+func get_projectile_pierce_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("pierce_count", 0))
+	return maxi(_boon_pierce_count_bonus + equip_bonus, 0)
+
+
+## Number of static wall bounces a player projectile can perform (default 0, clamped >= 0).
+func get_projectile_bounce_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("bounce_count", 0))
+	return maxi(_boon_bounce_count_bonus + equip_bonus, 0)
+
+
+## Syncs aggregated combat stats from equipped items onto the player.
+func set_equipment_combat_stats(stats: Dictionary) -> Dictionary:
+	var totals := _empty_combat_stat_totals()
+	_accumulate_combat_stat_dict(totals, stats)
+	_equipment_combat_stats = totals
+	return {"ok": true, "error": ""}
+
+
+static func _empty_combat_stat_totals() -> Dictionary:
+	return {
+		"attack_damage": 0,
+		"damage_multiplier": 1.0,
+		"attack_speed": 0.0,
+		"fire_rate_multiplier": 1.0,
+		"attack_interval_multiplier": 1.0,
+		"attack_interval_add": 0.0,
+		"cooldown_reduction": 0.0,
+		"projectile_count": 0,
+		"pierce_count": 0,
+		"bounce_count": 0,
+	}
+
+
+static func is_combat_stat_effect(effect: Variant) -> bool:
+	if not (effect is Dictionary):
+		return false
+	var dict := effect as Dictionary
+	var eff_type := str(dict.get("type", ""))
+	if eff_type == "stat":
+		var stat_name := str(dict.get("stat", ""))
+		return _is_supported_combat_stat_key(stat_name)
+	if eff_type == "combat_stats":
+		return true
+	if eff_type.is_empty():
+		for key in dict.keys():
+			if _is_supported_combat_stat_key(str(key)):
+				return true
+	return false
+
+
+static func _is_supported_combat_stat_key(key: String) -> bool:
+	return key in [
+		"damage",
+		"attack_damage",
+		"damage_multiplier",
+		"attack_speed",
+		"fire_rate_multiplier",
+		"attack_interval",
+		"attack_interval_multiplier",
+		"attack_interval_add",
+		"cooldown_reduction",
+		"projectile_count",
+		"extra_projectiles",
+		"pierce_count",
+		"pierce",
+		"bounce_count",
+		"bounces",
+	]
+
+
+static func _accumulate_combat_stat_dict(totals: Dictionary, source: Dictionary) -> void:
+	if source.is_empty():
+		return
+	var eff_type := str(source.get("type", ""))
+	if eff_type == "stat":
+		var stat_name := str(source.get("stat", ""))
+		var op := str(source.get("operation", ""))
+		_apply_combat_stat_entry(totals, stat_name, source.get("value", 0), op)
+		return
+	for raw_key in source.keys():
+		var key := str(raw_key)
+		if key == "type":
+			continue
+		if _is_supported_combat_stat_key(key):
+			_apply_combat_stat_entry(totals, key, source[raw_key], "")
+
+
+static func _apply_combat_stat_entry(totals: Dictionary, key: String, raw_value: Variant, operation: String) -> void:
+	if typeof(raw_value) != TYPE_INT and typeof(raw_value) != TYPE_FLOAT:
+		return
+	var val: float = float(raw_value)
+	match key:
+		"damage", "attack_damage":
+			if operation == "multiply":
+				if val > 0.0:
+					totals["damage_multiplier"] = float(totals["damage_multiplier"]) * val
+			else:
+				totals["attack_damage"] = int(totals["attack_damage"]) + int(round(val))
+		"damage_multiplier":
+			if val > 0.0:
+				totals["damage_multiplier"] = float(totals["damage_multiplier"]) * val
+		"attack_speed":
+			if operation == "multiply":
+				if val > 0.0:
+					totals["fire_rate_multiplier"] = float(totals["fire_rate_multiplier"]) * val
+			else:
+				totals["attack_speed"] = float(totals["attack_speed"]) + val
+		"fire_rate_multiplier":
+			if operation == "add":
+				totals["attack_speed"] = float(totals["attack_speed"]) + val
+			elif val > 0.0:
+				totals["fire_rate_multiplier"] = float(totals["fire_rate_multiplier"]) * val
+		"attack_interval":
+			if operation == "add":
+				totals["attack_interval_add"] = float(totals["attack_interval_add"]) + val
+			elif val > 0.0:
+				totals["attack_interval_multiplier"] = float(totals["attack_interval_multiplier"]) * val
+		"attack_interval_multiplier":
+			if val > 0.0:
+				totals["attack_interval_multiplier"] = float(totals["attack_interval_multiplier"]) * val
+		"attack_interval_add":
+			totals["attack_interval_add"] = float(totals["attack_interval_add"]) + val
+		"cooldown_reduction":
+			totals["cooldown_reduction"] = float(totals["cooldown_reduction"]) + val
+		"projectile_count", "extra_projectiles":
+			totals["projectile_count"] = int(totals["projectile_count"]) + int(round(val))
+		"pierce_count", "pierce":
+			totals["pierce_count"] = int(totals["pierce_count"]) + int(round(val))
+		"bounce_count", "bounces":
+			totals["bounce_count"] = int(totals["bounce_count"]) + int(round(val))
+
+
+## Adds a run-long boon: supports attack damage, attack speed/interval/CDR,
+## projectile bonuses, poison, and room-clear healing.
 func add_run_boon(stat: String, value: float) -> Dictionary:
 	match stat:
-		"attack_damage":
+		"attack_damage", "damage":
 			if int(value) <= 0:
 				return {"ok": false, "error": "invalid_value"}
 			_attack_damage_bonus += int(value)
@@ -165,9 +341,46 @@ func add_run_boon(stat: String, value: float) -> Dictionary:
 			if value <= 0.0 or value >= 1.0:
 				return {"ok": false, "error": "invalid_value"}
 			_attack_interval_multiplier = maxf(_attack_interval_multiplier * value, 0.4)
+		"attack_speed":
+			if value <= 0.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_attack_speed_bonus += value
+		"fire_rate_multiplier":
+			if value <= 0.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_fire_rate_multiplier *= value
+		"cooldown_reduction":
+			if value <= 0.0 or value >= 1.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_cooldown_reduction = clampf(_boon_cooldown_reduction + value, 0.0, 0.99)
+		"projectile_count", "extra_projectiles":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_projectile_count_bonus += int(value)
+		"pierce_count", "pierce":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_pierce_count_bonus += int(value)
+		"bounce_count", "bounces":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_bounce_count_bonus += int(value)
+		"poison":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_poison_arrows = true
+		"room_clear_heal":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_room_clear_heal = int(value)
 		_:
 			return {"ok": false, "error": "unknown_stat"}
 	return {"ok": true, "error": ""}
+
+
+func heal_after_room_clear() -> void:
+	if _boon_room_clear_heal > 0:
+		heal(_boon_room_clear_heal)
 
 
 func get_attack_range() -> int:
@@ -648,6 +861,15 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_max_hp_effects.clear()
 	_attack_damage_bonus = 0
 	_attack_interval_multiplier = 1.0
+	_boon_attack_speed_bonus = 0.0
+	_boon_fire_rate_multiplier = 1.0
+	_boon_cooldown_reduction = 0.0
+	_boon_projectile_count_bonus = 0
+	_boon_pierce_count_bonus = 0
+	_boon_bounce_count_bonus = 0
+	_boon_poison_arrows = false
+	_boon_room_clear_heal = 0
+	_equipment_combat_stats.clear()
 	_max_hp = _INITIAL_MAX_HP
 	_current_hp = _INITIAL_MAX_HP
 	_is_dead = false
@@ -857,23 +1079,23 @@ func _attack_failure(error: String) -> Dictionary:
 	}
 
 
-## Fires an 8-directional projectile along facing_direction, respecting attack cooldown.
-## Returns {"ok": bool, "error": String, "projectile": Projectile or null}.
+## Fires one or more projectiles along aim direction (symmetric spread for multi-shot),
+## respecting attack cooldown and passing equipment/boon damage, pierce, and bounce stats.
+## Returns {"ok": bool, "error": String, "projectile": Projectile or null, "projectiles": Array}.
 func fire_projectile(
 	combat_manager: Node = null,
 	target_provider: Callable = Callable(),
 	projectile_parent: Node = null
 ) -> Dictionary:
 	if not is_alive():
-		return {"ok": false, "error": "player is defeated", "projectile": null}
+		return {"ok": false, "error": "player is defeated", "projectile": null, "projectiles": []}
 	if _attack_cooldown > 0.0:
-		return {"ok": false, "error": "attack_on_cooldown", "projectile": null}
+		return {"ok": false, "error": "attack_on_cooldown", "projectile": null, "projectiles": []}
 	if grid == null:
-		return {"ok": false, "error": "player is not set up", "projectile": null}
+		return {"ok": false, "error": "player is not set up", "projectile": null, "projectiles": []}
 	var fire_dir: Vector2i = update_aim()
 	if fire_dir == Vector2i.ZERO or absi(fire_dir.x) > 1 or absi(fire_dir.y) > 1:
-		return {"ok": false, "error": "invalid_direction", "projectile": null}
-	var fire_vector: Vector2 = get_aim_vector()
+		return {"ok": false, "error": "invalid_direction", "projectile": null, "projectiles": []}
 
 	var active_combat: Node = (
 		combat_manager if combat_manager != null else _combat_manager
@@ -881,32 +1103,58 @@ func fire_projectile(
 	var active_provider: Callable = (
 		target_provider if target_provider.is_valid() else _attack_target_provider
 	)
-
-	var projectile = ProjectileScript.new()
-	var setup_res: Dictionary = projectile.setup(
-		self,
-		fire_vector,
-		grid,
-		active_combat,
-		get_attack_damage(),
-		PROJECTILE_RANGE,
-		active_provider,
-		Callable(self, "is_cell_passable"),
-		_projectile_boundary_checker
-	)
-	if not setup_res.get("ok", false):
-		projectile.free()
-		return {"ok": false, "error": str(setup_res.get("error", "projectile_setup_failed")), "projectile": null}
-
-	projectile.set_fixed_tick_managed(true)
+	var count: int = get_projectile_count()
+	var dmg: int = get_attack_damage()
+	var pierce: int = get_projectile_pierce_count()
+	var bounce: int = get_projectile_bounce_count()
+	var base_dir := get_aim_vector()
 	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
-	if parent_node != null:
-		parent_node.add_child(projectile)
+	var spawned: Array = []
 
+	for i in range(count):
+		var offset_index: float = float(i) - float(count - 1) * 0.5
+		var angle_offset: float = offset_index * MULTISHOT_SPREAD_STEP_RAD
+		var shot_velocity_dir: Vector2 = base_dir.rotated(angle_offset) if count > 1 else base_dir
+		var shot_dir: Vector2i = snap_vector_to_8dir(shot_velocity_dir) if count > 1 else fire_dir
+		var projectile = ProjectileScript.new()
+		var setup_res: Dictionary = projectile.setup(
+			self,
+			shot_dir,
+			grid,
+			active_combat,
+			dmg,
+			PROJECTILE_RANGE,
+			active_provider,
+			Callable(self, "_is_cell_los_passable"),
+			pierce,
+			bounce,
+			shot_velocity_dir,
+			_projectile_boundary_checker
+		)
+		if not setup_res.get("ok", false):
+			projectile.free()
+			for p in spawned:
+				if is_instance_valid(p):
+					p.free()
+			return {
+				"ok": false,
+				"error": str(setup_res.get("error", "projectile_setup_failed")),
+				"projectile": null,
+				"projectiles": [],
+			}
+
+		projectile.poisonous = _boon_poison_arrows
+		projectile.set_fixed_tick_managed(true)
+		if parent_node != null:
+			parent_node.add_child(projectile)
+		spawned.append(projectile)
+
+	var primary_projectile: Node = spawned[spawned.size() / 2]
 	_attack_cooldown = get_attack_interval()
 	attack_triggered.emit(fire_dir)
-	projectile_fired.emit(projectile, fire_dir)
-	return {"ok": true, "error": "", "projectile": projectile}
+	for proj in spawned:
+		projectile_fired.emit(proj, fire_dir)
+	return {"ok": true, "error": "", "projectile": primary_projectile, "projectiles": spawned}
 
 
 func _process(delta: float) -> void:

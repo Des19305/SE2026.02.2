@@ -11,7 +11,8 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
-- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình. Phòng kho báu có rương mở bằng `F` để lấy vật phẩm vào túi đồ.
+- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Đi qua là nhặt; số xu hiện ở góc màn hình.
+- Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng giữ qua các tầng như bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
 - Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng; bước lên để xuống tầng sau, được hồi một nửa máu và giữ nguyên túi đồ, trang bị, buff từ rương và xu. Mỗi tầng sau thêm một phòng, quái nhiều máu và đánh đau hơn, Boss trâu hơn. Hạ Boss tầng 3 mới thắng. HUD hiện `Floor 2/3`.

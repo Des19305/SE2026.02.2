@@ -947,6 +947,7 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 	main.records_dir = temp_dir
 	tree.root.add_child(main)
 	await tree.process_frame
+	main.set_process(false)
 	main.run_manager.end_run(false, "switch to seed 1000")
 	var start_res: Dictionary = main.start_run(1000, Main.DEFAULT_RUN_CONFIG)
 	await tree.process_frame
@@ -968,6 +969,9 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 		var shooter_cell := Vector2i(-1, -1)
 		for enemy in candidates:
 			var e_cell: Vector2i = enemy.get_cell()
+			var room_index: int = main.room_controller.room_at(e_cell)
+			if room_index < 0:
+				continue
 			for dy in range(-5, 6):
 				if shooter_cell != Vector2i(-1, -1):
 					break
@@ -975,9 +979,16 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 					if dx == 0 or dy == 0 or absi(dx) == absi(dy):
 						continue
 					var candidate: Vector2i = e_cell + Vector2i(dx, dy)
-					if main.dungeon_grid.in_bounds(candidate) and main.dungeon_grid.is_walkable(candidate):
+					if (
+						main.room_controller.room_at(candidate) == room_index
+						and main.player.is_cell_passable(candidate)
+					):
 						main.player.cell = candidate
 						main.player.position = main.dungeon_grid.cell_center(candidate)
+						# Use the real room-entry path so fog and combat boundaries see the shooter.
+						if main.room_controller.get_current_room() != room_index:
+							main.player.moved.emit(candidate)
+							main._focus_room(room_index, 0.0)
 						main.player.update_aim()
 						if main.player.get_locked_target() == enemy:
 							target_enemy = enemy

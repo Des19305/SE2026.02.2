@@ -82,6 +82,25 @@ func test_no_action_recorded_while_replaying() -> void:
 	check(main.run_manager.current_run["actions"].is_empty(), "replay never adds actions")
 
 
+func test_replay_of_old_record_rolls_the_original_offer_pool() -> void:
+	var chest: TreasureChest = main.get_treasure_chests()[0]
+	chest.setup(chest.room_index, chest.cell, 42, null, false)
+	var offers := chest.get_loot_items()
+	_stand_next_to(chest)
+	main.try_interact_with_chest()
+	check(main.chest_loot_ui.choose_offer_at(0).get("ok", false), "Record a legacy choice by slot")
+	main.chest_loot_ui.close_chest()
+	var chosen := chest.get_chosen_offer_id()
+	main.advance_fixed_tick()
+	main.run_manager.current_run.erase("combat_boon_offers")
+	check(main.run_manager.end_run(false, "test").get("ok", false), "Save a record with no offer-pool flag")
+	check(main.replay_last_run().get("ok", false), "Old replay starts")
+	chest = main.get_treasure_chests()[0]
+	check_eq(chest.get_loot_items(), offers, "Old replay rolls the legacy pool")
+	main.advance_fixed_tick()
+	check_eq(chest.get_chosen_offer_id(), chosen, "The legacy slot still gives the original offer")
+
+
 func _record(actions: Variant) -> Dictionary:
 	var record := {
 		"status": "completed", "tick_rate": 60, "tick_count": 2,

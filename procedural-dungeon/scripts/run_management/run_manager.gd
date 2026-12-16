@@ -434,6 +434,7 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"tick_count": 0,
 		"inputs_by_tick": [],
 		"actions": [],
+		"combat_boon_offers": true,
 		"replay_source_run_id": "",
 		"floor": 1,
 	}
@@ -446,6 +447,8 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		record["tick_count"] = int(_replay_source_override.get("tick_count", 0))
 		record["inputs_by_tick"] = _replay_source_override.get("inputs_by_tick", []).duplicate(true)
 		record["actions"] = _replay_source_override.get("actions", []).duplicate(true)
+		# Recorded choices use offer slots, so keep the pool used by the source.
+		record["combat_boon_offers"] = bool(_replay_source_override.get("combat_boon_offers", false))
 		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
 	return record
 
