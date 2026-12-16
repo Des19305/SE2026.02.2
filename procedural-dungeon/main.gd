@@ -39,6 +39,7 @@ const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
+const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
@@ -53,6 +54,7 @@ var _combat_group: Array = []
 var _combat_end_timer: float = 0.0
 var _combat_end_countdown_active: bool = false
 var _clearing_combat_targets: bool = false
+var _damage_numbers: Array = []
 var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
@@ -216,8 +218,9 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
+	player.set_target_visibility_checker(_is_target_visible_in_fog)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	equipment_manager = EquipmentManagerScript.new(
@@ -242,6 +245,7 @@ func _ready() -> void:
 	run_manager.run_ended.connect(_on_run_ended)
 	run_manager.floor_started.connect(_on_floor_started)
 	player.died.connect(_on_player_died)
+	player.damaged.connect(_on_player_damaged)
 	player.moved.connect(_on_player_moved)
 	player.projectile_fired.connect(_on_player_projectile_fired)
 
@@ -562,6 +566,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_descend_pending = false
 	_clear_staircase()
 	_clear_projectiles()
+	_clear_damage_numbers()
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -601,6 +606,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 			new_boss._damage_multiplier = get_floor_damage_multiplier()
 			new_boss._pool_damage_multiplier = get_floor_damage_multiplier()
 	room_controller.on_player_moved(player.cell)
+	_refresh_player_lock_on()
 	if is_instance_valid(hud) and hud.has_method("set_floor"):
 		hud.set_floor(current_floor, floor_count)
 	floor_changed.emit(current_floor, floor_count)
@@ -701,6 +707,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	room_controller.setup(dungeon, grid, room_types)
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
+		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
@@ -753,11 +760,15 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 ## to; the crate may be one of the two side cells it clipped.
 func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
 	var candidates: Array[Vector2i] = [hit_cell]
+	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
+	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
 	if is_instance_valid(projectile) and "cell" in projectile:
 		var from: Vector2i = projectile.cell
 		candidates.append(Vector2i(hit_cell.x, from.y))
 		candidates.append(Vector2i(from.x, hit_cell.y))
 	for candidate in candidates:
+		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
+			continue
 		if damage_obstacle(candidate):
 			return
 
@@ -835,6 +846,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 			_focus_room(room_index, ROOM_ZOOM_TIME)
 	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
+	_refresh_player_lock_on()
 
 
 func _on_room_entered(room_index: int) -> void:
@@ -861,6 +873,7 @@ func _on_room_entered(room_index: int) -> void:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+	_refresh_player_lock_on()
 
 
 func _on_room_cleared(_room_index: int) -> void:
@@ -931,6 +944,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	_camera_focus_rect = rect
 	if _camera_follow:
 		dungeon_renderer.set_view(rect, overview)
+		_refresh_player_lock_on()
 		return
 	if _camera_tween != null:
 		_camera_tween.kill()
@@ -940,6 +954,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	var start_follow := func() -> void:
 		dungeon_renderer.set_view(rect, overview)
 		_camera_follow = true
+		_refresh_player_lock_on()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1023,7 +1038,9 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 	if _camera_tween != null:
 		_camera_tween.kill()
 		_camera_tween = null
-	var apply_view := func() -> void: dungeon_renderer.set_view(rect, overview)
+	var apply_view := func() -> void:
+		dungeon_renderer.set_view(rect, overview)
+		_refresh_player_lock_on()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1259,6 +1276,18 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	return null
 
 
+func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if room_controller == null:
+		return true
+	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
+
+
+func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
+		return null
+	return _get_attack_target_at_cell(target_cell)
+
+
 func _get_auto_target_candidates() -> Array:
 	var candidates: Array = []
 	for target in _combat_targets_by_cell.values():
@@ -1270,6 +1299,33 @@ func _get_auto_target_candidates() -> Array:
 	if boss != null and is_instance_valid(boss) and boss.is_alive():
 		candidates.append(boss)
 	return candidates
+
+
+func _refresh_player_lock_on() -> void:
+	if player != null and is_instance_valid(player):
+		player.update_aim()
+		player.queue_redraw()
+
+
+func _is_target_visible_in_fog(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if target is CanvasItem and not (target as CanvasItem).visible:
+		return false
+	if dungeon_renderer == null:
+		return true
+	var target_cell := Vector2i(-1, -1)
+	if target.has_method("get_cell"):
+		var val: Variant = target.get_cell()
+		if val is Vector2i:
+			target_cell = val
+	elif "cell" in target:
+		var prop: Variant = target.get("cell")
+		if prop is Vector2i:
+			target_cell = prop
+	if target_cell == Vector2i(-1, -1):
+		return false
+	return dungeon_renderer.is_cell_visible_in_fog(target_cell)
 
 
 func get_combat_group() -> Array:
@@ -1288,6 +1344,13 @@ func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
 		return true
 	return _get_attack_target_at_cell(target_cell) != null
+
+
+func _is_cell_occupied_for_boss(target_cell: Vector2i) -> bool:
+	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
+	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
+	return _is_node_living_occupant(target)
 
 
 func spawn_enemy(
@@ -1335,6 +1398,7 @@ func _spawn_enemy_for_archetype(
 	enemy._set_archetype(archetype)
 	enemy.set_fixed_tick_managed(true)
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
+	enemy.damaged.connect(_on_target_damaged.bind(enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
 	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
@@ -1413,10 +1477,11 @@ func spawn_boss(
 			new_boss.set_room_bounds(room_controller.get_room_rect(boss_room_idx))
 	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_boss_died)
+	new_boss.damaged.connect(_on_target_damaged.bind(new_boss))
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
-	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
+	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
 	_register_room_enemy(new_boss)
 	dungeon_renderer.add_child(new_boss)
@@ -1797,6 +1862,7 @@ func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 	dummy.setup(target_cell, dungeon_grid, initial_hp)
 	_combat_targets_by_cell[target_cell] = dummy
 	dummy.died.connect(_on_combat_target_died.bind(target_cell, dummy))
+	dummy.damaged.connect(_on_target_damaged.bind(dummy))
 	return dummy
 
 
@@ -1857,6 +1923,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
 	_remove_from_combat_group(target)
+	_boss_minions.erase(target)
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
 	if is_instance_valid(target):
@@ -1876,6 +1943,7 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 			stale_keys.append(key)
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
+	_boss_minions.erase(target)
 	_remove_from_combat_group(target)
 
 
@@ -1890,7 +1958,6 @@ func _on_boss_tree_exiting(target: Node) -> void:
 
 
 func _reset_combat_state() -> void:
-	_combat_group.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false
@@ -1913,11 +1980,39 @@ func _clear_poison_pools() -> void:
 
 func _clear_combat_targets() -> void:
 	_clearing_combat_targets = true
-	_boss_minions.clear()
+	var targets_to_free: Array = []
+	var seen_ids: Dictionary = {}
+	var collect_target := func(node: Variant) -> void:
+		if node == null or not is_instance_valid(node):
+			return
+		if node is Node and (node as Node).is_queued_for_deletion():
+			return
+		var id: int = (node as Object).get_instance_id()
+		if seen_ids.has(id):
+			return
+		seen_ids[id] = true
+		targets_to_free.append(node)
+
 	for target in _combat_targets_by_cell.values():
+		collect_target.call(target)
+	for minion in _boss_minions:
+		collect_target.call(minion)
+	for room_enemies in _enemies_by_room.values():
+		if room_enemies is Array:
+			for room_enemy in room_enemies:
+				collect_target.call(room_enemy)
+	for combat_member in _combat_group:
+		collect_target.call(combat_member)
+
+	_combat_targets_by_cell.clear()
+	_boss_minions.clear()
+	_enemies_by_room.clear()
+	_combat_group.clear()
+
+	for target in targets_to_free:
 		if is_instance_valid(target):
 			target.queue_free()
-	_combat_targets_by_cell.clear()
+
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
@@ -1928,6 +2023,50 @@ func _clear_combat_targets() -> void:
 	if is_inside_tree():
 		for projectile in get_tree().get_nodes_in_group(EnemyScript.ENEMY_PROJECTILE_GROUP):
 			projectile.queue_free()
+
+
+## Spawns a purely visual floating damage number at [param world_position].
+func spawn_damage_number(
+	amount: int,
+	world_position: Vector2,
+	display_color: Color = DamageNumberScript.ENEMY_HIT_COLOR
+) -> Node:
+	if dungeon_renderer == null or amount <= 0:
+		return null
+	var indicator := DamageNumberScript.new()
+	indicator.setup(amount, world_position, display_color)
+	dungeon_renderer.add_child(indicator)
+	_damage_numbers.append(indicator)
+	return indicator
+
+
+## Returns currently alive floating damage number nodes (excluding freed/queued ones).
+func get_active_damage_numbers() -> Array:
+	var active: Array = []
+	for node in _damage_numbers:
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			active.append(node)
+	_damage_numbers = active.duplicate()
+	return active
+
+
+func _clear_damage_numbers() -> void:
+	for node in _damage_numbers:
+		if is_instance_valid(node):
+			node.queue_free()
+	_damage_numbers.clear()
+
+
+func _on_player_damaged(amount: int, _source: Node) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
+
+
+func _on_target_damaged(amount: int, _source: Node, target: Node) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
 
 
 func _ensure_interact_input_action() -> void:

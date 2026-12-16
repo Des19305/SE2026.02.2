@@ -3,6 +3,10 @@ extends CanvasLayer
 
 const ATTACK_STATUS_DURATION := 1.5
 const LOOT_STATUS_DURATION := 3.0
+const BOSS_PHASE1_FILL_COLOR := Color(0.75, 0.24, 0.29, 1.0)
+const BOSS_PHASE2_FILL_COLOR := Color(0.96, 0.36, 0.12, 1.0)
+const BOSS_PHASE2_TITLE_COLOR := Color(1.0, 0.62, 0.36, 1.0)
+const BOSS_PHASE2_TITLE_SUFFIX := " [PHASE 2]"
 
 var _player: Player
 var _equipment_manager: EquipmentManager
@@ -29,6 +33,8 @@ var _boss_visible: bool = false
 var _boss_title: String = "BOSS"
 var _boss_hp: int = 0
 var _boss_max_hp: int = 0
+var _boss_phase: int = 1
+var _boss_bar_fill_style: StyleBoxFlat = null
 
 
 func _init(
@@ -115,20 +121,39 @@ func get_display_state() -> Dictionary:
 		"inventory_used": _inventory_used,
 		"inventory_capacity": _inventory_capacity,
 		"equipment": snapshot,
+		"boss_phase": _boss_phase,
+		"boss_bar_color": get_boss_bar_fill_color(),
 	}
 
 
-func bind_boss(boss_node: Node, title: String = "BOSS") -> void:
+func _disconnect_boss_signals() -> void:
+	if _boss == null or not is_instance_valid(_boss):
+		return
+	if _boss.has_signal("health_changed") and _boss.health_changed.is_connected(_on_boss_health_changed):
+		_boss.health_changed.disconnect(_on_boss_health_changed)
+	if _boss.has_signal("aggro_entered") and _boss.aggro_entered.is_connected(_on_boss_aggro_entered):
+		_boss.aggro_entered.disconnect(_on_boss_aggro_entered)
+	if _boss.has_signal("phase_changed") and _boss.phase_changed.is_connected(_on_boss_phase_changed):
+		_boss.phase_changed.disconnect(_on_boss_phase_changed)
+	if _boss.has_signal("died") and _boss.died.is_connected(_on_boss_died):
+		_boss.died.disconnect(_on_boss_died)
+
+
+func _sync_boss_phase_from_node() -> int:
 	if _boss != null and is_instance_valid(_boss):
-		if _boss.has_signal("health_changed") and _boss.health_changed.is_connected(_on_boss_health_changed):
-			_boss.health_changed.disconnect(_on_boss_health_changed)
-		if _boss.has_signal("aggro_entered") and _boss.aggro_entered.is_connected(_on_boss_aggro_entered):
-			_boss.aggro_entered.disconnect(_on_boss_aggro_entered)
-		if _boss.has_signal("died") and _boss.died.is_connected(_on_boss_died):
-			_boss.died.disconnect(_on_boss_died)
+		if _boss.has_method("is_phase_two") and bool(_boss.is_phase_two()):
+			return 2
+		if _boss.has_method("get_phase"):
+			return maxi(1, int(_boss.get_phase()))
+	return 1
+
+
+func bind_boss(boss_node: Node, title: String = "BOSS") -> void:
+	_disconnect_boss_signals()
 
 	_boss = boss_node
 	_boss_title = title
+	_boss_phase = 1
 	if _boss == null or not is_instance_valid(_boss):
 		_boss_visible = false
 		_boss_hp = 0
@@ -142,9 +167,12 @@ func bind_boss(boss_node: Node, title: String = "BOSS") -> void:
 		_boss.health_changed.connect(_on_boss_health_changed)
 	if _boss.has_signal("aggro_entered") and not _boss.aggro_entered.is_connected(_on_boss_aggro_entered):
 		_boss.aggro_entered.connect(_on_boss_aggro_entered)
+	if _boss.has_signal("phase_changed") and not _boss.phase_changed.is_connected(_on_boss_phase_changed):
+		_boss.phase_changed.connect(_on_boss_phase_changed)
 	if _boss.has_signal("died") and not _boss.died.is_connected(_on_boss_died):
 		_boss.died.connect(_on_boss_died)
 
+	_boss_phase = _sync_boss_phase_from_node()
 	_boss_visible = _boss.has_method("is_aggro") and bool(_boss.is_aggro()) and (
 		not _boss.has_method("is_alive") or bool(_boss.is_alive())
 	)
@@ -156,19 +184,47 @@ func show_boss_health_bar() -> void:
 		return
 	if _boss.has_method("is_alive") and not bool(_boss.is_alive()):
 		return
+	_boss_phase = _sync_boss_phase_from_node()
 	_boss_visible = true
 	_refresh_ui()
 
 
 func hide_boss_health_bar() -> void:
 	_boss_visible = false
+	_boss_phase = 1
+	if _boss == null or not is_instance_valid(_boss) or (_boss.has_method("is_alive") and not bool(_boss.is_alive())):
+		_disconnect_boss_signals()
+		_boss = null
 	_refresh_ui()
+
+
+func set_boss_phase(phase: int) -> void:
+	var normalized_phase: int = 2 if phase >= 2 else 1
+	if _boss_phase == normalized_phase:
+		return
+	_boss_phase = normalized_phase
+	_refresh_ui()
+
+
+func get_boss_bar_phase() -> int:
+	return _boss_phase
+
+
+func get_boss_bar_fill_color() -> Color:
+	return BOSS_PHASE2_FILL_COLOR if _boss_phase >= 2 else BOSS_PHASE1_FILL_COLOR
+
+
+func _get_boss_display_title() -> String:
+	return _boss_title + BOSS_PHASE2_TITLE_SUFFIX if _boss_phase >= 2 else _boss_title
 
 
 func get_boss_bar_state() -> Dictionary:
 	return {
 		"visible": _boss_visible,
-		"title": _boss_title,
+		"title": _get_boss_display_title(),
+		"base_title": _boss_title,
+		"phase": _boss_phase,
+		"fill_color": get_boss_bar_fill_color(),
 		"current_hp": _boss_hp,
 		"max_hp": _boss_max_hp,
 	}
@@ -211,7 +267,12 @@ func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_interaction_prompt = ""
 	_loot_status = ""
 	_loot_status_timer = 0.0
+	_disconnect_boss_signals()
+	_boss = null
 	_boss_visible = false
+	_boss_phase = 1
+	_boss_hp = 0
+	_boss_max_hp = 0
 	_refresh_initial_state()
 
 
@@ -277,9 +338,30 @@ func _on_boss_aggro_entered(_enemy: Node) -> void:
 	show_boss_health_bar()
 
 
+func _on_boss_phase_changed(new_phase: int) -> void:
+	set_boss_phase(new_phase)
+
+
 func _on_boss_died(_source: Node) -> void:
 	_boss_hp = 0
+	_disconnect_boss_signals()
+	_boss = null
 	hide_boss_health_bar()
+
+
+func _ensure_boss_bar_fill_style(boss_hp_bar: ProgressBar) -> StyleBoxFlat:
+	if _boss_bar_fill_style == null:
+		var existing := boss_hp_bar.get_theme_stylebox("fill")
+		if existing is StyleBoxFlat:
+			_boss_bar_fill_style = (existing as StyleBoxFlat).duplicate() as StyleBoxFlat
+		else:
+			_boss_bar_fill_style = StyleBoxFlat.new()
+			_boss_bar_fill_style.corner_radius_top_left = 4
+			_boss_bar_fill_style.corner_radius_top_right = 4
+			_boss_bar_fill_style.corner_radius_bottom_right = 4
+			_boss_bar_fill_style.corner_radius_bottom_left = 4
+		boss_hp_bar.add_theme_stylebox_override("fill", _boss_bar_fill_style)
+	return _boss_bar_fill_style
 
 
 func _refresh_ui() -> void:
@@ -336,11 +418,17 @@ func _refresh_ui() -> void:
 	var boss_banner := get_node_or_null("BossHealthBanner")
 	if boss_banner != null:
 		boss_banner.visible = _boss_visible
-	var boss_title_label := get_node_or_null("BossHealthBanner/VBoxContainer/BossTitleLabel")
+	var boss_title_label := get_node_or_null("BossHealthBanner/VBoxContainer/BossTitleLabel") as Label
 	if boss_title_label != null:
-		boss_title_label.text = _boss_title
+		boss_title_label.text = _get_boss_display_title()
+		if _boss_phase >= 2:
+			boss_title_label.add_theme_color_override("font_color", BOSS_PHASE2_TITLE_COLOR)
+		else:
+			boss_title_label.remove_theme_color_override("font_color")
 	var boss_hp_bar := get_node_or_null("BossHealthBanner/VBoxContainer/BossHPBar") as ProgressBar
 	if boss_hp_bar != null:
+		var fill_style := _ensure_boss_bar_fill_style(boss_hp_bar)
+		fill_style.bg_color = get_boss_bar_fill_color()
 		boss_hp_bar.max_value = maxf(float(_boss_max_hp), 1.0)
 		boss_hp_bar.value = clampf(float(_boss_hp), 0.0, float(_boss_max_hp))
 	var boss_hp_label := get_node_or_null("BossHealthBanner/VBoxContainer/BossHPLabel")

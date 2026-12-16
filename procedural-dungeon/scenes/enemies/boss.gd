@@ -38,6 +38,7 @@ const BOSS_CHARGE_DAMAGE: int = 20
 const BOSS_PHASE2_COOLDOWN_SCALE: float = 0.72
 const BOSS_PHASE2_MINION_COUNT: int = 2
 const BOSS_MINION_RNG_SALT: int = 0x517CC1B7
+const TICK_TIMER_EPSILON: float = 0.0001
 
 const BOSS_BODY_COLOR := Color("#ebcb8b")
 const BOSS_AGGRO_COLOR := Color("#bf616a")
@@ -86,6 +87,8 @@ func setup(
 		_attack_damage = BOSS_ATTACK_DAMAGE
 		_phase_two = false
 		_phase2_summoned = false
+		_encounter_seed = 0
+		_room_bounds = Rect2i()
 		_ranged_cooldown = 0.0
 		_ranged_telegraph_timer = 0.0
 		_ranged_telegraph_target_cell = Vector2i(-1, -1)
@@ -427,14 +430,14 @@ func step_ai(
 	if _is_telegraphing_slam:
 		_slam_telegraph_timer = maxf(_slam_telegraph_timer - delta, 0.0)
 		queue_redraw()
-		if _slam_telegraph_timer <= 0.0001:
+		if _slam_telegraph_timer <= TICK_TIMER_EPSILON:
 			_execute_ground_slam(target_player, combat_manager_override)
 		return
 
 	if _is_telegraphing_charge:
 		_charge_telegraph_timer = maxf(_charge_telegraph_timer - delta, 0.0)
 		queue_redraw()
-		if _charge_telegraph_timer <= 0.0001:
+		if _charge_telegraph_timer <= TICK_TIMER_EPSILON:
 			_is_telegraphing_charge = false
 			_is_charging = true
 			_charge_hit_player = false
@@ -451,20 +454,20 @@ func step_ai(
 	if _is_telegraphing_ranged:
 		_ranged_telegraph_timer = maxf(_ranged_telegraph_timer - delta, 0.0)
 		queue_redraw()
-		if _ranged_telegraph_timer <= 0.0001:
+		if _ranged_telegraph_timer <= TICK_TIMER_EPSILON:
 			_is_telegraphing_ranged = false
 			_fire_ranged_spread(target_player, _ranged_telegraph_target_cell, combat_manager_override)
 			_ranged_cooldown = get_effective_ranged_cooldown()
 			queue_redraw()
 		return
 
-	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= 0.0:
+	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= TICK_TIMER_EPSILON:
 		if start_ground_slam(player_cell):
 			return
 
 	if manhattan_distance == ATTACK_RANGE:
 		_update_facing(player_cell)
-		if player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
+		if player_cell == cell + facing_direction and _attack_cooldown <= TICK_TIMER_EPSILON:
 			var active_combat: Node = (
 				combat_manager_override if combat_manager_override != null else _combat_manager
 			)
@@ -481,7 +484,7 @@ func step_ai(
 
 	if (
 		chebyshev_distance >= BOSS_CHARGE_MIN_RANGE
-		and _charge_cooldown <= 0.0
+		and _charge_cooldown <= TICK_TIMER_EPSILON
 		and (player_cell.x == cell.x or player_cell.y == cell.y)
 		and _has_line_of_sight(player_cell)
 	):
@@ -491,7 +494,7 @@ func step_ai(
 	if (
 		chebyshev_distance >= BOSS_RANGED_MIN_RANGE
 		and chebyshev_distance <= BOSS_RANGED_MAX_RANGE
-		and _ranged_cooldown <= 0.0
+		and _ranged_cooldown <= TICK_TIMER_EPSILON
 		and _has_line_of_sight(player_cell)
 	):
 		_is_telegraphing_ranged = true
@@ -502,7 +505,7 @@ func step_ai(
 		ranged_telegraph_started.emit(player_cell)
 		return
 
-	if manhattan_distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+	if manhattan_distance > ATTACK_RANGE and _move_cooldown <= TICK_TIMER_EPSILON:
 		var occ_checker: Callable = (
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
@@ -523,6 +526,9 @@ func start_ground_slam(target_cell: Vector2i) -> bool:
 	_is_telegraphing_ranged = false
 	_is_telegraphing_charge = false
 	_is_charging = false
+	_charge_direction = Vector2i.ZERO
+	_charge_overlapping = false
+	_charge_hit_player = false
 	_update_facing(target_cell)
 	queue_redraw()
 	ground_slam_telegraph_started.emit(target_cell)
@@ -564,6 +570,14 @@ func _execute_ground_slam(
 	ground_slam_impacted.emit(_slam_target_cell, hit_player, dealt_damage)
 
 
+func _is_charge_cell_passable(check_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(check_cell):
+		return false
+	if _room_bounds.size != Vector2i.ZERO and not _room_bounds.has_point(check_cell):
+		return false
+	return true
+
+
 ## Starts an across-room charge telegraph along a cardinal direction.
 func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 	if not is_alive() or grid == null:
@@ -578,7 +592,7 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 		dir = _direction_toward(cell + dir)
 	if absi(dir.x) + absi(dir.y) != 1:
 		return false
-	if not grid.is_walkable(cell + dir):
+	if not _is_charge_cell_passable(cell + dir):
 		return false
 	if _state == State.IDLE:
 		_state = State.AGGRO
@@ -597,14 +611,14 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 	return true
 
 
-## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door.
+## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door/room bound.
 func get_charge_telegraph_path() -> Array[Vector2i]:
 	var path: Array[Vector2i] = []
 	if grid == null or _charge_direction == Vector2i.ZERO:
 		return path
 	var next_cell: Vector2i = cell + _charge_direction
 	while path.size() < BOSS_CHARGE_MAX_CELLS:
-		if not grid.is_walkable(next_cell):
+		if not _is_charge_cell_passable(next_cell):
 			break
 		path.append(next_cell)
 		next_cell += _charge_direction
@@ -616,7 +630,7 @@ func _step_room_charge(
 	combat_manager_override: Node,
 	occupancy_override: Callable
 ) -> void:
-	if _move_cooldown > 0.0:
+	if _move_cooldown > TICK_TIMER_EPSILON:
 		return
 	var occ_checker: Callable = (
 		occupancy_override if occupancy_override.is_valid() else _occupancy_checker
@@ -632,7 +646,7 @@ func _step_room_charge(
 	if has_player and not _charge_hit_player and (next_cell == player_cell or cell == player_cell):
 		_try_deal_charge_contact_damage(target_player, combat_manager_override)
 
-	if not grid.is_walkable(next_cell):
+	if not _is_charge_cell_passable(next_cell):
 		_finish_room_charge(target_player, occ_checker)
 		return
 
@@ -669,21 +683,36 @@ func _try_deal_charge_contact_damage(
 
 
 func _finish_room_charge(target_player: Node, occ_checker: Callable) -> void:
-	if _charge_overlapping and grid != null and _charge_direction != Vector2i.ZERO:
-		var has_player := target_player != null and is_instance_valid(target_player)
+	if grid != null and _charge_direction != Vector2i.ZERO:
+		var has_player := (
+			target_player != null
+			and is_instance_valid(target_player)
+			and (not target_player.has_method("is_alive") or bool(target_player.is_alive()))
+		)
 		var player_cell := _read_entity_cell(target_player) if has_player else Vector2i(-999, -999)
-		var back: Vector2i = -_charge_direction
-		var candidate: Vector2i = cell + back
-		for _step in BOSS_CHARGE_MAX_CELLS:
-			if not grid.is_walkable(candidate):
-				break
-			if (not has_player or candidate != player_cell) and not _is_cell_occupied(candidate, occ_checker):
-				var old_cell := cell
-				cell = candidate
-				position = grid.cell_center(cell)
-				moved.emit(old_cell, cell)
-				break
-			candidate += back
+		var overlapping_at_stop := (
+			(has_player and cell == player_cell)
+			or _is_cell_occupied(cell, occ_checker)
+		)
+		if overlapping_at_stop:
+			var back: Vector2i = -_charge_direction
+			var candidate: Vector2i = cell + back
+			for _step in BOSS_CHARGE_MAX_CELLS:
+				if not _is_charge_cell_passable(candidate):
+					break
+				if (not has_player or candidate != player_cell) and not _is_cell_occupied(candidate, occ_checker):
+					var old_cell := cell
+					cell = candidate
+					position = grid.cell_center(cell)
+					_visual_world_position = position
+					_visual_move_active = false
+					_visual_move_elapsed = 0.0
+					_visual_move_duration = 0.0
+					_visual_bob_time = 0.0
+					_update_visual_sprite()
+					moved.emit(old_cell, cell)
+					break
+				candidate += back
 	_charge_overlapping = false
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO

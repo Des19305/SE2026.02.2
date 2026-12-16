@@ -6,6 +6,7 @@ extends Node2D
 signal moved(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
@@ -66,12 +67,14 @@ var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
 var _target_list_provider: Callable = Callable()
+var _target_visibility_checker: Callable = Callable()
 var _locked_target: Node = null
 var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
 var _aim_direction: Vector2i = Vector2i.DOWN
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
 var _visual_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -319,6 +322,24 @@ func set_target_provider(provider: Callable) -> void:
 	_request_redraw()
 
 
+func set_target_visibility_checker(checker: Callable) -> void:
+	_target_visibility_checker = checker
+	update_aim()
+	_request_redraw()
+
+
+func _is_target_visible_in_fog(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if not _target_visibility_checker.is_valid():
+		return true
+	return bool(_target_visibility_checker.call(target))
+
+
+func set_projectile_boundary_checker(checker: Callable) -> void:
+	_projectile_boundary_checker = checker
+
+
 func set_invulnerability_duration(duration: float) -> void:
 	invulnerability_duration = maxf(duration, 0.0)
 	if invulnerability_duration == 0.0:
@@ -344,6 +365,8 @@ func has_lock_on_reticle() -> bool:
 	if not is_instance_valid(_locked_target):
 		return false
 	if _locked_target.has_method("is_alive") and not bool(_locked_target.is_alive()):
+		return false
+	if not _is_target_visible_in_fog(_locked_target):
 		return false
 	var target_cell := _read_node_cell(_locked_target)
 	return target_cell != Vector2i(-1, -1)
@@ -481,6 +504,8 @@ func find_nearest_valid_target() -> Node:
 		var dist_sq := delta.length_squared()
 		if dist_sq > max_range_sq:
 			continue
+		if not _is_target_visible_in_fog(target):
+			continue
 		if not _has_line_of_sight(cell, target_cell):
 			continue
 		if dist_sq < best_dist_sq:
@@ -491,6 +516,8 @@ func find_nearest_valid_target() -> Node:
 
 func update_aim() -> Vector2i:
 	_locked_target = find_nearest_valid_target()
+	if _locked_target != null and not _is_target_visible_in_fog(_locked_target):
+		_locked_target = null
 	if _locked_target != null:
 		var target_cell := _read_node_cell(_locked_target)
 		var snapped := snap_vector_to_8dir(Vector2(target_cell - cell))
@@ -528,6 +555,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
 		_invulnerability_timer = 0.0
@@ -754,6 +782,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	_start_visual_move(from_visual_world, position, MOVE_INTERVAL / get_movement_speed_multiplier())
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
+	update_aim()
 	return {"ok": true, "cell": cell, "error": ""}
 
 
@@ -848,7 +877,8 @@ func fire_projectile(
 		get_attack_damage(),
 		PROJECTILE_RANGE,
 		active_provider,
-		Callable(self, "is_cell_passable")
+		Callable(self, "is_cell_passable"),
+		_projectile_boundary_checker
 	)
 	if not setup_res.get("ok", false):
 		projectile.free()
