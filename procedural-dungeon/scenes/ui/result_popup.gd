@@ -2,6 +2,7 @@ class_name ResultPopup
 extends Control
 
 signal replay_requested
+signal retry_save_requested
 signal new_run_requested
 
 const SeedUtilsScript := preload(
@@ -11,6 +12,7 @@ const SeedUtilsScript := preload(
 var _won := false
 var _reason := ""
 var _seed := 0
+var _save_retry_pending := false
 
 
 func _ready() -> void:
@@ -60,6 +62,17 @@ func set_error(error: String) -> void:
 	error_label.visible = not error.is_empty()
 
 
+func set_save_error(error: String) -> void:
+	set_error(error)
+	_save_retry_pending = not error.is_empty()
+	var replay_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/ReplayButton") as Button
+	if replay_button != null:
+		replay_button.text = "Retry Save" if _save_retry_pending else "Watch Replay"
+	var new_run_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/NewRunButton") as Button
+	if new_run_button != null:
+		new_run_button.disabled = _save_retry_pending
+
+
 func _refresh_ui() -> void:
 	var title_label := get_node_or_null("PanelContainer/VBoxContainer/TitleLabel") as Label
 	if title_label != null:
@@ -73,11 +86,14 @@ func _refresh_ui() -> void:
 	if seed_label != null:
 		seed_label.text = "Seed: %s" % SeedUtilsScript.format_seed(_seed)
 
-	set_error("")
+	set_save_error("")
 
 
 func _on_replay_pressed() -> void:
-	replay_requested.emit()
+	if _save_retry_pending:
+		retry_save_requested.emit()
+	else:
+		replay_requested.emit()
 
 
 func _on_new_run_pressed() -> void:

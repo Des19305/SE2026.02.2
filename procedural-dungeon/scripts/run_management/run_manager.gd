@@ -25,7 +25,7 @@ const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## Increment when gameplay rules change the outcome for the same inputs
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
-const GAMEPLAY_VERSION := 1
+const GAMEPLAY_VERSION := 2
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
@@ -58,6 +58,11 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 	var generated := _generate_valid_dungeon(run_seed, run_config)
 	if generated["error"] != "":
 		return _rejected(run_seed, generated["error"])
+	for floor_number in range(2, floor_count_of(run_config) + 1):
+		var floor_seed := SeedUtils.floor_seed(run_seed, floor_number)
+		var floor_result := _generate_valid_dungeon(floor_seed, floor_config(run_config, floor_number))
+		if floor_result["error"] != "":
+			return _rejected(run_seed, "Floor %d: %s" % [floor_number, floor_result["error"]])
 
 	var record := _new_record(run_seed, run_config, clock.call())
 	var is_replay_start: bool = not _replay_source_override.is_empty()

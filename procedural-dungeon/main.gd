@@ -74,6 +74,7 @@ var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
 var _boss_victory_recorded := false
+var _pending_run_result := {}
 var _pending_boss_victory_retry := false
 var _boss_victory_retry_timer: float = 0.0
 const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
@@ -219,7 +220,8 @@ func _ready() -> void:
 	add_child(combat_manager)
 	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
-	player.set_target_visibility_checker(_is_target_visible_in_fog)
+	player.set_target_visibility_checker(_is_target_in_explored_area)
+	player.set_reticle_visibility_checker(dungeon_renderer.is_cell_visible_in_fog)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	inventory_manager.can_change_items_checker = func() -> bool:
@@ -279,6 +281,7 @@ func _ready() -> void:
 	result_popup = ResultPopupScene.instantiate()
 	ui_layer.add_child(result_popup)
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
+	result_popup.retry_save_requested.connect(_save_pending_run_result)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
 	sound_manager = SoundManagerScript.new()
@@ -330,6 +333,8 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing E itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
+	if not _pending_run_result.is_empty():
+		return
 	if not (event is InputEventKey):
 		if event.is_action_pressed("attack") and not _replay_mode:
 			_attack_pressed_pending = true
@@ -395,6 +400,10 @@ func _process(delta: float) -> void:
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
 func advance_fixed_tick() -> void:
+	if not _pending_run_result.is_empty():
+		# Keep the completed input timeline fixed while storage is unavailable.
+		_advance_boss_victory_retry(FIXED_TICK_SECONDS)
+		return
 	var movement := Vector2i.ZERO
 	var attack_pressed := false
 
@@ -460,7 +469,6 @@ func advance_fixed_tick() -> void:
 			boss.step_tick(FIXED_TICK_SECONDS)
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
-	_advance_boss_victory_retry(FIXED_TICK_SECONDS)
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
 	if _descend_pending:
@@ -522,7 +530,7 @@ func _advance_boss_victory_retry(delta: float) -> void:
 		return
 	_boss_victory_retry_timer -= delta
 	if _boss_victory_retry_timer <= 0.0:
-		_try_record_boss_victory()
+		_save_pending_run_result()
 
 
 func advance_combat_timer(delta: float) -> void:
@@ -561,6 +569,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_attack_pressed_pending = false
 	current_floor = 1
 	floor_count = run_manager.get_floor_count() if run_manager != null else 1
+	player.set_facing_direction(PlayerScript.DEFAULT_FACING_DIRECTION)
 	_load_floor(run_seed, dungeon, false)
 
 
@@ -677,9 +686,8 @@ func _clear_staircase() -> void:
 
 
 ## Takes the stairs: RunManager generates the next floor and floor_started
-## rebuilds the world. If that floor cannot be generated, the run ends as a
-## victory instead of leaving the player stuck. Returns start_next_floor()'s
-## result (ok = false when there are no stairs).
+## rebuilds the world. A generation failure ends the run with the floor error.
+## Returns start_next_floor()'s result (ok = false when there are no stairs).
 func descend_stairs() -> Dictionary:
 	_descend_pending = false
 	if not is_instance_valid(staircase) or _player_defeat_handled:
@@ -689,7 +697,7 @@ func descend_stairs() -> Dictionary:
 	var result: Dictionary = run_manager.start_next_floor()
 	if not bool(result.get("ok", false)):
 		_clear_staircase()
-		_try_record_boss_victory()
+		_finish_run(false, "Floor %d failed: %s" % [current_floor + 1, result["error"]])
 	return result
 
 
@@ -856,6 +864,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 		_set_room_lock_aggro(new_room, true, true)
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+	_refresh_player_lock_on()
 	if not is_room_grid_run() or _overview_held:
 		return
 	var room_index: int = room_controller.room_at(cell)
@@ -864,7 +873,6 @@ func _on_player_moved(cell: Vector2i) -> void:
 			_focus_room(room_index, ROOM_ZOOM_TIME)
 	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
-	_refresh_player_lock_on()
 
 
 func _on_room_entered(room_index: int) -> void:
@@ -962,7 +970,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	_camera_focus_rect = rect
 	if _camera_follow:
 		dungeon_renderer.set_view(rect, overview)
-		_refresh_player_lock_on()
+		player.queue_redraw()
 		return
 	if _camera_tween != null:
 		_camera_tween.kill()
@@ -972,7 +980,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	var start_follow := func() -> void:
 		dungeon_renderer.set_view(rect, overview)
 		_camera_follow = true
-		_refresh_player_lock_on()
+		player.queue_redraw()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1058,7 +1066,7 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 		_camera_tween = null
 	var apply_view := func() -> void:
 		dungeon_renderer.set_view(rect, overview)
-		_refresh_player_lock_on()
+		player.queue_redraw()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1077,6 +1085,8 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 
 
 func _on_run_ended(won: bool, reason: String) -> void:
+	_boss_victory_recorded = won
+	_pending_run_result.clear()
 	_reset_combat_state()
 	if not is_instance_valid(result_popup) or run_manager == null:
 		return
@@ -1085,18 +1095,14 @@ func _on_run_ended(won: bool, reason: String) -> void:
 
 
 func _on_player_died(_source: Node) -> void:
-	if _player_defeat_handled or _boss_victory_recorded:
+	if _player_defeat_handled or _boss_victory_recorded or not _pending_run_result.is_empty():
 		return
 	_player_defeat_handled = true
-	_pending_boss_victory_retry = false
-	_boss_victory_retry_timer = 0.0
-	if run_manager == null:
-		return
-	run_manager.end_run(false, "player died")
+	_finish_run(false, "player died")
 
 
 func _on_boss_died(_source: Node) -> void:
-	if _boss_victory_recorded or _player_defeat_handled:
+	if _boss_victory_recorded or _player_defeat_handled or not _pending_run_result.is_empty():
 		return
 	if not _boss_defeat_handled:
 		_boss_defeat_handled = true
@@ -1118,7 +1124,7 @@ func _on_boss_died(_source: Node) -> void:
 		_free_pending_defeated_boss()
 		_open_staircase()
 		return
-	_try_record_boss_victory()
+	_finish_run(true, "boss defeated")
 
 
 func _free_pending_defeated_boss() -> void:
@@ -1127,25 +1133,27 @@ func _free_pending_defeated_boss() -> void:
 	_pending_defeated_boss = null
 
 
-func _try_record_boss_victory() -> bool:
-	if _boss_victory_recorded or _player_defeat_handled:
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		return false
-	if run_manager == null:
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		return false
-	var result: Dictionary = run_manager.end_run(true, "boss defeated")
+func _finish_run(won: bool, reason: String) -> void:
+	if run_manager == null or run_manager.current_run.is_empty() or not _pending_run_result.is_empty():
+		return
+	_pending_run_result = {"won": won, "reason": reason}
+	_save_pending_run_result()
+
+
+func _save_pending_run_result() -> void:
+	if _pending_run_result.is_empty():
+		return
+	var won: bool = _pending_run_result["won"]
+	var reason: String = _pending_run_result["reason"]
+	var result: Dictionary = run_manager.end_run(won, reason)
 	if bool(result.get("ok", false)):
-		_boss_victory_recorded = true
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		_free_pending_defeated_boss()
-		return true
-	_pending_boss_victory_retry = true
-	_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
-	return false
+		return
+	if won:
+		_pending_boss_victory_retry = true
+		_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
+	if is_instance_valid(result_popup):
+		result_popup.show_result(won, reason, int(run_manager.current_run["seed"]))
+		result_popup.set_save_error(str(result["error"]))
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
@@ -1186,6 +1194,8 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 func start_run_with_seed(run_seed: int = RANDOM_SEED) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready", "seed": run_seed, "dungeon": {}}
+	if not _pending_run_result.is_empty():
+		return {"ok": false, "error": "Retry saving the current run first", "seed": run_seed, "dungeon": {}}
 	if run_seed < 0:
 		run_seed = SeedUtilsScript.new_seed()
 	if not SeedUtilsScript.is_valid_seed(run_seed):
@@ -1308,12 +1318,8 @@ func _refresh_player_lock_on() -> void:
 		player.queue_redraw()
 
 
-func _is_target_visible_in_fog(target: Node) -> bool:
-	if target == null or not is_instance_valid(target):
-		return false
-	if target is CanvasItem and not (target as CanvasItem).visible:
-		return false
-	if dungeon_renderer == null:
+func _is_target_in_explored_area(target: Node) -> bool:
+	if room_controller == null:
 		return true
 	var target_cell := Vector2i(-1, -1)
 	if target.has_method("get_cell"):
@@ -1326,7 +1332,8 @@ func _is_target_visible_in_fog(target: Node) -> bool:
 			target_cell = prop
 	if target_cell == Vector2i(-1, -1):
 		return false
-	return dungeon_renderer.is_cell_visible_in_fog(target_cell)
+	var room_index: int = room_controller.room_at(target_cell)
+	return room_index == -1 or room_controller.has_visited_room(room_index)
 
 
 func get_combat_group() -> Array:
@@ -1976,7 +1983,7 @@ func try_interact_with_chest() -> Dictionary:
 
 ## Changes made between ticks are recorded against the tick that runs next.
 func _on_run_action_done(action: Dictionary) -> void:
-	if _replay_mode or run_manager == null:
+	if _replay_mode or run_manager == null or not _pending_run_result.is_empty():
 		return
 	run_manager.record_action(current_tick, action)
 

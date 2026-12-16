@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainScene := preload("res://main.tscn")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RendererScript := preload("res://scenes/dungeon/dungeon_renderer.gd")
+const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
 const CONFIG := {
 	"width": 50,
@@ -260,7 +261,7 @@ func test_player_defeat_ends_run_once_without_hud_result_text() -> void:
 	await _remove_fixture(fixture)
 
 
-func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
+func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -279,6 +280,11 @@ func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
 	)
 	DirAccess.remove_absolute(record_path)
 	DirAccess.make_dir_recursive_absolute(record_path)
+	main.set_process(false)
+	main.set_tick_input(Vector2i.ZERO)
+	main.advance_fixed_ticks(3)
+	var inputs: Array = main.run_manager.current_run["inputs_by_tick"].duplicate(true)
+	var end_tick := inputs.size()
 
 	var attacker := Node2D.new()
 	main.add_child(attacker)
@@ -305,7 +311,28 @@ func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
 	check(main._player_defeat_handled, "duplicate player death must remain protected")
 
 	check(main.hud == null or not main.hud.has_node("MarginContainer/VBoxContainer/RunStatusLabel"), "HUD should not contain obsolete save-failure result text")
-	check(not main.result_popup.visible, "save failure should not show the ResultPopup")
+	check(main.result_popup.visible, "defeat shows the ResultPopup even when saving fails")
+	check_eq(main.result_popup.get_display_state()["reason"], "player died", "popup retains the defeat reason")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(error_label.visible and error_label.text.contains("Cannot save run record"), "popup reports the save error")
+	var retry_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/ReplayButton")
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	check_eq(retry_button.text, "Retry Save", "the result offers a save retry")
+	check(new_run_button.disabled, "starting a new run is disabled until the result is saved")
+	retry_button.pressed.emit()
+	check(ended_events.is_empty() and error_label.visible, "a failed retry preserves the result and error")
+	check(not main.start_run_with_seed(43)["ok"], "a seed change cannot discard the unsaved result")
+	main.advance_fixed_ticks(3)
+	check_eq(main.run_manager.current_run["tick_count"], end_tick, "waiting for storage must not add replay inputs")
+
+	DirAccess.remove_absolute(record_path)
+	retry_button.pressed.emit()
+	check_eq(ended_events, [[false, "player died"]], "retry emits one saved defeat")
+	var saved := RunRecordRepository.new(main.records_dir).load_last_run()
+	check_eq(saved.get("inputs_by_tick"), inputs, "retry writes the original timeline to disk")
+	check_eq(saved.get("reason"), "player died", "retry writes the original reason to disk")
+	check(main.result_popup.visible and not error_label.visible, "saving clears the error and keeps the result")
+	check(not new_run_button.disabled, "new run is available again after saving")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)

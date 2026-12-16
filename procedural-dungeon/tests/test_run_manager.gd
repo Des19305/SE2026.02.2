@@ -218,10 +218,11 @@ func test_replay_requires_current_integer_gameplay_version() -> void:
 	check(manager.end_run(false, "test")["ok"], "source completes")
 	var original: Dictionary = RunRecordRepository.new(records_dir).load_last_run()
 	var version: Variant = original.get("gameplay_version")
+	var current_version := RunManager.GAMEPLAY_VERSION
 	check(typeof(version) == TYPE_INT, "gameplay version loads as an integer")
-	check_eq(version, 1, "current gameplay version is saved")
+	check_eq(version, current_version, "current gameplay version is saved")
 	check(manager.validate_replay_record(original)["ok"], "saved version is accepted")
-	for invalid in [null, 2, "1", 1.5]:
+	for invalid in [null, current_version - 1, current_version + 1, str(current_version), current_version + 0.5]:
 		manager.last_run = original.duplicate(true)
 		if invalid == null:
 			manager.last_run.erase("gameplay_version")
