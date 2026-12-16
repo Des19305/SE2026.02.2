@@ -1,6 +1,7 @@
 class_name HUD
 extends CanvasLayer
 
+const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
 const ATTACK_STATUS_DURATION := 1.5
 const LOOT_STATUS_DURATION := 3.0
 const BOSS_PHASE1_FILL_COLOR := Color(0.75, 0.24, 0.29, 1.0)
@@ -73,6 +74,7 @@ func _ready() -> void:
 	var margin_container := get_node_or_null("MarginContainer") as MarginContainer
 	if margin_container != null and not margin_container.minimum_size_changed.is_connected(_fit_player_hud_height):
 		margin_container.minimum_size_changed.connect(_fit_player_hud_height)
+	_apply_icons()
 	_refresh_ui()
 
 
@@ -131,6 +133,8 @@ func setup(
 	_player.max_hp_changed.connect(_refresh_max_hp)
 	if _player.has_signal("run_boons_changed"):
 		_player.run_boons_changed.connect(_refresh_boons)
+	if _player.has_signal("movement_speed_changed"):
+		_player.movement_speed_changed.connect(_on_movement_speed_changed)
 	if _player.has_signal("attack_triggered"):
 		_player.attack_triggered.connect(_on_attack_triggered)
 	if _player.has_signal("projectile_fired"):
@@ -369,6 +373,11 @@ func _refresh_boons() -> void:
 	_refresh_ui()
 
 
+func _on_movement_speed_changed(speed_multiplier: float) -> void:
+	_speed_multiplier = speed_multiplier
+	_refresh_ui()
+
+
 func _on_coins_changed(coins: int) -> void:
 	_coins = maxi(coins, 0)
 	_refresh_ui()
@@ -490,51 +499,88 @@ func _ensure_boss_bar_fill_style(boss_hp_bar: ProgressBar) -> StyleBoxFlat:
 	return _boss_bar_fill_style
 
 
-func _refresh_ui() -> void:
-	var hp_label := get_node_or_null("MarginContainer/VBoxContainer/HPLabel")
-	if hp_label != null:
-		hp_label.text = "HP: %d / %d" % [_current_hp, _max_hp]
+func _apply_icons() -> void:
+	var icon_bindings := {
+		"MarginContainer/VBoxContainer/HPRow/HeartIcon": "heart",
+		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "coin",
+		"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon": "speed",
+		"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon": "bag",
+		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon": "armor",
+		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon": "helm",
+		"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon": "stairs",
+		"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "buff",
+	}
+	for node_path in icon_bindings:
+		var icon_rect := get_node_or_null(node_path) as TextureRect
+		if icon_rect != null:
+			icon_rect.texture = HudIconsScript.get_icon(str(icon_bindings[node_path]))
+			icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
-	var hp_bar := get_node_or_null("MarginContainer/VBoxContainer/HPBar") as ProgressBar
+
+func _get_equipped_gear_count() -> int:
+	var count := 0
+	var counted_bow := false
+	for slot_id in _equipment:
+		var item_id: String = str(_equipment[slot_id])
+		if item_id.is_empty():
+			continue
+		if item_id == "bow":
+			if not counted_bow:
+				count += 1
+				counted_bow = true
+		else:
+			count += 1
+	return count
+
+
+func _refresh_ui() -> void:
+	var hp_label := get_node_or_null("MarginContainer/VBoxContainer/HPRow/HPLabel")
+	if hp_label != null:
+		hp_label.text = "%d / %d" % [_current_hp, _max_hp]
+
+	var hp_bar := get_node_or_null("MarginContainer/VBoxContainer/HPRow/HPBar") as ProgressBar
 	if hp_bar != null:
 		hp_bar.max_value = maxf(float(_max_hp), 1.0)
 		hp_bar.value = clampf(float(_current_hp), 0.0, float(_max_hp))
 		_update_hp_bar_color(hp_bar)
 
-	var coins_label := get_node_or_null("MarginContainer/VBoxContainer/CoinsLabel")
+	var coins_label := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinsLabel")
 	if coins_label != null:
-		coins_label.text = "Coins: %d" % _coins
+		coins_label.text = "%d" % _coins
 
-	var buffs_label := get_node_or_null("MarginContainer/VBoxContainer/BuffsLabel")
+	var speed_label := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedLabel")
+	if speed_label != null:
+		speed_label.text = "%d%%" % roundi(_speed_multiplier * 100.0)
+
+	var bag_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagLabel")
+	if bag_label != null:
+		bag_label.text = "%d/%d" % [_inventory_used, _inventory_capacity]
+
+	var gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearRow/GearGroup/GearLabel")
+	if gear_label != null:
+		gear_label.text = "%d" % _get_equipped_gear_count()
+
+	var floor_group := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup") as Control
+	var floor_label := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorLabel")
+	var has_floor := not _floor_text.is_empty()
+	if floor_group != null:
+		floor_group.visible = has_floor
+	if floor_label != null:
+		floor_label.text = _floor_text.trim_prefix("Floor ") if has_floor else ""
+
+	var seed_label := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel")
+	if seed_label != null:
+		seed_label.text = "Seed: %s" % _seed
+
+	var buffs_row := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow") as Control
+	var buffs_label := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow/BuffsLabel")
+	var buffs := get_active_buffs()
+	var has_buffs := not buffs.is_empty()
+	if buffs_row != null:
+		buffs_row.visible = has_buffs
 	if buffs_label != null:
-		var buffs := get_active_buffs()
-		buffs_label.visible = not buffs.is_empty()
-		buffs_label.text = "" if buffs.is_empty() else "Buffs: " + ", ".join(buffs)
-
-	var speed_seed_label := get_node_or_null("MarginContainer/VBoxContainer/SpeedSeedLabel")
-	if speed_seed_label != null:
-		speed_seed_label.text = "Speed: %d%% | Seed: %s" % [
-			roundi(_speed_multiplier * 100.0),
-			_seed,
-		]
-		if not _floor_text.is_empty():
-			speed_seed_label.text += " | " + _floor_text
-
-	var bag_gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearLabel")
-	if bag_gear_label != null:
-		var equipped_items: Array[String] = []
-		var slot_ids: Array = _equipment.keys()
-		slot_ids.sort()
-		for slot_id in slot_ids:
-			var item_id: String = str(_equipment[slot_id])
-			if item_id != "" and not equipped_items.has(item_id):
-				equipped_items.append(item_id)
-		var gear_text := "0" if equipped_items.is_empty() else ", ".join(equipped_items)
-		bag_gear_label.text = "Bag: %d/%d | Gear: %s" % [
-			_inventory_used,
-			_inventory_capacity,
-			gear_text,
-		]
+		buffs_label.visible = has_buffs
+		buffs_label.text = "(%d) %s" % [buffs.size(), ", ".join(buffs)] if has_buffs else ""
 
 	var attack_label := get_node_or_null(
 		"MarginContainer/VBoxContainer/AttackLabel"
@@ -633,6 +679,24 @@ func _enforce_layout_bounds() -> void:
 				var label := child as Label
 				if label.autowrap_mode != TextServer.AUTOWRAP_OFF and label.size.x < inner_width:
 					label.size.x = inner_width
+	var floor_seed_row := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow") as HBoxContainer
+	if floor_seed_row != null:
+		floor_seed_row.size.x = inner_width
+		var floor_group := floor_seed_row.get_node_or_null("FloorGroup") as Control
+		var seed_label := floor_seed_row.get_node_or_null("SeedLabel") as Label
+		if seed_label != null:
+			var floor_reserved := 56.0 if (floor_group != null and floor_group.visible) else 0.0
+			var target_seed_w := maxf(inner_width - floor_reserved, 40.0)
+			if seed_label.size.x < target_seed_w:
+				seed_label.size.x = target_seed_w
+	var buffs_row := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow") as HBoxContainer
+	if buffs_row != null:
+		buffs_row.size.x = inner_width
+		var buffs_label := buffs_row.get_node_or_null("BuffsLabel") as Label
+		if buffs_label != null:
+			var target_buffs_w := maxf(inner_width - 21.0, 40.0)
+			if buffs_label.size.x < target_buffs_w:
+				buffs_label.size.x = target_buffs_w
 
 	_fit_player_hud_height()
 	if is_inside_tree():

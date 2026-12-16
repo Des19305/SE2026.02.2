@@ -69,7 +69,7 @@ anchor_bottom = 0.0
 offset_left = 16.0
 offset_top = 16.0
 offset_right = 336.0
-offset_bottom = 136.0
+offset_bottom = 120.0
 size_flags_vertical = 0
 mouse_filter = 2
 theme_override_constants/margin_left = 10
@@ -88,44 +88,178 @@ size_flags_vertical = 0
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="HPLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=111126334]
+[node name="HPRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
 mouse_filter = 2
-text = "HP: 100 / 100"
+theme_override_constants/separation = 6
 
-[node name="HPBar" type="ProgressBar" parent="MarginContainer/VBoxContainer"]
-custom_minimum_size = Vector2(0, 12)
+[node name="HeartIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/HPRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
 layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="HPLabel" type="Label" parent="MarginContainer/VBoxContainer/HPRow" unique_id=111126334]
+layout_mode = 2
+mouse_filter = 2
+text = "100 / 100"
+
+[node name="HPBar" type="ProgressBar" parent="MarginContainer/VBoxContainer/HPRow"]
+custom_minimum_size = Vector2(100, 12)
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 4
 mouse_filter = 2
 theme_override_styles/background = SubResource("StyleBoxFlat_player_bar_bg")
 theme_override_styles/fill = SubResource("StyleBoxFlat_player_bar_fill")
 value = 100.0
 show_percentage = false
 
-[node name="CoinsLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+[node name="CoinsSpeedRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="CoinGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="CoinIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="CoinsLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.98, 0.84, 0.32, 1.0)
-text = "Coins: 0"
+text = "0"
 
-[node name="BuffsLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+[node name="SpeedGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="SpeedIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "100%"
+
+[node name="BagGearRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="BagGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="BagIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="BagLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "0/12"
+
+[node name="GearGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="ArmorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="HelmIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="GearLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "0"
+
+[node name="FloorSeedRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="FloorGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
 visible = false
 layout_mode = 2
 mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="FloorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="FloorLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = ""
+
+[node name="SeedLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+text = "Seed: —"
+autowrap_mode = 3
+
+[node name="BuffsRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="BuffIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BuffsRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="BuffsLabel" type="Label" parent="MarginContainer/VBoxContainer/BuffsRow"]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
 theme_override_colors/font_color = Color(0.56, 0.88, 0.72, 1.0)
 text = ""
-autowrap_mode = 3
-
-[node name="SpeedSeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
-mouse_filter = 2
-text = "Speed: 100% | Seed: —"
-autowrap_mode = 3
-
-[node name="BagGearLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
-mouse_filter = 2
-text = "Bag: 0/12 | Gear: 0"
 autowrap_mode = 3
 
 [node name="AttackLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587848]

@@ -13,6 +13,7 @@ signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
 signal projectile_fired(projectile: Node, direction: Vector2i)
 signal run_boons_changed()
+signal movement_speed_changed(speed_multiplier: float)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
@@ -124,18 +125,23 @@ func set_movement_speed_multiplier(source_id: String, value: float) -> Dictionar
 	if value <= 0.0 or value > 1.0:
 		return {"ok": false, "error": "speed multiplier must be greater than 0 and at most 1", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources[source_id] = value
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_movement_slow(source_id: String) -> Dictionary:
 	if source_id.is_empty():
 		return {"ok": false, "error": "source_id is empty", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources.erase(source_id)
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_all_movement_slows() -> void:
 	_movement_slow_sources.clear()
+	movement_speed_changed.emit(get_movement_speed_multiplier())
 
 
 func get_movement_speed_multiplier() -> float:
