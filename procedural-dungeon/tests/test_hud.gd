@@ -82,6 +82,8 @@ func test_initial_hud_state_uses_real_owner_getters() -> void:
 			"accessory_1": "",
 			"accessory_2": "",
 		},
+		"boss_phase": 1,
+		"boss_bar_color": hud.BOSS_PHASE1_FILL_COLOR,
 	}, "initial HUD state")
 
 
