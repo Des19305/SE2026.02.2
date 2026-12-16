@@ -11,12 +11,22 @@ const BOSS_PHASE2_TITLE_SUFFIX := " [PHASE 2]"
 const PLAYER_HUD_MARGIN_LEFT := 16.0
 const PLAYER_HUD_MARGIN_TOP := 16.0
 const PLAYER_HUD_MAX_WIDTH := 320.0
-const PLAYER_HUD_MIN_WIDTH := 220.0
+const PLAYER_HUD_MIN_WIDTH := 180.0
 const BOSS_BANNER_HALF_WIDTH := 188.0
 const HUD_SAFE_GAP := 16.0
 const HP_COLOR_HIGH := Color(0.26, 0.75, 0.41, 1.0)
 const HP_COLOR_MID := Color(0.88, 0.68, 0.22, 1.0)
 const HP_COLOR_LOW := Color(0.86, 0.25, 0.28, 1.0)
+const ICON_TOOLTIPS := {
+	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "Health (HP): Current / Max HP",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "Coins: Gold collected during this run",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon": "Move Speed: Current movement speed multiplier",
+	"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon": "Bag: Used / Total inventory slots",
+	"MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon": "Equipped Gear: Total equipped armor & gear",
+	"MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon": "Equipped Gear: Total equipped helmets & gear",
+	"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon": "Floor: Current dungeon floor / Total floors",
+	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "Active Boons: Run buffs & stat modifiers",
+}
 
 var _player: Player
 var _equipment_manager: EquipmentManager
@@ -109,6 +119,8 @@ func _process(delta: float) -> void:
 			status_dirty = true
 	if status_dirty:
 		_refresh_ui()
+	if is_inside_tree() and get_viewport() != null:
+		update_icon_tooltip(get_viewport().get_mouse_position())
 
 
 func setup(
@@ -515,6 +527,46 @@ func _apply_icons() -> void:
 		if icon_rect != null:
 			icon_rect.texture = HudIconsScript.get_icon(str(icon_bindings[node_path]))
 			icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			icon_rect.tooltip_text = str(ICON_TOOLTIPS.get(node_path, ""))
+
+
+func update_icon_tooltip(pointer_pos: Vector2) -> void:
+	var tooltip_panel := get_node_or_null("IconTooltip") as Control
+	var tooltip_label := get_node_or_null("IconTooltip/TooltipLabel") as Label
+	if tooltip_panel == null or tooltip_label == null:
+		return
+	if is_inside_tree() and get_tree().paused:
+		tooltip_panel.visible = false
+		tooltip_label.text = ""
+		return
+	for node_path in ICON_TOOLTIPS:
+		var icon_rect := get_node_or_null(node_path) as Control
+		if icon_rect == null or not icon_rect.is_visible_in_tree():
+			continue
+		var global_rect := icon_rect.get_global_rect()
+		if global_rect.grow(2.0).has_point(pointer_pos):
+			tooltip_label.text = str(ICON_TOOLTIPS[node_path])
+			tooltip_panel.visible = true
+			tooltip_panel.reset_size()
+			var target_pos := Vector2(global_rect.position.x, global_rect.end.y + 6.0)
+			if is_inside_tree() and get_viewport() != null:
+				var viewport_size := get_viewport().get_visible_rect().size
+				var panel_size := tooltip_panel.get_combined_minimum_size()
+				target_pos.x = clampf(target_pos.x, 8.0, maxf(8.0, viewport_size.x - panel_size.x - 8.0))
+				target_pos.y = clampf(target_pos.y, 8.0, maxf(8.0, viewport_size.y - panel_size.y - 8.0))
+			tooltip_panel.position = target_pos
+			return
+	tooltip_panel.visible = false
+	tooltip_label.text = ""
+
+
+func get_icon_tooltip_state() -> Dictionary:
+	var tooltip_panel := get_node_or_null("IconTooltip") as Control
+	var tooltip_label := get_node_or_null("IconTooltip/TooltipLabel") as Label
+	return {
+		"visible": tooltip_panel != null and tooltip_panel.visible,
+		"text": tooltip_label.text if tooltip_label != null else "",
+	}
 
 
 func _get_equipped_gear_count() -> int:
@@ -644,6 +696,16 @@ func _update_hp_bar_color(hp_bar: ProgressBar) -> void:
 		_hp_bar_fill_style.bg_color = HP_COLOR_LOW
 
 
+func _measure_label_width(label: Label) -> float:
+	if label == null or not label.visible or label.text.is_empty():
+		return 0.0
+	var font: Font = label.get_theme_font("font")
+	var font_size: int = label.get_theme_font_size("font_size")
+	if font == null:
+		return float(label.text.length()) * 8.0
+	return font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+
+
 func _enforce_layout_bounds() -> void:
 	var margin_container := get_node_or_null("MarginContainer") as MarginContainer
 	if margin_container == null:
@@ -655,11 +717,31 @@ func _enforce_layout_bounds() -> void:
 			viewport_width = visible_size.x
 	var boss_clear_width := viewport_width * 0.5 - BOSS_BANNER_HALF_WIDTH - HUD_SAFE_GAP - PLAYER_HUD_MARGIN_LEFT
 	var minimap_clear_width := viewport_width - 188.0 - PLAYER_HUD_MARGIN_LEFT
-	var target_width := clampf(minf(boss_clear_width, minimap_clear_width), PLAYER_HUD_MIN_WIDTH, PLAYER_HUD_MAX_WIDTH)
+	var max_allowed_width := clampf(minf(boss_clear_width, minimap_clear_width), PLAYER_HUD_MIN_WIDTH, PLAYER_HUD_MAX_WIDTH)
+
+	margin_container.custom_minimum_size = Vector2.ZERO
+	var margin_left := margin_container.get_theme_constant("margin_left")
+	var margin_right := margin_container.get_theme_constant("margin_right")
+	var h_padding := float(margin_left + margin_right)
+	var natural_width := margin_container.get_combined_minimum_size().x
+	var buffs_label := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow/BuffsLabel") as Label
+	if buffs_label != null and buffs_label.visible:
+		natural_width = maxf(natural_width, _measure_label_width(buffs_label) + 21.0 + h_padding)
+	for status_path in [
+		"MarginContainer/VBoxContainer/AttackLabel",
+		"MarginContainer/VBoxContainer/PromptLabel",
+		"MarginContainer/VBoxContainer/LootLabel",
+	]:
+		var status_label := get_node_or_null(status_path) as Label
+		if status_label != null and status_label.visible:
+			natural_width = maxf(natural_width, _measure_label_width(status_label) + h_padding)
+	var target_width := clampf(natural_width, PLAYER_HUD_MIN_WIDTH, max_allowed_width)
+
 	margin_container.anchor_left = 0.0
 	margin_container.anchor_top = 0.0
 	margin_container.anchor_right = 0.0
 	margin_container.anchor_bottom = 0.0
+	margin_container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	margin_container.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	margin_container.offset_left = PLAYER_HUD_MARGIN_LEFT
 	margin_container.offset_top = PLAYER_HUD_MARGIN_TOP
@@ -667,11 +749,10 @@ func _enforce_layout_bounds() -> void:
 	margin_container.custom_minimum_size.x = target_width
 	margin_container.size.x = target_width
 
-	var margin_left := margin_container.get_theme_constant("margin_left")
-	var margin_right := margin_container.get_theme_constant("margin_right")
-	var inner_width := maxf(target_width - float(margin_left + margin_right), 1.0)
+	var inner_width := maxf(target_width - h_padding, 1.0)
 	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if vbox != null:
+		vbox.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		vbox.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		vbox.size.x = inner_width
 		for child in vbox.get_children():
@@ -682,17 +763,9 @@ func _enforce_layout_bounds() -> void:
 	var floor_seed_row := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow") as HBoxContainer
 	if floor_seed_row != null:
 		floor_seed_row.size.x = inner_width
-		var floor_group := floor_seed_row.get_node_or_null("FloorGroup") as Control
-		var seed_label := floor_seed_row.get_node_or_null("SeedLabel") as Label
-		if seed_label != null:
-			var floor_reserved := 56.0 if (floor_group != null and floor_group.visible) else 0.0
-			var target_seed_w := maxf(inner_width - floor_reserved, 40.0)
-			if seed_label.size.x < target_seed_w:
-				seed_label.size.x = target_seed_w
 	var buffs_row := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow") as HBoxContainer
 	if buffs_row != null:
 		buffs_row.size.x = inner_width
-		var buffs_label := buffs_row.get_node_or_null("BuffsLabel") as Label
 		if buffs_label != null:
 			var target_buffs_w := maxf(inner_width - 21.0, 40.0)
 			if buffs_label.size.x < target_buffs_w:
@@ -709,7 +782,7 @@ func _fit_player_hud_height() -> void:
 		return
 	var target_width := margin_container.custom_minimum_size.x
 	if target_width <= 0.0:
-		target_width = PLAYER_HUD_MAX_WIDTH
+		target_width = PLAYER_HUD_MIN_WIDTH
 	var target_height := maxf(margin_container.get_combined_minimum_size().y, 0.0)
 	margin_container.offset_bottom = PLAYER_HUD_MARGIN_TOP + target_height
 	margin_container.size = Vector2(target_width, target_height)

@@ -12,8 +12,13 @@ const PlayerScript := preload("res://scenes/player/player.gd")
 const RoomReward := preload("res://scripts/loot/room_reward.gd")
 
 
+var _saved_paused := false
+
+
 func _spawn_main(records_dir: String) -> Main:
 	var tree := Engine.get_main_loop() as SceneTree
+	_saved_paused = tree.paused
+	tree.paused = false
 	var main := MainScene.instantiate() as Main
 	main.records_dir = records_dir
 	tree.root.add_child(main)
@@ -23,9 +28,11 @@ func _spawn_main(records_dir: String) -> Main:
 
 
 func _cleanup_main(main: Main, records_dir: String) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
 	if is_instance_valid(main):
 		main.queue_free()
-		await (Engine.get_main_loop() as SceneTree).process_frame
+		await tree.process_frame
+	tree.paused = _saved_paused
 	_remove_dir(records_dir)
 
 
@@ -65,6 +72,12 @@ func test_player_hud_icons_exist_with_pixel_textures() -> void:
 				check_eq(icon_rect.texture.get_size(), Vector2(16, 16), "%s texture should be 16x16" % icon_name)
 			check_eq(icon_rect.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "%s must use nearest filtering" % icon_name)
 			check_eq(icon_rect.mouse_filter, Control.MOUSE_FILTER_IGNORE, "%s must ignore mouse clicks" % icon_name)
+			check(not icon_rect.tooltip_text.is_empty(), "%s must define a hover description" % icon_name)
+
+	var hp_bar := hud.get_node_or_null("MarginContainer/VBoxContainer/HPRow/HPBar") as ProgressBar
+	check(hp_bar != null, "HPBar must exist")
+	if hp_bar != null:
+		check(hp_bar.size.x > 0.0 and hp_bar.size.x <= 105.0, "HPBar width (%.1f) should be shortened to ~100px" % hp_bar.size.x)
 
 	var seed_label := hud.get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel") as Label
 	check(seed_label != null, "SeedLabel must exist")
@@ -260,6 +273,8 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	check_eq(hud_margin.anchor_bottom, 0.0, "Player HUD anchor_bottom must stay 0.0")
 
 	var initial_rect: Rect2 = main.hud.get_player_hud_rect()
+	check(initial_rect.size.x > 160.0 and initial_rect.size.x < 260.0,
+		"Initial Player HUD width (%.1f) must fit its compact state tightly" % initial_rect.size.x)
 	check(initial_rect.size.y > 60.0 and initial_rect.size.y < 160.0,
 		"Initial Player HUD height (%.1f) must be compact and content-fitted" % initial_rect.size.y)
 
@@ -313,6 +328,8 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	await tree.process_frame
 	await tree.process_frame
 	var compact_rect: Rect2 = main.hud.get_player_hud_rect()
+	check(compact_rect.size.x > 160.0 and compact_rect.size.x < 260.0,
+		"Player HUD width (%.1f) must shrink back tightly after clearing boons" % compact_rect.size.x)
 	check(compact_rect.size.y > 60.0 and compact_rect.size.y < 160.0,
 		"Player HUD height (%.1f) must shrink back tightly after clearing boons" % compact_rect.size.y)
 	check(compact_rect.size.y <= hud_margin.get_combined_minimum_size().y + 1.0,
@@ -353,6 +370,8 @@ func test_player_hud_controls_ignore_mouse_clicks() -> void:
 		"MarginContainer/VBoxContainer/AttackLabel",
 		"MarginContainer/VBoxContainer/PromptLabel",
 		"MarginContainer/VBoxContainer/LootLabel",
+		"IconTooltip",
+		"IconTooltip/TooltipLabel",
 	]
 	for path in paths:
 		var ctrl := hud.get_node_or_null(path) as Control
@@ -360,3 +379,27 @@ func test_player_hud_controls_ignore_mouse_clicks() -> void:
 		if ctrl != null:
 			check_eq(ctrl.mouse_filter, Control.MOUSE_FILTER_IGNORE, "%s must ignore mouse clicks" % path)
 	hud.free()
+
+
+func test_pointing_at_hud_icon_displays_description_tooltip() -> void:
+	var records_dir := "user://test_player_hud_tooltip/%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(records_dir)
+	main.player.add_run_boon("attack_damage", 5)
+	await (Engine.get_main_loop() as SceneTree).process_frame
+
+	check_eq(main.hud.get_icon_tooltip_state()["visible"], false, "IconTooltip starts hidden")
+
+	for node_path in HUD.ICON_TOOLTIPS:
+		var icon_rect := main.hud.get_node_or_null(node_path) as Control
+		check(icon_rect != null and icon_rect.is_visible_in_tree(), "%s should be visible for tooltip check" % node_path)
+		if icon_rect != null and icon_rect.is_visible_in_tree():
+			var center := icon_rect.get_global_rect().get_center()
+			main.hud.update_icon_tooltip(center)
+			var state: Dictionary = main.hud.get_icon_tooltip_state()
+			check(state["visible"], "Pointing at %s shows IconTooltip" % node_path)
+			check_eq(state["text"], HUD.ICON_TOOLTIPS[node_path], "IconTooltip shows description for %s" % node_path)
+
+	main.hud.update_icon_tooltip(Vector2(700.0, 500.0))
+	check_eq(main.hud.get_icon_tooltip_state()["visible"], false, "Moving pointer away hides IconTooltip")
+
+	await _cleanup_main(main, records_dir)
