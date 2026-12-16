@@ -215,7 +215,7 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
@@ -700,6 +700,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	room_controller.setup(dungeon, grid, room_types)
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
+		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
@@ -752,11 +753,15 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 ## to; the crate may be one of the two side cells it clipped.
 func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
 	var candidates: Array[Vector2i] = [hit_cell]
+	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
+	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
 	if is_instance_valid(projectile) and "cell" in projectile:
 		var from: Vector2i = projectile.cell
 		candidates.append(Vector2i(hit_cell.x, from.y))
 		candidates.append(Vector2i(from.x, hit_cell.y))
 	for candidate in candidates:
+		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
+			continue
 		if damage_obstacle(candidate):
 			return
 
@@ -1256,6 +1261,18 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	if boss != null and is_instance_valid(boss) and boss.is_alive() and boss.get_cell() == target_cell:
 		return boss
 	return null
+
+
+func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if room_controller == null:
+		return true
+	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
+
+
+func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
+		return null
+	return _get_attack_target_at_cell(target_cell)
 
 
 func _get_auto_target_candidates() -> Array:
