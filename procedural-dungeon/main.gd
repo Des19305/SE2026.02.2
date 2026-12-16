@@ -217,8 +217,9 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
+	player.set_target_visibility_checker(_is_target_visible_in_fog)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	inventory_manager.can_change_items_checker = func() -> bool:
@@ -623,6 +624,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 			new_boss._damage_multiplier = get_floor_damage_multiplier()
 			new_boss._pool_damage_multiplier = get_floor_damage_multiplier()
 	room_controller.on_player_moved(player.cell)
+	_refresh_player_lock_on()
 	if is_instance_valid(hud) and hud.has_method("set_floor"):
 		hud.set_floor(current_floor, floor_count)
 	floor_changed.emit(current_floor, floor_count)
@@ -723,6 +725,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	room_controller.setup(dungeon, grid, room_types)
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
+		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
@@ -775,11 +778,15 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 ## to; the crate may be one of the two side cells it clipped.
 func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
 	var candidates: Array[Vector2i] = [hit_cell]
+	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
+	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
 	if is_instance_valid(projectile) and "cell" in projectile:
 		var from: Vector2i = projectile.cell
 		candidates.append(Vector2i(hit_cell.x, from.y))
 		candidates.append(Vector2i(from.x, hit_cell.y))
 	for candidate in candidates:
+		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
+			continue
 		if damage_obstacle(candidate):
 			return
 
@@ -857,6 +864,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 			_focus_room(room_index, ROOM_ZOOM_TIME)
 	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
+	_refresh_player_lock_on()
 
 
 func _on_room_entered(room_index: int) -> void:
@@ -883,6 +891,7 @@ func _on_room_entered(room_index: int) -> void:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+	_refresh_player_lock_on()
 
 
 func _on_room_cleared(_room_index: int) -> void:
@@ -953,6 +962,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	_camera_focus_rect = rect
 	if _camera_follow:
 		dungeon_renderer.set_view(rect, overview)
+		_refresh_player_lock_on()
 		return
 	if _camera_tween != null:
 		_camera_tween.kill()
@@ -962,6 +972,7 @@ func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> 
 	var start_follow := func() -> void:
 		dungeon_renderer.set_view(rect, overview)
 		_camera_follow = true
+		_refresh_player_lock_on()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1045,7 +1056,9 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 	if _camera_tween != null:
 		_camera_tween.kill()
 		_camera_tween = null
-	var apply_view := func() -> void: dungeon_renderer.set_view(rect, overview)
+	var apply_view := func() -> void:
+		dungeon_renderer.set_view(rect, overview)
+		_refresh_player_lock_on()
 	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1264,6 +1277,18 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	return null
 
 
+func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if room_controller == null:
+		return true
+	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
+
+
+func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
+		return null
+	return _get_attack_target_at_cell(target_cell)
+
+
 func _get_auto_target_candidates() -> Array:
 	var candidates: Array = []
 	for target in _combat_targets_by_cell.values():
@@ -1275,6 +1300,33 @@ func _get_auto_target_candidates() -> Array:
 	if boss != null and is_instance_valid(boss) and boss.is_alive():
 		candidates.append(boss)
 	return candidates
+
+
+func _refresh_player_lock_on() -> void:
+	if player != null and is_instance_valid(player):
+		player.update_aim()
+		player.queue_redraw()
+
+
+func _is_target_visible_in_fog(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if target is CanvasItem and not (target as CanvasItem).visible:
+		return false
+	if dungeon_renderer == null:
+		return true
+	var target_cell := Vector2i(-1, -1)
+	if target.has_method("get_cell"):
+		var val: Variant = target.get_cell()
+		if val is Vector2i:
+			target_cell = val
+	elif "cell" in target:
+		var prop: Variant = target.get("cell")
+		if prop is Vector2i:
+			target_cell = prop
+	if target_cell == Vector2i(-1, -1):
+		return false
+	return dungeon_renderer.is_cell_visible_in_fog(target_cell)
 
 
 func get_combat_group() -> Array:
