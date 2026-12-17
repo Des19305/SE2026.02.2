@@ -1505,18 +1505,19 @@ func get_boss_minions() -> Array:
 func _on_boss_summon_minions_requested(
 	spawn_cells: Array[Vector2i],
 	seed_value: int,
-	boss_node: Node
+	boss_node: Boss
 ) -> void:
-	if dungeon_grid == null or dungeon_renderer == null:
+	if dungeon_grid == null or dungeon_renderer == null or room_controller == null:
 		return
-	if boss_node == null or not is_instance_valid(boss_node):
-		return
-	if boss_node.has_method("is_alive") and not bool(boss_node.is_alive()):
+	if not is_instance_valid(boss_node) or not boss_node.is_alive():
 		return
 
-	var boss_room_idx: int = (
-		room_controller.room_at(boss_node.get_cell()) if room_controller != null else -1
-	)
+	var boss_room_bounds := boss_node.get_room_bounds()
+	if not boss_room_bounds.has_area():
+		return
+	var boss_room_idx: int = room_controller.room_at(boss_room_bounds.position)
+	if boss_room_idx < 0:
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 1
 	var minion_pool: Array[EnemyScript.Archetype] = [
@@ -1530,11 +1531,7 @@ func _on_boss_summon_minions_requested(
 			candidate_cells.append(c)
 
 	if candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
-		var fallback_rect: Rect2i = (
-			room_controller.get_room_rect(boss_room_idx)
-			if boss_room_idx >= 0 and room_controller != null
-			else Rect2i(boss_node.get_cell() - Vector2i(6, 4), Vector2i(13, 9))
-		)
+		var fallback_rect: Rect2i = room_controller.get_room_rect(boss_room_idx)
 		var extra: Array[Vector2i] = []
 		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
 			for x in range(maxi(fallback_rect.position.x, 0), mini(fallback_rect.end.x, dungeon_grid.width)):
@@ -1560,6 +1557,8 @@ func _on_boss_summon_minions_requested(
 	for spawn_cell in candidate_cells:
 		if spawned_count >= BossScript.BOSS_PHASE2_MINION_COUNT:
 			break
+		if room_controller.room_at(spawn_cell) != boss_room_idx:
+			continue
 		if not dungeon_grid.is_walkable(spawn_cell):
 			continue
 		if player != null and spawn_cell == player.cell:
@@ -1583,7 +1582,7 @@ func _on_boss_summon_minions_requested(
 			minion._damage_multiplier *= get_floor_damage_multiplier()
 			minion._pool_damage_multiplier *= get_floor_damage_multiplier()
 		_boss_minions.append(minion)
-		if is_room_grid_run() and room_controller != null and boss_room_idx >= 0:
+		if is_room_grid_run():
 			if room_controller.get_state(boss_room_idx) == RoomControllerScript.State.IN_COMBAT:
 				minion.show()
 				minion.process_mode = Node.PROCESS_MODE_INHERIT

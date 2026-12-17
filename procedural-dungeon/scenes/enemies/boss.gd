@@ -69,7 +69,6 @@ var _charge_direction: Vector2i = Vector2i.ZERO
 var _is_telegraphing_charge: bool = false
 var _is_charging: bool = false
 var _charge_hit_player: bool = false
-var _charge_overlapping: bool = false
 var _resolving_ability_hit: bool = false
 
 
@@ -105,7 +104,6 @@ func setup(
 		_is_telegraphing_charge = false
 		_is_charging = false
 		_charge_hit_player = false
-		_charge_overlapping = false
 		_resolving_ability_hit = false
 		if _current_hp > 0 and _current_hp * 2 < _max_hp:
 			_phase_two = true
@@ -287,17 +285,13 @@ func _compute_minion_summon_seed() -> int:
 
 func _select_minion_spawn_cells(count: int, seed_value: int) -> Array[Vector2i]:
 	var chosen: Array[Vector2i] = []
-	if grid == null or count <= 0:
+	if grid == null or count <= 0 or not _room_bounds.has_area():
 		return chosen
 
-	var search_rect: Rect2i = _room_bounds
-	if search_rect.size == Vector2i.ZERO:
-		search_rect = Rect2i(cell - Vector2i(6, 4), Vector2i(13, 9))
-
-	var min_x: int = maxi(search_rect.position.x, 0)
-	var min_y: int = maxi(search_rect.position.y, 0)
-	var max_x: int = mini(search_rect.end.x, grid.width)
-	var max_y: int = mini(search_rect.end.y, grid.height)
+	var min_x: int = maxi(_room_bounds.position.x, 0)
+	var min_y: int = maxi(_room_bounds.position.y, 0)
+	var max_x: int = mini(_room_bounds.end.x, grid.width)
+	var max_y: int = mini(_room_bounds.end.y, grid.height)
 
 	var player_cell := Vector2i(-999, -999)
 	if _player != null and is_instance_valid(_player):
@@ -314,19 +308,6 @@ func _select_minion_spawn_cells(count: int, seed_value: int) -> Array[Vector2i]:
 			if _occupancy_checker.is_valid() and bool(_occupancy_checker.call(candidate)):
 				continue
 			candidates.append(candidate)
-
-	if candidates.size() < count and _room_bounds.size != Vector2i.ZERO:
-		# Fallback inside a wider radius if the room rect had few free tiles.
-		for y in range(maxi(cell.y - 4, 0), mini(cell.y + 5, grid.height)):
-			for x in range(maxi(cell.x - 6, 0), mini(cell.x + 7, grid.width)):
-				var candidate := Vector2i(x, y)
-				if candidate == cell or candidate == player_cell or candidates.has(candidate):
-					continue
-				if not grid.is_walkable(candidate):
-					continue
-				if _occupancy_checker.is_valid() and bool(_occupancy_checker.call(candidate)):
-					continue
-				candidates.append(candidate)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
@@ -441,7 +422,6 @@ func step_ai(
 			_is_telegraphing_charge = false
 			_is_charging = true
 			_charge_hit_player = false
-			_charge_overlapping = false
 			_move_cooldown = 0.0
 			charge_started.emit(_charge_direction)
 			queue_redraw()
@@ -527,7 +507,6 @@ func start_ground_slam(target_cell: Vector2i) -> bool:
 	_is_telegraphing_charge = false
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO
-	_charge_overlapping = false
 	_charge_hit_player = false
 	_update_facing(target_cell)
 	queue_redraw()
@@ -604,7 +583,6 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 	_is_telegraphing_ranged = false
 	_is_charging = false
 	_charge_hit_player = false
-	_charge_overlapping = false
 	_set_facing(dir)
 	queue_redraw()
 	charge_telegraph_started.emit(dir, get_charge_telegraph_path())
@@ -646,14 +624,10 @@ func _step_room_charge(
 	if has_player and not _charge_hit_player and (next_cell == player_cell or cell == player_cell):
 		_try_deal_charge_contact_damage(target_player, combat_manager_override)
 
-	if not _is_charge_cell_passable(next_cell):
+	if not _is_charge_cell_passable(next_cell) or _is_cell_occupied(next_cell, occ_checker):
 		_finish_room_charge(target_player, occ_checker)
 		return
 
-	_charge_overlapping = (
-		(has_player and next_cell == player_cell)
-		or _is_cell_occupied(next_cell, occ_checker)
-	)
 	var old_cell := cell
 	cell = next_cell
 	_set_facing(_charge_direction)
@@ -713,7 +687,6 @@ func _finish_room_charge(target_player: Node, occ_checker: Callable) -> void:
 					moved.emit(old_cell, cell)
 					break
 				candidate += back
-	_charge_overlapping = false
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO
 	_charge_cooldown = get_effective_charge_cooldown()

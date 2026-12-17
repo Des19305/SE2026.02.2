@@ -1134,6 +1134,48 @@ func test_boss_phase_two_summons_two_seeded_minions_deterministically() -> void:
 	_remove_dir(records_b)
 
 
+func test_boss_phase_two_summons_only_in_its_room_when_space_is_limited() -> void:
+	var boss_cell := Vector2i(3, 3)
+	var free_cell := Vector2i(4, 3)
+	var corridor_cell := Vector2i(5, 3)
+	var other_room_cell := Vector2i(6, 3)
+	var grid := _create_open_boss_test_grid(10, 7, Vector2i(2, 1), boss_cell)
+	var main := Main.new()
+	main.dungeon_grid = grid
+	main.dungeon_renderer = DungeonRenderer.new()
+	main.add_child(main.dungeon_renderer)
+	main.room_controller = RoomControllerScript.new()
+	var rooms := [
+		{"position": boss_cell, "size": Vector2i(2, 1)},
+		{"position": other_room_cell, "size": Vector2i(2, 1)},
+	]
+	main.room_controller.setup({"rooms": rooms, "doors": []}, grid, [0, 0])
+	var boss_actor: Boss = main.spawn_boss(boss_cell, BossScript.BOSS_MAX_HP, 123)["boss"]
+	var requested_cells: Array[Vector2i] = []
+	boss_actor.summon_minions_requested.connect(
+		func(cells: Array[Vector2i], _seed_value: int) -> void: requested_cells.append_array(cells)
+	)
+
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1)
+	check_eq(requested_cells, [free_cell], "Boss must request only the free cell inside its room")
+	var minions: Array = main.get_boss_minions()
+	check_eq(minions.size(), 1, "Phase 2 must summon fewer minions when space runs out")
+	check(minions.has(main._get_attack_target_at_cell(free_cell)), "Minion must occupy the free cell")
+
+	var outside_cells: Array[Vector2i] = [corridor_cell, other_room_cell]
+	boss_actor.summon_minions_requested.emit(outside_cells, 123)
+	check_eq(main.get_boss_minions().size(), 1, "Main must reject spawn requests outside the Boss room")
+	check_eq(main._get_attack_target_at_cell(corridor_cell), null, "Corridor must remain empty")
+	check_eq(main._get_attack_target_at_cell(other_room_cell), null, "Other room must remain empty")
+	check_eq(main.room_controller.get_living_enemy_count(0), 2, "Boss room must track only Boss and its in-room minion")
+
+	boss_actor.cell = other_room_cell + Vector2i.RIGHT
+	boss_actor.summon_minions_requested.emit(outside_cells, 123)
+	check_eq(main.get_boss_minions().size(), 1, "Leaving the room must not change the Boss's summon room")
+
+	main.free()
+
+
 func test_boss_hp_tuned_for_45_to_90s_encounter() -> void:
 	const PlayerScript := preload("res://scenes/player/player.gd")
 	var baseline_dps: float = float(PlayerScript.BASE_ATTACK_DAMAGE) / PlayerScript.ATTACK_INTERVAL
@@ -1148,7 +1190,7 @@ func test_boss_hp_tuned_for_45_to_90s_encounter() -> void:
 	)
 
 
-func test_boss_finish_room_charge_rechecks_live_occupancy_and_syncs_visual_position() -> void:
+func test_boss_room_charge_stops_before_a_cell_occupied_during_telegraph() -> void:
 	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 	const PlayerScript := preload("res://scenes/player/player.gd")
 
@@ -1158,7 +1200,7 @@ func test_boss_finish_room_charge_rechecks_live_occupancy_and_syncs_visual_posit
 	player.setup(grid)
 	player.set_fixed_tick_managed(true)
 
-	var occupied: Dictionary = {Vector2i(8, 3): true}
+	var occupied: Dictionary = {}
 	var occ_checker := func(c: Vector2i) -> bool: return occupied.has(c)
 
 	var boss_actor := BossScript.new()
@@ -1166,31 +1208,36 @@ func test_boss_finish_room_charge_rechecks_live_occupancy_and_syncs_visual_posit
 	boss_actor.setup_ai(player, combat, occ_checker)
 	boss_actor.set_fixed_tick_managed(true)
 
-	# Case A: Entity leaves (8, 3) after Boss steps onto it, before charge ends at wall (9, 3).
+	var moved_cells: Array[Vector2i] = []
+	var charge_stops: Array[Vector2i] = []
+	boss_actor.moved.connect(func(_from: Vector2i, to: Vector2i) -> void: moved_cells.append(to))
+	boss_actor.charge_finished.connect(func(stop_cell: Vector2i) -> void: charge_stops.append(stop_cell))
+
 	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right should start")
+	occupied[Vector2i(5, 3)] = true
 	var telegraph_ticks: int = ceili(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION * 60.0)
 	for _i in range(telegraph_ticks):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 
 	var safety := 0
-	while boss_actor.is_charging() and boss_actor.get_cell() != Vector2i(8, 3) and safety < 120:
-		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-		safety += 1
-	check_eq(boss_actor.get_cell(), Vector2i(8, 3), "Boss should reach (8, 3) while occupied")
-	# Occupant moves away before the wall-collision tick.
-	occupied.clear()
 	while boss_actor.is_charging() and safety < 120:
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 		safety += 1
-	check(not boss_actor.is_charging(), "Charge must stop at wall (9, 3)")
-	check_eq(boss_actor.get_cell(), Vector2i(8, 3), "Boss must stay at (8, 3) when occupant vacated before stop tick")
+	check(not boss_actor.is_charging(), "Charge must finish on contact with the occupant")
+	check_eq(boss_actor.get_cell(), Vector2i(4, 3), "Boss must stop on the cell before the occupant")
+	check_eq(moved_cells, [Vector2i(3, 3), Vector2i(4, 3)], "Charge must never enter or pass the occupied cell")
+	check_eq(charge_stops, [Vector2i(4, 3)], "Charge must emit its stop cell once")
 
-	# Case B: Cell (1, 3) stays occupied when charge ends at left wall (0, 3) -> settles to (2, 3) and syncs visual.
-	occupied[Vector2i(1, 3)] = true
+	# An occupant entering the Boss's current cell before a wall collision still triggers settling.
+	occupied.clear()
 	check(boss_actor.start_room_charge(Vector2i.LEFT), "Charge left should start")
 	for _i in range(telegraph_ticks):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	safety = 0
+	while boss_actor.is_charging() and boss_actor.get_cell() != Vector2i(1, 3) and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	occupied[Vector2i(1, 3)] = true
 	while boss_actor.is_charging() and safety < 120:
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 		safety += 1
