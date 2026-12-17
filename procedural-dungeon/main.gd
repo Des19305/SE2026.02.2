@@ -39,6 +39,7 @@ const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
+const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
@@ -58,6 +59,7 @@ var _combat_group: Array = []
 var _combat_end_timer: float = 0.0
 var _combat_end_countdown_active: bool = false
 var _clearing_combat_targets: bool = false
+var _damage_numbers: Array = []
 var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
@@ -74,7 +76,7 @@ var minimap: MinimapScript
 ## Sound effects and room-clear rewards (Issue #69).
 var sound_manager
 var room_reward_manager
-## Damage numbers, death fade and dust (child of the renderer, above the actors).
+## Death fade and dust above the actors.
 var hit_effects
 ## Camera shake; its offset goes on the camera each frame (visual only).
 var screen_shake
@@ -83,9 +85,14 @@ var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
 var _boss_victory_recorded := false
+var _pending_run_result := {}
 var _pending_boss_victory_retry := false
 var _boss_victory_retry_timer: float = 0.0
 const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
+var play_time_seconds: float = 0.0
+var enemies_defeated: int = 0
+var items_collected: int = 0
+var _counted_enemy_death_ids: Dictionary = {}
 ## Room & Map state of the current run (rebuilt on every run start).
 var room_controller = null
 var room_types: Array = []
@@ -99,11 +106,15 @@ var _obstacle_at: Dictionary = {}
 var spike_traps: SpikeTraps
 ## room index -> Array of enemies, kept dormant until the player enters the room.
 var _enemies_by_room: Dictionary = {}
+## room index -> {"phase": int, "wave1_remaining": int, "wave2_remaining": int}
+var _wave_states_by_room: Dictionary = {}
+var _wave_run_seed: int = 0
 var _camera_tween: Tween = null
 var _room_grid_run := false
-## Room the camera is zoomed into; -1 while showing a doorway or the floor.
+## Room used for the follow view's fog; -1 in a passage or floor overview.
 var _camera_room := -1
 var _camera_focus_rect := Rect2i()
+var _follow_view_overview := false
 var _overview_held := false
 ## True once the camera is zoomed in on the player and following them.
 var _camera_follow := false
@@ -123,6 +134,7 @@ var records_dir := "user://runs"
 const HOTBAR_RESERVED_HEIGHT := 115.0
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
+const WAVE_RNG_SALT: int = 3_578_569
 const FIXED_TICK_HZ: float = 60.0
 const FIXED_TICK_SECONDS: float = 1.0 / FIXED_TICK_HZ
 const MAX_FIXED_STEPS_PER_FRAME: int = 10
@@ -133,11 +145,16 @@ var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
 var _replay_inputs_by_tick: Array = []
-## Chest actions of the replayed record, applied at the start of their tick.
+## Actions of the replayed record, applied at the start of their tick.
 var _replay_actions: Array = []
+var _next_replay_action := 0
+var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
+var _dash_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
+var _live_input_override_dash: bool = false
+var _live_input_override_aim: Vector2i = Vector2i.ZERO
 
 ## Config of the run started when the game opens: the room-by-room floor of
 ## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
@@ -196,6 +213,8 @@ const STARTUP_RUN_CONFIG := {
 
 
 func _ready() -> void:
+	PlayerScript.ensure_attack_input_action()
+	PlayerScript.ensure_dash_input_action()
 	run_manager = RunManagerScript.new()
 	run_manager.records_dir = records_dir
 	add_child(run_manager)
@@ -223,23 +242,27 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
+	player.set_target_visibility_checker(_is_target_in_explored_area)
+	player.set_reticle_visibility_checker(dungeon_renderer.is_cell_visible_in_fog)
 
 	hit_effects = HitEffectsScript.new()
 	hit_effects.name = "HitEffects"
 	dungeon_renderer.add_child(hit_effects)
 	screen_shake = ScreenShakeScript.new()
-	combat_manager.attack_resolved.connect(_on_attack_resolved_effects)
-	player.damaged.connect(_on_player_damaged)
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
+	inventory_manager.can_change_items_checker = func() -> bool:
+		return not _replay_mode or _applying_replay_action
+	inventory_manager.action_done.connect(_on_run_action_done)
 	equipment_manager = EquipmentManagerScript.new(
 		item_database,
 		inventory_manager,
 		run_manager,
 		player
 	)
+	equipment_manager.action_done.connect(_on_run_action_done)
 	player_run_reset = PlayerRunResetScript.new(player, run_manager)
 	hud = HUDScene.instantiate()
 	add_child(hud)
@@ -256,6 +279,7 @@ func _ready() -> void:
 	run_manager.run_ended.connect(_on_run_ended)
 	run_manager.floor_started.connect(_on_floor_started)
 	player.died.connect(_on_player_died)
+	player.damaged.connect(_on_player_damaged)
 	player.moved.connect(_on_player_moved)
 	player.projectile_fired.connect(_on_player_projectile_fired)
 
@@ -274,15 +298,20 @@ func _ready() -> void:
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
+	hotbar_ui.can_use_checker = func() -> bool:
+		return inventory_manager.can_change_items() and not chest_loot_ui.is_chest_open() \
+			and not result_popup.visible
+	hotbar_ui.action_done.connect(_on_run_action_done)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 	inventory_ui.set_can_open_checker(
 		func() -> bool:
-			return not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open()
+			return not _replay_mode and (not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open())
 	)
 
 	result_popup = ResultPopupScene.instantiate()
 	ui_layer.add_child(result_popup)
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
+	result_popup.retry_save_requested.connect(_save_pending_run_result)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
 	sound_manager = SoundManagerScript.new()
@@ -294,8 +323,11 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	room_reward_manager.equipment_collected.connect(_on_equipment_collected)
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
 	room_reward_manager.inventory_manager = inventory_manager
+	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
+		hud.bind_reward_manager(room_reward_manager)
 	var reward_layer := CanvasLayer.new()
 	reward_layer.name = "RewardStatusUI"
 	add_child(reward_layer)
@@ -315,7 +347,7 @@ func _ready() -> void:
 	chest_loot_ui.player = player
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
-	chest_loot_ui.action_done.connect(_on_chest_action_done)
+	chest_loot_ui.action_done.connect(_on_run_action_done)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -334,6 +366,17 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing E itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
+	if not _pending_run_result.is_empty():
+		return
+	if event is InputEventMouseButton:
+		var mouse_event := event as InputEventMouseButton
+		if mouse_event.button_index == MOUSE_BUTTON_RIGHT \
+				and mouse_event.pressed \
+				and not mouse_event.echo \
+				and not _replay_mode:
+			_dash_pressed_pending = true
+			get_viewport().set_input_as_handled()
+			return
 	if not (event is InputEventKey):
 		if event.is_action_pressed("attack") and not _replay_mode:
 			_attack_pressed_pending = true
@@ -364,7 +407,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 			return
 		try_interact_with_chest()
-	elif key_event.keycode == KEY_T:
+	elif key_event.keycode == KEY_T and _can_toggle_test_target():
 		get_viewport().set_input_as_handled()
 		toggle_test_target_in_front()
 	elif sound_manager != null and key_event.keycode in [KEY_N, KEY_MINUS, KEY_EQUAL]:
@@ -379,6 +422,15 @@ func _on_reward_collected(kind: int, _amount: int) -> void:
 	if sound_manager != null:
 		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
 		sound_manager.play("heal" if heals else "coin")
+	if kind in [
+		RoomRewardManagerScript.RoomReward.Kind.HEART,
+		RoomRewardManagerScript.RoomReward.Kind.POTION,
+	]:
+		items_collected += 1
+
+
+func _on_equipment_collected(_item_id: String) -> void:
+	items_collected += 1
 
 
 func _process(delta: float) -> void:
@@ -400,8 +452,17 @@ func _process(delta: float) -> void:
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
 func advance_fixed_tick() -> void:
+	if not _pending_run_result.is_empty():
+		# Keep the completed input timeline fixed while storage is unavailable.
+		_advance_boss_victory_retry(FIXED_TICK_SECONDS)
+		return
+	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
+		play_time_seconds += FIXED_TICK_SECONDS
+
 	var movement := Vector2i.ZERO
 	var attack_pressed := false
+	var dash_pressed := false
+	var aim_dir := Vector2i.ZERO
 
 	if _replay_mode:
 		if current_tick >= 0 and current_tick < _replay_inputs_by_tick.size():
@@ -416,17 +477,35 @@ func advance_fixed_tick() -> void:
 				elif move_value is Vector2i:
 					movement = move_value as Vector2i
 				attack_pressed = bool(recorded.get("attack", false))
+				dash_pressed = bool(recorded.get("dash", false))
+				var aim_value: Variant = recorded.get("aim", {})
+				if aim_value is Dictionary:
+					aim_dir = Vector2i(
+						int(aim_value.get("x", 0)),
+						int(aim_value.get("y", 0))
+					)
+				elif aim_value is Vector2i:
+					aim_dir = aim_value as Vector2i
 	else:
 		if _live_input_override_active:
 			movement = _live_input_override_direction
+			dash_pressed = _live_input_override_dash
+			_live_input_override_dash = false
+			aim_dir = _live_input_override_aim
 		else:
 			var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
 			var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
 			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
-		attack_pressed = _attack_pressed_pending
+		if _live_input_override_active:
+			attack_pressed = _attack_pressed_pending
+		else:
+			attack_pressed = _attack_pressed_pending or Input.is_action_pressed("attack")
 		_attack_pressed_pending = false
+		if not _live_input_override_active:
+			dash_pressed = _dash_pressed_pending
+			_dash_pressed_pending = false
 
 	if run_manager != null:
 		run_manager.record_input(
@@ -434,6 +513,8 @@ func advance_fixed_tick() -> void:
 			{
 				"move": {"x": movement.x, "y": movement.y},
 				"attack": attack_pressed,
+				"dash": dash_pressed,
+				"aim": {"x": aim_dir.x, "y": aim_dir.y},
 			}
 		)
 
@@ -441,13 +522,20 @@ func advance_fixed_tick() -> void:
 		_apply_replay_actions(current_tick)
 
 	if player != null and is_instance_valid(player):
-		player.step_tick(FIXED_TICK_SECONDS, movement, attack_pressed)
+		player.step_tick(
+			FIXED_TICK_SECONDS,
+			movement,
+			attack_pressed,
+			dash_pressed,
+			aim_dir
+		)
 		if spike_traps != null:
 			spike_traps.step_tick(current_tick, player)
 
 	if is_inside_tree():
+		# The SceneTree group can also contain shots from other runs.
 		for projectile in get_tree().get_nodes_in_group("projectiles"):
-			if is_instance_valid(projectile) and projectile.has_method("step_tick"):
+			if is_ancestor_of(projectile) and projectile.has_method("step_tick"):
 				projectile.step_tick(FIXED_TICK_SECONDS)
 
 	if is_inside_tree():
@@ -455,23 +543,52 @@ func advance_fixed_tick() -> void:
 			if is_instance_valid(pool) and pool.has_method("step_tick"):
 				pool.step_tick(FIXED_TICK_SECONDS)
 
-	var enemy_targets: Array = _combat_targets_by_cell.values().duplicate()
-	enemy_targets.append_array(_overlapping_enemies.keys())
+	var enemy_targets: Array = []
+	var enemy_target_ids: Dictionary = {}
+	for target in _combat_targets_by_cell.values():
+		if is_instance_valid(target) and target.has_method("step_tick"):
+			var target_id: int = target.get_instance_id()
+			if not enemy_target_ids.has(target_id):
+				enemy_target_ids[target_id] = true
+				enemy_targets.append(target)
+	# Registry anomalies must not remove a living enemy from fixed-tick AI.
+	# The combat group is an ownership fallback for targets temporarily absent
+	# from _combat_targets_by_cell.
+	for target in _combat_group:
+		if is_instance_valid(target) and target.has_method("step_tick"):
+			var target_id: int = target.get_instance_id()
+			if not enemy_target_ids.has(target_id):
+				enemy_target_ids[target_id] = true
+				enemy_targets.append(target)
+	# Room arrays cover living enemies while a room/occupancy registry is in
+	# transition. Dormant enemies are skipped by process mode.
+	for room_enemies in _enemies_by_room.values():
+		for target in room_enemies:
+			if is_instance_valid(target) and target.has_method("step_tick"):
+				if target.process_mode != Node.PROCESS_MODE_DISABLED:
+					var target_id: int = target.get_instance_id()
+					if not enemy_target_ids.has(target_id):
+						enemy_target_ids[target_id] = true
+						enemy_targets.append(target)
+	# An overlapping Rusher can also be outside the room and combat registries.
+	for target in _overlapping_enemies:
+		if is_instance_valid(target) and not enemy_target_ids.has(target.get_instance_id()):
+			enemy_targets.append(target)
+	# Bosses can already be listed in the room or combat group.
+	if is_instance_valid(boss) and not enemy_target_ids.has(boss.get_instance_id()):
+		enemy_targets.append(boss)
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
 				enemy_target.step_tick(FIXED_TICK_SECONDS)
-	if is_instance_valid(boss) and boss.has_method("step_tick"):
-		if boss.process_mode != Node.PROCESS_MODE_DISABLED:
-			boss.step_tick(FIXED_TICK_SECONDS)
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
-	_advance_boss_victory_retry(FIXED_TICK_SECONDS)
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
 	if _descend_pending:
 		descend_stairs()
 
+	_retry_pending_room_waves()
 	tick_counter += 1
 	current_tick = tick_counter
 
@@ -504,22 +621,36 @@ func get_fixed_tick_state() -> Dictionary:
 
 
 ## Scripted input helper used by tests and replay setup.
-func set_tick_input(direction: Vector2i, attack_pressed: bool = false) -> void:
+func set_tick_input(
+	direction: Vector2i,
+	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO
+) -> void:
 	_live_input_override_active = true
 	_live_input_override_direction = direction
 	_attack_pressed_pending = attack_pressed
+	_live_input_override_dash = dash_pressed
+	_live_input_override_aim = Vector2i(
+		clampi(aim_dir.x, -1, 1),
+		clampi(aim_dir.y, -1, 1)
+	)
 
 
 func clear_tick_input() -> void:
 	_live_input_override_active = false
 	_live_input_override_direction = Vector2i.ZERO
 	_attack_pressed_pending = false
+	_live_input_override_dash = false
+	_live_input_override_aim = Vector2i.ZERO
+	_dash_pressed_pending = false
 
 
 func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
 	_replay_actions = actions.duplicate(true)
+	_next_replay_action = 0
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -527,7 +658,7 @@ func _advance_boss_victory_retry(delta: float) -> void:
 		return
 	_boss_victory_retry_timer -= delta
 	if _boss_victory_retry_timer <= 0.0:
-		_try_record_boss_victory()
+		_save_pending_run_result()
 
 
 func advance_combat_timer(delta: float) -> void:
@@ -542,11 +673,28 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	_pending_run_result.clear()
+	clear_tick_input()
+	_replay_mode = not run_manager.replay_source_record.is_empty()
+	if _replay_mode:
+		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
+	else:
+		_replay_inputs_by_tick.clear()
+		_replay_actions.clear()
+		_next_replay_action = 0
+	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		inventory_ui.close_inventory()
+	if is_instance_valid(hotbar_ui):
+		hotbar_ui.reset_slots()
 	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
 		chest_loot_ui.close_chest()
 	if is_instance_valid(result_popup):
 		result_popup.hide_result()
 
+	play_time_seconds = 0.0
+	enemies_defeated = 0
+	items_collected = 0
+	_counted_enemy_death_ids.clear()
 	tick_counter = 0
 	current_tick = 0
 	_tick_accumulator = 0.0
@@ -554,6 +702,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_attack_pressed_pending = false
 	current_floor = 1
 	floor_count = run_manager.get_floor_count() if run_manager != null else 1
+	player.set_facing_direction(PlayerScript.DEFAULT_FACING_DIRECTION)
 	_load_floor(run_seed, dungeon, false)
 
 
@@ -578,6 +727,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_descend_pending = false
 	_clear_staircase()
 	_clear_projectiles()
+	_clear_damage_numbers()
 	var conversion: Dictionary = DungeonGridScript.from_dungeon(dungeon)
 	if not conversion["ok"]:
 		return
@@ -600,11 +750,16 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_update_chest_prompt()
+	_cancel_camera_tween()
+	_camera_follow = false
+	_camera_room = -1
+	_camera_focus_rect = Rect2i()
+	_overview_held = false
 	if is_room_grid_run():
-		# Intro: show the whole floor, then zoom into the start room.
-		_overview_held = false
+		# Intro: show the whole floor, then zoom in on the player.
 		_focus_floor(0.0)
-		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
+		_focus_room(room_controller.room_at(player.cell))
+		_start_follow(ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
 	else:
 		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
@@ -618,6 +773,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 			new_boss._damage_multiplier = get_floor_damage_multiplier()
 			new_boss._pool_damage_multiplier = get_floor_damage_multiplier()
 	room_controller.on_player_moved(player.cell)
+	_refresh_player_lock_on()
 	if is_instance_valid(hud) and hud.has_method("set_floor"):
 		hud.set_floor(current_floor, floor_count)
 	floor_changed.emit(current_floor, floor_count)
@@ -670,9 +826,8 @@ func _clear_staircase() -> void:
 
 
 ## Takes the stairs: RunManager generates the next floor and floor_started
-## rebuilds the world. If that floor cannot be generated, the run ends as a
-## victory instead of leaving the player stuck. Returns start_next_floor()'s
-## result (ok = false when there are no stairs).
+## rebuilds the world. A generation failure ends the run with the floor error.
+## Returns start_next_floor()'s result (ok = false when there are no stairs).
 func descend_stairs() -> Dictionary:
 	_descend_pending = false
 	if not is_instance_valid(staircase) or _player_defeat_handled:
@@ -682,7 +837,7 @@ func descend_stairs() -> Dictionary:
 	var result: Dictionary = run_manager.start_next_floor()
 	if not bool(result.get("ok", false)):
 		_clear_staircase()
-		_try_record_boss_victory()
+		_finish_run(false, "Floor %d failed: %s" % [current_floor + 1, result["error"]])
 	return result
 
 
@@ -690,7 +845,7 @@ func _clear_projectiles() -> void:
 	if not is_inside_tree():
 		return
 	for projectile in get_tree().get_nodes_in_group("projectiles"):
-		if is_instance_valid(projectile):
+		if is_ancestor_of(projectile):
 			projectile.remove_from_group("projectiles")
 			projectile.queue_free()
 
@@ -703,21 +858,27 @@ func set_floor_overview(held: bool) -> void:
 	if held:
 		_camera_room = -1
 		_focus_floor(ROOM_ZOOM_TIME)
-	elif room_controller.room_at(player.cell) != -1:
-		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME)
 	else:
-		_focus_doorway(player.cell)
+		var room_index: int = room_controller.room_at(player.cell)
+		if room_index != -1:
+			_focus_room(room_index)
+			_start_follow(ROOM_ZOOM_TIME)
+		else:
+			_focus_doorway(player.cell)
+			_start_follow(DOORWAY_ZOOM_TIME)
 
 
 ## Builds room types and the RoomController for a new run.
 func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_coins: bool = false) -> void:
 	_enemies_by_room.clear()
+	_wave_run_seed = run_seed
 	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
 	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
 	room_controller = RoomControllerScript.new()
 	room_controller.setup(dungeon, grid, room_types)
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
+		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
 	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
@@ -770,11 +931,15 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 ## to; the crate may be one of the two side cells it clipped.
 func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
 	var candidates: Array[Vector2i] = [hit_cell]
+	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
+	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
 	if is_instance_valid(projectile) and "cell" in projectile:
 		var from: Vector2i = projectile.cell
 		candidates.append(Vector2i(hit_cell.x, from.y))
 		candidates.append(Vector2i(from.x, hit_cell.y))
 	for candidate in candidates:
+		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
+			continue
 		if damage_obstacle(candidate):
 			return
 
@@ -844,17 +1009,24 @@ func _on_player_moved(cell: Vector2i) -> void:
 		_set_room_lock_aggro(new_room, true, true)
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+	_refresh_player_lock_on()
 	if not is_room_grid_run() or _overview_held:
 		return
 	var room_index: int = room_controller.room_at(cell)
 	if room_index != -1:
 		if room_index != _camera_room:
-			_focus_room(room_index, ROOM_ZOOM_TIME)
+			_focus_room(room_index)
 	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
 
 
 func _on_room_entered(room_index: int) -> void:
+	# RoomController emits room_entered before it evaluates living enemy count.
+	# Hold and spawn Wave 1 here, so the room cannot be marked CLEARED in the
+	# same synchronous on_player_moved() call.
+	if _is_wave_combat_room(room_index):
+		_start_room_wave(room_index)
+
 	# Reveal living enemies alongside their activation.
 	for enemy in _enemies_by_room.get(room_index, []):
 		if is_instance_valid(enemy) and enemy.is_alive():
@@ -865,10 +1037,20 @@ func _on_room_entered(room_index: int) -> void:
 			and player != null \
 			and is_instance_valid(player):
 		_set_room_lock_aggro(room_index, true, true)
+	if (
+		boss != null
+		and is_instance_valid(boss)
+		and boss.is_alive()
+		and room_controller != null
+		and room_controller.room_at(boss.get_cell()) == room_index
+	):
+		if hud != null and hud.has_method("show_boss_health_bar"):
+			hud.show_boss_health_bar()
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+	_refresh_player_lock_on()
 
 
 func _on_room_cleared(_room_index: int) -> void:
@@ -904,63 +1086,67 @@ func _set_room_lock_aggro(
 			enemy.set_room_lock_aggro(room_locked, player_present)
 
 
-## Camera for room-grid runs. Three views:
-##  - room view: zoomed in on the player and following them smoothly, kept
-##    inside the room (fog hides everything else);
-##  - doorway view (door or corridor): still following the player, kept inside
-##    the two rooms the passage joins (and their neighbours, shown dimmed);
-##  - floor view: every room of the floor (run intro, and while Tab is held).
-## The camera is visual only: it never touches the fixed-tick gameplay state.
-func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
+## Updates the renderer's fog view while the camera follows the player.
+func _focus_room(room_index: int) -> void:
 	if room_controller == null or room_index < 0:
 		return
 	_camera_room = room_index
-	_follow_in(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
+	_set_follow_view(room_controller.get_room_rect(room_index).grow(1), false)
 
 
 func _focus_doorway(cell: Vector2i) -> void:
 	var joined: Array = room_controller.rooms_of_passage(cell)
 	if joined.is_empty():
 		return
-	# Keep the camera over both rooms of the door and the rooms next to them.
+	# Include both rooms of the passage and their neighbours in the fog view.
 	var rect: Rect2i = room_controller.get_room_rect(joined[0]).grow(1)
 	for room_index in joined:
 		for shown in [room_index] + room_controller.get_neighbors(room_index):
 			rect = rect.merge(room_controller.get_room_rect(shown).grow(1))
 	_camera_room = -1
-	_follow_in(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+	_set_follow_view(rect, true)
 
 
-## Switches to the follow camera kept inside [param rect] (tiles). If the camera
-## is not following yet (floor view), it first zooms in on the player.
-func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
-	if dungeon_camera == null:
-		return
+func _set_follow_view(rect: Rect2i, overview: bool) -> void:
 	_camera_focus_rect = rect
+	_follow_view_overview = overview
 	if _camera_follow:
-		dungeon_renderer.set_view(rect, overview)
-		return
+		_apply_follow_view()
+
+
+func _apply_follow_view() -> void:
+	dungeon_renderer.set_view(_camera_focus_rect, _follow_view_overview)
+	_refresh_player_lock_on()
+
+
+func _cancel_camera_tween() -> void:
 	if _camera_tween != null:
 		_camera_tween.kill()
 		_camera_tween = null
-	var target_zoom := Vector2.ONE * get_follow_zoom()
-	var target_position := get_follow_camera_target()
-	var start_follow := func() -> void:
-		dungeon_renderer.set_view(rect, overview)
-		_camera_follow = true
-	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
-		dungeon_camera.position = target_position
-		dungeon_camera.zoom = target_zoom
-		start_follow.call()
-		return
+
+
+## Returns from floor view, following the moving sprite during the zoom.
+func _start_follow(duration: float, delay: float = 0.0) -> void:
+	_cancel_camera_tween()
+	var start_position := dungeon_camera.position
+	var start_zoom := dungeon_camera.zoom.x
 	_camera_tween = create_tween()
 	if delay > 0.0:
 		_camera_tween.tween_interval(delay)
-	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) \
+	var zoom_in := func(weight: float) -> void:
+		var follow_zoom := get_follow_zoom()
+		var zoom_scale := lerpf(start_zoom, follow_zoom, weight)
+		# Weight the pan by zoom so the sprite approaches the centre in screen space.
+		var pan_weight := weight * follow_zoom / zoom_scale
+		dungeon_camera.position = start_position.lerp(get_follow_camera_target(), pan_weight)
+		dungeon_camera.zoom = Vector2.ONE * zoom_scale
+	_camera_tween.tween_method(zoom_in, 0.0, 1.0, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
-		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.tween_callback(start_follow)
+	_camera_tween.tween_callback(func() -> void:
+		_camera_tween = null
+		_camera_follow = true
+		_apply_follow_view()
+	)
 
 
 ## Zoom of the follow camera: FOLLOW_TILES_HIGH tiles above the hotbar.
@@ -970,22 +1156,10 @@ func get_follow_zoom() -> float:
 	return maxf(usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE), 0.01)
 
 
-## Where the follow camera wants to be: the player centred in the screen area
-## above the hotbar, clamped so the view stays inside the focus rect.
+## Centres the rendered player in the screen area above the hotbar.
 func get_follow_camera_target() -> Vector2:
-	var zoom_scale := get_follow_zoom()
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	var half_view := Vector2(viewport_size.x, maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)) \
-		* 0.5 / zoom_scale
-	var center: Vector2 = player.position if player != null else Vector2.ZERO
-	if _camera_focus_rect.size != Vector2i.ZERO:
-		var cell_size := float(DungeonGrid.CELL_SIZE)
-		var area := Rect2(Vector2(_camera_focus_rect.position) * cell_size, Vector2(_camera_focus_rect.size) * cell_size)
-		for axis in 2:
-			var low: float = area.position[axis] + half_view[axis]
-			var high: float = area.end[axis] - half_view[axis]
-			center[axis] = (low + high) * 0.5 if low > high else clampf(center[axis], low, high)
-	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var center := to_local(player.get_visual_center()) if player != null else Vector2.ZERO
+	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / get_follow_zoom())
 
 
 ## Glides the camera towards the player every rendered frame (visual only).
@@ -1003,20 +1177,19 @@ func _focus_floor(duration: float) -> void:
 	var rect: Rect2i = room_controller.get_room_rect(0).grow(1)
 	for room_index in room_controller.rooms.size():
 		rect = rect.merge(room_controller.get_room_rect(room_index).grow(1))
-	_focus_rect(rect, duration, 0.0, true)
+	_focus_rect(rect, duration)
 
 
-## Tiles the camera shows (or is moving to) in room-grid runs.
+## Fog view bounds in room-grid runs (including the pending view during a zoom).
 func get_camera_focus_rect() -> Rect2i:
 	return _camera_focus_rect
 
 
-## Moves the camera so [param rect] (in tiles) fills the usable screen.
-## [param overview] lets the renderer show the surrounding rooms dimmed instead
-## of hiding them.
-func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
+## Frames the floor and reveals the surrounding rooms dimmed.
+func _focus_rect(rect: Rect2i, duration: float) -> void:
 	if dungeon_camera == null:
 		return
+	_cancel_camera_tween()
 	_camera_follow = false
 	_camera_focus_rect = rect
 	var cell_size := float(DungeonGrid.CELL_SIZE)
@@ -1026,58 +1199,64 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 	# the screen as possible; the view is centred in the area above the hotbar.
 	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
 	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
-	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 \
+		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
 	var target_zoom := Vector2(zoom_scale, zoom_scale)
-	if _camera_tween != null:
-		_camera_tween.kill()
-		_camera_tween = null
-	var apply_view := func() -> void: dungeon_renderer.set_view(rect, overview)
-	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+	if duration <= 0.0:
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
-		apply_view.call()
+		dungeon_renderer.set_view(rect, true)
+		_refresh_player_lock_on()
 		return
 	_camera_tween = create_tween()
-	if delay > 0.0:
-		_camera_tween.tween_interval(delay)
-	# Lift the fog first when zooming out, drop it last when zooming in.
-	if overview:
-		_camera_tween.tween_callback(apply_view)
-	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	if not overview:
-		_camera_tween.tween_callback(apply_view)
+	_camera_tween.tween_callback(func() -> void:
+		dungeon_renderer.set_view(rect, true)
+		_refresh_player_lock_on()
+	)
+	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.tween_callback(func() -> void: _camera_tween = null)
 
 
 func _on_run_ended(won: bool, reason: String) -> void:
+	_boss_victory_recorded = won
+	_pending_run_result.clear()
 	_reset_combat_state()
 	if not is_instance_valid(result_popup) or run_manager == null:
 		return
 	var run_seed := int(run_manager.last_run.get("seed", 0))
-	result_popup.show_result(won, reason, run_seed)
+	result_popup.show_result(
+		won,
+		reason,
+		run_seed,
+		play_time_seconds,
+		enemies_defeated,
+		items_collected
+	)
 
 
 func _on_player_died(_source: Node) -> void:
-	if _player_defeat_handled or _boss_victory_recorded:
+	if _player_defeat_handled or _boss_victory_recorded or not _pending_run_result.is_empty():
 		return
 	_player_defeat_handled = true
-	_pending_boss_victory_retry = false
-	_boss_victory_retry_timer = 0.0
-	if run_manager == null:
-		return
-	run_manager.end_run(false, "player died")
+	_finish_run(false, "player died")
 
 
 func _on_boss_died(_source: Node) -> void:
-	if _boss_victory_recorded or _player_defeat_handled:
+	if _boss_victory_recorded or _player_defeat_handled or not _pending_run_result.is_empty():
 		return
 	if not _boss_defeat_handled:
 		_boss_defeat_handled = true
+		enemies_defeated += 1
 		if room_controller != null and boss != null:
 			room_controller.on_enemy_died(boss.get_instance_id())
 		if room_controller != null:
 			room_controller.unlock_all_rooms()
 		_remove_from_combat_group(boss)
+		if hud != null and hud.has_method("hide_boss_health_bar"):
+			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
@@ -1089,7 +1268,7 @@ func _on_boss_died(_source: Node) -> void:
 		_free_pending_defeated_boss()
 		_open_staircase()
 		return
-	_try_record_boss_victory()
+	_finish_run(true, "boss defeated")
 
 
 func _free_pending_defeated_boss() -> void:
@@ -1098,25 +1277,31 @@ func _free_pending_defeated_boss() -> void:
 	_pending_defeated_boss = null
 
 
-func _try_record_boss_victory() -> bool:
-	if _boss_victory_recorded or _player_defeat_handled:
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		return false
-	if run_manager == null:
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		return false
-	var result: Dictionary = run_manager.end_run(true, "boss defeated")
+func _finish_run(won: bool, reason: String) -> void:
+	if run_manager == null or run_manager.current_run.is_empty() or not _pending_run_result.is_empty():
+		return
+	_pending_run_result = {"won": won, "reason": reason}
+	_save_pending_run_result()
+
+
+func _save_pending_run_result() -> void:
+	if _pending_run_result.is_empty():
+		return
+	var won: bool = _pending_run_result["won"]
+	var reason: String = _pending_run_result["reason"]
+	var result: Dictionary = run_manager.end_run(won, reason)
 	if bool(result.get("ok", false)):
-		_boss_victory_recorded = true
-		_pending_boss_victory_retry = false
-		_boss_victory_retry_timer = 0.0
-		_free_pending_defeated_boss()
-		return true
-	_pending_boss_victory_retry = true
-	_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
-	return false
+		return
+	if won:
+		_pending_boss_victory_retry = true
+		_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
+	if is_instance_valid(result_popup):
+		if not result_popup.visible:
+			result_popup.show_result(
+				won, reason, int(run_manager.current_run["seed"]),
+				play_time_seconds, enemies_defeated, items_collected
+			)
+		result_popup.set_save_error(str(result["error"]))
 
 
 func _frame_camera(grid: DungeonGrid) -> void:
@@ -1145,10 +1330,6 @@ func _frame_camera(grid: DungeonGrid) -> void:
 func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
-	_replay_mode = false
-	_replay_inputs_by_tick.clear()
-	_replay_actions.clear()
-	clear_tick_input()
 	return run_manager.start_new_run(run_seed, config)
 
 
@@ -1161,6 +1342,8 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 func start_run_with_seed(run_seed: int = RANDOM_SEED) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready", "seed": run_seed, "dungeon": {}}
+	if not _pending_run_result.is_empty():
+		return {"ok": false, "error": "Retry saving the current run first", "seed": run_seed, "dungeon": {}}
 	if run_seed < 0:
 		run_seed = SeedUtilsScript.new_seed()
 	if not SeedUtilsScript.is_valid_seed(run_seed):
@@ -1197,6 +1380,26 @@ func get_current_seed() -> int:
 	return int(run_manager.current_run.get("seed", -1))
 
 
+func get_play_time_seconds() -> float:
+	return play_time_seconds
+
+
+func get_enemies_defeated() -> int:
+	return enemies_defeated
+
+
+func get_items_collected() -> int:
+	return items_collected
+
+
+func get_result_stats() -> Dictionary:
+	return {
+		"play_time_seconds": play_time_seconds,
+		"enemies_defeated": enemies_defeated,
+		"items_collected": items_collected,
+	}
+
+
 ## Menu scene: call before change_scene_to_file("res://main.tscn").
 ## RANDOM_SEED queues a random seed (picked when the run starts).
 static func queue_start_seed(run_seed: int = RANDOM_SEED) -> void:
@@ -1217,20 +1420,7 @@ static func take_queued_start_seed() -> int:
 func replay_last_run() -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
-	var source: Dictionary = run_manager.last_run.duplicate(true)
-	if source.is_empty():
-		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
-	clear_tick_input()
-	var replay_result: Dictionary = run_manager.replay_last_run()
-	if bool(replay_result.get("ok", false)):
-		_replay_mode = true
-		_replay_inputs_by_tick = run_manager.get_replay_inputs()
-		_replay_actions = run_manager.get_replay_actions()
-	else:
-		_replay_mode = false
-		_replay_inputs_by_tick.clear()
-		_replay_actions.clear()
-	return replay_result
+	return run_manager.replay_last_run()
 
 
 func _on_result_popup_replay_requested() -> void:
@@ -1245,7 +1435,8 @@ func _on_result_popup_new_run_requested() -> void:
 	if not is_instance_valid(result_popup):
 		return
 	var new_seed := SeedUtilsScript.new_seed()
-	var new_run_result: Dictionary = start_run(new_seed, DEFAULT_RUN_CONFIG)
+	var discard_current := not _pending_run_result.is_empty()
+	var new_run_result: Dictionary = run_manager.start_new_run(new_seed, DEFAULT_RUN_CONFIG, discard_current)
 	if not bool(new_run_result.get("ok", false)):
 		result_popup.set_error(String(new_run_result.get("error", "New run failed")))
 
@@ -1265,17 +1456,69 @@ func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	return null
 
 
+func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if room_controller == null:
+		return true
+	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
+
+
+func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
+		return null
+	return _get_attack_target_at_cell(target_cell)
+
+
 func _get_auto_target_candidates() -> Array:
 	var candidates: Array = []
+	var seen_ids: Dictionary = {}
 	for target in _combat_targets_by_cell.values():
 		if target == null or not is_instance_valid(target):
 			continue
 		if target.has_method("is_alive") and not bool(target.is_alive()):
 			continue
-		candidates.append(target)
+		var target_id: int = target.get_instance_id()
+		if not seen_ids.has(target_id):
+			seen_ids[target_id] = true
+			candidates.append(target)
+	for target in _combat_group:
+		if target == null or not is_instance_valid(target):
+			continue
+		if target.has_method("is_alive") and not bool(target.is_alive()):
+			continue
+		var target_id: int = target.get_instance_id()
+		if not seen_ids.has(target_id):
+			seen_ids[target_id] = true
+			candidates.append(target)
 	if boss != null and is_instance_valid(boss) and boss.is_alive():
-		candidates.append(boss)
+		var boss_id: int = boss.get_instance_id()
+		if not seen_ids.has(boss_id):
+			seen_ids[boss_id] = true
+			candidates.append(boss)
 	return candidates
+
+
+func _refresh_player_lock_on() -> void:
+	if player != null and is_instance_valid(player):
+		player.update_aim()
+		player.queue_redraw()
+
+
+func _is_target_in_explored_area(target: Node) -> bool:
+	if room_controller == null:
+		return true
+	var target_cell := Vector2i(-1, -1)
+	if target.has_method("get_cell"):
+		var val: Variant = target.get_cell()
+		if val is Vector2i:
+			target_cell = val
+	elif "cell" in target:
+		var prop: Variant = target.get("cell")
+		if prop is Vector2i:
+			target_cell = prop
+	if target_cell == Vector2i(-1, -1):
+		return false
+	var room_index: int = room_controller.room_at(target_cell)
+	return room_index == -1 or room_controller.has_visited_room(room_index)
 
 
 func get_combat_group() -> Array:
@@ -1343,6 +1586,7 @@ func _spawn_enemy_for_archetype(
 	enemy.died.connect(_on_enemy_died_effects.bind(enemy))
 	enemy.died.connect(_on_combat_target_died.bind(target_cell, enemy))
 	enemy.exploded.connect(_on_enemy_exploded)
+	enemy.damaged.connect(_on_target_damaged.bind(enemy))
 	enemy.aggro_entered.connect(_on_enemy_aggro_entered)
 	enemy.moved.connect(_on_enemy_moved.bind(enemy))
 	enemy.tree_exiting.connect(_on_combat_target_tree_exiting.bind(enemy))
@@ -1416,12 +1660,15 @@ func spawn_boss(
 	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_enemy_died_effects.bind(new_boss))
 	new_boss.died.connect(_on_boss_died)
+	new_boss.damaged.connect(_on_target_damaged.bind(new_boss))
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
 	boss = new_boss
 	_register_room_enemy(new_boss)
 	dungeon_renderer.add_child(new_boss)
+	if hud != null and hud.has_method("bind_boss"):
+		hud.bind_boss(new_boss)
 	return {
 		"ok": true,
 		"error": "",
@@ -1429,94 +1676,319 @@ func spawn_boss(
 	}
 
 
-func spawn_dungeon_enemies(dungeon_seed: int, dungeon: Dictionary) -> Array:
-	var spawned: Array = []
-	if dungeon_grid == null or dungeon_renderer == null:
-		return spawned
+func spawn_dungeon_enemies(_dungeon_seed: int, _dungeon: Dictionary) -> Array:
+	# Room-grid enemies are intentionally not populated here. Eligible rooms
+	# start two waves from _on_room_entered() to avoid startup/dormant overlap.
+	return []
 
-	var rooms_var: Variant = dungeon.get("rooms", [])
-	if not (rooms_var is Array):
-		return spawned
 
-	var start_cell: Vector2i = dungeon.get("start_cell", dungeon_grid.start_cell)
-	var boss_cell: Vector2i = dungeon.get("boss_cell", Vector2i(-1, -1))
-	var position_rng := RandomNumberGenerator.new()
-	position_rng.seed = dungeon_seed + SPAWN_RNG_SALT
-	var type_rng := RandomNumberGenerator.new()
-	type_rng.seed = dungeon_seed + SPAWN_RNG_SALT * 2
-	var boss_adjacent_rooms: Dictionary = _find_boss_adjacent_room_indices(
-		dungeon,
-		boss_cell
-	)
+func _is_wave_combat_room(room_index: int) -> bool:
+	if room_controller == null or room_index < 0 or room_index >= room_controller.rooms.size():
+		return false
+	if room_index >= room_types.size():
+		return false
+	if room_types[room_index] != RoomTypesScript.Type.COMBAT:
+		return false
+	var rect: Rect2i = room_controller.get_room_rect(room_index)
+	if dungeon_grid != null:
+		if rect.has_point(dungeon_grid.start_cell):
+			return false
+		if rect.has_point(_floor_boss_cell):
+			return false
+	return true
 
-	for room_index in rooms_var.size():
-		var room: Variant = rooms_var[room_index]
-		if not (room is Dictionary):
-			continue
-		if typeof(room.get("position")) != TYPE_VECTOR2I or typeof(room.get("size")) != TYPE_VECTOR2I:
-			continue
-		var rect := Rect2i(room["position"], room["size"])
-		if rect.has_point(start_cell) or rect.has_point(boss_cell):
-			continue
-		if room_index < room_types.size() and room_types[room_index] == RoomTypesScript.Type.TREASURE:
-			continue
 
-		var target_count: int = _roll_room_enemy_count(rect.size, position_rng) \
-			+ FLOOR_EXTRA_ENEMIES * (current_floor - 1)
-		var candidates: Array[Vector2i] = []
-		for y in range(rect.position.y, rect.end.y):
-			for x in range(rect.position.x, rect.end.x):
-				var candidate := Vector2i(x, y)
-				if not dungeon_grid.is_walkable(candidate):
-					continue
-				if player != null and candidate == player.cell:
-					continue
-				if _get_attack_target_at_cell(candidate) != null:
-					continue
+func _wave_rng_seed(room_index: int, wave_number: int) -> int:
+	var h: int = (
+		_wave_run_seed
+		^ (room_index * WAVE_RNG_SALT)
+		^ (wave_number * 0x45D9F3B)
+	) & SeedUtilsScript.MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & SeedUtilsScript.MAX_SEED
+	h = (((h >> 16) ^ h) * 0x45D9F3B) & SeedUtilsScript.MAX_SEED
+	h = (h >> 16) ^ h
+	return h & SeedUtilsScript.MAX_SEED
+
+
+func _start_room_wave(room_index: int) -> Dictionary:
+	if not _is_wave_combat_room(room_index):
+		return {"ok": false, "error": "room_not_eligible", "spawned": 0}
+	if _wave_states_by_room.has(room_index):
+		return _retry_pending_room_wave(room_index)
+	if room_controller == null:
+		return {"ok": false, "error": "room_controller_missing", "spawned": 0}
+
+	room_controller.hold_room_clear(room_index)
+	var state := {
+		"phase": 1,
+		"wave1_remaining": 0,
+		"wave2_remaining": 0,
+		"wave1_ids": {},
+		"wave2_ids": {},
+		"wave1_pending": false,
+		"wave2_pending": false,
+		"pending_error": "",
+	}
+	_wave_states_by_room[room_index] = state
+	var wave_result: Dictionary = _spawn_room_wave(room_index, 1)
+	state["wave1_remaining"] = int(wave_result.get("spawned", 0))
+	for enemy in wave_result.get("enemies", []):
+		if is_instance_valid(enemy):
+			state["wave1_ids"][enemy.get_instance_id()] = true
+	if not wave_result.get("ok", false):
+		state["wave1_pending"] = true
+		state["pending_error"] = str(wave_result.get("error", "wave_spawn_failed"))
+		_wave_states_by_room[room_index] = state
+		return {
+			"ok": false,
+			"error": str(wave_result.get("error", "wave_spawn_failed")),
+			"spawned": 0,
+		}
+	_wave_states_by_room[room_index] = state
+	return {"ok": true, "error": "", "spawned": state["wave1_remaining"]}
+
+
+func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
+	if room_controller == null or dungeon_grid == null or dungeon_renderer == null:
+		return {"ok": false, "error": "composition_missing", "spawned": 0, "enemies": []}
+	if not _is_wave_combat_room(room_index):
+		return {"ok": false, "error": "room_not_eligible", "spawned": 0, "enemies": []}
+
+	var rect: Rect2i = room_controller.get_room_rect(room_index)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _wave_rng_seed(room_index, wave_number)
+	var count: int = rng.randi_range(2, 4)
+	var candidates: Array[Vector2i] = []
+
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if not dungeon_grid.is_walkable(candidate):
+				continue
+			if player != null and candidate == player.cell:
+				continue
+			if _floor_boss_cell != Vector2i(-1, -1) and candidate == _floor_boss_cell:
+				continue
+			if boss != null and is_instance_valid(boss) and candidate == boss.get_cell():
+				continue
+			if _get_attack_target_at_cell(candidate) != null:
+				continue
+			var excluded_by_door := false
+			for door in room_controller.room_doors[room_index]:
+				if abs(candidate.x - door.x) + abs(candidate.y - door.y) <= 3:
+					excluded_by_door = true
+					break
+			if not excluded_by_door:
 				candidates.append(candidate)
 
-		for i in range(candidates.size() - 1, 0, -1):
-			var j: int = position_rng.randi_range(0, i)
-			var tmp: Vector2i = candidates[i]
-			candidates[i] = candidates[j]
-			candidates[j] = tmp
+	if candidates.size() < 2:
+		return {"ok": false, "error": "not_enough_spawn_cells", "spawned": 0, "enemies": []}
 
-		var count: int = mini(target_count, candidates.size())
-		for idx in count:
-			var archetype: EnemyScript.Archetype = _roll_enemy_archetype(type_rng)
-			var boss_adjacent: bool = boss_adjacent_rooms.has(room_index)
-			var initial_hp: int = _get_archetype_initial_hp(
-				archetype,
-				boss_adjacent
-			)
-			if current_floor > 1:
-				initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
-			var res: Dictionary = _spawn_enemy_for_archetype(
-				candidates[idx],
-				initial_hp,
-				archetype,
-				room_index
-			)
-			if res.get("ok", false) and res.get("enemy") != null:
-				var enemy: Node = res["enemy"]
-				if boss_adjacent:
-					enemy._damage_multiplier = 1.25
-					enemy._pool_damage_multiplier = 1.25
-				if current_floor > 1:
-					enemy._damage_multiplier *= get_floor_damage_multiplier()
-					enemy._pool_damage_multiplier *= get_floor_damage_multiplier()
-				spawned.append(enemy)
+	for i in range(candidates.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: Vector2i = candidates[i]
+		candidates[i] = candidates[j]
+		candidates[j] = tmp
 
-	return spawned
+	var spawned: Array = []
+	var spawn_count: int = mini(count, candidates.size())
+	var boss_room: int = -1
+	if _floor_boss_cell != Vector2i(-1, -1):
+		boss_room = room_controller.room_at(_floor_boss_cell)
+	var boss_adjacent: bool = (
+		boss_room != -1
+		and room_controller.get_neighbors(room_index).has(boss_room)
+	)
+
+	for idx in range(spawn_count):
+		var archetype: EnemyScript.Archetype = _roll_enemy_archetype(rng)
+		var initial_hp: int = _get_archetype_initial_hp(archetype, boss_adjacent)
+		if current_floor > 1:
+			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
+		var res: Dictionary = _spawn_enemy_for_archetype(
+			candidates[idx],
+			initial_hp,
+			archetype,
+			room_index
+		)
+		if not res.get("ok", false) or res.get("enemy") == null:
+			continue
+		var enemy: Node = res["enemy"]
+		if boss_adjacent:
+			enemy._damage_multiplier = 1.25
+			enemy._pool_damage_multiplier = 1.25
+		if current_floor > 1:
+			enemy._damage_multiplier *= get_floor_damage_multiplier()
+			enemy._pool_damage_multiplier *= get_floor_damage_multiplier()
+		spawned.append(enemy)
+
+	if spawned.size() != spawn_count:
+		_abort_partial_wave_spawn(spawned, room_index)
+		return {
+			"ok": false,
+			"error": "wave_registration_failed",
+			"spawned": 0,
+			"enemies": [],
+		}
+
+	return {
+		"ok": true,
+		"error": "",
+		"spawned": spawned.size(),
+		"enemies": spawned,
+	}
 
 
-func _roll_room_enemy_count(room_size: Vector2i, rng: RandomNumberGenerator) -> int:
-	var area: int = room_size.x * room_size.y
-	if area <= 36:
-		return rng.randi_range(2, 3)
-	if area <= 64:
-		return rng.randi_range(3, 4)
-	return rng.randi_range(4, 5)
+func _abort_partial_wave_spawn(spawned: Array, room_index: int) -> void:
+	for enemy in spawned:
+		if not is_instance_valid(enemy):
+			continue
+		if enemy.has_method("get_cell"):
+			var enemy_cell: Vector2i = enemy.get_cell()
+			if _combat_targets_by_cell.get(enemy_cell, null) == enemy:
+				_combat_targets_by_cell.erase(enemy_cell)
+		if room_controller != null:
+			room_controller.on_enemy_died(enemy.get_instance_id())
+		_remove_from_combat_group(enemy)
+		if _enemies_by_room.has(room_index):
+			var room_enemies: Array = _enemies_by_room[room_index]
+			room_enemies.erase(enemy)
+			_enemies_by_room[room_index] = room_enemies
+		enemy.queue_free()
+
+
+func _retry_pending_room_wave(room_index: int) -> Dictionary:
+	if not _wave_states_by_room.has(room_index):
+		return {"ok": false, "error": "wave_state_missing", "spawned": 0}
+	if room_controller == null:
+		return {"ok": false, "error": "room_controller_missing", "spawned": 0}
+
+	var state: Dictionary = _wave_states_by_room[room_index]
+	if int(state.get("phase", 0)) == 1 and bool(state.get("wave1_pending", false)):
+		var wave1_result: Dictionary = _spawn_room_wave(room_index, 1)
+		if not wave1_result.get("ok", false):
+			state["pending_error"] = str(wave1_result.get("error", "wave_spawn_failed"))
+			_wave_states_by_room[room_index] = state
+			return {"ok": false, "error": state["pending_error"], "spawned": 0}
+		state["wave1_pending"] = false
+		state["pending_error"] = ""
+		state["wave1_remaining"] = int(wave1_result.get("spawned", 0))
+		state["wave1_ids"].clear()
+		for enemy in wave1_result.get("enemies", []):
+			if is_instance_valid(enemy):
+				state["wave1_ids"][enemy.get_instance_id()] = true
+		_wave_states_by_room[room_index] = state
+		_set_room_lock_aggro(room_index, true, true)
+		return {"ok": true, "error": "", "spawned": state["wave1_remaining"]}
+
+	if int(state.get("phase", 0)) == 2 and bool(state.get("wave2_pending", false)):
+		var wave2_result: Dictionary = _spawn_room_wave(room_index, 2)
+		if not wave2_result.get("ok", false):
+			state["pending_error"] = str(wave2_result.get("error", "wave_spawn_failed"))
+			_wave_states_by_room[room_index] = state
+			return {"ok": false, "error": state["pending_error"], "spawned": 0}
+		state["wave2_pending"] = false
+		state["pending_error"] = ""
+		state["wave2_remaining"] = int(wave2_result.get("spawned", 0))
+		state["wave2_ids"].clear()
+		for enemy in wave2_result.get("enemies", []):
+			if is_instance_valid(enemy):
+				state["wave2_ids"][enemy.get_instance_id()] = true
+		_wave_states_by_room[room_index] = state
+		_set_room_lock_aggro(room_index, true, true)
+		room_controller.release_room_clear(room_index)
+		return {"ok": true, "error": "", "spawned": state["wave2_remaining"]}
+
+	return {"ok": false, "error": "wave_not_pending", "spawned": 0}
+
+
+func _retry_pending_room_waves() -> void:
+	for room_index in _wave_states_by_room.keys():
+		var state: Dictionary = _wave_states_by_room[room_index]
+		if bool(state.get("wave1_pending", false)) or bool(state.get("wave2_pending", false)):
+			_retry_pending_room_wave(int(room_index))
+
+
+func _find_enemy_room_index(target: Node) -> int:
+	if target == null:
+		return -1
+	for room_index in _enemies_by_room:
+		var enemies: Array = _enemies_by_room[room_index]
+		if enemies.has(target):
+			return int(room_index)
+	return -1
+
+
+func _remove_enemy_from_room_tracking(target: Node) -> void:
+	if target == null:
+		return
+	for room_index in _enemies_by_room.keys():
+		var room_enemies: Array = _enemies_by_room[room_index]
+		var removed := false
+		for index in range(room_enemies.size() - 1, -1, -1):
+			if room_enemies[index] == target:
+				room_enemies.remove_at(index)
+				removed = true
+		if removed:
+			if room_enemies.is_empty():
+				_enemies_by_room.erase(room_index)
+			else:
+				_enemies_by_room[room_index] = room_enemies
+
+
+func _advance_room_wave(room_index: int, target: Node = null) -> void:
+	if room_controller == null:
+		return
+	if not _wave_states_by_room.has(room_index):
+		return
+
+	var state: Dictionary = _wave_states_by_room[room_index]
+	var target_id: int = target.get_instance_id() if target != null else -1
+	if int(state.get("phase", 0)) == 1:
+		if not state["wave1_ids"].has(target_id):
+			_wave_states_by_room[room_index] = state
+			return
+		state["wave1_ids"].erase(target_id)
+		state["wave1_remaining"] = maxi(
+			int(state.get("wave1_remaining", 0)) - 1,
+			0
+		)
+		if int(state["wave1_remaining"]) == 0:
+			var wave2_result: Dictionary = _spawn_room_wave(room_index, 2)
+			state["phase"] = 2
+			state["wave2_remaining"] = int(wave2_result.get("spawned", 0))
+			state["wave2_ids"].clear()
+			for enemy in wave2_result.get("enemies", []):
+				if is_instance_valid(enemy):
+					state["wave2_ids"][enemy.get_instance_id()] = true
+			if not wave2_result.get("ok", false) or int(state["wave2_remaining"]) <= 0:
+				state["wave2_pending"] = true
+				state["pending_error"] = str(wave2_result.get("error", "wave_spawn_failed"))
+				state["wave2_remaining"] = 0
+			else:
+				state["wave2_pending"] = false
+			_wave_states_by_room[room_index] = state
+			_set_room_lock_aggro(room_index, true, true)
+			if not bool(state["wave2_pending"]):
+				room_controller.release_room_clear(room_index)
+		else:
+			_wave_states_by_room[room_index] = state
+	elif int(state.get("phase", 0)) == 2:
+		if not state["wave2_ids"].has(target_id):
+			_wave_states_by_room[room_index] = state
+			return
+		state["wave2_ids"].erase(target_id)
+		state["wave2_remaining"] = maxi(
+			int(state.get("wave2_remaining", 0)) - 1,
+			0
+		)
+		if int(state["wave2_remaining"]) == 0:
+			state["phase"] = 3
+		_wave_states_by_room[room_index] = state
+
+
+func _roll_room_enemy_count(_room_size: Vector2i, rng: RandomNumberGenerator) -> int:
+	return rng.randi_range(2, 4)
 
 
 func _find_boss_adjacent_room_indices(
@@ -1675,18 +2147,7 @@ func _get_archetype_initial_hp(
 	archetype: EnemyScript.Archetype,
 	boss_adjacent: bool = false
 ) -> int:
-	var base_hp: int
-	match archetype:
-		EnemyScript.Archetype.SPITTER:
-			base_hp = 2
-		EnemyScript.Archetype.RUSHER:
-			base_hp = 4
-		EnemyScript.Archetype.POISON_SLIME:
-			base_hp = 20
-		EnemyScript.Archetype.EXPLODER:
-			base_hp = 20
-		_:
-			base_hp = EnemyScript.DEFAULT_MAX_HP
+	var base_hp: int = EnemyScript.get_archetype_base_hp(archetype)
 	if boss_adjacent:
 		return int(floor(float(base_hp) * 1.25))
 	return base_hp
@@ -1702,19 +2163,28 @@ func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 	dummy.setup(target_cell, dungeon_grid, initial_hp)
 	_combat_targets_by_cell[target_cell] = dummy
 	dummy.died.connect(_on_combat_target_died.bind(target_cell, dummy))
+	dummy.damaged.connect(_on_target_damaged.bind(dummy))
 	return dummy
 
 
 func toggle_test_target_in_front() -> Node:
-	if player == null:
+	if not _can_toggle_test_target() or not is_instance_valid(player):
 		return null
 	var target_cell: Vector2i = player.cell + player.facing_direction
 	var existing: Node = _get_attack_target_at_cell(target_cell)
-	if existing != null:
+	if existing is CombatDummy:
 		_combat_targets_by_cell.erase(target_cell)
 		existing.queue_free()
+	if existing != null:
 		return null
 	return spawn_test_target(target_cell)
+
+
+func _can_toggle_test_target() -> bool:
+	return (
+		OS.is_debug_build() and not _replay_mode and is_instance_valid(run_manager)
+		and run_manager.current_run.get("status") == "in_progress"
+	)
 
 
 func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> void:
@@ -1722,6 +2192,11 @@ func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> voi
 		_combat_targets_by_cell.erase(old_cell)
 	if not is_instance_valid(enemy):
 		return
+	# Repair stale duplicate registrations from the same enemy before applying
+	# the destination update.
+	for key in _combat_targets_by_cell.keys():
+		if key != new_cell and _combat_targets_by_cell[key] == enemy:
+			_combat_targets_by_cell.erase(key)
 	# A charging Rusher can pass through another entity; keep that entity registered.
 	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
 	if occupant != null and occupant != enemy and is_instance_valid(occupant):
@@ -1758,29 +2233,13 @@ func _remove_from_combat_group(enemy: Node) -> void:
 
 
 ## --- Hit feedback (visual only) -----------------------------------------------
-## Reseeds the effect streams (seed + their own salts, never the global randf())
-## and drops whatever is still playing from the previous floor.
-func _reset_hit_effects(run_seed: int) -> void:
+## Reseeds the visual RNGs and clears effects from the previous floor.
+func _reset_hit_effects(floor_seed: int) -> void:
 	if hit_effects != null:
-		hit_effects.setup(HitEffectsScript.effects_rng(run_seed))
-	screen_shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(run_seed))
+		hit_effects.setup(HitEffectsScript.effects_rng(floor_seed))
+	screen_shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(floor_seed))
 	if dungeon_camera != null:
 		dungeon_camera.offset = Vector2.ZERO
-
-
-## A damage number over every hit target except the Player (whose hits shake
-## the screen instead, see _on_player_damaged).
-func _on_attack_resolved_effects(_attacker: Node, target: Node, damage: int) -> void:
-	if hit_effects == null or target == player or not is_instance_valid(target) \
-			or not (target is Node2D):
-		return
-	var above_target := Vector2(0.0, -DungeonGrid.CELL_SIZE * 0.5)
-	hit_effects.spawn_damage_number((target as Node2D).global_position + above_target, damage)
-
-
-func _on_player_damaged(_amount: int, _source: Node) -> void:
-	if screen_shake != null:
-		screen_shake.add_trauma(ScreenShakeScript.PLAYER_HIT_TRAUMA)
 
 
 ## A defeated enemy fades out where it stood, with a puff of dust.
@@ -1814,6 +2273,7 @@ func _update_screen_shake(delta: float) -> void:
 
 
 func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
+	_overlapping_enemies.erase(target)
 	var current_cell: Vector2i = target_cell
 	if is_instance_valid(target) and target.has_method("get_cell"):
 		current_cell = target.get_cell()
@@ -1821,9 +2281,19 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 		_combat_targets_by_cell.erase(current_cell)
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
+	if is_instance_valid(target) and target is Enemy \
+			and not target is Boss and not target is CombatDummy:
+		var enemy_id: int = target.get_instance_id()
+		if not _counted_enemy_death_ids.has(enemy_id):
+			_counted_enemy_death_ids[enemy_id] = true
+			enemies_defeated += 1
 	_remove_from_combat_group(target)
+	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
+	if wave_room_index != -1:
+		_advance_room_wave(wave_room_index, target)
+	_remove_enemy_from_room_tracking(target)
 	if is_instance_valid(target):
 		target.queue_free()
 
@@ -1843,6 +2313,9 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
 	_remove_from_combat_group(target)
+	_remove_enemy_from_room_tracking(target)
+	if room_controller != null and target != null:
+		room_controller.on_enemy_died(target.get_instance_id())
 
 
 func _on_boss_tree_exiting(target: Node) -> void:
@@ -1861,6 +2334,7 @@ func _reset_combat_state() -> void:
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false
 	_boss_victory_retry_timer = 0.0
+	_wave_states_by_room.clear()
 	_clear_combat_targets()
 	_clear_poison_pools()
 	if player != null:
@@ -1890,11 +2364,60 @@ func _clear_combat_targets() -> void:
 	if is_instance_valid(boss):
 		boss.queue_free()
 	boss = null
+	if hud != null and hud.has_method("hide_boss_health_bar"):
+		hud.hide_boss_health_bar()
 	_free_pending_defeated_boss()
 	_clearing_combat_targets = false
 	if is_inside_tree():
 		for projectile in get_tree().get_nodes_in_group(EnemyScript.ENEMY_PROJECTILE_GROUP):
-			projectile.queue_free()
+			if is_ancestor_of(projectile):
+				projectile.queue_free()
+
+
+## Spawns a purely visual floating damage number at [param world_position].
+func spawn_damage_number(
+	amount: int,
+	world_position: Vector2,
+	display_color: Color = DamageNumberScript.ENEMY_HIT_COLOR
+) -> Node:
+	if dungeon_renderer == null or amount <= 0:
+		return null
+	var indicator := DamageNumberScript.new()
+	indicator.setup(amount, world_position, display_color)
+	dungeon_renderer.add_child(indicator)
+	_damage_numbers.append(indicator)
+	return indicator
+
+
+## Returns currently alive floating damage number nodes (excluding freed/queued ones).
+func get_active_damage_numbers() -> Array:
+	var active: Array = []
+	for node in _damage_numbers:
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			active.append(node)
+	_damage_numbers = active.duplicate()
+	return active
+
+
+func _clear_damage_numbers() -> void:
+	for node in _damage_numbers:
+		if is_instance_valid(node):
+			node.queue_free()
+	_damage_numbers.clear()
+
+
+func _on_player_damaged(amount: int, _source: Node) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
+	if screen_shake != null:
+		screen_shake.add_trauma(ScreenShakeScript.PLAYER_HIT_TRAUMA)
+
+
+func _on_target_damaged(amount: int, _source: Node, target: Node) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
 
 
 func _ensure_interact_input_action() -> void:
@@ -1977,6 +2500,8 @@ func get_adjacent_chest() -> TreasureChest:
 
 
 func try_interact_with_chest() -> Dictionary:
+	if _replay_mode:
+		return {"ok": false, "error": "replay_active", "items": []}
 	if player == null or not is_instance_valid(player) or not player.is_alive():
 		return {"ok": false, "error": "player_unavailable", "items": []}
 	if is_inside_tree() and get_tree().paused:
@@ -1996,17 +2521,43 @@ func try_interact_with_chest() -> Dictionary:
 	return result
 
 
-## Chest takes happen while the game is paused, between two ticks, so they are
-## recorded against the tick that runs next and replayed before its input.
-func _on_chest_action_done(action: Dictionary) -> void:
-	if _replay_mode or run_manager == null:
+## Changes made between ticks are recorded against the tick that runs next.
+func _on_run_action_done(action: Dictionary) -> void:
+	if _replay_mode or run_manager == null or not _pending_run_result.is_empty():
 		return
 	run_manager.record_action(current_tick, action)
 
 
 func _apply_replay_actions(tick: int) -> void:
-	for action in _replay_actions:
-		if action is Dictionary and int(action.get("tick", -1)) == tick:
+	while _next_replay_action < _replay_actions.size():
+		var action: Dictionary = _replay_actions[_next_replay_action]
+		if int(action["tick"]) != tick:
+			break
+		_next_replay_action += 1
+		_applying_replay_action = true
+		_apply_replay_action(action)
+		_applying_replay_action = false
+
+
+func _apply_replay_action(action: Dictionary) -> void:
+	match action["type"]:
+		"use":
+			inventory_manager.use_item(action["item"], player)
+		"queue_use":
+			inventory_manager.queue_consumable_use(action["item"], player)
+		"flush_uses":
+			inventory_manager.flush_deferred_effects(player)
+		"drop":
+			inventory_manager.remove_item(action["item"], int(action["amount"]))
+		"equip":
+			equipment_manager.equip_item(action["item"], action["slot"])
+		"unequip":
+			equipment_manager.unequip_item(action["slot"])
+		"hotbar_assign":
+			hotbar_ui.assign_item(int(action["slot"]), action["item"])
+		"hotbar_use":
+			hotbar_ui.use_slot(int(action["slot"]), action["deferred"])
+		_:
 			apply_chest_action(action)
 
 
@@ -2038,6 +2589,17 @@ func apply_chest_action(action: Dictionary) -> Dictionary:
 		_:
 			res = {"ok": false, "error": "unknown_action"}
 	_update_chest_prompt()
+	if bool(res.get("ok", false)):
+		match str(action.get("type", "")):
+			"take":
+				items_collected += maxi(int(res.get("added", 0)), 0)
+			"take_all":
+				items_collected += _count_taken_items(res.get("taken", []))
+			"offer":
+				var offer_id := str(res.get("offer_id", ""))
+				var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+				if str(offer.get("kind", "")) == "item":
+					items_collected += maxi(int(offer.get("amount", 0)), 0)
 	return res
 
 
@@ -2057,8 +2619,17 @@ func _update_chest_prompt() -> void:
 func _on_chest_items_taken(taken_items: Array) -> void:
 	if taken_items.is_empty():
 		return
+	items_collected += _count_taken_items(taken_items)
 	if hud != null and hud.has_method("show_loot_status"):
 		hud.show_loot_status(_format_loot_status(taken_items))
+
+
+func _count_taken_items(taken_items: Array) -> int:
+	var count := 0
+	for entry in taken_items:
+		if entry is Dictionary:
+			count += maxi(int(entry.get("amount", 0)), 0)
+	return count
 
 
 ## Boon offers do not go to the Inventory, so the HUD line is built here;

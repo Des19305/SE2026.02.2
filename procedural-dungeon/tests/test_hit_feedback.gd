@@ -1,6 +1,5 @@
 extends "res://tests/test_case.gd"
-## Hit feedback: white flash, knockback, damage numbers, death fade + dust and
-## screen shake. All of it is visual only and uses its own RNG (never randf()).
+## Hit feedback: white flash, visual knockback, death fade, dust and screen shake.
 
 const MainScene := preload("res://main.tscn")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
@@ -49,12 +48,12 @@ func _create_grid() -> DungeonGrid:
 func _spawn_main(run_seed: int, records_dir: String) -> Main:
 	var main: Main = MainScene.instantiate() as Main
 	main.records_dir = records_dir
+	main.auto_start_run = false
 	var tree := Engine.get_main_loop() as SceneTree
 	tree.root.add_child(main)
 	await tree.process_frame
-	await tree.process_frame
-	main.run_manager.end_run(true, "switch_config")
-	main.start_run(run_seed, TEST_CONFIG_30X30)
+	var result := main.start_run(run_seed, TEST_CONFIG_30X30)
+	check(result.get("ok", false), "test run should start: %s" % result.get("error", ""))
 	await tree.process_frame
 	return main
 
@@ -92,7 +91,9 @@ func _death_visual() -> Dictionary:
 # --- RNG isolation -----------------------------------------------------------
 
 func test_visual_scripts_never_call_the_global_random_functions() -> void:
-	var global_call := RegEx.create_from_string("(^|[^.\\w])(randf|randi|randf_range|randi_range|randfn)\\(")
+	var global_call := RegEx.create_from_string(
+		"(^|[^.\\w])(randf|randi|randf_range|randi_range|randfn|randomize|seed)\\s*\\("
+	)
 	for path in VISUAL_SCRIPTS:
 		var file := FileAccess.open(path, FileAccess.READ)
 		check(file != null, "%s should be readable" % path)
@@ -110,7 +111,6 @@ func test_effects_and_shake_leave_the_global_random_stream_untouched() -> void:
 
 	seed(1234)
 	var effects: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(7))
-	effects.spawn_damage_number(Vector2.ZERO, 5)
 	effects.spawn_dust(Vector2.ZERO)
 	effects.advance(0.1)
 	var shake: ScreenShake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(7))
@@ -168,18 +168,6 @@ func test_shake_is_reproducible_for_the_same_seed() -> void:
 
 # --- HitEffects --------------------------------------------------------------
 
-func test_damage_number_lives_then_disappears() -> void:
-	var effects: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(1))
-	check(not effects.is_active(), "no effects at start")
-	effects.spawn_damage_number(Vector2(5, 5), 12)
-	check_eq(effects.get_number_count(), 1, "a damage number should be spawned")
-	effects.advance(HitEffectsScript.NUMBER_DURATION * 0.5)
-	check_eq(effects.get_number_count(), 1, "number should still be visible halfway")
-	effects.advance(HitEffectsScript.NUMBER_DURATION)
-	check_eq(effects.get_number_count(), 0, "number should be gone after its duration")
-	effects.free()
-
-
 func test_death_fades_the_ghost_and_spawns_dust() -> void:
 	var effects: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(1))
 	effects.spawn_death(Vector2(10, 10), _death_visual())
@@ -202,24 +190,19 @@ func test_death_without_visual_only_spawns_dust() -> void:
 
 func test_effects_setup_drops_running_effects() -> void:
 	var effects: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(1))
-	effects.spawn_damage_number(Vector2.ZERO, 3)
 	effects.spawn_dust(Vector2.ZERO)
 	effects.setup(HitEffectsScript.effects_rng(2))
 	check(not effects.is_active(), "a new floor should start without leftover effects")
 	effects.free()
 
 
-func test_dust_and_number_drift_repeat_for_the_same_seed() -> void:
+func test_dust_repeats_for_the_same_seed() -> void:
 	var first: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(5))
 	var second: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(5))
-	first.spawn_damage_number(Vector2.ZERO, 4)
-	second.spawn_damage_number(Vector2.ZERO, 4)
 	first.spawn_dust(Vector2.ZERO)
 	second.spawn_dust(Vector2.ZERO)
 	first.advance(0.1)
 	second.advance(0.1)
-	check_eq(first._numbers[0]["position"], second._numbers[0]["position"],
-		"damage number drift should repeat for the same seed")
 	check_eq(first._dust[0]["position"], second._dust[0]["position"],
 		"dust should repeat for the same seed")
 	first.free()
@@ -322,9 +305,9 @@ func test_death_visual_describes_the_last_frame() -> void:
 
 # --- Main wiring -------------------------------------------------------------
 
-func test_main_shows_number_flash_and_death_effects_for_player_hits() -> void:
+func test_main_shows_flash_and_death_effects_for_player_hits() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
-	var records_dir := "user://test_hit_feedback_numbers/%d" % Time.get_ticks_usec()
+	var records_dir := "user://test_hit_feedback_death/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main(42, records_dir)
 	var spawn_cell := _free_cell_next_to_player(main)
 	check(spawn_cell != Vector2i(-1, -1), "should find a free cell next to the Player")
@@ -333,7 +316,6 @@ func test_main_shows_number_flash_and_death_effects_for_player_hits() -> void:
 	main.hit_effects.clear()
 	var result: Dictionary = main.combat_manager.resolve_attack(main.player, enemy, 5)
 	check(result.get("ok", false), "Player attack should hit the adjacent enemy")
-	check_eq(main.hit_effects.get_number_count(), 1, "a hit should show a damage number")
 	check(enemy.is_hit_flashing(), "a hit enemy should flash")
 	check(not main.screen_shake.is_active(), "hitting an enemy must not shake the screen")
 
@@ -392,7 +374,7 @@ func test_main_reseeds_effect_streams_per_floor() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_hit_feedback_reseed/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main(42, records_dir)
-	main.hit_effects.spawn_damage_number(Vector2.ZERO, 3)
+	main.hit_effects.spawn_dust(Vector2.ZERO)
 	main.screen_shake.add_trauma(1.0)
 
 	main.run_manager.end_run(true, "restart")

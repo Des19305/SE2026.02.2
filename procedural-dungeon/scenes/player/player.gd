@@ -6,20 +6,27 @@ extends Node2D
 signal moved(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
-## Emitted when the Player actually loses HP (not for heals, resets or blocked hits).
+## Emitted when the Player loses HP.
 signal damaged(amount: int, source: Node)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
 signal projectile_fired(projectile: Node, direction: Vector2i)
+signal run_boons_changed()
+signal movement_speed_changed(speed_multiplier: float)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
+const MIN_ATTACK_INTERVAL: float = 1.0 / 60.0  # minimum 1 fixed tick at 60 Hz
 const ATTACK_FLASH_DURATION: float = 0.15  # seconds to highlight attacked cell
 const BASE_ATTACK_DAMAGE: int = 10
 const ATTACK_RANGE: int = 1
 const PROJECTILE_RANGE: float = 8.0
+const MULTISHOT_SPREAD_STEP_RAD: float = deg_to_rad(15.0)
+const DASH_DISTANCE_CELLS: int = 2
+const DASH_ACTIVE_TICKS: int = 9
+const DASH_COOLDOWN_TICKS: int = 48
 const BODY_COLOR := Color("#ebcb8b")
 const ATTACK_FLASH_COLOR := Color(1.0, 0.35, 0.25, 0.55)
 const FACING_INDICATOR_DISTANCE: float = 18.0
@@ -28,6 +35,8 @@ const FACING_INDICATOR_HALF_WIDTH: float = 4.5
 const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
 const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
+const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
+const INVULNERABILITY_BLINK_ALPHA: float = 0.25
 const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
@@ -36,10 +45,11 @@ const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
+const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
-var facing_direction: Vector2i = Vector2i.DOWN
+var facing_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var player_class: String = "ranger"
 var auto_target_enabled: bool = true
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
@@ -61,16 +71,31 @@ var _max_hp_effects: Dictionary = {}
 ## Run-long boons picked in Treasure Rooms. Cleared by reset_hp() on a new run.
 var _attack_damage_bonus: int = 0
 var _attack_interval_multiplier: float = 1.0
+var _boon_attack_speed_bonus: float = 0.0
+var _boon_fire_rate_multiplier: float = 1.0
+var _boon_cooldown_reduction: float = 0.0
+var _boon_projectile_count_bonus: int = 0
+var _boon_pierce_count_bonus: int = 0
+var _boon_bounce_count_bonus: int = 0
+## Equipment-driven combat stat totals synced from EquipmentManager.
+var _equipment_combat_stats: Dictionary = {}
 var _in_combat: bool = false
 var _is_dead: bool = false
 var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
 var _target_list_provider: Callable = Callable()
+var _target_visibility_checker: Callable = Callable()
+var _reticle_visibility_checker: Callable = Callable()
 var _locked_target: Node = null
-var _aim_direction: Vector2i = Vector2i.DOWN
+var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
+var _aim_direction: Vector2i = DEFAULT_FACING_DIRECTION
+var _manual_aim_direction: Vector2i = Vector2i.ZERO
+var _dash_active_ticks_remaining: int = 0
+var _dash_cooldown_ticks_remaining: int = 0
 var _movement_slow_sources: Dictionary = {}
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
+var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
 var _visual_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -119,18 +144,23 @@ func set_movement_speed_multiplier(source_id: String, value: float) -> Dictionar
 	if value <= 0.0 or value > 1.0:
 		return {"ok": false, "error": "speed multiplier must be greater than 0 and at most 1", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources[source_id] = value
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_movement_slow(source_id: String) -> Dictionary:
 	if source_id.is_empty():
 		return {"ok": false, "error": "source_id is empty", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources.erase(source_id)
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_all_movement_slows() -> void:
 	_movement_slow_sources.clear()
+	movement_speed_changed.emit(get_movement_speed_multiplier())
 
 
 func get_movement_speed_multiplier() -> float:
@@ -141,20 +171,200 @@ func get_movement_speed_multiplier() -> float:
 
 
 func get_attack_damage() -> int:
-	return BASE_ATTACK_DAMAGE + _attack_damage_bonus
+	var equip_damage: int = int(_equipment_combat_stats.get("attack_damage", 0))
+	var equip_mult: float = maxf(float(_equipment_combat_stats.get("damage_multiplier", 1.0)), 0.0)
+	var total: float = float(BASE_ATTACK_DAMAGE + _attack_damage_bonus + equip_damage) * equip_mult
+	return maxi(int(round(total)), 1)
 
 
-## Seconds between attacks, after Treasure Room boons.
+## Seconds between attacks, after equipment and Treasure Room boons, clamped to >= 1 fixed tick.
 func get_attack_interval() -> float:
-	return ATTACK_INTERVAL * _attack_interval_multiplier
+	var equip_interval_mult: float = float(_equipment_combat_stats.get("attack_interval_multiplier", 1.0))
+	if equip_interval_mult <= 0.0:
+		equip_interval_mult = 1.0
+	var equip_interval_add: float = float(_equipment_combat_stats.get("attack_interval_add", 0.0))
+	var equip_attack_speed: float = float(_equipment_combat_stats.get("attack_speed", 0.0))
+	var equip_fire_rate_mult: float = float(_equipment_combat_stats.get("fire_rate_multiplier", 1.0))
+	if equip_fire_rate_mult <= 0.0:
+		equip_fire_rate_mult = 1.0
+	var equip_cdr: float = float(_equipment_combat_stats.get("cooldown_reduction", 0.0))
+
+	var total_attack_speed_bonus: float = maxf(_boon_attack_speed_bonus + equip_attack_speed, -0.9)
+	var total_fire_rate_mult: float = maxf(
+		(1.0 + total_attack_speed_bonus) * _boon_fire_rate_multiplier * equip_fire_rate_mult,
+		0.1
+	)
+	var total_cdr: float = clampf(_boon_cooldown_reduction + equip_cdr, 0.0, 0.99)
+	var interval: float = (
+		(ATTACK_INTERVAL + equip_interval_add)
+		* _attack_interval_multiplier
+		* equip_interval_mult
+		* (1.0 - total_cdr)
+	) / total_fire_rate_mult
+	return maxf(interval, MIN_ATTACK_INTERVAL)
 
 
-## Adds a run-long boon: "attack_damage" adds [param value] damage,
-## "attack_interval" multiplies the time between attacks by [param value]
-## (0 < value < 1 means faster attacks, floored at 40% of ATTACK_INTERVAL).
+## Number of projectiles spawned per shot (default 1, clamped >= 1).
+func get_projectile_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("projectile_count", 0))
+	return maxi(1 + _boon_projectile_count_bonus + equip_bonus, 1)
+
+
+## Number of additional enemies a player projectile can pierce through (default 0, clamped >= 0).
+func get_projectile_pierce_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("pierce_count", 0))
+	return maxi(_boon_pierce_count_bonus + equip_bonus, 0)
+
+
+## Number of static wall bounces a player projectile can perform (default 0, clamped >= 0).
+func get_projectile_bounce_count() -> int:
+	var equip_bonus: int = int(_equipment_combat_stats.get("bounce_count", 0))
+	return maxi(_boon_bounce_count_bonus + equip_bonus, 0)
+
+
+## Syncs aggregated combat stats from equipped items onto the player.
+func set_equipment_combat_stats(stats: Dictionary) -> Dictionary:
+	var totals := _empty_combat_stat_totals()
+	_accumulate_combat_stat_dict(totals, stats)
+	_equipment_combat_stats = totals
+	return {"ok": true, "error": ""}
+
+
+static func _empty_combat_stat_totals() -> Dictionary:
+	return {
+		"attack_damage": 0,
+		"damage_multiplier": 1.0,
+		"attack_speed": 0.0,
+		"fire_rate_multiplier": 1.0,
+		"attack_interval_multiplier": 1.0,
+		"attack_interval_add": 0.0,
+		"cooldown_reduction": 0.0,
+		"projectile_count": 0,
+		"pierce_count": 0,
+		"bounce_count": 0,
+	}
+
+
+static func is_combat_stat_effect(effect: Variant) -> bool:
+	if not (effect is Dictionary):
+		return false
+	var dict := effect as Dictionary
+	var eff_type := str(dict.get("type", ""))
+	if eff_type == "stat":
+		var stat_name := str(dict.get("stat", ""))
+		return _is_supported_combat_stat_key(stat_name)
+	if eff_type == "combat_stats":
+		return true
+	if eff_type.is_empty():
+		for key in dict.keys():
+			if _is_supported_combat_stat_key(str(key)):
+				return true
+	return false
+
+
+static func _is_supported_combat_stat_key(key: String) -> bool:
+	return key in [
+		"damage",
+		"attack_damage",
+		"damage_multiplier",
+		"attack_speed",
+		"fire_rate_multiplier",
+		"attack_interval",
+		"attack_interval_multiplier",
+		"attack_interval_add",
+		"cooldown_reduction",
+		"projectile_count",
+		"extra_projectiles",
+		"pierce_count",
+		"pierce",
+		"bounce_count",
+		"bounces",
+	]
+
+
+static func _accumulate_combat_stat_dict(totals: Dictionary, source: Dictionary) -> void:
+	if source.is_empty():
+		return
+	var eff_type := str(source.get("type", ""))
+	if eff_type == "stat":
+		var stat_name := str(source.get("stat", ""))
+		var op := str(source.get("operation", ""))
+		_apply_combat_stat_entry(totals, stat_name, source.get("value", 0), op)
+		return
+	for raw_key in source.keys():
+		var key := str(raw_key)
+		if key == "type":
+			continue
+		if _is_supported_combat_stat_key(key):
+			_apply_combat_stat_entry(totals, key, source[raw_key], "")
+
+
+static func _apply_combat_stat_entry(totals: Dictionary, key: String, raw_value: Variant, operation: String) -> void:
+	if typeof(raw_value) != TYPE_INT and typeof(raw_value) != TYPE_FLOAT:
+		return
+	var val: float = float(raw_value)
+	match key:
+		"damage", "attack_damage":
+			if operation == "multiply":
+				if val > 0.0:
+					totals["damage_multiplier"] = float(totals["damage_multiplier"]) * val
+			else:
+				totals["attack_damage"] = int(totals["attack_damage"]) + int(round(val))
+		"damage_multiplier":
+			if val > 0.0:
+				totals["damage_multiplier"] = float(totals["damage_multiplier"]) * val
+		"attack_speed":
+			if operation == "multiply":
+				if val > 0.0:
+					totals["fire_rate_multiplier"] = float(totals["fire_rate_multiplier"]) * val
+			else:
+				totals["attack_speed"] = float(totals["attack_speed"]) + val
+		"fire_rate_multiplier":
+			if operation == "add":
+				totals["attack_speed"] = float(totals["attack_speed"]) + val
+			elif val > 0.0:
+				totals["fire_rate_multiplier"] = float(totals["fire_rate_multiplier"]) * val
+		"attack_interval":
+			if operation == "add":
+				totals["attack_interval_add"] = float(totals["attack_interval_add"]) + val
+			elif val > 0.0:
+				totals["attack_interval_multiplier"] = float(totals["attack_interval_multiplier"]) * val
+		"attack_interval_multiplier":
+			if val > 0.0:
+				totals["attack_interval_multiplier"] = float(totals["attack_interval_multiplier"]) * val
+		"attack_interval_add":
+			totals["attack_interval_add"] = float(totals["attack_interval_add"]) + val
+		"cooldown_reduction":
+			totals["cooldown_reduction"] = float(totals["cooldown_reduction"]) + val
+		"projectile_count", "extra_projectiles":
+			totals["projectile_count"] = int(totals["projectile_count"]) + int(round(val))
+		"pierce_count", "pierce":
+			totals["pierce_count"] = int(totals["pierce_count"]) + int(round(val))
+		"bounce_count", "bounces":
+			totals["bounce_count"] = int(totals["bounce_count"]) + int(round(val))
+
+
+func get_attack_damage_bonus() -> int:
+	return _attack_damage_bonus
+
+
+func get_attack_interval_multiplier() -> float:
+	return _attack_interval_multiplier
+
+
+func get_run_boons() -> Dictionary:
+	return {
+		"attack_damage": _attack_damage_bonus,
+		"attack_interval": _attack_interval_multiplier,
+	}
+
+
+## Adds a run-long damage, fire rate, multi-shot, pierce, or bounce bonus.
+## The "attack_interval" boon multiplies its current modifier by [param value]
+## (0 < value < 1), with a minimum multiplier of 0.4.
 func add_run_boon(stat: String, value: float) -> Dictionary:
 	match stat:
-		"attack_damage":
+		"attack_damage", "damage":
 			if int(value) <= 0:
 				return {"ok": false, "error": "invalid_value"}
 			_attack_damage_bonus += int(value)
@@ -162,8 +372,33 @@ func add_run_boon(stat: String, value: float) -> Dictionary:
 			if value <= 0.0 or value >= 1.0:
 				return {"ok": false, "error": "invalid_value"}
 			_attack_interval_multiplier = maxf(_attack_interval_multiplier * value, 0.4)
+		"attack_speed":
+			if value <= 0.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_attack_speed_bonus += value
+		"fire_rate_multiplier":
+			if value <= 0.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_fire_rate_multiplier *= value
+		"cooldown_reduction":
+			if value <= 0.0 or value >= 1.0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_cooldown_reduction = clampf(_boon_cooldown_reduction + value, 0.0, 0.99)
+		"projectile_count", "extra_projectiles":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_projectile_count_bonus += int(value)
+		"pierce_count", "pierce":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_pierce_count_bonus += int(value)
+		"bounce_count", "bounces":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_bounce_count_bonus += int(value)
 		_:
 			return {"ok": false, "error": "unknown_stat"}
+	run_boons_changed.emit()
 	return {"ok": true, "error": ""}
 
 
@@ -191,6 +426,13 @@ func set_facing_direction(direction: Vector2i) -> bool:
 
 func has_sprite_texture() -> bool:
 	return _sprite_sheet != null
+
+
+## World-space centre of the drawn player, including visual movement and bob.
+func get_visual_center() -> Vector2:
+	if is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
+		return _visual_sprite.global_position
+	return global_position
 
 
 func is_sprite_flipped_h() -> bool:
@@ -318,6 +560,27 @@ func set_target_provider(provider: Callable) -> void:
 	_request_redraw()
 
 
+## Gameplay eligibility, independent of the camera.
+func set_target_visibility_checker(checker: Callable) -> void:
+	_target_visibility_checker = checker
+	update_aim()
+	_request_redraw()
+
+
+## Visual filter for the reticle at the locked target's cell.
+func set_reticle_visibility_checker(checker: Callable) -> void:
+	_reticle_visibility_checker = checker
+	_request_redraw()
+
+
+func _is_target_eligible(target: Node) -> bool:
+	return not _target_visibility_checker.is_valid() or bool(_target_visibility_checker.call(target))
+
+
+func set_projectile_boundary_checker(checker: Callable) -> void:
+	_projectile_boundary_checker = checker
+
+
 func set_invulnerability_duration(duration: float) -> void:
 	invulnerability_duration = maxf(duration, 0.0)
 	if invulnerability_duration == 0.0:
@@ -326,7 +589,7 @@ func set_invulnerability_duration(duration: float) -> void:
 
 
 func is_invulnerable() -> bool:
-	return _invulnerability_timer > 0.0
+	return _invulnerability_timer > 0.0 or _dash_active_ticks_remaining > 0
 
 
 func get_invulnerability_timer() -> float:
@@ -337,8 +600,85 @@ func get_locked_target() -> Node:
 	return _locked_target
 
 
+func has_lock_on_reticle() -> bool:
+	if not is_alive() or grid == null or _locked_target == null:
+		return false
+	if not is_instance_valid(_locked_target):
+		return false
+	if _locked_target.has_method("is_alive") and not bool(_locked_target.is_alive()):
+		return false
+	if not _is_target_eligible(_locked_target):
+		return false
+	var target_cell := _read_node_cell(_locked_target)
+	return target_cell != Vector2i(-1, -1) and (
+		not _reticle_visibility_checker.is_valid() or bool(_reticle_visibility_checker.call(target_cell))
+	)
+
+
+func get_lock_on_reticle_cell() -> Vector2i:
+	if not has_lock_on_reticle():
+		return Vector2i(-1, -1)
+	return _read_node_cell(_locked_target)
+
+
+static func ensure_attack_input_action() -> void:
+	if not InputMap.has_action("attack"):
+		InputMap.add_action("attack", 0.2)
+	var events: Array[InputEvent] = InputMap.action_get_events("attack")
+	var has_left_click := false
+	var has_j_key := false
+	var has_space_key := false
+	for event in events:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			has_left_click = true
+		elif event is InputEventKey:
+			var key_event := event as InputEventKey
+			if key_event.physical_keycode == KEY_J or key_event.keycode == KEY_J:
+				has_j_key = true
+			if key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
+				has_space_key = true
+	if not has_left_click:
+		var mouse_ev := InputEventMouseButton.new()
+		mouse_ev.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("attack", mouse_ev)
+	if not has_j_key:
+		var j_ev := InputEventKey.new()
+		j_ev.physical_keycode = KEY_J
+		j_ev.keycode = KEY_J
+		InputMap.action_add_event("attack", j_ev)
+	if not has_space_key:
+		var space_ev := InputEventKey.new()
+		space_ev.physical_keycode = KEY_SPACE
+		space_ev.keycode = KEY_SPACE
+		InputMap.action_add_event("attack", space_ev)
+
+
+static func ensure_dash_input_action() -> void:
+	if not InputMap.has_action("dash"):
+		InputMap.add_action("dash", 0.2)
+	for event in InputMap.action_get_events("dash"):
+		if event is InputEventMouseButton:
+			if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+				return
+	var right_mouse := InputEventMouseButton.new()
+	right_mouse.button_index = MOUSE_BUTTON_RIGHT
+	InputMap.action_add_event("dash", right_mouse)
+
+
 func get_aim_direction() -> Vector2i:
 	return update_aim()
+
+
+func is_dashing() -> bool:
+	return _dash_active_ticks_remaining > 0
+
+
+func get_dash_cooldown_remaining() -> float:
+	return float(_dash_cooldown_ticks_remaining) / 60.0
+
+
+func get_dash_cooldown_ticks() -> int:
+	return _dash_cooldown_ticks_remaining
 
 
 static func snap_vector_to_8dir(delta: Vector2) -> Vector2i:
@@ -431,6 +771,8 @@ func find_nearest_valid_target() -> Node:
 		var dist_sq := delta.length_squared()
 		if dist_sq > max_range_sq:
 			continue
+		if not _is_target_eligible(target):
+			continue
 		if not _has_line_of_sight(cell, target_cell):
 			continue
 		if dist_sq < best_dist_sq:
@@ -440,15 +782,34 @@ func find_nearest_valid_target() -> Node:
 
 
 func update_aim() -> Vector2i:
+	if _fixed_tick_managed and _manual_aim_direction != Vector2i.ZERO:
+		_aim_direction = _manual_aim_direction
+		_locked_target = null
+		return _aim_direction
 	_locked_target = find_nearest_valid_target()
 	if _locked_target != null:
 		var target_cell := _read_node_cell(_locked_target)
-		var snapped := snap_vector_to_8dir(Vector2(target_cell - cell))
-		if snapped != Vector2i.ZERO:
-			_aim_direction = snapped
+		var snapped_direction := snap_vector_to_8dir(Vector2(target_cell - cell))
+		if snapped_direction != Vector2i.ZERO:
+			_aim_direction = snapped_direction
 			return _aim_direction
 	_aim_direction = facing_direction
 	return _aim_direction
+
+
+## Returns the exact normalized aim vector toward a locked target's cell center,
+## or the normalized manual/facing fallback for 8-directional aim compatibility.
+func get_aim_vector() -> Vector2:
+	var snapped_dir: Vector2i = update_aim()
+	if _locked_target != null and grid != null:
+		var target_cell := _read_node_cell(_locked_target)
+		if target_cell != Vector2i(-1, -1) and target_cell != cell:
+			var delta := grid.cell_center(target_cell) - grid.cell_center(cell)
+			if not delta.is_zero_approx():
+				return delta.normalized()
+	if snapped_dir != Vector2i.ZERO:
+		return Vector2(snapped_dir).normalized()
+	return Vector2(facing_direction).normalized()
 
 
 ## Applies damage to the player, clamping HP at 0 and emitting died once on defeat.
@@ -468,7 +829,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 			"defeated": true,
 			"error": "Player is already defeated",
 		}
-	if _invulnerability_timer > 0.0:
+	if is_invulnerable():
 		return {
 			"ok": false,
 			"hp": _current_hp,
@@ -486,6 +847,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif invulnerability_duration > 0.0:
 		_invulnerability_timer = invulnerability_duration
+		modulate.a = INVULNERABILITY_BLINK_ALPHA
 		_request_redraw()
 
 	return {
@@ -554,9 +916,26 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_movement_slow_sources.clear()
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
+	var boons_changed := (
+		_attack_damage_bonus != 0
+		or not is_equal_approx(_attack_interval_multiplier, 1.0)
+		or _boon_attack_speed_bonus != 0.0
+		or not is_equal_approx(_boon_fire_rate_multiplier, 1.0)
+		or _boon_cooldown_reduction != 0.0
+		or _boon_projectile_count_bonus != 0
+		or _boon_pierce_count_bonus != 0
+		or _boon_bounce_count_bonus != 0
+	)
 	_max_hp_effects.clear()
 	_attack_damage_bonus = 0
 	_attack_interval_multiplier = 1.0
+	_boon_attack_speed_bonus = 0.0
+	_boon_fire_rate_multiplier = 1.0
+	_boon_cooldown_reduction = 0.0
+	_boon_projectile_count_bonus = 0
+	_boon_pierce_count_bonus = 0
+	_boon_bounce_count_bonus = 0
+	_equipment_combat_stats.clear()
 	_max_hp = _INITIAL_MAX_HP
 	_current_hp = _INITIAL_MAX_HP
 	_is_dead = false
@@ -564,30 +943,37 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
+	_manual_aim_direction = Vector2i.ZERO
+	_dash_active_ticks_remaining = 0
+	_dash_cooldown_ticks_remaining = 0
 	modulate.a = 1.0
 	_request_redraw()
 
 	var current_hp_changed := _current_hp != previous_current_hp
 	var max_value_changed := _max_hp != previous_max_hp
-	if defer_signals and (current_hp_changed or max_value_changed):
+	if defer_signals and (current_hp_changed or max_value_changed or boons_changed):
 		call_deferred(
 			"_publish_reset_hp_signals",
 			current_hp_changed,
-			max_value_changed
+			max_value_changed,
+			boons_changed
 		)
 	else:
-		_publish_reset_hp_signals(current_hp_changed, max_value_changed)
+		_publish_reset_hp_signals(current_hp_changed, max_value_changed, boons_changed)
 	return {"ok": true, "error": ""}
 
 
 func _publish_reset_hp_signals(
 	current_hp_changed: bool,
-	max_value_changed: bool
+	max_value_changed: bool,
+	boons_changed: bool = false
 ) -> void:
 	if max_value_changed:
 		max_hp_changed.emit(_max_hp)
 	if current_hp_changed:
 		health_changed.emit(_current_hp, _max_hp)
+	if boons_changed:
+		run_boons_changed.emit()
 
 
 func _is_valid_max_hp_effect(effect: Variant) -> bool:
@@ -656,6 +1042,9 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	modulate.a = 1.0
 	_locked_target = null
 	_aim_direction = facing_direction
+	_manual_aim_direction = Vector2i.ZERO
+	_dash_active_ticks_remaining = 0
+	_dash_cooldown_ticks_remaining = 0
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	_visual_world_position = position
@@ -704,6 +1093,7 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	_start_visual_move(from_visual_world, position, MOVE_INTERVAL / get_movement_speed_multiplier())
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
+	update_aim()
 	return {"ok": true, "cell": cell, "error": ""}
 
 
@@ -765,22 +1155,24 @@ func _attack_failure(error: String) -> Dictionary:
 	}
 
 
-## Fires an 8-directional projectile along facing_direction, respecting attack cooldown.
-## Returns {"ok": bool, "error": String, "projectile": Projectile or null}.
+## Fires one or more projectiles along aim direction (symmetric spread for multi-shot),
+## respecting attack cooldown and passing equipment/boon damage, pierce, and bounce stats.
+## Returns {"ok": bool, "error": String, "projectile": Projectile or null, "projectiles": Array}.
 func fire_projectile(
 	combat_manager: Node = null,
 	target_provider: Callable = Callable(),
 	projectile_parent: Node = null
 ) -> Dictionary:
 	if not is_alive():
-		return {"ok": false, "error": "player is defeated", "projectile": null}
+		return {"ok": false, "error": "player is defeated", "projectile": null, "projectiles": []}
 	if _attack_cooldown > 0.0:
-		return {"ok": false, "error": "attack_on_cooldown", "projectile": null}
+		return {"ok": false, "error": "attack_on_cooldown", "projectile": null, "projectiles": []}
 	if grid == null:
-		return {"ok": false, "error": "player is not set up", "projectile": null}
+		return {"ok": false, "error": "player is not set up", "projectile": null, "projectiles": []}
 	var fire_dir: Vector2i = update_aim()
 	if fire_dir == Vector2i.ZERO or absi(fire_dir.x) > 1 or absi(fire_dir.y) > 1:
-		return {"ok": false, "error": "invalid_direction", "projectile": null}
+		return {"ok": false, "error": "invalid_direction", "projectile": null, "projectiles": []}
+	var fire_vector := get_aim_vector()
 
 	var active_combat: Node = (
 		combat_manager if combat_manager != null else _combat_manager
@@ -788,32 +1180,54 @@ func fire_projectile(
 	var active_provider: Callable = (
 		target_provider if target_provider.is_valid() else _attack_target_provider
 	)
-
-	var projectile = ProjectileScript.new()
-	var setup_res: Dictionary = projectile.setup(
-		self,
-		fire_dir,
-		grid,
-		active_combat,
-		get_attack_damage(),
-		PROJECTILE_RANGE,
-		active_provider,
-		Callable(self, "is_cell_passable")
-	)
-	if not setup_res.get("ok", false):
-		projectile.free()
-		return {"ok": false, "error": str(setup_res.get("error", "projectile_setup_failed")), "projectile": null}
-
-	projectile.set_fixed_tick_managed(true)
+	var count: int = get_projectile_count()
+	var dmg: int = get_attack_damage()
+	var pierce: int = get_projectile_pierce_count()
+	var bounce: int = get_projectile_bounce_count()
 	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
-	if parent_node != null:
-		parent_node.add_child(projectile)
+	var spawned: Array = []
 
+	for i in range(count):
+		var offset_index: float = float(i) - float(count - 1) * 0.5
+		var angle_offset: float = offset_index * MULTISHOT_SPREAD_STEP_RAD
+		var shot_velocity_dir := fire_vector.rotated(angle_offset)
+		var projectile := ProjectileScript.new()
+		var setup_res: Dictionary = projectile.setup(
+			self,
+			shot_velocity_dir,
+			grid,
+			active_combat,
+			dmg,
+			PROJECTILE_RANGE,
+			active_provider,
+			Callable(self, "is_cell_passable"),
+			_projectile_boundary_checker,
+			pierce,
+			bounce
+		)
+		if not setup_res.get("ok", false):
+			projectile.free()
+			for p in spawned:
+				if is_instance_valid(p):
+					p.free()
+			return {
+				"ok": false,
+				"error": str(setup_res.get("error", "projectile_setup_failed")),
+				"projectile": null,
+				"projectiles": [],
+			}
+
+		projectile.set_fixed_tick_managed(true)
+		if parent_node != null:
+			parent_node.add_child(projectile)
+		spawned.append(projectile)
+
+	var primary_projectile: Node = spawned[spawned.size() / 2]
 	_attack_cooldown = get_attack_interval()
-	_trigger_attack_flash(fire_dir)
 	attack_triggered.emit(fire_dir)
-	projectile_fired.emit(projectile, fire_dir)
-	return {"ok": true, "error": "", "projectile": projectile}
+	for proj in spawned:
+		projectile_fired.emit(proj, fire_dir)
+	return {"ok": true, "error": "", "projectile": primary_projectile, "projectiles": spawned}
 
 
 func _process(delta: float) -> void:
@@ -824,7 +1238,8 @@ func _process(delta: float) -> void:
 			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-			modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
+			modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
+			queue_redraw()
 		else:
 			modulate.a = 1.0
 		if _move_anim_timer > 0.0:
@@ -839,12 +1254,14 @@ func _process(delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_update_visual_sprite()
+	if _fixed_tick_managed:
+		return
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
 		_request_redraw()
-	if not _fixed_tick_managed and _cooldown <= 0.0 and is_alive():
+	if _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
 			try_move(direction, true)
@@ -903,20 +1320,55 @@ func _sync_visual_position_after_external_reset() -> void:
 		_visual_bob_time = 0.0
 
 
+func _try_dash(direction: Vector2i, delta: float) -> bool:
+	if grid == null or not is_alive():
+		return false
+	if direction == Vector2i.ZERO:
+		return false
+	direction = Vector2i(clampi(direction.x, -1, 1), clampi(direction.y, -1, 1))
+	if absi(direction.x) > 1 or absi(direction.y) > 1:
+		return false
+
+	var moved_any := false
+	for step_index in range(DASH_DISTANCE_CELLS):
+		var move_result: Dictionary = try_move(direction, true)
+		if not bool(move_result.get("ok", false)):
+			break
+		moved_any = true
+	if not moved_any:
+		return false
+
+	_dash_active_ticks_remaining = DASH_ACTIVE_TICKS
+	_dash_cooldown_ticks_remaining = DASH_COOLDOWN_TICKS
+	_invulnerability_timer = maxf(_invulnerability_timer, delta * float(DASH_ACTIVE_TICKS))
+	modulate.a = INVULNERABILITY_BLINK_ALPHA
+	_request_redraw()
+	return true
+
+
 ## Advances gameplay state once for a fixed tick.
-func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed: bool = false) -> Dictionary:
+func step_tick(
+	delta: float,
+	direction: Vector2i = Vector2i.ZERO,
+	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO
+) -> Dictionary:
 	if delta <= 0.0:
 		return {"ok": false, "error": "invalid_tick_delta"}
 
 	_fixed_tick_managed = true
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
+	var was_dashing := _dash_active_ticks_remaining > 0
+	if _dash_cooldown_ticks_remaining > 0:
+		_dash_cooldown_ticks_remaining -= 1
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		_request_redraw()
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-		modulate.a = 0.45 if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 20.0)) % 2 == 0) else 1.0
+		modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
 		_request_redraw()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
@@ -928,27 +1380,63 @@ func step_tick(delta: float, direction: Vector2i = Vector2i.ZERO, attack_pressed
 	if not is_alive():
 		return {"ok": false, "error": "player is defeated"}
 
+	var normalized_aim := Vector2i(
+		clampi(aim_dir.x, -1, 1),
+		clampi(aim_dir.y, -1, 1)
+	)
+	if absi(normalized_aim.x) > 1 or absi(normalized_aim.y) > 1:
+		normalized_aim = Vector2i.ZERO
+	_manual_aim_direction = normalized_aim
+
 	var prev_target := _locked_target
+	var prev_target_cell := _last_locked_target_cell
 	var prev_aim := _aim_direction
 	update_aim()
-	if _locked_target != prev_target or _aim_direction != prev_aim:
+	var current_target_cell := get_lock_on_reticle_cell()
+	_last_locked_target_cell = current_target_cell
+	if _locked_target != prev_target or _aim_direction != prev_aim or current_target_cell != prev_target_cell:
 		_request_redraw()
 
-	var moved := false
-	if _cooldown <= 0.0 and direction != Vector2i.ZERO:
+	var did_move := false
+	var dash_result := false
+	if (
+		dash_pressed
+		and not was_dashing
+		and _dash_active_ticks_remaining == 0
+		and _dash_cooldown_ticks_remaining == 0
+	):
+		var dash_direction := direction
+		if dash_direction == Vector2i.ZERO:
+			dash_direction = normalized_aim
+		if dash_direction == Vector2i.ZERO:
+			dash_direction = facing_direction
+		dash_direction = Vector2i(
+			clampi(dash_direction.x, -1, 1),
+			clampi(dash_direction.y, -1, 1)
+		)
+		dash_result = _try_dash(dash_direction, delta)
+
+	if not dash_result and not was_dashing and _cooldown <= 0.0 and direction != Vector2i.ZERO:
 		var move_result: Dictionary = try_move(direction, true)
-		moved = bool(move_result.get("ok", false))
-		if moved:
+		did_move = bool(move_result.get("ok", false))
+		if did_move:
 			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
 
 	var attack_result: Dictionary = {}
-	if attack_pressed:
+	if attack_pressed and _attack_cooldown <= 0.0:
 		attack_result = fire_projectile()
+
+	if dash_result or was_dashing:
+		if _dash_active_ticks_remaining > 0:
+			_dash_active_ticks_remaining -= 1
 
 	return {
 		"ok": true,
 		"error": "",
-		"moved": moved,
+		"moved": did_move,
+		"dashed": dash_result,
+		"dashing": is_dashing(),
+		"dash_cooldown_ticks": get_dash_cooldown_ticks(),
 		"attack": attack_result,
 	}
 
@@ -982,6 +1470,8 @@ static func combine_direction_inputs(
 
 
 func _ready() -> void:
+	ensure_attack_input_action()
+	ensure_dash_input_action()
 	_refresh_sprite_texture()
 
 
@@ -998,16 +1488,30 @@ func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVect
 
 
 func _draw_facing_indicator() -> void:
-	var active_dir := update_aim()
+	var has_target := is_instance_valid(_locked_target)
+	var active_dir := _aim_direction if has_target else facing_direction
 	var points := get_facing_indicator_points(active_dir)
 	if points.size() != 3:
 		return
 	var fill_color := (
-		FACING_INDICATOR_LOCKED_COLOR if _locked_target != null else FACING_INDICATOR_COLOR
+		FACING_INDICATOR_LOCKED_COLOR if has_target else FACING_INDICATOR_COLOR
 	)
 	draw_colored_polygon(points, fill_color)
 	var outline := PackedVector2Array([points[0], points[1], points[2], points[0]])
 	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
+
+
+func _draw_lock_on_reticle() -> void:
+	if not has_lock_on_reticle():
+		return
+	var target_cell := get_lock_on_reticle_cell()
+	var offset := grid.cell_center(target_cell) - position
+	var radius := float(DungeonGrid.CELL_SIZE) * 0.46
+	draw_arc(offset, radius, 0.0, TAU, 32, LOCK_RETICLE_COLOR, 2.0, true)
+	var tick_inner := radius - 3.0
+	var tick_outer := radius + 4.0
+	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		draw_line(offset + dir * tick_inner, offset + dir * tick_outer, LOCK_RETICLE_COLOR, 2.0, true)
 
 
 func _draw() -> void:
@@ -1028,6 +1532,7 @@ func _draw() -> void:
 			var side := DungeonGrid.CELL_SIZE * 0.6
 			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
 	_draw_facing_indicator()
+	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:
 		var offset := Vector2(_attack_flash_dir) * float(DungeonGrid.CELL_SIZE)
 		var flash_side := DungeonGrid.CELL_SIZE * 0.8

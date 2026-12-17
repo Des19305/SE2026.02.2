@@ -137,6 +137,22 @@ func has_visited_room(room_index: int) -> bool:
 	return _visited_rooms.has(room_index)
 
 
+func is_room_unvisited(room_index: int) -> bool:
+	if room_index < 0 or room_index >= _states.size():
+		return false
+	return _states[room_index] == State.UNVISITED and not _visited_rooms.has(room_index)
+
+
+## Returns true when a projectile originating at [param origin_cell] may cross into
+## [param target_cell]. Shots fired from outside an unvisited room cannot enter
+## that unvisited room's interior until the player enters the room.
+func can_projectile_cross_cell(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	var target_room := room_at(target_cell)
+	if target_room != -1 and not has_visited_room(target_room):
+		return room_at(origin_cell) == target_room
+	return true
+
+
 func get_room_rect(room_index: int) -> Rect2i:
 	return Rect2i(rooms[room_index]["position"], rooms[room_index]["size"])
 

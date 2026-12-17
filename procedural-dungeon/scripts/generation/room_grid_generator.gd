@@ -117,11 +117,11 @@ static func check_config(config: Dictionary) -> String:
 			or config["corridor_length"] < 0 or config["corridor_length"] > MAX_CORRIDOR_LENGTH):
 		return "corridor_length must be an integer from 0 to %d" % MAX_CORRIDOR_LENGTH
 	if config.has("corridor_width"):
-		var corridor_width: Variant = config["corridor_width"]
-		if typeof(corridor_width) != TYPE_INT or corridor_width < 1 or corridor_width % 2 == 0:
+		var configured_width: Variant = config["corridor_width"]
+		if typeof(configured_width) != TYPE_INT or configured_width < 1 or configured_width % 2 == 0:
 			return "corridor_width must be an odd positive integer"
 		# Keep a wall tile on each side of the doorway (room corners stay solid).
-		if corridor_width > mini(config["room_width"], config["room_height"]) - 2:
+		if configured_width > mini(config["room_width"], config["room_height"]) - 2:
 			return "corridor_width must leave a wall tile on each side of the door"
 	return ""
 
@@ -133,6 +133,19 @@ static func corridor_length(config: Dictionary) -> int:
 
 static func corridor_width(config: Dictionary) -> int:
 	return config.get("corridor_width", DEFAULT_CORRIDOR_WIDTH) if corridor_length(config) > 0 else 1
+
+
+## Distance in tiles between the origins of adjacent room interiors.
+static func _room_pitch(config: Dictionary) -> Vector2i:
+	var gap := corridor_length(config)
+	var spacing := gap + 2 if gap > 0 else 1
+	return Vector2i(config["room_width"], config["room_height"]) + Vector2i.ONE * spacing
+
+
+static func grid_dimensions(config: Dictionary) -> Vector2i:
+	var slots := Vector2i(config["grid_cols"], config["grid_rows"])
+	var room_size := Vector2i(config["room_width"], config["room_height"])
+	return (slots - Vector2i.ONE) * _room_pitch(config) + room_size + Vector2i.ONE * 2
 
 
 ## Runs the shared BSP validity rules (tiles, rooms in bounds / walkable /
@@ -272,12 +285,10 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 		return {"ok": false, "error_message": "boss room only %d rooms from start, need %d" % [distance[boss_room], min_boss_distance]}
 
 	var gap := corridor_length(config)
-	# Shared wall without corridors; otherwise wall + corridor + wall.
-	var pitch := Vector2i(room_w + 1, room_h + 1)
-	if gap > 0:
-		pitch += Vector2i(gap + 1, gap + 1)
-	var width := (cols - 1) * pitch.x + room_w + 2
-	var height := (rows - 1) * pitch.y + room_h + 2
+	var pitch := _room_pitch(config)
+	var dimensions := grid_dimensions(config)
+	var width := dimensions.x
+	var height := dimensions.y
 	var tiles := []
 	for y in height:
 		var row := []

@@ -2,6 +2,8 @@ extends "res://tests/test_case.gd"
 ## Enemy health bar: replaces the HP number, shows only after the enemy lost HP
 ## and stays hidden under fog of war together with the enemy.
 
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const MainScene := preload("res://main.tscn")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
@@ -79,12 +81,12 @@ func test_uninitialized_enemy_shows_no_bar() -> void:
 	enemy.free()
 
 
-func test_boss_shows_the_bar_only_when_hurt() -> void:
+func test_boss_never_shows_an_overhead_bar() -> void:
 	var boss := BossScript.new()
 	boss.setup(_create_grid(), Vector2i(2, 2))
 	check(not boss.is_health_bar_visible(), "a full-health boss shows no bar")
 	boss.take_damage(10, null)
-	check(boss.is_health_bar_visible(), "a hurt boss shows its bar")
+	check(not boss.is_health_bar_visible(), "a hurt boss still shows no overhead bar; the HUD banner shows its HP")
 	boss.free()
 
 
@@ -119,16 +121,20 @@ func test_bar_stays_hidden_under_fog_until_the_room_is_entered() -> void:
 	main.start_run(321, RoomGridGeneratorScript.DEFAULT_CONFIG)
 	await tree.process_frame
 
+	# Combat rooms now spawn their waves on entry, so place a regular enemy in an
+	# unvisited combat room directly; registration hides it under fog.
 	var room_index := -1
 	var enemy: Enemy = null
-	for index in main._enemies_by_room:
-		for candidate: Enemy in main._enemies_by_room[index]:
-			if is_instance_valid(candidate) and candidate.is_alive() \
-					and not candidate.is_visible_in_tree():
-				room_index = index
-				enemy = candidate
-				break
-		if enemy != null:
+	var rc = main.room_controller
+	for index in rc.rooms.size():
+		if rc.room_types[index] != RoomTypesScript.Type.COMBAT \
+				or rc.get_state(index) != RoomControllerScript.State.UNVISITED:
+			continue
+		var room_rect: Rect2i = rc.get_room_rect(index)
+		var spawn: Dictionary = main.spawn_enemy(room_rect.position + Vector2i(1, 1))
+		if spawn.get("ok", false):
+			room_index = index
+			enemy = spawn["enemy"]
 			break
 	check(enemy != null, "room-grid fixture should have a dormant enemy under fog")
 	if enemy == null:
