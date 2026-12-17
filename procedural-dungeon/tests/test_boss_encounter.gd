@@ -196,6 +196,7 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		fallback_aim = Vector2i.UP
 	main.player.set_facing_direction(fallback_aim)
 
+	main.player.set_auto_target_enabled(true)
 	var candidates: Array = main._get_auto_target_candidates()
 	check(candidates.has(main.boss), "Boss must be included in auto-target candidates")
 
@@ -233,6 +234,7 @@ func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
 	main.player.position = main.dungeon_grid.cell_center(adj)
 	main._on_player_moved(adj)
 	main.clear_tick_input()
+	main.player.set_auto_target_enabled(true)
 	main.get_viewport().warp_mouse(Vector2.ZERO)
 
 	for _i in range(3):

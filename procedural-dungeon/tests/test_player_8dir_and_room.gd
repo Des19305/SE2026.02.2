@@ -413,6 +413,7 @@ func test_auto_target_snaps_to_nearest_visible_enemy_and_falls_back() -> String:
 	var grid := _open_grid(14, 14)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.set_facing_direction(Vector2i.LEFT)
 
 	var near_enemy := CombatDummyScript.new()
@@ -461,6 +462,7 @@ func test_auto_target_ignores_wall_locked_door_and_out_of_range() -> String:
 	grid.set_cell_locked(Vector2i(5, 6), true)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.cell = Vector2i(5, 5)
 	player.position = grid.cell_center(player.cell)
 	player.set_facing_direction(Vector2i.UP)
@@ -697,6 +699,7 @@ func test_diagonal_los_ignores_occupied_side_enemy_but_blocks_on_wall_and_locked
 	var open_grid := _open_grid(8, 8)
 	var player: Player = PlayerScript.new()
 	player.setup(open_grid)
+	player.set_auto_target_enabled(true)
 	player.set_facing_direction(Vector2i.UP)
 
 	var side_enemy := CombatDummyScript.new()
@@ -731,6 +734,7 @@ func test_diagonal_los_ignores_occupied_side_enemy_but_blocks_on_wall_and_locked
 	var walled_grid := _open_grid(8, 8, [Vector2i(2, 1)])
 	var player_wall: Player = PlayerScript.new()
 	player_wall.setup(walled_grid)
+	player_wall.set_auto_target_enabled(true)
 	player_wall.set_facing_direction(Vector2i.UP)
 	var wall_diag_target := CombatDummyScript.new()
 	wall_diag_target.setup(Vector2i(2, 2), walled_grid, 20)
@@ -749,6 +753,7 @@ func test_diagonal_los_ignores_occupied_side_enemy_but_blocks_on_wall_and_locked
 	door_grid.set_cell_locked(Vector2i(1, 2), true)
 	var player_door: Player = PlayerScript.new()
 	player_door.setup(door_grid)
+	player_door.set_auto_target_enabled(true)
 	player_door.set_facing_direction(Vector2i.UP)
 	var door_diag_target := CombatDummyScript.new()
 	door_diag_target.setup(Vector2i(2, 2), door_grid, 20)
@@ -846,6 +851,7 @@ func test_off_axis_lock_on_hits_the_selected_cell_in_every_quadrant() -> String:
 	var grid := _open_grid(12, 12)
 	var player := PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.cell = Vector2i(5, 5)
 	var combat := CombatManagerScript.new()
 	var message := ""
@@ -878,6 +884,7 @@ func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 	var inventory := preload("res://scripts/inventory/inventory_manager.gd").new(item_db, run_manager)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	var equipment := preload("res://scripts/inventory/equipment_manager.gd").new(item_db, inventory, run_manager, player)
 	hud.setup(player, equipment, inventory, run_manager, combat)
 
@@ -935,6 +942,7 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 	var combat := CombatManagerScript.new()
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.cell = Vector2i(2, 2)
 	player.position = grid.cell_center(player.cell)
 
@@ -987,6 +995,7 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 	if not start_res.get("ok", false):
 		message = "Failed to start seed 1000 run: %s" % str(start_res)
 	else:
+		main.player.set_auto_target_enabled(true)
 		main.player.set_target_visibility_checker(func(_target: Node) -> bool: return true)
 		var candidates: Array = []
 		var preferred_cell := Vector2i(41, 14)

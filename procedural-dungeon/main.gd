@@ -36,6 +36,8 @@ const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
 const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
+const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
+const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
@@ -71,6 +73,7 @@ var inventory_ui
 var hotbar_ui
 var result_popup
 var chest_loot_ui
+var settings_ui: SettingsUIScript
 var ui_layer: CanvasLayer
 var minimap: MinimapScript
 ## Sound effects and room-clear rewards (Issue #69).
@@ -129,6 +132,8 @@ const FOLLOW_SMOOTH_SPEED := 10.0
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
+var settings_path := SettingsUIScript.DEFAULT_SETTINGS_PATH
+var load_user_settings_on_ready: bool = DisplayServer.get_name() != "headless"
 
 ## Screen height kept free for the hotbar at the bottom (see hotbar_ui.tscn).
 const HOTBAR_RESERVED_HEIGHT := 115.0
@@ -155,6 +160,8 @@ var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
 var _live_input_override_dash: bool = false
 var _live_input_override_aim: Vector2i = Vector2i.ZERO
+var _live_input_override_has_aim: bool = false
+var _live_input_override_aim_vec: Vector2 = Vector2.ZERO
 
 ## Config of the run started when the game opens: the room-by-room floor of
 ## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
@@ -314,6 +321,21 @@ func _ready() -> void:
 	result_popup.retry_save_requested.connect(_save_pending_run_result)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
+	var settings_layer := CanvasLayer.new()
+	settings_layer.name = "SettingsUILayer"
+	settings_layer.layer = 14
+	add_child(settings_layer)
+	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
+	settings_layer.add_child(settings_ui)
+	var is_headless := DisplayServer.get_name() == "headless"
+	if is_headless and settings_path == SettingsUIScript.DEFAULT_SETTINGS_PATH and not load_user_settings_on_ready:
+		settings_ui.settings_path = ""
+	else:
+		settings_ui.settings_path = settings_path
+	settings_ui.setup(player, load_user_settings_on_ready)
+	if not is_headless:
+		player.set_live_mouse_aim_enabled(true)
+
 	sound_manager = SoundManagerScript.new()
 	add_child(sound_manager)
 	sound_manager.watch_player(player)
@@ -395,6 +417,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not key_event.pressed or key_event.echo:
 		return
+	if key_event.keycode == KEY_ESCAPE:
+		if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+			return
+		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+			return
+		if is_instance_valid(settings_ui):
+			get_viewport().set_input_as_handled()
+			settings_ui.toggle_panel()
+		return
 	if key_event.keycode == KEY_E:
 		if inventory_ui == null:
 			return
@@ -463,6 +494,7 @@ func advance_fixed_tick() -> void:
 	var attack_pressed := false
 	var dash_pressed := false
 	var aim_dir := Vector2i.ZERO
+	var tick_aim_input: Variant = null
 
 	if _replay_mode:
 		if current_tick >= 0 and current_tick < _replay_inputs_by_tick.size():
@@ -486,28 +518,58 @@ func advance_fixed_tick() -> void:
 					)
 				elif aim_value is Vector2i:
 					aim_dir = aim_value as Vector2i
+				if player != null and is_instance_valid(player):
+					player.set_auto_target_enabled(bool(recorded.get("auto_aim", false)))
+				tick_aim_input = _extract_recorded_aim_input(recorded)
+		if tick_aim_input == null and player != null and is_instance_valid(player):
+			player.clear_explicit_aim_vector()
 	else:
 		if _live_input_override_active:
 			movement = _live_input_override_direction
 			dash_pressed = _live_input_override_dash
 			_live_input_override_dash = false
 			aim_dir = _live_input_override_aim
+			if _live_input_override_has_aim:
+				tick_aim_input = _live_input_override_aim_vec
 		else:
 			var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
 			var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
 			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
-		if _live_input_override_active:
-			attack_pressed = _attack_pressed_pending
-		else:
-			attack_pressed = _attack_pressed_pending or Input.is_action_pressed("attack")
+		var held_attack := false if _live_input_override_active else Input.is_action_pressed("attack")
+		if (
+			held_attack
+			and not _attack_pressed_pending
+			and is_instance_valid(settings_ui)
+			and settings_ui.is_pointer_over_ui()
+			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+			and not Input.is_physical_key_pressed(KEY_SPACE)
+			and not Input.is_physical_key_pressed(KEY_J)
+		):
+			held_attack = false
+		attack_pressed = _attack_pressed_pending or held_attack
 		_attack_pressed_pending = false
 		if not _live_input_override_active:
 			dash_pressed = _dash_pressed_pending
 			_dash_pressed_pending = false
+		if tick_aim_input == null and player != null and is_instance_valid(player):
+			player.clear_explicit_aim_vector()
 
+	if _replay_mode:
+		_apply_replay_actions(current_tick)
+
+	# Live free mouse aim is sampled once per tick, before the Player acts, so the
+	# recorded vector is exactly what the Player uses and replay matches.
+	if not _replay_mode and tick_aim_input == null and player != null and is_instance_valid(player):
+		tick_aim_input = player.sample_live_mouse_aim()
 	if run_manager != null:
+		var recorded_aim_vec := Vector2.ZERO
+		if tick_aim_input is Vector2:
+			recorded_aim_vec = tick_aim_input
+		elif tick_aim_input is Vector2i:
+			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
+		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
 		run_manager.record_input(
 			current_tick,
 			{
@@ -515,11 +577,10 @@ func advance_fixed_tick() -> void:
 				"attack": attack_pressed,
 				"dash": dash_pressed,
 				"aim": {"x": aim_dir.x, "y": aim_dir.y},
+				"aim_vec": recorded_aim_vec,
+				"auto_aim": recorded_auto_aim,
 			}
 		)
-
-	if _replay_mode:
-		_apply_replay_actions(current_tick)
 
 	if player != null and is_instance_valid(player):
 		player.step_tick(
@@ -527,10 +588,12 @@ func advance_fixed_tick() -> void:
 			movement,
 			attack_pressed,
 			dash_pressed,
-			aim_dir
+			aim_dir,
+			tick_aim_input
 		)
 		if spike_traps != null:
 			spike_traps.step_tick(current_tick, player)
+
 
 	if is_inside_tree():
 		# The SceneTree group can also contain shots from other runs.
@@ -620,12 +683,34 @@ func get_fixed_tick_state() -> Dictionary:
 	}
 
 
+func _extract_recorded_aim_input(recorded: Dictionary) -> Variant:
+	if recorded.has("aim_vec"):
+		var raw_vec: Variant = recorded.get("aim_vec")
+		if raw_vec is Array and (raw_vec as Array).size() == 2:
+			var arr := raw_vec as Array
+			var vec := Vector2(float(arr[0]), float(arr[1]))
+			if not vec.is_zero_approx():
+				return vec.normalized()
+		elif raw_vec is Vector2 and not (raw_vec as Vector2).is_zero_approx():
+			return (raw_vec as Vector2).normalized()
+	if recorded.has("aim_dir"):
+		var raw_dir: Variant = recorded.get("aim_dir")
+		if raw_dir is Vector2i and (raw_dir as Vector2i) != Vector2i.ZERO:
+			return raw_dir as Vector2i
+		if raw_dir is Dictionary:
+			var dir_i := Vector2i(int(raw_dir.get("x", 0)), int(raw_dir.get("y", 0)))
+			if dir_i != Vector2i.ZERO:
+				return dir_i
+	return null
+
+
 ## Scripted input helper used by tests and replay setup.
 func set_tick_input(
 	direction: Vector2i,
 	attack_pressed: bool = false,
 	dash_pressed: bool = false,
-	aim_dir: Vector2i = Vector2i.ZERO
+	aim_dir: Vector2i = Vector2i.ZERO,
+	aim_input: Variant = null
 ) -> void:
 	_live_input_override_active = true
 	_live_input_override_direction = direction
@@ -635,15 +720,28 @@ func set_tick_input(
 		clampi(aim_dir.x, -1, 1),
 		clampi(aim_dir.y, -1, 1)
 	)
+	if aim_input is Vector2 and not (aim_input as Vector2).is_zero_approx():
+		_live_input_override_has_aim = true
+		_live_input_override_aim_vec = (aim_input as Vector2).normalized()
+	elif aim_input is Vector2i and (aim_input as Vector2i) != Vector2i.ZERO:
+		_live_input_override_has_aim = true
+		_live_input_override_aim_vec = Vector2(aim_input as Vector2i).normalized()
+	else:
+		_live_input_override_has_aim = false
+		_live_input_override_aim_vec = Vector2.ZERO
 
 
 func clear_tick_input() -> void:
 	_live_input_override_active = false
 	_live_input_override_direction = Vector2i.ZERO
+	_live_input_override_has_aim = false
+	_live_input_override_aim_vec = Vector2.ZERO
 	_attack_pressed_pending = false
 	_live_input_override_dash = false
 	_live_input_override_aim = Vector2i.ZERO
 	_dash_pressed_pending = false
+	if player != null and is_instance_valid(player):
+		player.clear_explicit_aim_vector()
 
 
 func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
@@ -651,6 +749,8 @@ func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> vo
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
 	_replay_actions = actions.duplicate(true)
 	_next_replay_action = 0
+	if player != null and is_instance_valid(player):
+		player.set_replay_aim_locked(true)
 
 
 func _advance_boss_victory_retry(delta: float) -> void:
@@ -676,6 +776,10 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_pending_run_result.clear()
 	clear_tick_input()
 	_replay_mode = not run_manager.replay_source_record.is_empty()
+	if player != null and is_instance_valid(player):
+		player.set_replay_aim_locked(_replay_mode)
+		if not _replay_mode and is_instance_valid(settings_ui):
+			player.set_auto_target_enabled(settings_ui.is_auto_aim_enabled())
 	if _replay_mode:
 		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
 	else:
