@@ -298,6 +298,8 @@ func _ready() -> void:
 	inventory_manager.item_used.connect(_on_item_used)
 	inventory_manager.deferred_effect_applied.connect(_on_deferred_item_resolved)
 	inventory_manager.deferred_effect_failed.connect(_on_deferred_item_resolved)
+	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
+		hud.bind_reward_manager(room_reward_manager)
 	var reward_layer := CanvasLayer.new()
 	reward_layer.name = "RewardStatusUI"
 	add_child(reward_layer)

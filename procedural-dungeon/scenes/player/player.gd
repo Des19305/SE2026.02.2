@@ -12,6 +12,8 @@ signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
 signal projectile_fired(projectile: Node, direction: Vector2i)
+signal run_boons_changed()
+signal movement_speed_changed(speed_multiplier: float)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
@@ -129,18 +131,23 @@ func set_movement_speed_multiplier(source_id: String, value: float) -> Dictionar
 	if value <= 0.0 or value > 1.0:
 		return {"ok": false, "error": "speed multiplier must be greater than 0 and at most 1", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources[source_id] = value
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_movement_slow(source_id: String) -> Dictionary:
 	if source_id.is_empty():
 		return {"ok": false, "error": "source_id is empty", "speed_multiplier": get_movement_speed_multiplier()}
 	_movement_slow_sources.erase(source_id)
-	return {"ok": true, "error": "", "speed_multiplier": get_movement_speed_multiplier()}
+	var speed_multiplier: float = get_movement_speed_multiplier()
+	movement_speed_changed.emit(speed_multiplier)
+	return {"ok": true, "error": "", "speed_multiplier": speed_multiplier}
 
 
 func clear_all_movement_slows() -> void:
 	_movement_slow_sources.clear()
+	movement_speed_changed.emit(get_movement_speed_multiplier())
 
 
 func get_movement_speed_multiplier() -> float:
@@ -159,6 +166,21 @@ func get_attack_interval() -> float:
 	return ATTACK_INTERVAL * _attack_interval_multiplier
 
 
+func get_attack_damage_bonus() -> int:
+	return _attack_damage_bonus
+
+
+func get_attack_interval_multiplier() -> float:
+	return _attack_interval_multiplier
+
+
+func get_run_boons() -> Dictionary:
+	return {
+		"attack_damage": _attack_damage_bonus,
+		"attack_interval": _attack_interval_multiplier,
+	}
+
+
 ## Adds a run-long boon: "attack_damage" adds [param value] damage,
 ## "attack_interval" multiplies the time between attacks by [param value]
 ## (0 < value < 1 means faster attacks, floored at 40% of ATTACK_INTERVAL).
@@ -174,6 +196,7 @@ func add_run_boon(stat: String, value: float) -> Dictionary:
 			_attack_interval_multiplier = maxf(_attack_interval_multiplier * value, 0.4)
 		_:
 			return {"ok": false, "error": "unknown_stat"}
+	run_boons_changed.emit()
 	return {"ok": true, "error": ""}
 
 
@@ -681,6 +704,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_movement_slow_sources.clear()
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
+	var boons_changed := _attack_damage_bonus != 0 or not is_equal_approx(_attack_interval_multiplier, 1.0)
 	_max_hp_effects.clear()
 	_attack_damage_bonus = 0
 	_attack_interval_multiplier = 1.0
@@ -699,25 +723,29 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 
 	var current_hp_changed := _current_hp != previous_current_hp
 	var max_value_changed := _max_hp != previous_max_hp
-	if defer_signals and (current_hp_changed or max_value_changed):
+	if defer_signals and (current_hp_changed or max_value_changed or boons_changed):
 		call_deferred(
 			"_publish_reset_hp_signals",
 			current_hp_changed,
-			max_value_changed
+			max_value_changed,
+			boons_changed
 		)
 	else:
-		_publish_reset_hp_signals(current_hp_changed, max_value_changed)
+		_publish_reset_hp_signals(current_hp_changed, max_value_changed, boons_changed)
 	return {"ok": true, "error": ""}
 
 
 func _publish_reset_hp_signals(
 	current_hp_changed: bool,
-	max_value_changed: bool
+	max_value_changed: bool,
+	boons_changed: bool = false
 ) -> void:
 	if max_value_changed:
 		max_hp_changed.emit(_max_hp)
 	if current_hp_changed:
 		health_changed.emit(_current_hp, _max_hp)
+	if boons_changed:
+		run_boons_changed.emit()
 
 
 func _is_valid_max_hp_effect(effect: Variant) -> bool:
