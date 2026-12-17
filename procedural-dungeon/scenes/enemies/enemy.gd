@@ -320,7 +320,7 @@ func _has_line_of_sight(target_cell: Vector2i) -> bool:
 	var ray := target_cell - cell
 	var previous := cell
 	while previous != target_cell:
-		var next := ProjectileScript.next_ray_cell(cell, previous, ray)
+		var next := ProjectileScript.next_ray_cell(cell, previous, Vector2(ray))
 		if next.x != previous.x and next.y != previous.y:
 			if not grid.is_walkable(Vector2i(next.x, previous.y)) or not grid.is_walkable(Vector2i(previous.x, next.y)):
 				return false
@@ -613,7 +613,7 @@ func _step_crawler(
 
 
 func _step_spitter(
-	delta: float,
+	_delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
 	combat_manager_override: Node,
@@ -664,7 +664,7 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player),
+		Enemy._projectile_target_at.bind(weakref(target_player)),
 		Callable(),
 		Callable(),
 		_read_entity_cell(target_player) - cell
@@ -672,6 +672,7 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
+	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 	projectile.set_fixed_tick_managed(_fixed_tick_managed)
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
@@ -681,8 +682,9 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	return true
 
 
-func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
-	if target_player == null or not is_instance_valid(target_player):
+static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target_player := target_ref.get_ref() as Node
+	if target_player == null:
 		return null
 	if _read_entity_cell(target_player) != target_cell:
 		return null
@@ -1007,7 +1009,7 @@ func _update_facing(target_cell: Vector2i) -> void:
 		_set_facing(Vector2i(0, signi(dy)))
 
 
-func _read_entity_cell(entity: Node) -> Vector2i:
+static func _read_entity_cell(entity: Node) -> Vector2i:
 	if entity.has_method("get_cell"):
 		var val: Variant = entity.get_cell()
 		if val is Vector2i:
@@ -1062,12 +1064,15 @@ func _settle_charge_off_line(occ_checker: Callable) -> void:
 	var seen := {cell: true}
 	var queue: Array[Vector2i] = [cell]
 	var head := 0
-	while head < queue.size():
+	while head < queue.size() and head < PATH_SEARCH_LIMIT:
 		var current := queue[head]
 		head += 1
 		for direction in CARDINAL_DIRS:
 			var next := current + direction
 			if seen.has(next) or not _can_enter_cell(next):
+				continue
+			var offset := (next - cell).abs()
+			if offset.x + offset.y > TELEGRAPH_MAX_CELLS:
 				continue
 			if not _is_cell_occupied(next, occ_checker):
 				_settle_charge_at(next)

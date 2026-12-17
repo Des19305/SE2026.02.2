@@ -31,18 +31,19 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _combat_boundary_checker: Callable = Callable()
 var _origin_cell: Vector2i = Vector2i.ZERO
-var _ray: Vector2i = Vector2i.ZERO
+var _ray: Vector2 = Vector2.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var is_enemy_projectile: bool = false
 
 
-## Initializes the projectile at owner_actor's cell along an 8-directional vector.
+## Initializes the projectile at owner_actor's cell along an 8-directional step
+## or an arbitrary normalized Vector2 flight vector.
 ## Returns {"ok": bool, "error": String}.
 func setup(
 	new_owner: Node,
-	dir: Vector2i,
+	dir: Variant,
 	new_grid: DungeonGrid,
 	combat_manager: Node = null,
 	dmg: int = 10,
@@ -54,17 +55,29 @@ func setup(
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
-	if dir == Vector2i.ZERO or absi(dir.x) > 1 or absi(dir.y) > 1:
-		return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
 	if dmg <= 0:
 		return {"ok": false, "error": "damage must be positive"}
 	if range_cells <= 0.0:
 		return {"ok": false, "error": "range_cells must be positive"}
 
+	if dir is Vector2i:
+		var step_dir := dir as Vector2i
+		if step_dir == Vector2i.ZERO or absi(step_dir.x) > 1 or absi(step_dir.y) > 1:
+			return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
+		direction = step_dir
+		velocity_dir = Vector2(step_dir).normalized()
+	elif dir is Vector2:
+		var vec_dir := dir as Vector2
+		if vec_dir.is_zero_approx():
+			return {"ok": false, "error": "direction must be non-zero"}
+		velocity_dir = vec_dir.normalized()
+		direction = _snap_vector_to_8dir(velocity_dir)
+	else:
+		return {"ok": false, "error": "direction must be Vector2i or Vector2"}
+
+	_ray = Vector2(dir) if aim_offset == Vector2i.ZERO else Vector2(aim_offset)
+	velocity_dir = _ray.normalized()
 	owner_actor = new_owner
-	direction = dir
-	_ray = dir if aim_offset == Vector2i.ZERO else aim_offset
-	velocity_dir = Vector2(_ray).normalized()
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
@@ -145,15 +158,15 @@ func set_combat_boundary_checker(checker: Callable) -> void:
 	_combat_boundary_checker = checker
 
 
-## Returns the next tile of a ray from the center of origin. Compare the
-## two crossing distances as integers so exact corners stay exact in all quadrants.
-static func next_ray_cell(origin: Vector2i, current: Vector2i, ray: Vector2i) -> Vector2i:
+## Finds the next grid crossing from the origin cell's center without dividing
+## by a zero component. Equal crossing distances enter a diagonal tile.
+static func next_ray_cell(origin: Vector2i, current: Vector2i, ray: Vector2) -> Vector2i:
 	var offset := current - origin
-	var x_crossing := (2 * absi(offset.x) + 1) * absi(ray.y)
-	var y_crossing := (2 * absi(offset.y) + 1) * absi(ray.x)
+	var x_crossing := (2 * absi(offset.x) + 1) * absf(ray.y)
+	var y_crossing := (2 * absi(offset.y) + 1) * absf(ray.x)
 	return current + Vector2i(
-		signi(ray.x) if x_crossing <= y_crossing else 0,
-		signi(ray.y) if y_crossing <= x_crossing else 0
+		int(signf(ray.x)) if x_crossing <= y_crossing else 0,
+		int(signf(ray.y)) if y_crossing <= x_crossing else 0
 	)
 
 
@@ -199,6 +212,24 @@ func advance(delta: float) -> void:
 		_despawn()
 
 
+static func _snap_vector_to_8dir(delta: Vector2) -> Vector2i:
+	if delta.is_zero_approx():
+		return Vector2i.ZERO
+	var norm := delta.normalized()
+	var best_dir := Vector2i.ZERO
+	var best_dot: float = -2.0
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var candidate := Vector2i(dx, dy)
+			var dot := norm.dot(Vector2(candidate).normalized())
+			if dot > best_dot:
+				best_dot = dot
+				best_dir = candidate
+	return best_dir
+
+
 func _is_cell_passable(target_cell: Vector2i) -> bool:
 	if _cell_passable_checker.is_valid():
 		return bool(_cell_passable_checker.call(target_cell))
@@ -228,7 +259,7 @@ func _find_target_at_cell(target_cell: Vector2i) -> Node:
 	if candidate == null or not (candidate is Node):
 		return null
 	var target := candidate as Node
-	if not is_instance_valid(target) or target == owner_actor:
+	if not is_instance_valid(target) or (is_instance_valid(owner_actor) and target == owner_actor):
 		return null
 	if target.has_method("is_alive") and not bool(target.is_alive()):
 		return null
@@ -239,10 +270,11 @@ func _find_target_at_cell(target_cell: Vector2i) -> Node:
 
 func _resolve_hit(target: Node) -> void:
 	var result: Dictionary = {}
-	if _combat_manager != null and _combat_manager.has_method("resolve_attack"):
+	if is_instance_valid(_combat_manager) and _combat_manager.has_method("resolve_attack"):
 		result = _combat_manager.resolve_attack(self, target, damage)
 	else:
-		result = target.take_damage(damage, owner_actor)
+		var source := owner_actor if is_instance_valid(owner_actor) else null
+		result = target.take_damage(damage, source)
 	hit_target.emit(target, result)
 
 

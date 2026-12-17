@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
@@ -206,6 +207,47 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		if is_instance_valid(projectile):
 			projectile.free()
 	check(main.boss.get_current_hp() < hp_before, "Auto-targeted projectile must damage the Boss")
+
+
+func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_live_auto_target/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Live auto-target test needs an adjacent walkable Player cell")
+	if adj == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+	main.clear_tick_input()
+	main.get_viewport().warp_mouse(Vector2.ZERO)
+
+	for _i in range(3):
+		main.advance_fixed_tick()
+
+	check(main.player.get_locked_target() == main.boss,
+		"Multiple live fixed ticks with mouse at (0, 0) must keep the Boss auto-target lock")
+	check_eq(main.player.get_aim_direction(), main.player.snap_vector_to_8dir(Vector2(boss_cell - adj)),
+		"Live neutral input must retain the auto-targeted 8-direction aim")
+
+	main.set_tick_input(Vector2i.ZERO, false, false, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == null,
+		"Explicit manual aim must clear the stale auto-target lock")
+	check_eq(main.player.get_aim_direction(), Vector2i.RIGHT,
+		"Explicit manual aim must remain authoritative")
+
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == main.boss,
+		"Clearing manual aim must restore live auto-target")
 
 	main.queue_free()
 	await tree.process_frame
@@ -445,6 +487,10 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check(not main._boss_victory_recorded, "_boss_victory_recorded must stay false when end_run fails")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
 	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
+	check(main.result_popup.visible, "victory is visible while the save is pending")
+	check_eq(main.result_popup.get_display_state()["outcome"], "Victory", "pending result keeps the victory")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(error_label.visible and error_label.text.contains("Cannot save run record"), "pending victory reports the save error")
 
 	# Remove persistence blocker and let SceneTree frames drive Main._process(delta) naturally.
 	DirAccess.remove_absolute(record_path)
@@ -457,6 +503,7 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on automatic retry")
 	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
 	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
+	check(not error_label.visible, "automatic retry clears the save error")
 
 	await tree.process_frame
 	check(not is_instance_valid(boss_ref), "Defeated boss must be freed once end_run succeeds")
@@ -479,11 +526,12 @@ func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
 	var boss_room_idx: int = main.room_controller.room_at(main.boss.get_cell())
 	var other_room_idx: int = -1
 	for i in main.room_controller.rooms.size():
-		if i != boss_room_idx and main.room_controller.get_living_enemy_count(i) > 0 \
+		if i != boss_room_idx \
+				and main.room_types[i] == RoomTypesScript.Type.COMBAT \
 				and main.room_controller.get_state(i) == RoomControllerScript.State.UNVISITED:
 			other_room_idx = i
 			break
-	check(other_room_idx != -1, "Should find an unvisited combat room with enemies")
+	check(other_room_idx != -1, "Should find an unvisited combat room")
 
 	# Defeat Boss via combat.
 	var boss_cell: Vector2i = main.boss.get_cell()

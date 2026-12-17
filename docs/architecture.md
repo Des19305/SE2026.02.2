@@ -187,9 +187,9 @@ Responsibilities:
 
 ## 5. Dungeon Generation
 
-### 5.1. Proposed Algorithm
+### 5.1. Generation Algorithms
 
-The proposed dungeon generation algorithm is **Binary Space Partitioning (BSP)** with rectangular rooms connected by corridors.
+The game defaults to **room-grid** generation. `RunManager` selects it when the config contains `"layout": "room_grid"`. Configs without `layout` use **Binary Space Partitioning (BSP)**. Both generators produce tile and room data independently of the scene tree. [Room-grid algorithm and configuration](dungeon-generation.md#9-room-grid-layout-room_grid_generatorgd)
 
 BSP recursively divides the dungeon area into smaller regions. Rooms are placed within suitable regions, and corridors connect the rooms to create a traversable dungeon.
 
@@ -204,11 +204,11 @@ The generation process consists of the following steps:
 
 The generator should be implemented independently of Godot's visual scene system. It should produce dungeon data that can be validated and tested without creating or rendering game scenes.
 
-### 5.2. Initial Generation Configuration
+### 5.2. Generation Configuration
 
-The following values are initial design targets and may be adjusted after implementation and testing.
+`Main.DEFAULT_RUN_CONFIG` uses a 5 × 5 slot grid with 13 × 9 tile room interiors and walled corridors 4 tiles long and 3 tiles wide. It sets `min_boss_distance` to 3 and `floors` to 3. Floor 1 has 7–9 rooms. `RunManager.floor_config()` adds one to both room-count limits per successive floor, capped by the number of slots.
 
-| Configuration key | Initial value |
+| BSP configuration key | Medium benchmark preset |
 |---|---|
 | `width` | 50 tiles |
 | `height` | 50 tiles |
@@ -219,16 +219,15 @@ The following values are initial design targets and may be adjusted after implem
 
 A 30 × 30 map may be used for early development and debugging. Room side lengths must stay within the configured minimum and maximum, and must not exceed the map dimensions.
 
-All configuration values must be positive integers. `min_rooms <= max_rooms` and `min_room_size <= max_room_size`.
+BSP size and room-count values must be positive integers. `min_rooms <= max_rooms` and `min_room_size <= max_room_size`.
 
-The generator accepts an optional positive integer `max_attempts` and defaults to 10 total attempts. See §6.4 for the current retry behavior and pending decision. The initial corridor width of 1–2 tiles is a design target, but corridor width is not currently one of the agreed configuration keys.
+Both generators accept an optional positive integer `max_attempts` and default to 10 total attempts. See §6.4 for the retry behavior.
 
 ### 5.3. Dungeon Validity Requirements
 
 A generated dungeon is valid only when all of the following conditions hold:
 
-- Configuration values for `width`, `height`, `min_rooms`, `max_rooms`, `min_room_size`, and `max_room_size` are positive integers.
-- `min_rooms <= max_rooms`, `min_room_size <= max_room_size`, and room dimensions do not exceed map dimensions.
+- Both layouts require integer room-count limits with `min_rooms <= max_rooms`. BSP validates the explicit map and room-size limits. Room-grid validates the slot and room dimensions and checks that the room-count limit fits the slots.
 - The grid matches the configured width and height and contains only `0` (wall) or `1` (walkable) tiles.
 - The room count is within the configured limits. Rooms have valid in-bounds positions and sizes, and do not overlap; corridors may connect to rooms.
 - `start_cell` and `boss_cell` are distinct, in bounds, and on walkable tiles.
@@ -267,25 +266,23 @@ All random decisions that affect dungeon generation must use controlled, seed-ba
 
 The same seed, equivalent generation configuration, and same generation algorithm and rules must produce the same dungeon layout under the same relevant engine behavior.
 
-The generation configuration must retain the complete effective configuration used for the run, including the agreed width, height, room-count, and room-size keys.
+The run record keeps the effective config for the selected layout. Floor 1 uses the run seed, and later floors use `SeedUtils.floor_seed(run_seed, floor_number)`.
 
 ### 6.2. Replay
-For the MVP, replay means generating a new run with the original seed and complete effective generation configuration. It also records and injects the movement held-state and attack press-edge inputs for each fixed tick.
+Replay generates a fresh run from the original seed and effective generation configuration. It injects held movement and attack presses at 60 Hz. Recorded chest actions run before the input of their assigned tick.
 
 The replay process consists of:
 
 1. Retaining the seed used by the original run.
-2. Retaining the generation configuration used by the original run.
-3. Retaining `tick_rate`, `tick_count`, and `inputs_by_tick` in the completed RunRecord.
-4. Passing the retained seed and configuration to the generator.
-5. Generating and validating the dungeon.
-6. Starting a new run only if generation, replay metadata, and input validation succeed.
-7. Injecting recorded movement and attack inputs instead of live keyboard input.
+2. Retaining the exact generation configuration and its `generation_version`.
+3. Retaining `tick_rate`, `tick_count`, `inputs_by_tick`, and any chest `actions` in the completed run record.
+4. Validating the record against the generator selected by its saved config.
+5. Generating and validating the dungeon before starting the new run.
+6. Applying the saved inputs and chest actions on their recorded ticks.
 
 The project must make the current run's seed available for inspection and debugging. The seed and complete effective generation configuration must be retained for as long as they are needed to support replay.
 
-Replay does not record inventory, Hotbar, consumable, equipment, camera, or other UI actions. Replay does not automatically restore the previous player's health, inventory, enemy states, or combat progress.
-The replay RunRecord uses 60 fixed ticks per second. Each input entry represents held movement and an attack press edge for one tick.
+Player health, inventory and encounters start in their new-run state. Chest actions cover `take`, `offer` and `take_all`.
 
 ### 6.3. Configuration and Compatibility
 
@@ -295,7 +292,7 @@ Changes to the algorithm, random-number generation, the order of random-number c
 
 For the MVP, reproducibility is guaranteed only when the seed, generation configuration, generation implementation, and relevant engine behavior are equivalent.
 
-Recording a `generator_version` is proposed for identifying algorithm changes, but is not yet a required field in the agreed contract.
+Generated layouts expose `generator_version`. A saved run stores the corresponding integer as `generation_version`. `validate_replay_record()` compares it to the current version of the generator selected by `record["config"]` and reports both versions when they differ. A version bump marks a change that can alter the layout for an existing seed and config. The room-grid defaults added new values to the saved config, so shared-wall records retain their geometry and version `1`.
 
 ### 6.4. Random Number Generation and Retry Behavior
 
@@ -344,15 +341,15 @@ Any incompatible API change must be discussed with the team and documented befor
 
 `generate_dungeon(seed: int, config: Dictionary) -> Dictionary`
 
-Generates a dungeon using the supplied seed and configuration. Required positive-integer configuration keys are `width`, `height`, `min_rooms`, `max_rooms`, `min_room_size`, and `max_room_size`. Require `min_rooms <= max_rooms`, `min_room_size <= max_room_size`, and room dimensions no larger than the map.
+Generates a dungeon using the supplied seed and configuration. BSP requires `width`, `height`, `min_rooms`, `max_rooms`, `min_room_size`, and `max_room_size`. Room-grid requires `grid_cols`, `grid_rows`, `room_width`, `room_height`, `min_rooms`, and `max_rooms`.
 
-On success, the result dictionary contains `ok: bool`, `error: String`, `seed: int`, `width: int`, `height: int`, `tiles: Array`, `rooms: Array`, `start_cell: Vector2i`, and `boss_cell: Vector2i`. Each room entry contains `position: Vector2i` and `size: Vector2i`.
+On success, the result dictionary contains `ok: bool`, `error: String`, `seed: int`, `width: int`, `height: int`, `tiles: Array`, `rooms: Array`, `start_cell: Vector2i`, `boss_cell: Vector2i`, `generator_version: int`, and `attempts: int`. Each room entry contains `position: Vector2i` and `size: Vector2i`.
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
 
 On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). Callers must check `ok` before using the layout.
 
-`validate_dungeon(dungeon: Dictionary) -> Dictionary`
+`validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Dictionary`
 
 Returns its separate validation result: `valid: bool` and `errors: Array` containing specific validation errors. Validation checks configuration constraints, grid dimensions and tile values, room count, bounds, size and overlap, distinct in-bounds walkable start and boss cells, boss reachability, and connectivity of every walkable tile from the start using four-direction movement. BFS or flood fill may be used.
 
@@ -371,19 +368,32 @@ The implementation owner is Nguyễn Thanh Hùng. Run records use `RECORD_RETENT
 
 `start_new_run(seed: int, config: Dictionary) -> Dictionary`
 
-Requests dungeon generation and validation. Returns a result containing `ok: bool`, `error: String`, `seed: int`, and `dungeon: Dictionary` on success. Gameplay must not start if generation or validation fails.
+Requests dungeon generation and validation. Run starts and replay validation use the `SeedUtils` range of `0..2_147_483_647` so seeds round-trip through JSON exactly. Returns a result containing `ok: bool`, `error: String`, `seed: int`, and `dungeon: Dictionary` on success. Gameplay must not start if generation or validation fails.
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run using the previous completed run's seed and complete effective generation configuration. Replay validates and injects its tick-indexed movement and attack inputs. Replay regenerates the dungeon but does not restore previous health, inventory, enemy states, combat progress, or UI/action state.
+Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version.
 
-Completed RunRecords contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
+Completed run records contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
 `inputs_by_tick` must contain exactly one dictionary per tick. Each entry contains
-integer `move.x`/`move.y` values in the range `-1..1` and a Boolean `attack` press edge.
+integer `move.x`/`move.y` values in the range `-1..1`, a Boolean `attack` press edge,
+a Boolean `dash` press edge, and an integer 8-direction `aim` dictionary containing
+`x`/`y` values in the range `-1..1`. New records use `input_version: 2`. Records
+without `input_version` are legacy version 1 records. Legacy ticks missing `dash`
+or `aim` replay with `false` and `{ "x": 0, "y": 0 }` respectively. Present
+malformed Dash/Aim fields reject replay; unsupported future input versions reject
+with a clear validation error. Replay does not validate or migrate legacy records
+for absent Dash/Aim fields and does not rewrite those fields on disk.
 Invalid replay metadata or input entries must reject replay without starting or resetting a run.
-Starting replay must not replace `last_run.json`; `last_run.json` is updated only when
-the replay run ends and `end_run` persistence succeeds.
+
+`RunRecordRepository` converts whole JSON numbers in integer fields back to integers on load. `actions` records chest choices and transfers, item use and drops, equip and unequip operations, and hotbar assignments and uses. Queued consumables record both the request that consumes the item and the later flush that applies the effect. `Main` applies actions in recorded order before movement and attack for their tick, using the same timeline on every floor. Replay ignores live gameplay input.
+
+Once a run completes, `last_run.json` keeps that completed record across new starts, abandoned runs, and restarts. Each successful `end_run()` replaces it and trims copied inputs and actions at or beyond the completed record's `tick_count`.
+
+`start_next_floor() -> Dictionary`
+
+Generates the next floor from the saved run config and the derived floor seed. It updates the floor in the current record and keeps the same tick timeline.
 
 `end_run(won: bool, reason: String) -> Dictionary`
 
@@ -392,6 +402,7 @@ Marks the current run as completed. Returns `ok: bool` and `error: String`. If t
 #### Signals
 
 - `run_started(seed: int, dungeon: Dictionary)`
+- `floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary)`
 - `run_ended(won: bool, reason: String)`
 
 Emit `run_started` only after a valid dungeon has been generated and the run has been initialized. Emit `run_ended` only after the completed run record is saved successfully.
@@ -462,6 +473,8 @@ Player signal:
 Player 8-directional movement & projectile attack:
 
 - `try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary` and `try_move_8dir(direction: Vector2i) -> Dictionary`: support 8-directional grid movement (combining WASD/arrow inputs) while preserving 4-directional default behavior for `try_move(direction)`. Diagonal movement checks both orthogonal neighbor cells to prevent corner-cutting through walls or locked doors.
+- `step_tick(delta, direction, attack_pressed, dash_pressed=false, aim_dir=ZERO) -> Dictionary`: fixed-tick gameplay API for live and replay input. Dash is edge-triggered, lasts 9 ticks, moves at most 2 cells, respects passability/corner-cutting/locked doors/occupancy, and uses a 48-tick cooldown. Aim is a normalized integer 8-direction vector; neutral Aim preserves auto-targeting.
+- `is_dashing() -> bool`, `get_dash_cooldown_remaining() -> float`, and `get_dash_cooldown_ticks() -> int`: expose Dash fixed-tick state to Main and tests.
 - `set_facing_direction(direction: Vector2i) -> bool`: accepts any non-zero 8-directional unit vector.
 - `set_cell_blocked_checker(checker: Callable)` / `set_locked_doors(cells: Array)`: allow Room logic to block cells (e.g., locked doors) for both Player movement and projectile flight.
 - `fire_projectile(...) -> Dictionary` (`scenes/combat/projectile.gd`, `Projectile`): fires toward the locked target's tile center or along the eight-way facing direction at `15.0` cells/sec, up to `8.0` cells. Lock-on and projectile flight check the same tile crossings, including both side tiles at a corner. Hits use `CombatManager.resolve_attack(...)` with `get_attack_damage()`.
@@ -543,7 +556,7 @@ While Inventory is paused, `queue_consumable_use(item_id: String, user: Node) ->
 `get_deferred_effect_count() -> int` reports the current queued-effect count.
 The queue is Run-scoped and is cleared when a successful Run start is announced by `run_started(seed, dungeon)`.
 
-Reset run-scoped inventory state only in response to `run_started(seed, dungeon)`, which is emitted after a new run has successfully started. Reset the item collection, capacity to 12 slots, and capacity-upgrade count to zero. A failed generation must not reset the current inventory. Replay starts a new run and does not restore the previous inventory.
+Reset run-scoped inventory state only in response to `run_started(seed, dungeon)`, which is emitted after a new run or replay has successfully started. Reset the item collection, capacity to 12 slots, capacity-upgrade count to zero, and hotbar assignments. Assignments carry across floors. Keys 1–4 use assigned items during play and queue their effects while the inventory is open. Chest and result popups and replay block the shortcuts.
 
 #### Signals
 
@@ -747,7 +760,7 @@ The main game flow is:
 2. Check the returned result and stop initialization if it failed.
 3. Use valid dungeon data to construct the dungeon scene and place the player and boss (`Main.spawn_boss()` places the single `Boss` at `dungeon["boss_cell"]`, kept separate from the regular enemy registry).
 4. Connect the required entity, inventory, equipment, and run signals.
-5. Forward relevant outcomes to Run Management and UI: `Boss.died` triggers `RunManager.end_run(true, "boss defeated")` once (if the player has not already died), `Player.died` triggers `RunManager.end_run(false, "player died")` once, and reaching `boss_cell` while the Boss is alive does not end the run.
+5. Open stairs on the intermediate floors when their boss dies. Defeating the final boss calls `RunManager.end_run(true, "boss defeated")`. Player death calls `RunManager.end_run(false, "player died")`.
 6. Initialize a fresh run when replay is requested, freeing any previous Boss and spawning a fresh Boss at `boss_cell`.
 
 Equipment signals have no payload. Consumers may request equipment state through `get_equipment()`; its snapshot structure and the public API for retrieving slot definitions remain unresolved. The UI must not implement generation, combat, inventory, or equipment rules itself.
@@ -780,12 +793,14 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Main | Room | Enemy waves (#71): `hold_room_clear(room_index)` while a later wave is still to come, then `release_room_clear(room_index)` in the same tick, right after the last wave's enemies are registered. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE rooms stay peaceful. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
+| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each, using `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
 
-Treasure rooms get no enemies. In room-grid runs the camera frames the current room and the renderer covers the rest of the floor.
+`RoomController.hold_room_clear()` and `release_room_clear()` control whether an empty combat room can clear. `setup()` and `unlock_all_rooms()` drop these holds.
+
+Treasure rooms get no enemies. In room-grid runs the camera follows the player. The renderer uses the current room or passage to determine what the fog covers.
 
 ## 8. Dungeon Validity and Testing Strategy
 
@@ -806,7 +821,7 @@ Unit tests should verify individual generation functions, room creation, corrido
 
 ### 8.2 Property Testing
 
-Property tests should generate dungeons using multiple seeds and verify general properties such as dimensions, boundaries, connectivity, and required positions.
+The default room-grid property test covers 1,000 run seeds on all three floors. It checks connectivity, bounds, room overlap, floor-specific room counts, and exactly one start and boss room per floor.
 
 Failed test cases should record the seed and configuration so that the failure can be reproduced.
 
@@ -837,12 +852,7 @@ The following performance targets are provisional and must be validated through 
 
 Benchmarking measures generation, validation, and retries, excluding full game startup, scene initialization, and rendering.
 
-For each test seed, the benchmark should:
-
-1. Use the same documented dungeon generation configuration.
-2. Measure generation, validation, and retry time; exclude rendering.
-3. Record whether generation succeeds and whether retries are required.
-4. Record the generated layout for determinism checks.
+For each test seed, the benchmark generates three room-grid floors or one BSP floor. It times generator calls, including internal validation and retries, and checks the returned floor separately. Each preset reports time, success and validation counts, attempts, retries, and memory deltas. [Benchmark methodology and measured results](benchmark.md)
 
 The average generation time and P95 generation time should be calculated from the recorded measurements. The P95 represents the generation time at the 95th percentile of the measured results.
 
@@ -868,7 +878,6 @@ Each benchmark report must document:
 - Average and P95 generation times.
 - Number of successful outputs that pass validation, generation failures, and failed attempts.
 - Number of retries, where applicable.
-- Number of determinism failures.
 
 These values are targets, not measured results. If the implementation does not meet them, the team should investigate the cause and revise the implementation or targets based on measured evidence.
 
