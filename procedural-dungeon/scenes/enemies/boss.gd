@@ -95,6 +95,7 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
 		+ Vector2(0.0, _get_visual_bob_offset())
+	_apply_hit_feedback_to_sprite()
 
 
 func is_phase_two() -> bool:

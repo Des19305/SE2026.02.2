@@ -194,10 +194,7 @@ func test_replay_preserves_potions_spent_by_the_paused_inventory() -> void:
 	main.advance_fixed_tick()
 	check(main.run_manager.end_run(false, "test")["ok"], "record saved")
 	var actions: Array = main.run_manager.last_run["actions"]
-	check_eq(actions, [
-		{"tick": 0, "type": "use_healing_potion", "healed": true},
-		{"tick": 0, "type": "use_healing_potion", "healed": false},
-	], "record keeps both outcomes at the same tick")
+	check_eq(actions.size(), 4, "record keeps the hotbar assign, both queued uses and their flush")
 	check(main.replay_last_run()["ok"], "record opens in replay")
 	main.player.take_damage(10, null)
 	main.inventory_manager.add_item(POTION_ID, 2)

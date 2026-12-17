@@ -5,6 +5,9 @@ extends "res://tests/test_case.gd"
 
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
 const CONFIG := {
 	"width": 50,
@@ -36,6 +39,27 @@ func after_each() -> void:
 
 
 # --- happy path -------------------------------------------------------------
+
+func test_recording_appends_in_place_and_preserves_sparse_tick_format() -> void:
+	manager.start_new_run(42, CONFIG)
+	var inputs: Array = manager.current_run["inputs_by_tick"]
+	var actions: Array = manager.current_run["actions"]
+	check(manager.record_tick_input(10000, Vector2i.LEFT, true), "record a tick after a gap")
+	check(manager.record_tick_input(10001, Vector2i.RIGHT), "append the next tick")
+	check(manager.record_action(10001, {"type": "take_all", "chest": 2, "index": -1}), "record an action")
+	check(is_same(inputs, manager.current_run["inputs_by_tick"]), "the input log keeps the same buffer")
+	check(is_same(actions, manager.current_run["actions"]), "the action log keeps the same buffer")
+	var recorded: Array = manager.get_replay_inputs()
+	check_eq(recorded.size(), 10002, "ticks remain a dense array")
+	check_eq(recorded[9999], {
+		"move": {"x": 0, "y": 0}, "attack": false, "dash": false, "aim": {"x": 0, "y": 0},
+	}, "gaps contain idle inputs")
+	check_eq(recorded[10000], {
+		"move": {"x": -1, "y": 0}, "attack": true, "dash": false, "aim": {"x": 0, "y": 0},
+	}, "saved input format")
+	recorded[10000]["move"]["x"] = 0
+	check_eq(manager.current_run["inputs_by_tick"][10000]["move"]["x"], -1, "replay getter returns a deep copy")
+
 
 func test_start_returns_valid_dungeon_and_emits_signal() -> void:
 	var result: Dictionary = manager.start_new_run(42, CONFIG)
@@ -210,6 +234,92 @@ func test_replay_without_previous_run_fails() -> void:
 	check_eq(result["error"], "No previous run to replay", "error")
 
 
+func test_replay_requires_current_integer_gameplay_version() -> void:
+	check(manager.start_new_run(42, CONFIG)["ok"], "source starts")
+	check(manager.end_run(false, "test")["ok"], "source completes")
+	var original: Dictionary = RunRecordRepository.new(records_dir).load_last_run()
+	var version: Variant = original.get("gameplay_version")
+	var current_version := RunManager.GAMEPLAY_VERSION
+	check(typeof(version) == TYPE_INT, "gameplay version loads as an integer")
+	check_eq(version, current_version, "current gameplay version is saved")
+	check(manager.validate_replay_record(original)["ok"], "saved version is accepted")
+	for invalid in [null, current_version - 1, current_version + 1, str(current_version), current_version + 0.5]:
+		manager.last_run = original.duplicate(true)
+		if invalid == null:
+			manager.last_run.erase("gameplay_version")
+		else:
+			manager.last_run["gameplay_version"] = invalid
+		var replay: Dictionary = manager.replay_last_run()
+		check(not replay["ok"], "invalid gameplay version %s is rejected" % [invalid])
+		check(String(replay["error"]).contains("gameplay_version"), "error names gameplay_version")
+		check_eq(started_events.size(), 1, "incompatible run never starts")
+		if not manager.current_run.is_empty():
+			manager.abandon_run()
+
+
+func test_seed_range_matches_seed_utils_on_start_and_replay() -> void:
+	for seed_value in [SeedUtils.MAX_SEED + 1, 9_007_199_254_740_992]:
+		var rejected: Dictionary = manager.start_new_run(seed_value, CONFIG)
+		check(not rejected["ok"], "out-of-range seed %d cannot start" % seed_value)
+		check_eq(rejected["error"], SeedUtils.ERR_TOO_LARGE, "start reports the seed limit")
+		if rejected["ok"]:
+			manager.abandon_run()
+	check(manager.start_new_run(SeedUtils.MAX_SEED, CONFIG)["ok"], "maximum supported seed starts")
+	check(manager.end_run(false, "test")["ok"], "maximum supported seed saves")
+	var repo := RunRecordRepository.new(records_dir)
+	var loaded := repo.load_last_run()
+	check_eq(loaded["seed"], SeedUtils.MAX_SEED, "maximum supported seed round-trips")
+	manager.last_run = loaded
+	var replay: Dictionary = manager.replay_last_run()
+	check(replay["ok"], "maximum supported seed replays")
+	check_eq(replay["seed"], SeedUtils.MAX_SEED, "replay uses the exact seed")
+	for invalid_seed in [-1, SeedUtils.MAX_SEED + 1, 9_007_199_254_740_992]:
+		loaded["seed"] = invalid_seed
+		var validation: Dictionary = manager.validate_replay_record(loaded)
+		check(not validation["ok"], "out-of-range seed %d cannot replay" % invalid_seed)
+		var reason := "Seed must be non-negative" if invalid_seed < 0 else SeedUtils.ERR_TOO_LARGE
+		check_eq(validation["error"], "Invalid replay record: " + reason, "replay error names the seed limit")
+
+
+func test_unfinished_runs_preserve_completed_record_even_with_same_seed() -> void:
+	manager.clock = func() -> int: return 1000
+	check(manager.start_new_run(42, CONFIG)["ok"], "source starts")
+	check(manager.end_run(false, "test")["ok"], "source completes")
+	var completed: Dictionary = manager.last_run.duplicate(true)
+	var repo := RunRecordRepository.new(records_dir)
+	check(manager.start_new_run(42, CONFIG)["ok"], "another run starts in the same second")
+	check_eq(manager.last_run, completed, "last completed run stays available in memory")
+	check_eq(repo.load_last_run(), completed, "starting keeps the completed record on disk")
+	check_eq(repo.load_run(completed["run_id"]), completed, "starting preserves its individual record")
+	check(manager.abandon_run()["ok"], "unfinished run can be abandoned")
+	check_eq(repo.load_last_run(), completed, "abandoning preserves the completed record on disk")
+	check_eq(repo.load_run(completed["run_id"]), completed, "abandoning preserves its individual record")
+
+
+func test_replay_rejects_incompatible_generation_version() -> void:
+	for config: Dictionary in [CONFIG, Main.DEFAULT_RUN_CONFIG]:
+		var version := (RoomGridGenerator.GENERATOR_VERSION if config.has("layout")
+			else DungeonGenerator.GENERATOR_VERSION)
+		check(manager.start_new_run(42, config)["ok"], "source run starts")
+		check(manager.end_run(false, "version test")["ok"], "source run ends")
+		check_eq(manager.last_run["generation_version"], version, "record uses the selected generator's version")
+		check(manager.validate_replay_record(manager.last_run)["ok"], "matching version is accepted")
+		var incompatible := version + 1
+		manager.last_run["generation_version"] = incompatible
+		var validation: Dictionary = manager.validate_replay_record(manager.last_run)
+		var error := "Invalid replay record: generation_version %d does not match current version %d" % [incompatible, version]
+		check(not validation["ok"], "version mismatch must fail validation")
+		check_eq(validation["error"], error, "validation reports both versions")
+		var replay: Dictionary = manager.replay_last_run()
+		check(not replay["ok"], "version mismatch must prevent replay")
+		check_eq(replay["error"], error, "replay forwards the version error")
+		check(manager.current_run.is_empty(), "mismatched replay must not start a run")
+		if not manager.current_run.is_empty():
+			manager.end_run(false, "unexpected replay")
+		manager.last_run.erase("generation_version")
+		check(not manager.validate_replay_record(manager.last_run)["ok"], "missing version prevents replay")
+
+
 func test_replay_record_validation_rejects_invalid_metadata_and_inputs() -> void:
 	manager.start_new_run(42, CONFIG)
 	manager.record_tick_input(0, Vector2i.RIGHT, true)
@@ -271,6 +381,36 @@ func test_replay_start_preserves_completed_last_run_and_end_updates_it() -> void
 	var completed_last_run: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(last_run_path))
 	check_eq(completed_last_run["status"], "completed", "completed replay is stored as last_run")
 	check_eq(completed_last_run["reason"], "replay completed", "completed replay replaces source after end")
+
+
+func test_replay_from_disk_rejects_fractional_integer_fields() -> void:
+	check(manager.start_new_run(42, CONFIG)["ok"], "source run starts")
+	manager.record_tick_input(0, Vector2i.RIGHT)
+	check(manager.end_run(false, "disk validation test")["ok"], "source run ends")
+	var path := records_dir.path_join("last_run.json")
+	var record: Dictionary = manager.last_run.duplicate(true)
+	record["inputs_by_tick"][0]["move"]["x"] = 0.5
+	_write_json(path, record)
+	check(manager.load_last_run()["ok"], "record with bad movement loads for validation")
+	var replay: Dictionary = manager.replay_last_run()
+	check(not replay["ok"], "fractional movement must block replay")
+	check_eq(replay["error"], "Invalid replay record: move x/y at tick 0 must be integers", "movement error")
+
+	record["inputs_by_tick"][0]["move"]["x"] = 1
+	record["config"]["width"] = 50.5
+	_write_json(path, record)
+	check(manager.load_last_run()["ok"], "record with bad config loads for validation")
+	replay = manager.replay_last_run()
+	check(not replay["ok"], "fractional width must block replay")
+	check_eq(replay["error"], "Config key width must be an integer", "config error")
+
+	record["config"]["width"] = 50
+	record["seed"] = {"value": 42}
+	_write_json(path, record)
+	check(manager.load_last_run()["ok"], "record with malformed seed loads for validation")
+	replay = manager.replay_last_run()
+	check(not replay["ok"], "malformed seed must block replay")
+	check_eq(replay["error"], "Invalid replay record: seed must be an integer", "seed error")
 
 
 func test_end_run_updates_record_and_emits_signal() -> void:
@@ -455,8 +595,13 @@ func test_record_input_handles_long_sequence_at_10000_ticks() -> void:
 
 
 func test_legacy_dash_aim_defaults_and_malformed_fields() -> void:
+	# Use current gameplay metadata with the previous input format.
 	var legacy: Dictionary = {
 		"status": "completed",
+		"seed": 42,
+		"config": CONFIG,
+		"generation_version": RunManager.GENERATION_VERSION,
+		"gameplay_version": RunManager.GAMEPLAY_VERSION,
 		"tick_rate": 60,
 		"tick_count": 1,
 		"inputs_by_tick": [{

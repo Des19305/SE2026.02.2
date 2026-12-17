@@ -46,9 +46,15 @@ func _open_first_chest(main: Main, offer_ids: Array) -> TreasureChest:
 	return chest
 
 
-func test_pool_has_six_to_eight_valid_offers() -> void:
+func test_pool_has_eight_legacy_and_five_combat_offers() -> void:
 	var ids: Array[String] = TreasureChoiceScript.OFFER_IDS
-	check(ids.size() >= 6 and ids.size() <= 8, "Pool should hold 6-8 offers, has %d" % ids.size())
+	check_eq(ids.slice(0, TreasureChoiceScript.LEGACY_OFFER_COUNT), [
+		"vital_charm", "vital_helm", "vital_armor", "potion_pack", "sharp_arrows",
+		"swift_hands", "coin_pouch", "second_wind",
+	], "Legacy pool keeps its original offers in order")
+	check_eq(ids.slice(TreasureChoiceScript.LEGACY_OFFER_COUNT), [
+		"piercing_arrows", "triple_shot", "ricochet_arrows", "poison_arrows", "victors_respite",
+	], "Current pool adds all five combat offers")
 	check_eq(ids.size(), TreasureChoiceScript.OFFERS.size(), "OFFER_IDS and OFFERS should match")
 	var db := ItemDatabase.new()
 	TreasureLootScript.register_default_items(db)

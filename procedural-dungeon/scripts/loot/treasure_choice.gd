@@ -9,8 +9,7 @@ extends RefCounted
 ## Two kinds of offer:
 ## - "item": goes into the Inventory (fails while the bag is full, so the
 ##   player can pick something else or free a slot first).
-## - "boon": applied at once and lasts until the run ends (more damage,
-##   faster attacks, coins, full heal).
+## - "boon": grants an immediate reward or a combat effect for the run.
 
 const OFFERS_PER_CHEST := 3
 
@@ -73,9 +72,46 @@ const OFFERS := {
 		"boon": "full_heal",
 		"value": 0,
 	},
+	"piercing_arrows": {
+		"name": "Piercing Arrows",
+		"description": "Each arrow can hit one extra enemy.",
+		"kind": "boon",
+		"boon": "pierce_count",
+		"value": 1,
+	},
+	"triple_shot": {
+		"name": "Triple Shot",
+		"description": "Fire two extra arrows at an angle with each shot.",
+		"kind": "boon",
+		"boon": "projectile_count",
+		"value": 2,
+	},
+	"ricochet_arrows": {
+		"name": "Ricochet Arrows",
+		"description": "Each arrow can bounce one extra time off a wall.",
+		"kind": "boon",
+		"boon": "bounce_count",
+		"value": 1,
+	},
+	"poison_arrows": {
+		"name": "Poison Arrows",
+		"description": "Poison deals 3 damage every half-second, up to 3 ticks. Hits refresh poison.",
+		"kind": "boon",
+		"boon": "poison",
+		"value": 1,
+	},
+	"victors_respite": {
+		"name": "Victor's Respite",
+		"description": "Recover 10 HP when you clear a combat room.",
+		"kind": "boon",
+		"boon": "room_clear_heal",
+		"value": 10,
+	},
 }
 
 ## Fixed order so a seeded roll never depends on Dictionary ordering.
+## Older replays use only the first eight offers.
+const LEGACY_OFFER_COUNT := 8
 const OFFER_IDS: Array[String] = [
 	"vital_charm",
 	"vital_helm",
@@ -85,6 +121,11 @@ const OFFER_IDS: Array[String] = [
 	"swift_hands",
 	"coin_pouch",
 	"second_wind",
+	"piercing_arrows",
+	"triple_shot",
+	"ricochet_arrows",
+	"poison_arrows",
+	"victors_respite",
 ]
 
 
@@ -98,8 +139,9 @@ static func get_offer(offer_id: String) -> Dictionary:
 
 ## Rolls OFFERS_PER_CHEST different offers. Returns chest entries:
 ## {"offer_id", "item_id", "amount"} (item_id is "" and amount 0 for boons).
-static func roll_offers(rng: RandomNumberGenerator) -> Array[Dictionary]:
-	var pool: Array[String] = OFFER_IDS.duplicate()
+static func roll_offers(rng: RandomNumberGenerator, include_combat_boons: bool = true) -> Array[Dictionary]:
+	var pool_size := OFFER_IDS.size() if include_combat_boons else LEGACY_OFFER_COUNT
+	var pool: Array[String] = OFFER_IDS.slice(0, pool_size)
 	# Partial Fisher-Yates: the first OFFERS_PER_CHEST slots are the picks.
 	var picks := mini(OFFERS_PER_CHEST, pool.size())
 	for i in picks:
@@ -145,12 +187,6 @@ static func apply_offer(offer_id: String, context: Dictionary) -> Dictionary:
 		return _result(true, "", offer_id)
 
 	match str(offer["boon"]):
-		"attack_damage", "attack_interval":
-			if player == null or not player.has_method("add_run_boon"):
-				return _result(false, "missing_player", offer_id)
-			var res: Dictionary = player.add_run_boon(str(offer["boon"]), float(offer["value"]))
-			if not bool(res.get("ok", false)):
-				return _result(false, str(res.get("error", "boon_failed")), offer_id)
 		"coins":
 			var rewards: Node = context.get("reward_manager")
 			if rewards == null or not rewards.has_method("add_coins"):
@@ -165,7 +201,11 @@ static func apply_offer(offer_id: String, context: Dictionary) -> Dictionary:
 				return _result(false, "hp_full", offer_id)
 			player.heal(missing)
 		_:
-			return _result(false, "invalid_offer", offer_id)
+			if player == null or not player.has_method("add_run_boon"):
+				return _result(false, "missing_player", offer_id)
+			var res: Dictionary = player.add_run_boon(str(offer["boon"]), float(offer["value"]))
+			if not bool(res.get("ok", false)):
+				return _result(false, str(res.get("error", "boon_failed")), offer_id)
 	return _result(true, "", offer_id)
 
 

@@ -5,11 +5,14 @@ extends Node2D
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
 signal damaged(amount: int, source: Node)
 signal died(source: Node)
+## Emitted just before an Exploder detonates, with its world position.
+signal exploded(world_position: Vector2)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
 signal attacked(target: Node, damage: int)
@@ -44,6 +47,9 @@ const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
+## Hit feedback is visual only: the knockback moves the sprite, never the cell.
+const HIT_KNOCKBACK_PX: float = 4.0
+const HIT_KNOCKBACK_DURATION: float = 0.15
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
@@ -94,6 +100,7 @@ var _rusher_telegraph_timer: float = 0.0
 var _rusher_stun_timer: float = 0.0
 var _rusher_charge_direction: Vector2i = Vector2i.ZERO
 var _rusher_overlapping: bool = false
+var _rusher_charge_blocked: bool = false
 var _exploder_warning_timer: float = 0.0
 var _exploder_warning_flash_timer: float = 0.0
 var _exploder_warning_flash_visible: bool = false
@@ -105,6 +112,8 @@ var _facing_left: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var _room_locked: bool = false
+## The room that counts this enemy as alive also bounds its movement.
+var room_bounds := Rect2i()
 var _room_player_present: bool = false
 var _visual_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -114,6 +123,11 @@ var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
 var _visual_bob_time: float = 0.0
+var _hit_flash_timer: float = 0.0
+var _hit_flash_material: ShaderMaterial = null
+var _hit_knockback_timer: float = 0.0
+var _hit_knockback_dir: Vector2 = Vector2.ZERO
+var _exploded: bool = false
 
 
 func _ready() -> void:
@@ -160,6 +174,7 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
 		+ Vector2(0.0, bob_offset)
+	_apply_hit_feedback_to_sprite()
 
 
 ## Initializes the enemy on a valid walkable grid cell with positive initial HP.
@@ -190,12 +205,14 @@ func setup(
 	_rusher_telegraph_timer = 0.0
 	_rusher_stun_timer = 0.0
 	_rusher_charge_direction = Vector2i.ZERO
+	_rusher_overlapping = false
 	_exploder_warning_timer = 0.0
 	_exploder_warning_flash_timer = 0.0
 	_exploder_warning_flash_visible = false
 	_damage_multiplier = 1.0
 	_pool_damage_multiplier = 1.0
 	_room_locked = false
+	_rusher_charge_blocked = false
 	_room_player_present = false
 	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
@@ -312,31 +329,16 @@ func is_attack_target_in_range(target: Node) -> bool:
 func _has_line_of_sight(target_cell: Vector2i) -> bool:
 	if grid == null:
 		return false
-
-	var dx: int = target_cell.x - cell.x
-	var dy: int = target_cell.y - cell.y
-	var abs_dx: int = absi(dx)
-	var abs_dy: int = absi(dy)
-	var sx: int = signi(dx)
-	var sy: int = signi(dy)
-	var x: int = cell.x
-	var y: int = cell.y
-	var error: int = abs_dx - abs_dy
-
-	while x != target_cell.x or y != target_cell.y:
-		var doubled_error: int = 2 * error
-		if doubled_error > -abs_dy:
-			error -= abs_dy
-			x += sx
-		if doubled_error < abs_dx:
-			error += abs_dx
-			y += sy
-
-		var step: Vector2i = Vector2i(x, y)
-		if step == target_cell:
-			return true
-		if not grid.is_walkable(step):
+	var ray := target_cell - cell
+	var previous := cell
+	while previous != target_cell:
+		var next := ProjectileScript.next_ray_cell(cell, previous, Vector2(ray))
+		if next.x != previous.x and next.y != previous.y:
+			if not grid.is_walkable(Vector2i(next.x, previous.y)) or not grid.is_walkable(Vector2i(previous.x, next.y)):
+				return false
+		if not grid.is_walkable(next):
 			return false
+		previous = next
 	return true
 
 
@@ -412,6 +414,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		died.emit(source)
 	elif _state == State.IDLE:
 		_enter_aggro()
+	if _current_hp > 0:
+		_start_hit_feedback(source)
 	queue_redraw()
 
 	return {
@@ -425,10 +429,78 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 func _process(delta: float) -> void:
 	_sync_visual_position_after_external_reset()
 	_update_visual_move(delta)
+	advance_hit_feedback(delta)
 	_update_visual_sprite()
 	# Preserve direct step behavior outside Main fixed-tick mode.
 	if not _fixed_tick_managed:
 		step_ai(delta)
+
+
+## Starts the white flash and the small knockback of a hit that did not kill.
+## [param source] is whatever dealt the damage; the sprite is pushed away from it.
+func _start_hit_feedback(source: Node) -> void:
+	_hit_flash_timer = HitFlashScript.DURATION
+	_hit_knockback_timer = HIT_KNOCKBACK_DURATION
+	var away := Vector2.ZERO
+	if source is Node2D and is_instance_valid(source):
+		var source_2d := source as Node2D
+		if is_inside_tree() and source_2d.is_inside_tree():
+			away = global_position - source_2d.global_position
+		else:
+			away = position - source_2d.position
+	if away.length() < 0.5:
+		away = -Vector2(facing_direction)
+	_hit_knockback_dir = away.normalized()
+
+
+## Ages the hit flash and knockback by [param delta] seconds (render time, not
+## fixed ticks: both are purely visual).
+func advance_hit_feedback(delta: float) -> void:
+	if _hit_flash_timer <= 0.0 and _hit_knockback_timer <= 0.0:
+		return
+	_hit_flash_timer = maxf(_hit_flash_timer - delta, 0.0)
+	_hit_knockback_timer = maxf(_hit_knockback_timer - delta, 0.0)
+	# The health label follows the knockback, so it needs a redraw too.
+	queue_redraw()
+
+
+func is_hit_flashing() -> bool:
+	return _hit_flash_timer > 0.0
+
+
+## Current knockback of the sprite in pixels (zero when not recently hit).
+func get_hit_knockback_offset() -> Vector2:
+	return _hit_knockback_dir * HIT_KNOCKBACK_PX * (_hit_knockback_timer / HIT_KNOCKBACK_DURATION)
+
+
+## Applies the flash material and knockback to the sprite; called last by every
+## _update_visual_sprite() so subclasses get the feedback too.
+func _apply_hit_feedback_to_sprite() -> void:
+	_visual_sprite.position += get_hit_knockback_offset()
+	if _hit_flash_timer > 0.0:
+		if _hit_flash_material == null:
+			_hit_flash_material = HitFlashScript.make_material()
+		_visual_sprite.material = _hit_flash_material
+	elif _visual_sprite.material != null:
+		_visual_sprite.material = null
+
+
+## The last frame of this enemy for HitEffects to fade out: {texture, region,
+## scale, flip_h, position (world)}. Empty if there is nothing to show (an
+## Exploder that detonated leaves only dust).
+func get_death_visual() -> Dictionary:
+	if _exploded or _visual_sprite == null or not is_instance_valid(_visual_sprite) \
+			or _visual_sprite.texture == null:
+		return {}
+	var world_position: Vector2 = _visual_sprite.global_position \
+		if _visual_sprite.is_inside_tree() else position + _visual_sprite.position
+	return {
+		"texture": _visual_sprite.texture,
+		"region": _visual_sprite.region_rect,
+		"scale": _visual_sprite.scale,
+		"flip_h": _visual_sprite.flip_h,
+		"position": world_position,
+	}
 
 
 func step_tick(delta: float) -> void:
@@ -489,6 +561,7 @@ func _get_visual_health_bar_offset() -> Vector2:
 	return (
 		_visual_world_position - position
 		+ Vector2(0.0, _get_visual_bob_offset())
+		+ get_hit_knockback_offset()
 	)
 
 
@@ -674,12 +747,19 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player)
+		Enemy._projectile_target_at.bind(weakref(target_player)),
+		Callable(),
+		Callable(),
+		0,
+		0,
+		_read_entity_cell(target_player) - cell
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
+	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.set_fixed_tick_managed(_fixed_tick_managed)
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
 	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
@@ -687,8 +767,9 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	return true
 
 
-func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
-	if target_player == null or not is_instance_valid(target_player):
+static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target_player := target_ref.get_ref() as Node
+	if target_player == null:
 		return null
 	if _read_entity_cell(target_player) != target_cell:
 		return null
@@ -746,7 +827,8 @@ func _step_rusher(
 					_end_rusher_charge(occ_checker)
 					return
 
-			if not grid.is_walkable(next_cell):
+			if not _can_enter_cell(next_cell):
+				_rusher_charge_blocked = true
 				_end_rusher_charge(occ_checker)
 				return
 
@@ -764,7 +846,7 @@ func _step_rusher(
 		return
 
 	var aligned: bool = player_cell.x == cell.x or player_cell.y == cell.y
-	if not aligned:
+	if not aligned or (_rusher_charge_blocked and not _has_line_of_sight(player_cell)):
 		if _state == State.IDLE:
 			var distance: int = absi(player_cell.x - cell.x) + absi(player_cell.y - cell.y)
 			if distance <= get_detection_range():
@@ -785,7 +867,7 @@ func _step_rusher(
 		if entering_aggro:
 			_enter_aggro()
 		_rusher_charge_direction = _direction_toward(player_cell)
-		_rusher_overlapping = false
+		_rusher_charge_blocked = false
 		_set_facing(_rusher_charge_direction)
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
@@ -899,7 +981,9 @@ func _explode(target_player: Node, combat_manager_override: Node = null) -> void
 				)
 
 	_is_dead = true
+	_exploded = true
 	_state = State.DEAD
+	exploded.emit(global_position if is_inside_tree() else position)
 	died.emit(self)
 	queue_free()
 
@@ -942,7 +1026,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 
 	for dir in preferred:
 		var next_cell: Vector2i = cell + dir
-		if not grid.is_walkable(next_cell):
+		if not _can_enter_cell(next_cell):
 			continue
 		if next_cell == player_cell:
 			continue
@@ -955,6 +1039,7 @@ func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
 		var from_visual_world := _get_rendered_movement_world_position()
 		position = grid.cell_center(cell)
 		_start_visual_move(from_visual_world, position, _move_interval)
+		_rusher_overlapping = false
 		_move_cooldown = _move_interval
 		queue_redraw()
 		moved.emit(old_cell, cell)
@@ -980,7 +1065,7 @@ func _order_by_path(dirs: Array[Vector2i], player_cell: Vector2i) -> Array[Vecto
 		head += 1
 		for dir in CARDINAL_DIRS:
 			var next: Vector2i = current + dir
-			if dist.has(next) or (next != cell and not grid.is_walkable(next)):
+			if dist.has(next) or (next != cell and not _can_enter_cell(next)):
 				continue
 			dist[next] = dist[current] + 1
 			queue.append(next)
@@ -1011,7 +1096,7 @@ func _update_facing(target_cell: Vector2i) -> void:
 		_set_facing(Vector2i(0, signi(dy)))
 
 
-func _read_entity_cell(entity: Node) -> Vector2i:
+static func _read_entity_cell(entity: Node) -> Vector2i:
 	if entity.has_method("get_cell"):
 		var val: Variant = entity.get_cell()
 		if val is Vector2i:
@@ -1036,7 +1121,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 	while path.size() < TELEGRAPH_MAX_CELLS:
 		if has_target and next_cell == target_cell:
 			break
-		if not grid.is_walkable(next_cell):
+		if not _can_enter_cell(next_cell):
 			break
 		path.append(next_cell)
 		next_cell += _rusher_charge_direction
@@ -1047,61 +1132,52 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 ## settles back along its charge line onto the nearest free cell so that no two
 ## entities stay stacked.
 func _end_rusher_charge(occ_checker: Callable) -> void:
-	var settled: bool = false
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
 		for _step in TELEGRAPH_MAX_CELLS:
-			if not grid.is_walkable(candidate):
+			if not _can_enter_cell(candidate):
 				break
 			if not _is_cell_occupied(candidate, occ_checker):
-				var old_cell := cell
-				cell = candidate
-				position = grid.cell_center(cell)
-				moved.emit(old_cell, cell)
-				settled = true
+				_settle_charge_at(candidate)
 				break
 			candidate += back
-		if not settled:
-			var nearest: Vector2i = _find_nearest_free_settlement_cell(occ_checker)
-			if nearest != Vector2i(-1, -1):
-				var old_cell := cell
-				cell = nearest
-				position = grid.cell_center(cell)
-				moved.emit(old_cell, cell)
-				settled = true
-		if settled:
-			_rusher_overlapping = false
-	_rusher_overlapping = false
+		if _rusher_overlapping:
+			_settle_charge_off_line(occ_checker)
 	_begin_rusher_stun()
 
 
-## Finds a nearby walkable, unoccupied cell when the Rusher's charge line
-## does not provide a free settlement position. Capped to a room-sized radius
-## so fallback settlement never jumps across the dungeon.
-func _find_nearest_free_settlement_cell(occ_checker: Callable) -> Vector2i:
-	if grid == null:
-		return Vector2i(-1, -1)
+func _settle_charge_off_line(occ_checker: Callable) -> void:
+	var seen := {cell: true}
 	var queue: Array[Vector2i] = [cell]
-	var visited: Dictionary = {cell: true}
-	var head: int = 0
+	var head := 0
 	while head < queue.size() and head < PATH_SEARCH_LIMIT:
-		var current: Vector2i = queue[head]
+		var current := queue[head]
 		head += 1
-		for dir in CARDINAL_DIRS:
-			var candidate: Vector2i = current + dir
-			if visited.has(candidate):
+		for direction in CARDINAL_DIRS:
+			var next := current + direction
+			if seen.has(next) or not _can_enter_cell(next):
 				continue
-			if absi(candidate.x - cell.x) + absi(candidate.y - cell.y) > TELEGRAPH_MAX_CELLS:
+			var offset := (next - cell).abs()
+			if offset.x + offset.y > TELEGRAPH_MAX_CELLS:
 				continue
-			visited[candidate] = true
-			if not grid.in_bounds(candidate) or not grid.is_walkable(candidate):
-				continue
-			if _is_cell_occupied(candidate, occ_checker):
-				queue.append(candidate)
-				continue
-			return candidate
-	return Vector2i(-1, -1)
+			if not _is_cell_occupied(next, occ_checker):
+				_settle_charge_at(next)
+				return
+			seen[next] = true
+			queue.append(next)
+
+
+func _settle_charge_at(next_cell: Vector2i) -> void:
+	var old_cell := cell
+	cell = next_cell
+	position = grid.cell_center(cell)
+	_rusher_overlapping = false
+	moved.emit(old_cell, cell)
+
+
+func _can_enter_cell(target_cell: Vector2i) -> bool:
+	return grid.is_walkable(target_cell) and (not room_bounds.has_area() or room_bounds.has_point(target_cell))
 
 
 func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:

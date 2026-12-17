@@ -130,6 +130,7 @@ func test_projectile_hit_spawns_damage_number_on_enemy() -> void:
 
 	main.player.set_facing_direction(dir)
 	main.player.auto_target_enabled = false
+	main.player.set_equipment_combat_stats({"attack_damage": 7, "pierce_count": 1})
 	var fire_res: Dictionary = main.player.fire_projectile()
 	check(fire_res.get("ok", false), "player projectile should fire")
 
@@ -137,6 +138,7 @@ func test_projectile_hit_spawns_damage_number_on_enemy() -> void:
 		main.advance_fixed_tick()
 		if not main.get_active_damage_numbers().is_empty():
 			break
+	main.advance_fixed_tick()
 
 	var numbers: Array = main.get_active_damage_numbers()
 	check_eq(numbers.size(), 1, "projectile hit on Enemy should spawn one damage number")
@@ -144,8 +146,8 @@ func test_projectile_hit_spawns_damage_number_on_enemy() -> void:
 		return
 
 	var dmg: DamageNumber = numbers[0] as DamageNumber
-	check_eq(dmg.text, "-%d" % main.player.get_attack_damage(),
-		"projectile damage number should match player attack damage")
+	check_eq(dmg.text, "-%d" % (Player.BASE_ATTACK_DAMAGE + 7),
+		"projectile damage number should include equipment attack damage")
 	check_eq(dmg.position, enemy.position,
 		"projectile damage number should spawn at Enemy world position")
 	check_eq(dmg.get_color(), DamageNumberScript.ENEMY_HIT_COLOR,
