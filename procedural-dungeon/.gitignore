@@ -1,3 +1,5 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+# Local export output (CI builds into build/ and attaches zips to GitHub Releases)
+build/

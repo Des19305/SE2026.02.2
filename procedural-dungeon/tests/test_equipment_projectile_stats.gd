@@ -184,14 +184,16 @@ func test_equipment_and_boons_update_all_five_stats_and_reset() -> void:
 	player.free()
 
 
-func test_multishot_spawns_three_symmetric_projectiles_with_stats() -> void:
+func test_multishot_spreads_around_off_axis_lock_on_with_stats() -> void:
 	var grid := _open_grid(14, 9)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
 	player.cell = Vector2i(3, 4)
 	player.position = grid.cell_center(player.cell)
 	player.set_facing_direction(Vector2i.RIGHT)
-	player.auto_target_enabled = false
+	var target := CombatDummyScript.new()
+	target.setup(Vector2i(8, 5), grid, 30)
+	player.set_target_provider(func() -> Array: return [target])
 
 	player.set_equipment_combat_stats({
 		"damage": 7,
@@ -211,7 +213,7 @@ func test_multishot_spawns_three_symmetric_projectiles_with_stats() -> void:
 		var p_bot: Projectile = projectiles[2]
 		check_eq(res.get("projectile"), p_mid, "primary projectile should be center shot")
 
-		var base_dir := Vector2.RIGHT
+		var base_dir := Vector2(target.cell - player.cell).normalized()
 		var expected_top := base_dir.rotated(-Player.MULTISHOT_SPREAD_STEP_RAD)
 		var expected_bot := base_dir.rotated(Player.MULTISHOT_SPREAD_STEP_RAD)
 		check(p_top.velocity_dir.is_equal_approx(expected_top), "top shot rotated -15 deg")
@@ -223,18 +225,18 @@ func test_multishot_spawns_three_symmetric_projectiles_with_stats() -> void:
 			check_eq(p.pierce_count, 2, "pierce_count passed to projectile")
 			check_eq(p.bounce_count, 3, "bounce_count passed to projectile")
 
-		# Deterministic step_tick advancement spreads projectiles symmetrically in Y
+		# Compare offsets perpendicular to the center shot after fixed ticks.
 		_step_projectile_ticks(projectiles, 10)
-		check(p_top.position.y < p_mid.position.y, "top shot travels upward relative to center")
-		check(p_bot.position.y > p_mid.position.y, "bottom shot travels downward relative to center")
-		check(
-			is_equal_approx(p_mid.position.y - p_top.position.y, p_bot.position.y - p_mid.position.y),
-			"spread offsets are symmetric"
-		)
+		var spread_axis := base_dir.orthogonal()
+		var top_offset := (p_top.position - p_mid.position).dot(spread_axis)
+		var bottom_offset := (p_bot.position - p_mid.position).dot(spread_axis)
+		check(top_offset * bottom_offset < 0.0, "side shots travel on opposite sides of the center")
+		check(is_equal_approx(top_offset, -bottom_offset), "spread offsets are symmetric")
 
 	for p in projectiles:
 		if is_instance_valid(p):
 			p.free()
+	target.free()
 	player.free()
 
 
@@ -377,7 +379,7 @@ func test_bouncing_projectile_reflects_off_wall_and_hits_enemy_around_corner() -
 	# Carve open border at (4, 2) to expose out-of-bounds void at (5, 2)
 	tiny_grid._cells[2 * tiny_grid.width + 4] = GridScript.FLOOR
 	var void_proj := ProjectileScript.new()
-	void_proj.setup(player, Vector2i.RIGHT, tiny_grid, combat, 10, 8.0, Callable(), Callable(), 0, 2)
+	void_proj.setup(player, Vector2i.RIGHT, tiny_grid, combat, 10, 8.0, Callable(), Callable(), Callable(), 0, 2)
 	void_proj.cell = Vector2i(3, 2)
 	void_proj.position = tiny_grid.cell_center(Vector2i(3, 2))
 	var void_bounces: Array = []
@@ -389,7 +391,7 @@ func test_bouncing_projectile_reflects_off_wall_and_hits_enemy_around_corner() -
 	# Verify corner bounce reflects both X and Y axes
 	var corner_grid := _open_grid(7, 7, [Vector2i(4, 2), Vector2i(3, 1)])
 	var corner_proj := ProjectileScript.new()
-	corner_proj.setup(player, Vector2i(1, -1), corner_grid, combat, 10, 8.0, Callable(), Callable(), 0, 1)
+	corner_proj.setup(player, Vector2i(1, -1), corner_grid, combat, 10, 8.0, Callable(), Callable(), Callable(), 0, 1)
 	corner_proj.cell = Vector2i(2, 3)
 	corner_proj.position = corner_grid.cell_center(Vector2i(2, 3))
 	var corner_bounces: Array = []

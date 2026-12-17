@@ -7,6 +7,7 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const MainScene := preload("res://main.tscn")
 const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
+const RoomRewardManager := preload("res://scripts/loot/room_reward_manager.gd")
 
 var main: Main
 var records_dir: String
@@ -37,6 +38,53 @@ func _restart(run_seed: int) -> void:
 	var result: Dictionary = main.start_run(run_seed, Main.DEFAULT_RUN_CONFIG)
 	check(bool(result.get("ok", false)), "run %d starts: %s" % [run_seed, result.get("error", "")])
 	await (Engine.get_main_loop() as SceneTree).process_frame
+
+
+func test_room_reward_manager_replaces_controller_connections() -> void:
+	var reward_manager: RoomRewardManager = RoomRewardManager.new()
+	var controller_script := _controller_signal_script()
+	var first: Object = controller_script.new()
+	var second: Object = controller_script.new()
+
+	reward_manager.setup(42, first, null, null, false)
+	check_eq(first.room_locked.get_connections().size(), 1,
+		"first setup connects one room_locked callback")
+	check_eq(first.room_cleared.get_connections().size(), 1,
+		"first setup connects one room_cleared callback")
+
+	reward_manager.setup(43, second, null, null, false)
+	check_eq(first.room_locked.get_connections().size(), 0,
+		"replacement disconnects old room_locked callback")
+	check_eq(first.room_cleared.get_connections().size(), 0,
+		"replacement disconnects old room_cleared callback")
+	check_eq(second.room_locked.get_connections().size(), 1,
+		"replacement connects exactly one room_locked callback")
+	check_eq(second.room_cleared.get_connections().size(), 1,
+		"replacement connects exactly one room_cleared callback")
+
+	reward_manager.setup(43, second, null, null, false)
+	check_eq(second.room_locked.get_connections().size(), 1,
+		"same-controller setup does not duplicate room_locked callbacks")
+	check_eq(second.room_cleared.get_connections().size(), 1,
+		"same-controller setup does not duplicate room_cleared callbacks")
+
+	reward_manager.free()
+
+
+func _controller_signal_script() -> GDScript:
+	var script := GDScript.new()
+	script.source_code = """
+extends RefCounted
+signal room_locked(room_index: int)
+signal room_cleared(room_index: int)
+signal room_entered(room_index: int)
+var room_types: Array = []
+func get_state(_room_index: int) -> int:
+	return 0
+enum State { UNVISITED, IN_COMBAT, CLEARED }
+"""
+	script.reload()
+	return script
 
 
 func _remove_dir(path: String) -> void:
@@ -134,17 +182,32 @@ func test_drop_cells_are_free_nearest_centre_and_stable() -> void:
 
 func _first_fight_room() -> int:
 	for i in main.room_types.size():
-		if main.room_types[i] == RoomTypes.Type.COMBAT and main.room_controller.get_living_enemy_count(i) > 0:
-			return i
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			var rect: Rect2i = main.room_controller.get_room_rect(i)
+			var center: Vector2i = rect.position + rect.size / 2
+			main.player.cell = center
+			main.player.position = main.dungeon_grid.cell_center(center)
+			main.player.moved.emit(center)
+			if main.room_controller.get_living_enemy_count(i) > 0:
+				return i
+			if main.room_controller.get_state(i) == RoomController.State.IN_COMBAT:
+				return i
 	return -1
 
 
 func _clear_room(room: int) -> void:
 	var rect: Rect2i = main.room_controller.get_room_rect(room)
 	main.room_controller.on_player_moved(rect.position + rect.size / 2)
-	for enemy in main._enemies_by_room.get(room, []).duplicate():
-		if is_instance_valid(enemy) and enemy.is_alive():
-			enemy.take_damage(9999, main.player)
+	var attempts: int = 0
+	while main.room_controller.get_state(room) != RoomController.State.CLEARED and attempts < 20:
+		attempts += 1
+		var killed_any := false
+		for enemy in main._enemies_by_room.get(room, []).duplicate():
+			if is_instance_valid(enemy) and enemy.is_alive():
+				enemy.take_damage(9999, main.player)
+				killed_any = true
+		if not killed_any:
+			break
 
 
 func test_clearing_a_combat_room_drops_its_seeded_reward() -> void:
@@ -232,7 +295,11 @@ func test_same_seed_gives_same_drop_cells_across_runs() -> void:
 	_clear_room(room)
 	var first: Dictionary = main.room_reward_manager.get_drops()
 	await _restart(4321)
-	_clear_room(room)
+	var restarted_room := _first_fight_room()
+	check(restarted_room != -1, "restarted fixture needs a combat room")
+	if restarted_room == -1:
+		return
+	_clear_room(restarted_room)
 	check_eq(main.room_reward_manager.get_drops(), first, "same seed, same room, same drops")
 
 

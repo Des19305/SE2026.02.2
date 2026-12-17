@@ -380,7 +380,14 @@ Starts a fresh run using the previous completed run's seed and complete effectiv
 Completed RunRecords contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
 `inputs_by_tick` must contain exactly one dictionary per tick. Each entry contains
-integer `move.x`/`move.y` values in the range `-1..1` and a Boolean `attack` press edge.
+integer `move.x`/`move.y` values in the range `-1..1`, a Boolean `attack` press edge,
+a Boolean `dash` press edge, and an integer 8-direction `aim` dictionary containing
+`x`/`y` values in the range `-1..1`. New records use `input_version: 2`. Records
+without `input_version` are legacy version 1 records. Legacy ticks missing `dash`
+or `aim` replay with `false` and `{ "x": 0, "y": 0 }` respectively. Present
+malformed Dash/Aim fields reject replay; unsupported future input versions reject
+with a clear validation error. Replay does not validate or migrate legacy records
+for absent Dash/Aim fields and does not rewrite those fields on disk.
 Invalid replay metadata or input entries must reject replay without starting or resetting a run.
 Starting replay must not replace `last_run.json`; `last_run.json` is updated only when
 the replay run ends and `end_run` persistence succeeds.
@@ -462,6 +469,8 @@ Player signal:
 Player 8-directional movement & projectile attack:
 
 - `try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary` and `try_move_8dir(direction: Vector2i) -> Dictionary`: support 8-directional grid movement (combining WASD/arrow inputs) while preserving 4-directional default behavior for `try_move(direction)`. Diagonal movement checks both orthogonal neighbor cells to prevent corner-cutting through walls or locked doors.
+- `step_tick(delta, direction, attack_pressed, dash_pressed=false, aim_dir=ZERO) -> Dictionary`: fixed-tick gameplay API for live and replay input. Dash is edge-triggered, lasts 9 ticks, moves at most 2 cells, respects passability/corner-cutting/locked doors/occupancy, and uses a 48-tick cooldown. Aim is a normalized integer 8-direction vector; neutral Aim preserves auto-targeting.
+- `is_dashing() -> bool`, `get_dash_cooldown_remaining() -> float`, and `get_dash_cooldown_ticks() -> int`: expose Dash fixed-tick state to Main and tests.
 - `set_facing_direction(direction: Vector2i) -> bool`: accepts any non-zero 8-directional unit vector.
 - `set_cell_blocked_checker(checker: Callable)` / `set_locked_doors(cells: Array)`: allow Room logic to block cells (e.g., locked doors) for both Player movement and projectile flight.
 - `fire_projectile(...) -> Dictionary` (`scenes/combat/projectile.gd`, `Projectile`): fires an 8-directional projectile along `facing_direction` at `15.0` cells/sec (`480.0` px/s) using normalized velocity and `<= 0.25 * CELL_SIZE` sub-stepping, with `PROJECTILE_RANGE = 8.0` cells, respecting `get_attack_cooldown()`, and resolving hits via `CombatManager.resolve_attack(...)` with `get_attack_damage()`.
@@ -780,7 +789,7 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Main | Room | Enemy waves (#71): `hold_room_clear(room_index)` while a later wave is still to come, then `release_room_clear(room_index)` in the same tick, right after the last wave's enemies are registered. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE rooms stay peaceful. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
+| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each, using `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.

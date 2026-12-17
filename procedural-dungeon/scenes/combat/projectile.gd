@@ -1,6 +1,6 @@
 class_name Projectile
 extends Node2D
-## 8-directional grid-aware projectile with sub-stepping to prevent tunneling.
+## Grid-aware projectile with sub-stepping to prevent tunneling.
 
 signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
@@ -33,47 +33,55 @@ var grid: DungeonGrid = null
 var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
+var _combat_boundary_checker: Callable = Callable()
+var _origin_cell: Vector2i = Vector2i.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var is_enemy_projectile: bool = false
 var _hit_target_ids: Dictionary = {}
-var _start_cell: Vector2i = Vector2i.ZERO
 var _left_start_cell: bool = false
 
 
-## Initializes the projectile at owner_actor's cell along an 8-directional vector
-## (or optional custom_velocity_dir for angled multi-shot spreads).
+## Initializes the projectile at owner_actor's cell along an 8-directional step
+## or an arbitrary normalized Vector2 flight vector.
 ## Returns {"ok": bool, "error": String}.
 func setup(
 	new_owner: Node,
-	dir: Vector2i,
+	dir: Variant,
 	new_grid: DungeonGrid,
 	combat_manager: Node = null,
 	dmg: int = 10,
 	range_cells: float = 8.0,
 	target_provider: Callable = Callable(),
 	passable_checker: Callable = Callable(),
+	combat_boundary_checker: Callable = Callable(),
 	new_pierce_count: int = 0,
-	new_bounce_count: int = 0,
-	custom_velocity_dir: Vector2 = Vector2.ZERO
+	new_bounce_count: int = 0
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
-	if dir == Vector2i.ZERO or absi(dir.x) > 1 or absi(dir.y) > 1:
-		return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
 	if dmg <= 0:
 		return {"ok": false, "error": "damage must be positive"}
 	if range_cells <= 0.0:
 		return {"ok": false, "error": "range_cells must be positive"}
 
+	if dir is Vector2i:
+		var step_dir := dir as Vector2i
+		if step_dir == Vector2i.ZERO or absi(step_dir.x) > 1 or absi(step_dir.y) > 1:
+			return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
+		direction = step_dir
+		velocity_dir = Vector2(step_dir).normalized()
+	elif dir is Vector2:
+		var vec_dir := dir as Vector2
+		if vec_dir.is_zero_approx():
+			return {"ok": false, "error": "direction must be non-zero"}
+		velocity_dir = vec_dir.normalized()
+		direction = _snap_vector_to_8dir(velocity_dir)
+	else:
+		return {"ok": false, "error": "direction must be Vector2i or Vector2"}
+
 	owner_actor = new_owner
-	direction = dir
-	velocity_dir = (
-		custom_velocity_dir.normalized()
-		if custom_velocity_dir.length_squared() > 0.000001
-		else Vector2(dir).normalized()
-	)
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
@@ -84,6 +92,7 @@ func setup(
 	traveled_px = 0.0
 	_target_provider = target_provider
 	_cell_passable_checker = passable_checker
+	_combat_boundary_checker = combat_boundary_checker
 	_hit_target_ids.clear()
 
 	if new_owner != null and new_owner.has_method("get_cell"):
@@ -93,7 +102,7 @@ func setup(
 	else:
 		cell = new_grid.start_cell
 
-	_start_cell = cell
+	_origin_cell = cell
 	_left_start_cell = false
 	position = new_grid.cell_center(cell)
 	_active = true
@@ -114,6 +123,10 @@ func is_alive() -> bool:
 
 func get_cell() -> Vector2i:
 	return cell
+
+
+func get_origin_cell() -> Vector2i:
+	return _origin_cell
 
 
 func get_attack_damage() -> int:
@@ -149,6 +162,10 @@ func set_fixed_tick_managed(enabled: bool) -> void:
 	_fixed_tick_managed = enabled
 
 
+func set_combat_boundary_checker(checker: Callable) -> void:
+	_combat_boundary_checker = checker
+
+
 ## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
 ## or large delta values cannot tunnel through 1-tile walls, doors, or targets.
 func advance(delta: float) -> void:
@@ -175,7 +192,7 @@ func advance(delta: float) -> void:
 
 		position = next_pos
 		cell = next_cell
-		if cell != _start_cell:
+		if cell != _origin_cell:
 			_left_start_cell = true
 
 		if _left_start_cell:
@@ -196,14 +213,23 @@ func advance(delta: float) -> void:
 
 func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vector2) -> Dictionary:
 	var reflected_pos := next_pos
+	var boundary_passable := _is_combat_boundary_passable(_origin_cell, next_cell)
 	if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 		var side_x := Vector2i(next_cell.x, prev_cell.y)
 		var side_y := Vector2i(prev_cell.x, next_cell.y)
+		if (
+			not _is_combat_boundary_passable(_origin_cell, side_x)
+			or not _is_combat_boundary_passable(_origin_cell, side_y)
+		):
+			hit_obstacle.emit(next_cell)
+			_despawn()
+			return {"ok": false}
 		var block_x := _is_static_obstacle(side_x)
 		var block_y := _is_static_obstacle(side_y)
 		if block_x or block_y:
 			var can_bounce := (
 				bounce_count > 0
+				and boundary_passable
 				and (not block_x or _is_bounceable_wall(side_x))
 				and (not block_y or _is_bounceable_wall(side_y))
 			)
@@ -220,29 +246,18 @@ func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos:
 			_despawn()
 			return {"ok": false}
 
-		if _is_static_obstacle(next_cell):
-			if bounce_count > 0 and _is_bounceable_wall(next_cell):
-				velocity_dir = -velocity_dir
-				reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
-				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
-				_commit_bounce(next_cell)
-				return {"ok": true, "pos": reflected_pos}
-			hit_obstacle.emit(next_cell)
-			_despawn()
-			return {"ok": false}
-
-		return {"ok": true, "pos": next_pos}
-
-	if _is_static_obstacle(next_cell):
-		if bounce_count > 0 and _is_bounceable_wall(next_cell):
+	if not boundary_passable or _is_static_obstacle(next_cell):
+		if boundary_passable and bounce_count > 0 and _is_bounceable_wall(next_cell):
 			if next_cell.x != prev_cell.x:
 				velocity_dir.x = -velocity_dir.x
 				reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
-			else:
+			if next_cell.y != prev_cell.y:
 				velocity_dir.y = -velocity_dir.y
 				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
 			_commit_bounce(next_cell)
 			return {"ok": true, "pos": reflected_pos}
+		position = next_pos
+		cell = next_cell
 		hit_obstacle.emit(next_cell)
 		_despawn()
 		return {"ok": false}
@@ -252,7 +267,7 @@ func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos:
 
 func _commit_bounce(wall_cell: Vector2i) -> void:
 	bounce_count -= 1
-	direction = _snap_8dir(velocity_dir)
+	direction = _snap_vector_to_8dir(velocity_dir)
 	queue_redraw()
 	bounced.emit(wall_cell, velocity_dir)
 
@@ -277,8 +292,15 @@ func _is_bounceable_wall(target_cell: Vector2i) -> bool:
 	return not grid.is_floor(target_cell)
 
 
-static func _snap_8dir(delta: Vector2) -> Vector2i:
-	if delta == Vector2.ZERO:
+func _position_to_cell(pos: Vector2) -> Vector2i:
+	return Vector2i(
+		floori(pos.x / float(DungeonGrid.CELL_SIZE)),
+		floori(pos.y / float(DungeonGrid.CELL_SIZE))
+	)
+
+
+static func _snap_vector_to_8dir(delta: Vector2) -> Vector2i:
+	if delta.is_zero_approx():
 		return Vector2i.ZERO
 	var norm := delta.normalized()
 	var best_dir := Vector2i.ZERO
@@ -295,34 +317,27 @@ static func _snap_8dir(delta: Vector2) -> Vector2i:
 	return best_dir
 
 
-func _position_to_cell(pos: Vector2) -> Vector2i:
-	return Vector2i(
-		floori(pos.x / float(DungeonGrid.CELL_SIZE)),
-		floori(pos.y / float(DungeonGrid.CELL_SIZE))
-	)
-
-
 func _is_cell_passable(target_cell: Vector2i) -> bool:
 	if _cell_passable_checker.is_valid():
 		return bool(_cell_passable_checker.call(target_cell))
 	return grid != null and grid.is_walkable(target_cell)
 
 
+func _is_combat_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if _combat_boundary_checker.is_valid():
+		return bool(_combat_boundary_checker.call(origin_cell, target_cell))
+	return true
+
+
 func _is_static_obstacle(target_cell: Vector2i) -> bool:
 	if _is_cell_passable(target_cell):
 		return false
-	return _has_any_target_at_cell(target_cell) == null
+	return _find_target_at_cell(target_cell, false) == null
 
 
-func _find_target_at_cell(target_cell: Vector2i) -> Node:
-	return _has_valid_target_at_cell(target_cell, true)
-
-
-func _has_any_target_at_cell(target_cell: Vector2i) -> Node:
-	return _has_valid_target_at_cell(target_cell, false)
-
-
-func _has_valid_target_at_cell(target_cell: Vector2i, skip_already_hit: bool) -> Node:
+func _find_target_at_cell(target_cell: Vector2i, skip_already_hit: bool = true) -> Node:
+	if not _is_combat_boundary_passable(_origin_cell, target_cell):
+		return null
 	if not _target_provider.is_valid():
 		return null
 	var candidate: Variant = _target_provider.call(target_cell)

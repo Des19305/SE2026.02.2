@@ -6,6 +6,18 @@ const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
+const MainScene := preload("res://main.tscn")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+
+const SEED_42_CONFIG := {
+	"width": 50,
+	"height": 50,
+	"min_rooms": 8,
+	"max_rooms": 12,
+	"min_room_size": 5,
+	"max_room_size": 10,
+}
 
 var dungeon: Dictionary
 var grid: DungeonGrid
@@ -237,3 +249,210 @@ func test_hold_is_reset_by_setup_and_unlock_all() -> void:
 	controller.hold_room_clear(999)
 	controller.release_room_clear(999)
 	check(not controller.is_room_clear_held(999), "out-of-range index is ignored")
+
+
+func _remove_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		_remove_dir(path.path_join(sub))
+	for file_name in dir.get_files():
+		dir.remove(file_name)
+	DirAccess.remove_absolute(path)
+
+
+func _find_unvisited_doorway_lane(main: Main) -> Dictionary:
+	var g: DungeonGrid = main.dungeon_grid
+	var rc = main.room_controller
+	if g == null or rc == null:
+		return {}
+
+	for room_idx in rc.rooms.size():
+		if rc.get_state(room_idx) != RoomController.State.UNVISITED:
+			continue
+		if room_idx < main.room_types.size() and main.room_types[room_idx] == RoomTypes.Type.TREASURE:
+			continue
+		var rect: Rect2i = rc.get_room_rect(room_idx)
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var inside_cell := Vector2i(x, y)
+				if not g.is_walkable(inside_cell):
+					continue
+				for outward_dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+					var outside_cell: Vector2i = inside_cell + outward_dir
+					if not g.in_bounds(outside_cell) or not g.is_walkable(outside_cell):
+						continue
+					if rc.room_at(outside_cell) == room_idx:
+						continue
+					if main._get_attack_target_at_cell(outside_cell) != null \
+							or main._get_attack_target_at_cell(inside_cell) != null:
+						continue
+					var inward_dir: Vector2i = -outward_dir
+					for step_dist in range(2, 6):
+						var ray_cell: Vector2i = inside_cell + inward_dir * step_dist
+						if not rect.has_point(ray_cell) or not g.is_walkable(ray_cell):
+							break
+						var occupant: Node = main._get_attack_target_at_cell(ray_cell)
+						if occupant != null and occupant.is_alive():
+							return {
+								"room_index": room_idx,
+								"outside_cell": outside_cell,
+								"inside_cell": inside_cell,
+								"inward_dir": inward_dir,
+								"enemy": occupant,
+							}
+	return {}
+
+
+func test_can_projectile_cross_cell_blocks_unvisited_until_entered() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	check(room != -1, "fixture needs a combat room")
+	if room == -1:
+		return
+	var door_cell: Vector2i = controller.room_doors[room][0]
+	var inside_cell := Vector2i(-1, -1)
+	var rect: Rect2i = controller.get_room_rect(room)
+	for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		var candidate: Vector2i = door_cell + dir
+		if rect.has_point(candidate):
+			inside_cell = candidate
+			break
+	check(inside_cell != Vector2i(-1, -1), "door should adjoin room interior")
+	controller.register_enemy(1, room)
+
+	check(not controller.can_projectile_cross_cell(door_cell, inside_cell),
+		"shot from outside unvisited room must be blocked at room interior")
+	check(controller.can_projectile_cross_cell(inside_cell, _center(room)),
+		"shot inside same room must be allowed")
+
+	controller.on_player_moved(_center(room))
+	check(controller.can_projectile_cross_cell(inside_cell, _center(room)),
+		"shot inside active combat room must be allowed")
+
+	controller.on_enemy_died(1)
+	check(controller.can_projectile_cross_cell(door_cell, inside_cell),
+		"shot into cleared room must be allowed")
+
+
+func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_issue_104_seed42/%d" % Time.get_ticks_usec()
+	var main: Main = MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.records_dir = records_dir
+	tree.root.add_child(main)
+	await tree.process_frame
+	main.start_run(42, SEED_42_CONFIG)
+	await tree.process_frame
+
+	var lane: Dictionary = _find_unvisited_doorway_lane(main)
+	if lane.is_empty():
+		# Fallback: spawn an enemy along an unvisited room's straight doorway line on Seed 42.
+		for room_idx in main.room_controller.rooms.size():
+			if main.room_controller.get_state(room_idx) != RoomController.State.UNVISITED:
+				continue
+			if main.room_types[room_idx] == RoomTypes.Type.TREASURE:
+				continue
+			var rect: Rect2i = main.room_controller.get_room_rect(room_idx)
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					var inside_cell := Vector2i(x, y)
+					if not main.dungeon_grid.is_walkable(inside_cell):
+						continue
+					for outward_dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+						var outside_cell: Vector2i = inside_cell + outward_dir
+						var inward_dir: Vector2i = -outward_dir
+						var target_cell: Vector2i = inside_cell + inward_dir * 2
+						if not main.dungeon_grid.in_bounds(outside_cell) or not main.dungeon_grid.is_walkable(outside_cell):
+							continue
+						if main.room_controller.room_at(outside_cell) == room_idx:
+							continue
+						if not rect.has_point(target_cell) or not main.dungeon_grid.is_walkable(target_cell):
+							continue
+						if not main.dungeon_grid.is_walkable(inside_cell + inward_dir):
+							continue
+						if main._get_attack_target_at_cell(outside_cell) != null \
+								or main._get_attack_target_at_cell(inside_cell) != null \
+								or main._get_attack_target_at_cell(inside_cell + inward_dir) != null \
+								or main._get_attack_target_at_cell(target_cell) != null:
+							continue
+						var spawned: Dictionary = main._spawn_enemy_for_archetype(
+							target_cell, 40, EnemyScript.Archetype.CRAWLER, room_idx
+						)
+						if spawned.get("ok", false) and spawned.get("enemy") != null:
+							lane = {
+								"room_index": room_idx,
+								"outside_cell": outside_cell,
+								"inside_cell": inside_cell,
+								"inward_dir": inward_dir,
+								"enemy": spawned["enemy"],
+							}
+							break
+					if not lane.is_empty():
+						break
+				if not lane.is_empty():
+					break
+			if not lane.is_empty():
+				break
+
+	check(not lane.is_empty(), "Seed 42 (50x50, 8..12 rooms) must provide a doorway into an unvisited combat room")
+	if not lane.is_empty():
+		var room_idx: int = lane["room_index"]
+		var outside_cell: Vector2i = lane["outside_cell"]
+		var inside_cell: Vector2i = lane["inside_cell"]
+		var inward_dir: Vector2i = lane["inward_dir"]
+		var enemy: Node = lane["enemy"]
+		var max_hp: int = enemy.get_max_hp()
+
+		# Position player right outside the doorway of the unentered room.
+		main.player.cell = outside_cell
+		main.player.position = main.dungeon_grid.cell_center(outside_cell)
+		main._on_player_moved(outside_cell)
+		main.player.auto_target_enabled = false
+		main.player.set_facing_direction(inward_dir)
+		main.player.set_equipment_combat_stats({"pierce_count": 1, "bounce_count": 1})
+
+		check_eq(main.room_controller.get_state(room_idx), RoomController.State.UNVISITED,
+			"Target room must remain UNVISITED while player stands outside doorway")
+
+		var blocked_cells: Array[Vector2i] = []
+		var bounced_cells: Array[Vector2i] = []
+		var fire_outside: Dictionary = main.player.fire_projectile()
+		check(fire_outside.get("ok", false), "Firing outside doorway should spawn a projectile")
+		var outside_proj: ProjectileScript = fire_outside.get("projectile", null)
+		if outside_proj != null:
+			outside_proj.hit_obstacle.connect(func(c: Vector2i) -> void: blocked_cells.append(c))
+			outside_proj.bounced.connect(func(c: Vector2i, _dir: Vector2) -> void: bounced_cells.append(c))
+
+		main.advance_fixed_ticks(10)
+
+		check(not is_instance_valid(outside_proj) or not outside_proj.is_active(),
+			"Projectile fired from outside unvisited room must despawn at boundary")
+		check_eq(blocked_cells, [inside_cell],
+			"Projectile must be blocked right at the unentered room boundary")
+		check_eq(bounced_cells, [], "An unentered room boundary does not reflect the shot")
+		check_eq(enemy.get_current_hp(), max_hp,
+			"Issue #104: Enemy inside unentered room must take 0 damage from doorway shot")
+		check_eq(main.room_controller.get_state(room_idx), RoomController.State.UNVISITED,
+			"Unentered room must stay UNVISITED after blocked shot")
+
+		# Step the player inside the room to trigger the encounter, then fire again.
+		var move_res: Dictionary = main.player.try_move(inward_dir, true)
+		check(move_res.get("ok", false), "Player must be able to step across doorway into room")
+		check_eq(main.room_controller.get_state(room_idx), RoomController.State.IN_COMBAT,
+			"Stepping inside combat room must trigger IN_COMBAT state")
+
+		main.advance_fixed_ticks(15)
+		main.player.auto_target_enabled = true
+		main.player.set_facing_direction(inward_dir)
+		var fire_inside: Dictionary = main.player.fire_projectile()
+		check(fire_inside.get("ok", false), "Firing after entering room should succeed")
+		main.advance_fixed_ticks(30)
+
+		check(enemy.get_current_hp() < max_hp,
+			"Projectile fired inside entered room must hit and damage enemy normally")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)

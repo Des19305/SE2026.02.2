@@ -64,6 +64,22 @@ func set_view(rect: Rect2i, overview: bool) -> void:
 		_fog.queue_redraw()
 
 
+## Returns true when [param cell] is currently revealed (not hidden by Fog of War).
+func is_cell_visible_in_fog(cell: Vector2i) -> bool:
+	if grid == null or not grid.in_bounds(cell):
+		return false
+	if rooms != null:
+		var room_index: int = rooms.room_at(cell)
+		if room_index != -1 and (
+			rooms.get_state(room_index) == 0
+			or not rooms.has_visited_room(room_index)
+		):
+			return false
+	if view_rect.size != Vector2i.ZERO and not view_is_overview:
+		return view_rect.has_point(cell)
+	return true
+
+
 func _draw_fog() -> void:
 	if grid == null or rooms == null or view_rect.size == Vector2i.ZERO:
 		return
