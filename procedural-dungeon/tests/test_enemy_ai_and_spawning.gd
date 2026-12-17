@@ -2649,6 +2649,52 @@ func test_player_blocked_from_stepping_onto_living_enemy_until_dead() -> void:
 	_remove_dir(records_dir)
 
 
+func test_rusher_keeps_ticking_while_overlapping_another_enemy() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_rusher_overlap_tick/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var rusher_cell := Vector2i(-1, -1)
+	var other_cell := Vector2i(-1, -1)
+	var p_cell: Vector2i = main.player.cell
+	for dy in range(-4, 5):
+		for dx in range(-4, 4):
+			var a := p_cell + Vector2i(dx, dy)
+			var b := a + Vector2i.RIGHT
+			if a == p_cell or b == p_cell:
+				continue
+			if main.dungeon_grid.is_walkable(a) and main.dungeon_grid.is_walkable(b) \
+					and main._get_attack_target_at_cell(a) == null \
+					and main._get_attack_target_at_cell(b) == null:
+				rusher_cell = a
+				other_cell = b
+				break
+		if rusher_cell != Vector2i(-1, -1):
+			break
+	check(rusher_cell != Vector2i(-1, -1), "should find two adjacent free cells near the Player")
+
+	var rusher: Enemy = main._spawn_enemy_for_archetype(
+		rusher_cell, 30, EnemyScript.Archetype.RUSHER
+	)["enemy"]
+	var other: Enemy = main.spawn_enemy(other_cell, 30)["enemy"]
+
+	# The Rusher charges onto the other enemy's cell and shares it.
+	rusher.cell = other_cell
+	rusher.position = main.dungeon_grid.cell_center(other_cell)
+	main._on_enemy_moved(rusher_cell, other_cell, rusher)
+	check(main._get_attack_target_at_cell(other_cell) == other,
+		"the enemy it passed through must stay registered at the shared cell")
+
+	var anim_before: float = rusher._anim_time
+	main.step_fixed_tick()
+	check(is_equal_approx(rusher._anim_time - anim_before, Main.FIXED_TICK_SECONDS),
+		"a Rusher overlapping another enemy should step exactly once per fixed tick")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_rusher_charge_smooths_only_the_visual_transform() -> void:
 	var grid := _create_open_grid(20, Vector2i(3, 5))
 	var player := PlayerScript.new()

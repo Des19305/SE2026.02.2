@@ -6,6 +6,7 @@ extends Node2D
 signal moved(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
+## Emitted when the Player loses HP.
 signal damaged(amount: int, source: Node)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
