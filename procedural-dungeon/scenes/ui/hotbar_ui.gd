@@ -2,12 +2,14 @@ class_name HotbarUI
 extends Control
 
 signal slot_selected(slot_index: int)
+signal action_done(action: Dictionary)
 
 const SLOT_COUNT := 4
 
 var inventory_manager: InventoryManager
 var item_database: ItemDatabase
 var player: Player
+var can_use_checker: Callable
 
 var _slot_item_ids: Array[String] = ["", "", "", ""]
 var _selected_slot_index := 0
@@ -36,7 +38,7 @@ func setup(
 
 
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_WHEN_PAUSED
+	process_mode = Node.PROCESS_MODE_ALWAYS
 
 	for slot_index in range(SLOT_COUNT):
 		var button := get_node_or_null("MarginContainer/VBoxContainer/Slots/Slot%dButton" % [slot_index + 1])
@@ -75,6 +77,9 @@ func get_selected_slot_index() -> int:
 
 
 func assign_item(slot_index: int, item_id: String) -> Dictionary:
+	if inventory_manager != null and not inventory_manager.can_change_items():
+		return {"ok": false, "error": "replay_active", "item_id": item_id,
+			"slot_index": slot_index, "assigned": false}
 	if slot_index < 0 or slot_index >= SLOT_COUNT:
 		return {
 			"ok": false,
@@ -121,7 +126,9 @@ func assign_item(slot_index: int, item_id: String) -> Dictionary:
 			"assigned": false,
 		}
 
-	_slot_item_ids[slot_index] = item_id
+	if _slot_item_ids[slot_index] != item_id:
+		_slot_item_ids[slot_index] = item_id
+		action_done.emit({"type": "hotbar_assign", "slot": slot_index, "item": item_id})
 	_selected_slot_index = slot_index
 	_refresh_slots()
 	return {
@@ -137,7 +144,9 @@ func assign_selected_item(item_id: String) -> Dictionary:
 	return assign_item(_selected_slot_index, item_id)
 
 
-func use_slot(slot_index: int) -> Dictionary:
+func use_slot(slot_index: int, deferred_override: Variant = null) -> Dictionary:
+	if can_use_checker.is_valid() and not can_use_checker.call():
+		return {"ok": false, "error": "hotbar_blocked", "item_id": "", "consumed": false}
 	if slot_index < 0 or slot_index >= SLOT_COUNT:
 		return {
 			"ok": false,
@@ -171,11 +180,12 @@ func use_slot(slot_index: int) -> Dictionary:
 			"consumed": false,
 		}
 
+	var deferred: bool = _inventory_pause_active if deferred_override == null else deferred_override
 	var result: Dictionary
-	if _inventory_pause_active:
-		result = inventory_manager.queue_consumable_use(item_id, player)
+	if deferred:
+		result = inventory_manager.queue_consumable_use(item_id, player, slot_index)
 	else:
-		result = inventory_manager.use_item(item_id, player)
+		result = inventory_manager.use_item(item_id, player, slot_index)
 	_refresh_slots()
 	return result
 
@@ -188,6 +198,12 @@ func set_inventory_pause_active(active: bool) -> void:
 	_inventory_pause_active = active
 
 
+func reset_slots() -> void:
+	_slot_item_ids.fill("")
+	_selected_slot_index = 0
+	_refresh_slots()
+
+
 func handle_shortcut(slot_index: int) -> Dictionary:
 	return use_slot(slot_index)
 
@@ -198,6 +214,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 	var key_event := event as InputEventKey
 	if not key_event.pressed or key_event.echo:
+		return
+	if get_tree().paused and not _inventory_pause_active:
 		return
 
 	var slot_index := -1

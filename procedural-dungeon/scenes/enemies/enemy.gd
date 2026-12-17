@@ -9,6 +9,7 @@ const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal died(source: Node)
 ## Emitted just before an Exploder detonates, with its world position.
 signal exploded(world_position: Vector2)
@@ -28,7 +29,17 @@ const ATTACK_INTERVAL: float = 1.0
 const RUSHER_TELEGRAPH_DURATION: float = 0.6
 const RUSHER_STUN_DURATION: float = 1.0
 const EXPLODER_WARNING_DURATION: float = 1.5
+const EXPLODER_BASE_DAMAGE: float = 10.0
 const POISON_POOL_DURATION: float = 5.0
+## Per-archetype balance. Player reference: 100 HP, 10 damage per hit, 0.35 s attack
+## interval, 0.12 s move interval. "attack_speed" is attacks per second.
+const ARCHETYPE_STATS: Dictionary = {
+	Archetype.CRAWLER: {"hp": 30, "damage": 10, "attack_speed": 1.0, "move_interval": 0.5},
+	Archetype.SPITTER: {"hp": 20, "damage": 8, "attack_speed": 0.5, "move_interval": 0.6},
+	Archetype.RUSHER: {"hp": 20, "damage": 15, "attack_speed": 1.0, "move_interval": 0.4},
+	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
+	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
+}
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
 const SPITTER_PROJECTILE_RANGE_CELLS: float = 4.0
@@ -232,27 +243,15 @@ func setup_ai(
 
 func _set_archetype(archetype: Archetype) -> void:
 	_archetype = archetype
-	match _archetype:
-		Archetype.CRAWLER:
-			_attack_damage = BASE_ATTACK_DAMAGE
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.SPITTER:
-			_attack_damage = 1
-			_set_attack_speed(0.5)
-			_move_interval = MOVE_INTERVAL
-		Archetype.RUSHER:
-			_attack_damage = 2
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.POISON_SLIME:
-			_attack_damage = 0
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
-		Archetype.EXPLODER:
-			_attack_damage = 0
-			_set_attack_speed(1.0)
-			_move_interval = MOVE_INTERVAL
+	var stats: Dictionary = ARCHETYPE_STATS[_archetype]
+	_attack_damage = int(stats["damage"])
+	_set_attack_speed(float(stats["attack_speed"]))
+	_move_interval = float(stats["move_interval"])
+
+
+## Spawn HP for an archetype before any room-based scaling.
+static func get_archetype_base_hp(archetype: Archetype) -> int:
+	return int(ARCHETYPE_STATS[archetype]["hp"])
 
 
 func _set_attack_speed(new_attack_speed: float) -> void:
@@ -416,6 +415,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
 		_state = State.DEAD
@@ -706,7 +706,7 @@ func _step_crawler(
 
 
 func _step_spitter(
-	delta: float,
+	_delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
 	combat_manager_override: Node,
@@ -757,11 +757,12 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player)
+		Enemy._projectile_target_at.bind(weakref(target_player))
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
+	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
@@ -770,8 +771,9 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	return true
 
 
-func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
-	if target_player == null or not is_instance_valid(target_player):
+static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target_player := target_ref.get_ref() as Node
+	if target_player == null:
 		return null
 	if _read_entity_cell(target_player) != target_cell:
 		return null
@@ -970,7 +972,7 @@ func _explode(target_player: Node, combat_manager_override: Node = null) -> void
 		if chebyshev_distance <= 1 and target_player.has_method("get_current_hp") \
 				and target_player.has_method("get_max_hp"):
 			var hp_lost: int = int(target_player.get_max_hp()) - int(target_player.get_current_hp())
-			var damage: int = int(floor((5.0 + 0.25 * hp_lost) * _damage_multiplier))
+			var damage: int = int(floor((EXPLODER_BASE_DAMAGE + 0.25 * hp_lost) * _damage_multiplier))
 			var active_combat: Node = (
 				combat_manager_override if combat_manager_override != null else _combat_manager
 			)
@@ -1096,7 +1098,7 @@ func _update_facing(target_cell: Vector2i) -> void:
 		_set_facing(Vector2i(0, signi(dy)))
 
 
-func _read_entity_cell(entity: Node) -> Vector2i:
+static func _read_entity_cell(entity: Node) -> Vector2i:
 	if entity.has_method("get_cell"):
 		var val: Variant = entity.get_cell()
 		if val is Vector2i:
@@ -1132,6 +1134,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 ## settles back along its charge line onto the nearest free cell so that no two
 ## entities stay stacked.
 func _end_rusher_charge(occ_checker: Callable) -> void:
+	var settled: bool = false
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
@@ -1143,10 +1146,49 @@ func _end_rusher_charge(occ_checker: Callable) -> void:
 				cell = candidate
 				position = grid.cell_center(cell)
 				moved.emit(old_cell, cell)
+				settled = true
 				break
 			candidate += back
+		if not settled:
+			var nearest: Vector2i = _find_nearest_free_settlement_cell(occ_checker)
+			if nearest != Vector2i(-1, -1):
+				var old_cell := cell
+				cell = nearest
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				settled = true
+		if settled:
+			_rusher_overlapping = false
 	_rusher_overlapping = false
 	_begin_rusher_stun()
+
+
+## Finds a nearby walkable, unoccupied cell when the Rusher's charge line
+## does not provide a free settlement position. Capped to a room-sized radius
+## so fallback settlement never jumps across the dungeon.
+func _find_nearest_free_settlement_cell(occ_checker: Callable) -> Vector2i:
+	if grid == null:
+		return Vector2i(-1, -1)
+	var queue: Array[Vector2i] = [cell]
+	var visited: Dictionary = {cell: true}
+	var head: int = 0
+	while head < queue.size() and head < PATH_SEARCH_LIMIT:
+		var current: Vector2i = queue[head]
+		head += 1
+		for dir in CARDINAL_DIRS:
+			var candidate: Vector2i = current + dir
+			if visited.has(candidate):
+				continue
+			if absi(candidate.x - cell.x) + absi(candidate.y - cell.y) > TELEGRAPH_MAX_CELLS:
+				continue
+			visited[candidate] = true
+			if not grid.in_bounds(candidate) or not grid.is_walkable(candidate):
+				continue
+			if _is_cell_occupied(candidate, occ_checker):
+				queue.append(candidate)
+				continue
+			return candidate
+	return Vector2i(-1, -1)
 
 
 func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:

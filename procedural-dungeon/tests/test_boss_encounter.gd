@@ -4,6 +4,7 @@ const MainScene := preload("res://main.tscn")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 const TEST_CONFIG_30X30 := {
@@ -154,6 +155,12 @@ func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	check(main._get_attack_target_at_cell(main.boss.get_cell()) == main.boss, "Boss must be targetable at its cell")
 	check(not main._combat_targets_by_cell.values().has(main.boss), "Boss must not be registered in regular enemy registry")
 
+	var boss_enemy := main.boss as Boss
+	var anim_before := boss_enemy._anim_time
+	main.advance_fixed_tick()
+	check(is_equal_approx(boss_enemy._anim_time - anim_before, Main.FIXED_TICK_SECONDS),
+		"a Boss registered with its room should step exactly once per fixed tick")
+
 	var dup_res: Dictionary = main.spawn_boss(main.boss.get_cell(), BossScript.BOSS_MAX_HP)
 	check(not dup_res.get("ok", true), "Second spawn_boss must fail while boss is alive")
 	check_eq(dup_res.get("error", ""), "boss_already_spawned", "Duplicate boss error")
@@ -206,6 +213,47 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		if is_instance_valid(projectile):
 			projectile.free()
 	check(main.boss.get_current_hp() < hp_before, "Auto-targeted projectile must damage the Boss")
+
+
+func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_live_auto_target/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var adj: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	check(adj != Vector2i(-1, -1), "Live auto-target test needs an adjacent walkable Player cell")
+	if adj == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main.player.cell = adj
+	main.player.position = main.dungeon_grid.cell_center(adj)
+	main._on_player_moved(adj)
+	main.clear_tick_input()
+	main.get_viewport().warp_mouse(Vector2.ZERO)
+
+	for _i in range(3):
+		main.advance_fixed_tick()
+
+	check(main.player.get_locked_target() == main.boss,
+		"Multiple live fixed ticks with mouse at (0, 0) must keep the Boss auto-target lock")
+	check_eq(main.player.get_aim_direction(), main.player.snap_vector_to_8dir(Vector2(boss_cell - adj)),
+		"Live neutral input must retain the auto-targeted 8-direction aim")
+
+	main.set_tick_input(Vector2i.ZERO, false, false, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == null,
+		"Explicit manual aim must clear the stale auto-target lock")
+	check_eq(main.player.get_aim_direction(), Vector2i.RIGHT,
+		"Explicit manual aim must remain authoritative")
+
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check(main.player.get_locked_target() == main.boss,
+		"Clearing manual aim must restore live auto-target")
 
 	main.queue_free()
 	await tree.process_frame
@@ -479,11 +527,12 @@ func test_player_can_explore_all_rooms_freely_after_boss_victory() -> void:
 	var boss_room_idx: int = main.room_controller.room_at(main.boss.get_cell())
 	var other_room_idx: int = -1
 	for i in main.room_controller.rooms.size():
-		if i != boss_room_idx and main.room_controller.get_living_enemy_count(i) > 0 \
+		if i != boss_room_idx \
+				and main.room_types[i] == RoomTypesScript.Type.COMBAT \
 				and main.room_controller.get_state(i) == RoomControllerScript.State.UNVISITED:
 			other_room_idx = i
 			break
-	check(other_room_idx != -1, "Should find an unvisited combat room with enemies")
+	check(other_room_idx != -1, "Should find an unvisited combat room")
 
 	# Defeat Boss via combat.
 	var boss_cell: Vector2i = main.boss.get_cell()
@@ -619,5 +668,276 @@ func test_boss_aggros_when_damaged_from_range() -> void:
 	check_eq(aggro_events.size(), 1, "aggro_entered must not re-emit on subsequent AI step")
 
 	boss.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_ranged_spread_attack_respects_iframes() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	var PlayerScript := preload("res://scenes/player/player.gd")
+
+	var tiles: Array = []
+	for y in range(11):
+		var row: Array = []
+		for x in range(11):
+			row.append(0 if (x == 0 or y == 0 or x == 10 or y == 10) else 1)
+		tiles.append(row)
+	var grid: DungeonGrid = GridScript.from_dungeon({
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": 11,
+		"height": 11,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(1, 5),
+		"boss_cell": Vector2i(6, 5),
+	})["grid"]
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(2, 5)
+	player.position = grid.cell_center(player.cell)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(6, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+
+	var fired_batches: Array = []
+	boss_actor.ranged_attack_fired.connect(func(projs: Array) -> void: fired_batches.append(projs))
+	var telegraphed := [false]
+	boss_actor.ranged_telegraph_started.connect(func(_c: Vector2i) -> void: telegraphed[0] = true)
+
+	# Step 1: Aggro & start telegraph (distance = 4, clear LOS).
+	boss_actor.step_ai(0.05)
+	check(boss_actor.is_aggro(), "Boss must enter AGGRO within BOSS_DETECTION_RANGE")
+	check(telegraphed[0] and boss_actor.is_ranged_telegraphing(), "Boss must start ranged telegraph at range 4 with LOS")
+
+	# Step 2: Finish telegraph -> fires 3-way fan spread.
+	boss_actor.step_ai(BossScript.BOSS_RANGED_TELEGRAPH_DURATION + 0.05)
+	check(not boss_actor.is_ranged_telegraphing(), "Boss telegraph must complete")
+	check_eq(fired_batches.size(), 1, "Boss should fire one 3-way spread batch")
+	var projs: Array = fired_batches[0]
+	check_eq(projs.size(), 3, "Boss ranged attack must spawn 3 spread projectiles")
+
+	var hp_before: int = player.get_current_hp()
+	for p in projs:
+		if is_instance_valid(p):
+			p.advance(0.6)
+	check_eq(player.get_current_hp(), hp_before - BossScript.BOSS_RANGED_DAMAGE, "Center projectile must hit player via CombatManager")
+	check(player.is_invulnerable(), "Player must gain 0.5s i-frames after Boss projectile hit")
+
+	# Second hit during i-frames must be blocked.
+	var hp_after_first: int = player.get_current_hp()
+	var extra_res: Dictionary = combat.resolve_attack(boss_actor, player, BossScript.BOSS_RANGED_DAMAGE)
+	check(not extra_res.get("ok", true), "Damage during i-frames must be rejected by CombatManager")
+	check_eq(player.get_current_hp(), hp_after_first, "Player HP must not drop during i-frames")
+
+	for p in projs:
+		if is_instance_valid(p):
+			p.free()
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_and_health_bar_lifecycle() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_phase2_hud/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var boss_ref: Node = main.boss
+	var banner: Control = main.hud.get_node("BossHealthBanner")
+	var title_label: Label = main.hud.get_node("BossHealthBanner/VBoxContainer/BossTitleLabel")
+	var bar: ProgressBar = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPBar")
+	var hp_label: Label = main.hud.get_node("BossHealthBanner/VBoxContainer/BossHPLabel")
+
+	check(not banner.visible, "BossHealthBanner must start hidden before Boss aggro")
+	check(not boss_ref.is_phase_two(), "Boss must start in Phase 1")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must start in Phase 1")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar must start with Phase 1 fill color")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must start in Phase 1 color")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must start in Phase 1 text")
+	check_eq(main.hud.get_display_state()["boss_phase"], 1, "HUD display state must report boss_phase 1")
+	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE1_FILL_COLOR, "HUD display state must report Phase 1 bar color")
+	var p1_move: float = boss_ref.get_effective_move_interval()
+	var p1_atk: float = boss_ref.get_effective_attack_interval()
+
+	# Trigger Boss aggro.
+	boss_ref._state = boss_ref.State.AGGRO
+	boss_ref.aggro_entered.emit(boss_ref)
+	check(banner.visible, "BossHealthBanner must appear when Boss enters AGGRO")
+	check_eq(hp_label.text, "%d / %d" % [BossScript.BOSS_MAX_HP, BossScript.BOSS_MAX_HP], "BossHPLabel must show full HP")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 on initial aggro")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 color on aggro")
+
+	# At exactly 50% HP (50/100), Boss must remain in Phase 1.
+	var phase_events: Array = []
+	boss_ref.phase_changed.connect(func(p: int) -> void: phase_events.append(p))
+	var exact_half_dmg: int = BossScript.BOSS_MAX_HP / 2
+	boss_ref.take_damage(exact_half_dmg, main.player)
+	check_eq(boss_ref.get_current_hp(), 50, "Boss HP should be 50 after 50 damage")
+	check(not boss_ref.is_phase_two(), "Boss must stay in Phase 1 at exactly 50% HP (50/100)")
+	check(phase_events.is_empty(), "phase_changed must not emit at 50/100 HP")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 at exactly 50% HP")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 at 50% HP")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel stays Phase 1 at 50% HP")
+
+	# Drop Boss strictly below 50% HP (49/100) -> Phase 2 + HUD color & title update.
+	boss_ref.take_damage(1, main.player)
+	var expected_hp: int = 49
+
+	check(boss_ref.is_phase_two(), "Boss must enter Phase 2 strictly below 50% HP (49/100)")
+	check_eq(phase_events, [2], "phase_changed(2) must emit once")
+	check(boss_ref.get_effective_move_interval() < p1_move * 0.8, "Phase 2 move interval must be reduced by ~25-30%")
+	check(boss_ref.get_effective_attack_interval() < p1_atk * 0.8, "Phase 2 attack interval must be reduced by ~25-30%")
+	check_eq(int(bar.value), expected_hp, "BossHPBar value must update on health_changed")
+	check_eq(hp_label.text, "%d / %d" % [expected_hp, BossScript.BOSS_MAX_HP], "BossHPLabel must update on health_changed")
+	check(HUD.BOSS_PHASE2_FILL_COLOR != HUD.BOSS_PHASE1_FILL_COLOR, "Phase 2 fill color must differ from Phase 1 fill color")
+	check_eq(main.hud.get_boss_bar_phase(), 2, "HUD Boss bar must switch to Phase 2")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE2_FILL_COLOR, "HUD Boss bar fill getter must report Phase 2 color")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "BossHPBar StyleBox fill must switch to Phase 2 color")
+	check_eq(title_label.text, "BOSS [PHASE 2]", "BossTitleLabel must display Phase 2 indicator")
+	check_eq(main.hud.get_display_state()["boss_phase"], 2, "HUD display state must report boss_phase 2")
+	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE2_FILL_COLOR, "HUD display state must report Phase 2 bar color")
+
+	# Defeat Boss -> BossHealthBanner hides and resets to Phase 1 styling.
+	boss_ref.take_damage(expected_hp, main.player)
+	check(not banner.visible, "BossHealthBanner must hide when Boss dies")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar phase must reset to Phase 1 after Boss dies")
+	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar color must reset to Phase 1 after Boss dies")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must reset to Phase 1 after Boss dies")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must reset to Phase 1 text after Boss dies")
+
+	# Replay -> BossHealthBanner remains hidden and Phase 1 styling stays intact until aggro again.
+	var replay_res: Dictionary = main.replay_last_run()
+	check(replay_res.get("ok", false), "replay_last_run should succeed")
+	await tree.process_frame
+	check(not banner.visible, "BossHealthBanner must stay hidden after run replay until aggro")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must stay Phase 1 after replay")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must stay Phase 1 after replay")
+	check_eq(title_label.text, "BOSS", "BossTitleLabel must stay Phase 1 after replay")
+
+	# Replayed Boss aggro starts in Phase 1, then transitions cleanly to Phase 2 again.
+	main.boss._state = main.boss.State.AGGRO
+	main.boss.aggro_entered.emit(main.boss)
+	check(banner.visible, "BossHealthBanner must appear for replayed Boss")
+	check_eq(main.hud.get_boss_bar_phase(), 1, "Replayed Boss aggro must start in Phase 1")
+	main.boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, main.player)
+	check_eq(main.hud.get_boss_bar_phase(), 2, "Replayed Boss crossing below 50% HP must trigger Phase 2 HUD bar")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Replayed Boss must switch bar fill color to Phase 2")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_boss_bar_rebind_syncs_phase_and_disconnects_old_signals() -> void:
+	const HUDScene := preload("res://scenes/hud/hud.tscn")
+	var tree := Engine.get_main_loop() as SceneTree
+	var grid := _create_open_boss_test_grid(12, 9, Vector2i(1, 4), Vector2i(8, 4))
+
+	var hud := HUDScene.instantiate() as HUD
+	tree.root.add_child(hud)
+	await tree.process_frame
+
+	var title_label: Label = hud.get_node("BossHealthBanner/VBoxContainer/BossTitleLabel")
+	var bar: ProgressBar = hud.get_node("BossHealthBanner/VBoxContainer/BossHPBar")
+
+	var old_boss := BossScript.new()
+	old_boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	hud.bind_boss(old_boss)
+	check_eq(hud.get_boss_bar_phase(), 1, "Initial bound boss starts in Phase 1")
+
+	# Damage old boss below 50% to enter Phase 2.
+	old_boss.take_damage(55)
+	check_eq(hud.get_boss_bar_phase(), 2, "Bound boss below 50% triggers Phase 2 on HUD")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Bar fill switches to Phase 2")
+
+	# Rebind to a fresh Phase 1 boss -> HUD resets cleanly and disconnects old boss signals.
+	var fresh_boss := BossScript.new()
+	fresh_boss.setup(grid, Vector2i(8, 4), BossScript.BOSS_MAX_HP)
+	hud.bind_boss(fresh_boss)
+	check_eq(hud.get_boss_bar_phase(), 1, "Rebinding a fresh boss resets HUD phase to 1")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "Rebinding fresh boss resets bar fill color")
+	check_eq(title_label.text, "BOSS", "Rebinding fresh boss resets title label")
+	check(not old_boss.phase_changed.is_connected(hud._on_boss_phase_changed), "Old boss phase_changed signal must be disconnected on rebind")
+
+	# Old boss emitting phase_changed(2) must not affect HUD bound to fresh_boss.
+	old_boss.phase_changed.emit(2)
+	check_eq(hud.get_boss_bar_phase(), 1, "Old boss phase_changed must not mutate rebound HUD")
+
+	# Binding a boss that is already in Phase 2 must sync immediately.
+	var enraged_boss := BossScript.new()
+	enraged_boss.setup(grid, Vector2i(6, 4), BossScript.BOSS_MAX_HP)
+	enraged_boss.take_damage(60)
+	check(enraged_boss.is_phase_two(), "Pre-damaged boss should already be in Phase 2")
+	hud.bind_boss(enraged_boss)
+	check_eq(hud.get_boss_bar_phase(), 2, "Binding an already Phase 2 boss must sync HUD to Phase 2")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Already Phase 2 boss must apply Phase 2 bar fill")
+	check_eq(title_label.text, "BOSS [PHASE 2]", "Already Phase 2 boss must apply Phase 2 title")
+
+	# Direct set_boss_phase(1) / set_boss_phase(2) helper support.
+	hud.set_boss_phase(1)
+	check_eq(hud.get_boss_bar_phase(), 1, "set_boss_phase(1) resets phase")
+	hud.set_boss_phase(2)
+	check_eq(hud.get_boss_bar_phase(), 2, "set_boss_phase(2) sets Phase 2")
+
+	# Hiding clears Phase 2 styling.
+	hud.hide_boss_health_bar()
+	check_eq(hud.get_boss_bar_phase(), 1, "hide_boss_health_bar resets phase to 1")
+	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "hide_boss_health_bar resets fill color")
+	check_eq(title_label.text, "BOSS", "hide_boss_health_bar resets title label")
+
+	old_boss.free()
+	fresh_boss.free()
+	enraged_boss.free()
+	hud.queue_free()
+	await tree.process_frame
+
+
+func test_boss_diagonal_corner_walls_block_los_and_ranged_attack() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var tiles := []
+	for y in 9:
+		var row := []
+		for x in 9:
+			var is_border: bool = (x == 0 or y == 0 or x == 8 or y == 8)
+			row.append(0 if is_border else 1)
+		tiles.append(row)
+	# Place a single wall on one orthogonal corner cell (4, 5) between (5, 5) and (4, 4).
+	tiles[5][4] = 0
+	var grid: DungeonGrid = GridScript.from_dungeon({
+		"ok": true,
+		"error": "",
+		"seed": 1,
+		"width": 9,
+		"height": 9,
+		"tiles": tiles,
+		"rooms": [],
+		"start_cell": Vector2i(3, 3),
+		"boss_cell": Vector2i(5, 5),
+	})["grid"]
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(5, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+
+	var telegraphed := [false]
+	boss_actor.ranged_telegraph_started.connect(func(_c: Vector2i) -> void: telegraphed[0] = true)
+
+	check(not boss_actor._has_line_of_sight(player.cell), "Diagonal corner wall at (4, 5) must block Boss LOS to (3, 3)")
+	boss_actor.step_ai(0.05)
+	check(boss_actor.is_aggro(), "Boss should still aggro within BOSS_DETECTION_RANGE")
+	check(not telegraphed[0] and not boss_actor.is_ranged_telegraphing(), "Boss must not start ranged telegraph when diagonal corner wall blocks LOS")
+
+	boss_actor.free()
 	player.free()
 	combat.free()
