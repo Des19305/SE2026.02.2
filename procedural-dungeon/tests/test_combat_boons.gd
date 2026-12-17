@@ -288,6 +288,9 @@ func test_poison_can_defeat_the_final_boss_and_record_victory() -> void:
 	boss.take_damage(boss.get_current_hp() - 13)
 	_fire_adjacent_on_fixed_tick()
 	check_eq(boss.get_current_hp(), 3, "The direct hit leaves the boss alive")
+	# Phase 2 summons minions; clear them so the boss is the last enemy of the room.
+	for minion in main.get_boss_minions():
+		minion.take_damage(minion.get_current_hp())
 	main.advance_fixed_ticks(30)
 	check_eq(boss.get_current_hp(), 0, "Poison kills the boss on its first tick")
 	check_eq(player.get_current_hp(), 80, "Clearing the active boss room heals before recording victory")
