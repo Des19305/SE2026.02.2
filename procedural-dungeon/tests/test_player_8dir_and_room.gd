@@ -1000,6 +1000,7 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 		var shooter_cell := Vector2i(-1, -1)
 		for enemy in candidates:
 			var e_cell: Vector2i = enemy.get_cell()
+			var e_room: int = main.room_controller.room_at(e_cell) if main.room_controller != null else -1
 			for dy in range(-5, 6):
 				if shooter_cell != Vector2i(-1, -1):
 					break
@@ -1007,15 +1008,19 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 					if dx == 0 or dy == 0 or absi(dx) == absi(dy):
 						continue
 					var candidate: Vector2i = e_cell + Vector2i(dx, dy)
-					if main.dungeon_grid.in_bounds(candidate) and main.dungeon_grid.is_walkable(candidate):
-						main.player.cell = candidate
-						main.player.position = main.dungeon_grid.cell_center(candidate)
-						main.player.update_aim()
-						if main.player.get_locked_target() == enemy:
-							target_enemy = enemy
-							target_cell = e_cell
-							shooter_cell = candidate
-							break
+					if not main.dungeon_grid.in_bounds(candidate) or not main.dungeon_grid.is_walkable(candidate):
+						continue
+					if e_room != -1 and main.room_controller.room_at(candidate) != e_room:
+						continue
+					main.player.cell = candidate
+					main.player.position = main.dungeon_grid.cell_center(candidate)
+					main._on_player_moved(candidate)
+					main.player.update_aim()
+					if main.player.get_locked_target() == enemy:
+						target_enemy = enemy
+						target_cell = e_cell
+						shooter_cell = candidate
+						break
 			if shooter_cell != Vector2i(-1, -1):
 				break
 
