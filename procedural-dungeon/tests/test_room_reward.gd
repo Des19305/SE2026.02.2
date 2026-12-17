@@ -133,7 +133,9 @@ func test_every_reward_has_coins_in_range_and_at_most_one_heal() -> void:
 				check(EquipmentRewards.is_reward_item(drop["item_id"]), "known item %s" % drop["item_id"])
 			else:
 				room_heals += 1
-				check(drop["kind"] in [RoomReward.Kind.HEART, RoomReward.Kind.POTION], "other drops heal")
+				check(drop["kind"] in [RoomReward.Kind.HEART, RoomReward.Kind.POTION], "other drops heal or give a potion")
+				if drop["kind"] == RoomReward.Kind.POTION:
+					check_eq(drop["amount"], 1, "room-clear reward gives one potion item")
 		check(room_heals <= 1, "at most one heal per room")
 		heals += room_heals
 	# 45% and 20% expected; wide bands keep the test stable if the table is retuned a little.
@@ -217,11 +219,16 @@ func test_clearing_a_combat_room_drops_its_seeded_reward() -> void:
 	if room == -1:
 		return
 	check(main.room_reward_manager.get_drops().is_empty(), "nothing on the floor before the fight")
+	var placed: Array = []
+	main.room_reward_manager.rewards_dropped.connect(func(_room: int, entries: Array) -> void:
+		placed.append_array(entries), CONNECT_ONE_SHOT)
 	_clear_room(room)
 	check_eq(main.room_controller.get_state(room), RoomController.State.CLEARED, "room cleared")
 	var drops: Dictionary = main.room_reward_manager.get_drops()
 	var expected: Array = RoomReward.room_reward(1234, room)
-	check_eq(drops.size(), expected.size(), "one floor drop per rolled reward")
+	check_eq(placed.size(), expected.size(), "one floor drop per rolled room-clear reward")
+	for i in placed.size():
+		check_eq(drops.get(placed[i]["cell"]), expected[i], "room-clear reward is present on the floor")
 	var rect: Rect2i = main.room_controller.get_room_rect(room)
 	for cell in drops:
 		check(rect.has_point(cell), "drop %s inside the room" % cell)
@@ -251,16 +258,21 @@ func test_walking_over_drops_collects_coins_and_heals() -> void:
 	var drops: Dictionary = main.room_reward_manager.get_drops()
 	var expected_coins := 0
 	var expected_heal := 0
+	var expected_potions := 0
 	for cell in drops:
 		if drops[cell]["kind"] == RoomReward.Kind.COIN:
 			expected_coins += drops[cell]["amount"]
 		elif drops[cell]["kind"] == RoomReward.Kind.EQUIPMENT:
 			pass
+		elif drops[cell]["kind"] == RoomReward.Kind.POTION:
+			expected_potions += drops[cell]["amount"]
 		else:
 			expected_heal += drops[cell]["amount"]
 		main.player.moved.emit(cell)
 	check_eq(main.room_reward_manager.coins, expected_coins, "coins added")
 	check_eq(main.player.get_current_hp(), hp_before + expected_heal, "HP healed")
+	check_eq(main.inventory_manager.get_item_count(TreasureLoot.HEALING_POTION_ID), expected_potions,
+		"potions go into the inventory")
 	check(main.room_reward_manager.get_drops().is_empty(), "all drops picked up")
 	check(main.sound_manager.history.has("coin"), "coin sound")
 
