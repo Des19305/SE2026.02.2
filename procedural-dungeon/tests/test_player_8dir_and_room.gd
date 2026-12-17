@@ -1014,7 +1014,6 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 						continue
 					main.player.cell = candidate
 					main.player.position = main.dungeon_grid.cell_center(candidate)
-					main._on_player_moved(candidate)
 					main.player.update_aim()
 					if main.player.get_locked_target() == enemy:
 						target_enemy = enemy
