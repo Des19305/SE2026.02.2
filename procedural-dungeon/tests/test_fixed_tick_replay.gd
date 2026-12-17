@@ -2,6 +2,7 @@ extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
+const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
 var main: Main
 var records_dir: String
@@ -166,6 +167,251 @@ func test_run_record_persists_tick_indexed_input() -> void:
 	check(load_result.get("ok", false), "completed last run should load")
 	check_eq(reloader.last_run["tick_count"], 3, "loaded tick count")
 	reloader.free()
+
+
+func test_replay_from_disk_restores_config_and_tick_inputs() -> void:
+	main.set_process(false)
+	check(main.start_run_with_seed(42)["ok"], "disk test starts at tick zero")
+	var original_shots := _observe_projectiles()
+	main.set_tick_input(Vector2i.LEFT)
+	main.advance_fixed_ticks(3)
+	main.set_tick_input(Vector2i.ZERO, true)
+	main.advance_fixed_ticks(2)
+	check_eq(original_shots.size(), 1, "original run actually fires once")
+	if not original_shots.is_empty():
+		check_eq(original_shots[0]["tick"], 3, "original projectile fires at tick 3")
+	var expected_cell := main.player.cell
+	var expected_position := main.player.position
+	var expected_hp := main.player.get_current_hp()
+	var expected_grid := main.dungeon_grid
+	check(main.run_manager.end_run(false, "disk replay test")["ok"], "source run saves")
+	var source: Dictionary = main.run_manager.last_run.duplicate(true)
+	var repo := RunRecordRepository.new(records_dir)
+	check_eq(repo.load_run(source["run_id"]), source, "separate repository reads the completed run file")
+
+	await _reload_main(false)
+	var replay := main.replay_last_run()
+	check(replay["ok"], "replay after reload: %s" % replay["error"])
+	if not replay["ok"]:
+		return
+	check_eq(replay["replay_source_run_id"], source["run_id"], "replay uses the saved source")
+	check_eq(replay["seed"], source["seed"], "replay uses the saved seed")
+	check_eq(main.dungeon_grid.start_cell, expected_grid.start_cell, "replay keeps the start cell")
+	check_eq(main.dungeon_grid.boss_cell, expected_grid.boss_cell, "replay keeps the boss cell")
+	check_eq(main.dungeon_grid._cells, expected_grid._cells, "replay regenerates the saved tiles")
+	check_eq(main.floor_count, 3, "disk replay keeps all three floors")
+	var replay_shots := _observe_projectiles()
+	main.advance_fixed_ticks(source["tick_count"])
+	check_eq(main.player.cell, expected_cell, "replay applies the saved movement")
+	check_eq(main.player.position, expected_position, "replay movement follows the same tick")
+	check_eq(main.player.get_current_hp(), expected_hp, "disk replay reaches the original HP")
+	check_eq(replay_shots, original_shots, "disk replay fires at the same tick, position and HP")
+	check_eq(main.run_manager.current_run["inputs_by_tick"], source["inputs_by_tick"],
+		"replay records the same movement and attack input")
+
+
+func test_restart_auto_start_keeps_completed_run_available_for_replay() -> void:
+	main.set_process(false)
+	check(main.start_run_with_seed(777)["ok"], "source uses a different seed from auto-start")
+	main.advance_fixed_tick()
+	check(main.run_manager.end_run(false, "restart test")["ok"], "source is completed")
+	var source: Dictionary = main.run_manager.last_run.duplicate(true)
+
+	await _reload_main(true)
+	check_eq(main.get_current_seed(), Main.DEFAULT_START_SEED, "reopened game auto-starts a new run")
+	check_eq(main.run_manager.last_run, source, "auto-start keeps the previously completed run")
+	var reloader := RunManager.new()
+	reloader.records_dir = records_dir
+	check(reloader.load_last_run()["ok"], "fresh RunManager reads the persisted last run")
+	var replay := reloader.replay_last_run()
+	check(replay["ok"], "fresh RunManager can replay the completed run")
+	check_eq(replay["seed"], 777, "restart retained the completed run's seed")
+	reloader.free()
+
+
+func test_inventory_actions_replay_in_order_across_floors_and_disk() -> void:
+	main.set_process(false)
+	main.run_manager.run_started.connect(_prepare_inventory_replay)
+	check(main.start_run_with_seed(42)["ok"], "inventory replay source starts")
+	main.advance_fixed_ticks(2)
+	var original_health := _observe_inventory_health()
+	check(main.inventory_ui.open_inventory(), "inventory opens")
+	check(main.inventory_ui.select_item("healing_potion"), "select potion")
+	check(main.inventory_ui.use_selected_item(main.player)["queued"], "inventory queues a potion")
+	check_eq(main.player.get_current_hp(), 10, "queued healing waits for the inventory to close")
+	check(main.inventory_ui.select_item("vital_helm"), "select helmet")
+	check(main.inventory_ui.equip_selected_item("helmet")["ok"], "equip helmet")
+	check(main.inventory_ui.select_item("vital_armor"), "select armor")
+	check(main.inventory_ui.equip_selected_item("armor")["ok"], "equip armor")
+	check(main.inventory_ui.select_item("healing_potion"), "select potion for hotbar")
+	check(main.inventory_ui.assign_selected_item_to_hotbar(0)["ok"], "assign a hotbar slot")
+	check(main.hotbar_ui.use_slot(0)["queued"], "inventory hotbar use also queues")
+	check_eq(main.player.get_current_hp(), 60, "equipment applies before queued healing")
+	check(main.inventory_ui.close_inventory(), "closing inventory flushes queued uses")
+	var original_floor_one := _inventory_snapshot()
+	var original_health_changes: Array = original_health.duplicate(true)
+	check_eq(original_floor_one["hp"], 130, "both queued potions heal")
+	check_eq(original_floor_one["max_hp"], 150, "helmet and armor both increase max HP")
+
+	_take_stairs_for_inventory_replay()
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "healing_potion", "slots carry across floors")
+	check(main.inventory_manager.use_item("healing_potion", main.player)["ok"], "use potion directly")
+	check(main.hotbar_ui.use_slot(0)["ok"], "use hotbar on floor two")
+	check(main.inventory_ui.unequip_selected_slot("helmet")["ok"], "unequip helmet")
+	check(main.inventory_ui.select_item("vital_helm"), "select the unequipped helmet")
+	check(main.inventory_ui.remove_selected_item()["ok"], "drop the helmet")
+	var original_floor_two := _inventory_snapshot()
+	_finish_inventory_replay(true)
+	var completed: Dictionary = main.run_manager.last_run.duplicate(true)
+	check_eq(completed["reason"], "player died", "recorded attack triggers fixture damage and run defeat")
+	var timeline: Array = []
+	for action in completed["actions"]:
+		timeline.append([action["tick"], action["type"]])
+	check_eq(timeline, [
+		[2, "queue_use"], [2, "equip"], [2, "equip"], [2, "hotbar_assign"],
+		[2, "hotbar_use"], [2, "flush_uses"], [3, "use"], [3, "hotbar_use"],
+		[3, "unequip"], [3, "drop"],
+	], "actions keep their call order on a continuous tick timeline")
+
+	for from_disk in [false, true]:
+		if from_disk:
+			await _reload_main(false)
+			main.run_manager.run_started.connect(_prepare_inventory_replay)
+			main.run_manager.last_run = RunRecordRepository.new(records_dir).load_run(completed["run_id"])
+			check_eq(main.run_manager.last_run, completed, "read the original inventory run from its file")
+		var replay: Dictionary = main.run_manager.replay_last_run()
+		check(replay["ok"], "inventory replay starts (from disk: %s)" % from_disk)
+		check_eq(main.hotbar_ui.get_slot_item_id(0), "", "replay clears old hotbar slots")
+		main.advance_fixed_ticks(2)
+		check_eq(main.player.get_current_hp(), 10, "no action happens before its tick")
+		var replay_health := _observe_inventory_health()
+		_take_stairs_for_inventory_replay(original_floor_one)
+		check_eq(replay_health, original_health_changes, "equip and deferred healing affect HP in recorded order")
+		check_eq(main.hotbar_ui.get_slot_item_id(0), "healing_potion", "replay retains slot across stairs")
+		check(not main.inventory_ui.open_inventory(), "live inventory cannot open in replay")
+		var floor_two_before_input := _inventory_snapshot()
+		_press_hotbar_key(KEY_1)
+		check_eq(_inventory_snapshot(), floor_two_before_input, "live hotbar shortcut is ignored in replay")
+		check(not main.hotbar_ui.use_slot(0)["ok"], "live hotbar use is blocked")
+		check(not main.inventory_manager.use_item("healing_potion", main.player)["ok"], "live direct use is blocked")
+		check(not main.inventory_manager.queue_consumable_use("healing_potion", main.player)["ok"], "live queued use is blocked")
+		check(not main.inventory_manager.remove_item("healing_potion"), "live dropping is blocked")
+		check(not main.equipment_manager.unequip_item("armor")["ok"], "live unequip is blocked")
+		check(not main.hotbar_ui.assign_item(1, "healing_potion")["ok"], "live assignment is blocked")
+		_finish_inventory_replay(false, original_floor_two)
+		check_eq(main.run_manager.last_run["won"], completed["won"], "replay result matches")
+		check_eq(main.run_manager.last_run["reason"], completed["reason"], "replay reason matches")
+		check_eq(main.run_manager.last_run["actions"], completed["actions"], "replay records no live actions")
+
+
+func test_hotbar_keys_work_during_play_and_inventory_only() -> void:
+	main.set_process(false)
+	for slot in range(4):
+		main.inventory_manager.add_item("healing_potion", 1)
+		check(main.hotbar_ui.assign_item(slot, "healing_potion")["ok"], "assign shortcut %d" % (slot + 1))
+	main.player.take_damage(95)
+	var chest: TreasureChest = main.get_treasure_chests()[0]
+	main.chest_loot_ui.open_chest(chest)
+	_press_hotbar_key(KEY_1)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 4, "chest blocks hotbar keys")
+	main.chest_loot_ui.close_chest()
+	main.result_popup.show_result(false, "test", 42)
+	_press_hotbar_key(KEY_1)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 4, "result blocks hotbar keys")
+	main.result_popup.hide_result()
+	_press_hotbar_key(KEY_1)
+	_press_hotbar_key(KEY_2)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 2, "shortcuts consume during play")
+	check_eq(main.player.get_current_hp(), 75, "shortcuts heal immediately during play")
+	check(main.inventory_ui.open_inventory(), "inventory opens")
+	_press_hotbar_key(KEY_3)
+	_press_hotbar_key(KEY_4)
+	check_eq(main.inventory_manager.get_deferred_effect_count(), 2, "shortcuts still queue while inventory is open")
+	check_eq(main.player.get_current_hp(), 75, "queued shortcuts wait for inventory close")
+	main.inventory_ui.close_inventory()
+	check_eq(main.player.get_current_hp(), 100, "closing inventory applies queued shortcut healing")
+	check(main.start_run_with_seed(43)["ok"], "start another run")
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "", "new run clears hotbar assignments")
+
+
+func _observe_projectiles() -> Array:
+	var shots: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		shots.append({"tick": main.current_tick, "position": projectile.position,
+			"player_position": main.player.position, "hp": main.player.get_current_hp()})
+	)
+	return shots
+
+
+func _observe_inventory_health() -> Array:
+	var changes: Array = []
+	main.player.health_changed.connect(func(hp: int, max_hp: int) -> void:
+		if main.current_floor == 1:
+			changes.append([hp, max_hp])
+	)
+	return changes
+
+
+func _reload_main(auto_start: bool) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	main.queue_free()
+	await tree.process_frame
+	main = MainScene.instantiate() as Main
+	main.auto_start_run = auto_start
+	main.records_dir = records_dir
+	tree.root.add_child(main)
+	main.set_process(false)
+
+
+func _prepare_inventory_replay(_seed: int, _dungeon: Dictionary) -> void:
+	main.inventory_manager.add_item("healing_potion", 5)
+	main.inventory_manager.add_item("vital_helm")
+	main.inventory_manager.add_item("vital_armor")
+	main.player.take_damage(90)
+
+
+func _take_stairs_for_inventory_replay(floor_one: Dictionary = {}) -> void:
+	main._open_staircase()
+	main._descend_pending = true
+	if not floor_one.is_empty():
+		main.run_manager.floor_started.connect(func(_floor: int, _seed: int, _dungeon: Dictionary):
+			check_eq(main.player.get_max_hp(), floor_one["max_hp"], "first-floor equipment applies before stairs")
+		, CONNECT_ONE_SHOT)
+	main.advance_fixed_tick()
+	check_eq(main.current_floor, 2, "fixed tick takes the stairs to floor two")
+	if not floor_one.is_empty():
+		check_eq(main.inventory_manager.get_items(), floor_one["items"], "first-floor inventory is replayed")
+	main.player._current_hp = 55
+	main.player._invulnerability_timer = 0.0
+
+
+func _finish_inventory_replay(live: bool, expected: Dictionary = {}) -> void:
+	main.player.projectile_fired.connect(func(_projectile: Node, _direction: Vector2i) -> void:
+		if not expected.is_empty():
+			check_eq(_inventory_snapshot(), expected, "inventory actions apply before the recorded attack")
+		main.player.take_damage(200)
+	, CONNECT_ONE_SHOT)
+	if live:
+		main.set_tick_input(Vector2i.ZERO, true)
+	main.advance_fixed_tick()
+	check_eq(main.player.get_current_hp(), 0, "fixture damage ends both runs through Player death")
+
+
+func _inventory_snapshot() -> Dictionary:
+	return {
+		"hp": main.player.get_current_hp(),
+		"max_hp": main.player.get_max_hp(),
+		"items": main.inventory_manager.get_items(),
+		"equipment": main.equipment_manager.get_equipment(),
+		"hotbar": main.hotbar_ui.get_slot_item_id(0),
+	}
+
+
+func _press_hotbar_key(key: Key) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = key
+	main.get_viewport().push_input(event)
 
 
 func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:

@@ -2,6 +2,9 @@ extends "res://tests/test_case.gd"
 ## Room-grid generator: determinism, config handling and a 1000-seed property test.
 
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const RunManager := preload("res://scripts/run_management/run_manager.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 ## Larger floor used for determinism / property tests (and the pinned snapshot).
 const CONFIG := {
@@ -87,6 +90,27 @@ func test_property_many_seeds_produce_valid_floors() -> void:
 			if failures_found <= 5:
 				check(false, "seed %d: %s" % [seed_value, "; ".join(problems)])
 	check_eq(failures_found, 0, "seeds violating room-grid invariants")
+
+
+func test_property_default_run_floors_are_valid() -> void:
+	var failures_found := 0
+	for floor_number in range(1, RunManager.floor_count_of(Main.DEFAULT_RUN_CONFIG) + 1):
+		var config := RunManager.floor_config(Main.DEFAULT_RUN_CONFIG, floor_number)
+		for run_seed in range(1, PROPERTY_SEEDS + 1):
+			var floor_seed := SeedUtils.floor_seed(run_seed, floor_number)
+			var dungeon := RoomGridGenerator.generate_dungeon(floor_seed, config)
+			var problems := _property_problems(dungeon, config)
+			if dungeon["ok"]:
+				var types := RoomTypes.assign_room_types(dungeon, RoomTypes.room_rng(floor_seed))
+				if types.count(RoomTypes.Type.START) != 1 or types.count(RoomTypes.Type.BOSS) != 1:
+					problems.append("room types must include exactly one START and one BOSS")
+			if not problems.is_empty():
+				failures_found += 1
+				if failures_found <= 5:
+					check(false, "run seed %d, floor %d, floor seed %d, config %s: %s" % [
+						run_seed, floor_number, floor_seed, config, "; ".join(problems),
+					])
+	check_eq(failures_found, 0, "default run floors violating room-grid invariants")
 
 
 func _property_problems(dungeon: Dictionary, config: Dictionary) -> Array:

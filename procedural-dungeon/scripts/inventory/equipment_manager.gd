@@ -3,6 +3,7 @@ extends RefCounted
 
 signal equipment_changed
 signal equipment_slots_changed
+signal action_done(action: Dictionary)
 
 const _BOW_ITEM_ID := "bow"
 const _DEFAULT_SLOT_TYPES := {
@@ -65,6 +66,8 @@ func get_slot_type(slot_id: String) -> String:
 
 
 func equip_item(item_id: String, slot: String) -> Dictionary:
+	if not _inventory_manager.can_change_items():
+		return _failure("replay_active")
 	if _player.is_in_combat():
 		return _failure("in_combat")
 
@@ -125,11 +128,14 @@ func equip_item(item_id: String, slot: String) -> Dictionary:
 	return _commit_equipment_change(
 		{item_id: 1},
 		displaced_counts,
-		resulting_equipment
+		resulting_equipment,
+		{"type": "equip", "item": item_id, "slot": slot}
 	)
 
 
 func unequip_item(slot: String) -> Dictionary:
+	if not _inventory_manager.can_change_items():
+		return _failure("replay_active")
 	if _player.is_in_combat():
 		return _failure("in_combat")
 
@@ -150,7 +156,8 @@ func unequip_item(slot: String) -> Dictionary:
 	return _commit_equipment_change(
 		{},
 		{item_id: 1},
-		resulting_equipment
+		resulting_equipment,
+		{"type": "unequip", "slot": slot}
 	)
 
 
@@ -189,7 +196,8 @@ func get_combat_stat_totals() -> Dictionary:
 func _commit_equipment_change(
 	removals: Dictionary,
 	additions: Dictionary,
-	resulting_equipment: Dictionary
+	resulting_equipment: Dictionary,
+	action: Dictionary
 ) -> Dictionary:
 	if _player.is_in_combat():
 		return _failure("in_combat")
@@ -248,6 +256,7 @@ func _commit_equipment_change(
 			return _failure("effect_sync_failed")
 
 	if equipment_state_changed:
+		action_done.emit(action)
 		_inventory_manager._queue_inventory_post_callable(
 			Callable(self, "_publish_equipment_changed")
 		)
