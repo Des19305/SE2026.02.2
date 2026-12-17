@@ -44,10 +44,11 @@ const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
+const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
-var facing_direction: Vector2i = Vector2i.DOWN
+var facing_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var player_class: String = "ranger"
 var auto_target_enabled: bool = true
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
@@ -83,9 +84,10 @@ var _combat_manager: Node = null
 var _attack_target_provider: Callable = Callable()
 var _target_list_provider: Callable = Callable()
 var _target_visibility_checker: Callable = Callable()
+var _reticle_visibility_checker: Callable = Callable()
 var _locked_target: Node = null
 var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
-var _aim_direction: Vector2i = Vector2i.DOWN
+var _aim_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var _manual_aim_direction: Vector2i = Vector2i.ZERO
 var _dash_active_ticks_remaining: int = 0
 var _dash_cooldown_ticks_remaining: int = 0
@@ -550,18 +552,21 @@ func set_target_provider(provider: Callable) -> void:
 	_request_redraw()
 
 
+## Gameplay eligibility, independent of the camera.
 func set_target_visibility_checker(checker: Callable) -> void:
 	_target_visibility_checker = checker
 	update_aim()
 	_request_redraw()
 
 
-func _is_target_visible_in_fog(target: Node) -> bool:
-	if target == null or not is_instance_valid(target):
-		return false
-	if not _target_visibility_checker.is_valid():
-		return true
-	return bool(_target_visibility_checker.call(target))
+## Visual filter for the reticle at the locked target's cell.
+func set_reticle_visibility_checker(checker: Callable) -> void:
+	_reticle_visibility_checker = checker
+	_request_redraw()
+
+
+func _is_target_eligible(target: Node) -> bool:
+	return not _target_visibility_checker.is_valid() or bool(_target_visibility_checker.call(target))
 
 
 func set_projectile_boundary_checker(checker: Callable) -> void:
@@ -594,10 +599,12 @@ func has_lock_on_reticle() -> bool:
 		return false
 	if _locked_target.has_method("is_alive") and not bool(_locked_target.is_alive()):
 		return false
-	if not _is_target_visible_in_fog(_locked_target):
+	if not _is_target_eligible(_locked_target):
 		return false
 	var target_cell := _read_node_cell(_locked_target)
-	return target_cell != Vector2i(-1, -1)
+	return target_cell != Vector2i(-1, -1) and (
+		not _reticle_visibility_checker.is_valid() or bool(_reticle_visibility_checker.call(target_cell))
+	)
 
 
 func get_lock_on_reticle_cell() -> Vector2i:
@@ -756,7 +763,7 @@ func find_nearest_valid_target() -> Node:
 		var dist_sq := delta.length_squared()
 		if dist_sq > max_range_sq:
 			continue
-		if not _is_target_visible_in_fog(target):
+		if not _is_target_eligible(target):
 			continue
 		if not _has_line_of_sight(cell, target_cell):
 			continue
@@ -772,8 +779,6 @@ func update_aim() -> Vector2i:
 		_locked_target = null
 		return _aim_direction
 	_locked_target = find_nearest_valid_target()
-	if _locked_target != null and not _is_target_visible_in_fog(_locked_target):
-		_locked_target = null
 	if _locked_target != null:
 		var target_cell := _read_node_cell(_locked_target)
 		var snapped_direction := snap_vector_to_8dir(Vector2(target_cell - cell))
@@ -1241,12 +1246,14 @@ func _process(delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_update_visual_sprite()
+	if _fixed_tick_managed:
+		return
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	update_aim()
 	if _locked_target != prev_target or _aim_direction != prev_aim:
 		_request_redraw()
-	if not _fixed_tick_managed and _cooldown <= 0.0 and is_alive():
+	if _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
 			try_move(direction, true)
@@ -1473,12 +1480,13 @@ func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVect
 
 
 func _draw_facing_indicator() -> void:
-	var active_dir := update_aim()
+	var has_target := is_instance_valid(_locked_target)
+	var active_dir := _aim_direction if has_target else facing_direction
 	var points := get_facing_indicator_points(active_dir)
 	if points.size() != 3:
 		return
 	var fill_color := (
-		FACING_INDICATOR_LOCKED_COLOR if _locked_target != null else FACING_INDICATOR_COLOR
+		FACING_INDICATOR_LOCKED_COLOR if has_target else FACING_INDICATOR_COLOR
 	)
 	draw_colored_polygon(points, fill_color)
 	var outline := PackedVector2Array([points[0], points[1], points[2], points[0]])

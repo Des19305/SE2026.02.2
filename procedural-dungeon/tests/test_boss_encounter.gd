@@ -487,6 +487,10 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check(not main._boss_victory_recorded, "_boss_victory_recorded must stay false when end_run fails")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
 	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
+	check(main.result_popup.visible, "victory is visible while the save is pending")
+	check_eq(main.result_popup.get_display_state()["outcome"], "Victory", "pending result keeps the victory")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(error_label.visible and error_label.text.contains("Cannot save run record"), "pending victory reports the save error")
 
 	# Remove persistence blocker and let SceneTree frames drive Main._process(delta) naturally.
 	DirAccess.remove_absolute(record_path)
@@ -499,6 +503,7 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on automatic retry")
 	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
 	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
+	check(not error_label.visible, "automatic retry clears the save error")
 
 	await tree.process_frame
 	check(not is_instance_valid(boss_ref), "Defeated boss must be freed once end_run succeeds")

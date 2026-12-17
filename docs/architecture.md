@@ -372,7 +372,7 @@ Requests dungeon generation and validation. Run starts and replay validation use
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` (currently `1`) whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version.
+Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version.
 
 Completed run records contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and

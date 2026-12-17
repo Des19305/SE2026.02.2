@@ -91,7 +91,7 @@ func _record(actions: Variant) -> Dictionary:
 	var record := {
 		"seed": 42, "config": Main.DEFAULT_RUN_CONFIG,
 		"generation_version": RoomGridGenerator.GENERATOR_VERSION,
-		"gameplay_version": 1,
+		"gameplay_version": RunManager.GAMEPLAY_VERSION,
 		"status": "completed", "tick_rate": 60, "tick_count": 2,
 		"inputs_by_tick": [
 			{"move": {"x": 0, "y": 0}, "attack": false},
