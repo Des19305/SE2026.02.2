@@ -81,6 +81,8 @@ var _boon_cooldown_reduction: float = 0.0
 var _boon_projectile_count_bonus: int = 0
 var _boon_pierce_count_bonus: int = 0
 var _boon_bounce_count_bonus: int = 0
+var _boon_poison_arrows: bool = false
+var _boon_room_clear_heal: int = 0
 ## Equipment-driven combat stat totals synced from EquipmentManager.
 var _equipment_combat_stats: Dictionary = {}
 var _in_combat: bool = false
@@ -374,9 +376,8 @@ func get_run_boons() -> Dictionary:
 	}
 
 
-## Adds a run-long damage, fire rate, multi-shot, pierce, or bounce bonus.
-## The "attack_interval" boon multiplies its current modifier by [param value]
-## (0 < value < 1), with a minimum multiplier of 0.4.
+## Adds a run-long boon: supports attack damage, attack speed/interval/CDR,
+## projectile bonuses, poison, and room-clear healing.
 func add_run_boon(stat: String, value: float) -> Dictionary:
 	match stat:
 		"attack_damage", "damage":
@@ -411,10 +412,23 @@ func add_run_boon(stat: String, value: float) -> Dictionary:
 			if int(value) <= 0:
 				return {"ok": false, "error": "invalid_value"}
 			_boon_bounce_count_bonus += int(value)
+		"poison":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_poison_arrows = true
+		"room_clear_heal":
+			if int(value) <= 0:
+				return {"ok": false, "error": "invalid_value"}
+			_boon_room_clear_heal = int(value)
 		_:
 			return {"ok": false, "error": "unknown_stat"}
 	run_boons_changed.emit()
 	return {"ok": true, "error": ""}
+
+
+func heal_after_room_clear() -> void:
+	if _boon_room_clear_heal > 0:
+		heal(_boon_room_clear_heal)
 
 
 func get_attack_range() -> int:
@@ -1114,6 +1128,8 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_boon_projectile_count_bonus = 0
 	_boon_pierce_count_bonus = 0
 	_boon_bounce_count_bonus = 0
+	_boon_poison_arrows = false
+	_boon_room_clear_heal = 0
 	_equipment_combat_stats.clear()
 	_max_hp = _INITIAL_MAX_HP
 	_current_hp = _INITIAL_MAX_HP
@@ -1408,6 +1424,7 @@ func fire_projectile(
 				"projectiles": [],
 			}
 
+		projectile.poisonous = _boon_poison_arrows
 		projectile.set_fixed_tick_managed(true)
 		if parent_node != null:
 			parent_node.add_child(projectile)

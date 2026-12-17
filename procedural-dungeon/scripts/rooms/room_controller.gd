@@ -16,6 +16,7 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 signal room_entered(room_index: int)
 signal room_locked(room_index: int)
 signal room_cleared(room_index: int)
+signal combat_room_cleared(room_index: int)
 signal doors_changed()
 
 enum State { UNVISITED, IN_COMBAT, CLEARED }
@@ -295,6 +296,7 @@ func _clear_room(room_index: int) -> void:
 	for door in room_doors[room_index]:
 		grid.set_cell_locked(door, false)
 	room_cleared.emit(room_index)
+	combat_room_cleared.emit(room_index)
 	doors_changed.emit()
 
 

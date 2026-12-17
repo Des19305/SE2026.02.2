@@ -142,6 +142,9 @@ const SPAWN_RNG_SALT: int = 104729
 const WAVE_RNG_SALT: int = 3_578_569
 const FIXED_TICK_HZ: float = 60.0
 const FIXED_TICK_SECONDS: float = 1.0 / FIXED_TICK_HZ
+const ARROW_POISON_INTERVAL_TICKS := 30
+const ARROW_POISON_TICKS := 3
+const ARROW_POISON_DAMAGE := 3
 const MAX_FIXED_STEPS_PER_FRAME: int = 10
 
 var tick_counter: int = 0
@@ -155,6 +158,7 @@ var _replay_actions: Array = []
 var _next_replay_action := 0
 var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
+var _arrow_poison_by_target: Dictionary = {}
 var _dash_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -594,7 +598,7 @@ func advance_fixed_tick() -> void:
 		if spike_traps != null:
 			spike_traps.step_tick(current_tick, player)
 
-
+	_step_arrow_poison()
 	if is_inside_tree():
 		# The SceneTree group can also contain shots from other runs.
 		for projectile in get_tree().get_nodes_in_group("projectiles"):
@@ -991,6 +995,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if dungeon_renderer != null:
 		room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
 	room_controller.room_cleared.connect(_on_room_cleared)
+	room_controller.combat_room_cleared.connect(_on_combat_room_cleared)
 	if minimap != null:
 		if is_room_grid_run():
 			minimap.setup(room_controller, Vector2i(grid.width, grid.height))
@@ -1025,9 +1030,38 @@ func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 		spike_traps.setup(traps)
 
 
-func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void:
-	if projectile.has_signal("hit_obstacle"):
-		projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
+func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -> void:
+	projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
+	if projectile.poisonous:
+		projectile.hit_target.connect(_on_poison_arrow_hit)
+
+
+func _on_poison_arrow_hit(target: Node, result: Dictionary) -> void:
+	if not result.get("ok", false) or not is_instance_valid(target) or not target.is_alive():
+		return
+	# Refresh the duration without changing the cadence of an active poison.
+	var poison: Dictionary = _arrow_poison_by_target.get(target, {})
+	if poison.is_empty():
+		poison["next_tick"] = current_tick + ARROW_POISON_INTERVAL_TICKS
+	poison["ticks_left"] = ARROW_POISON_TICKS
+	_arrow_poison_by_target[target] = poison
+
+
+func _step_arrow_poison() -> void:
+	for target in _arrow_poison_by_target.keys():
+		if _player_defeat_handled or _boss_victory_recorded:
+			return
+		if not is_instance_valid(target) or target.is_queued_for_deletion() or not target.is_alive():
+			_arrow_poison_by_target.erase(target)
+			continue
+		var poison: Dictionary = _arrow_poison_by_target[target]
+		if current_tick < int(poison["next_tick"]):
+			continue
+		poison["next_tick"] += ARROW_POISON_INTERVAL_TICKS
+		poison["ticks_left"] -= 1
+		if poison["ticks_left"] == 0:
+			_arrow_poison_by_target.erase(target)
+		target.take_damage(ARROW_POISON_DAMAGE, player)
 
 
 ## A projectile reports the actual obstacle tile it crossed on this tick.
@@ -1146,6 +1180,11 @@ func _on_room_cleared(_room_index: int) -> void:
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
+
+
+func _on_combat_room_cleared(_room_index: int) -> void:
+	if is_instance_valid(player):
+		player.heal_after_room_clear()
 
 
 func _on_room_locked(room_index: int) -> void:
@@ -2438,6 +2477,7 @@ func _on_room_enemy_removed(enemy_id: int, controller_id: int, room_index: int) 
 func _reset_combat_state() -> void:
 	_clear_combat_targets()
 	_combat_group.clear()
+	_arrow_poison_by_target.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false
@@ -2570,6 +2610,9 @@ func _spawn_treasure_chests(
 	var rooms_var: Variant = dungeon.get("rooms", [])
 	if not (rooms_var is Array):
 		return
+	# Records from before the combat boons have an older GAMEPLAY_VERSION and are
+	# rejected, so every playable record uses the full offer pool.
+	var include_combat_boons := true
 	for room_index in rooms_var.size():
 		if room_index >= room_types.size() or room_types[room_index] != RoomTypesScript.Type.TREASURE:
 			continue
@@ -2585,7 +2628,7 @@ func _spawn_treasure_chests(
 		var chest := TreasureChestScript.new()
 		chest.name = "TreasureChest_%d" % room_index
 		dungeon_renderer.add_child(chest)
-		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset)
+		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset, include_combat_boons)
 		dungeon_renderer.managed_chest_cells[chest_cell] = true
 		treasure_chests.append(chest)
 	dungeon_renderer.queue_redraw()

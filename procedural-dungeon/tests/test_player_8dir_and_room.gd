@@ -988,6 +988,7 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 	main.records_dir = temp_dir
 	tree.root.add_child(main)
 	await tree.process_frame
+	main.set_process(false)
 	main.run_manager.end_run(false, "switch to seed 1000")
 	var start_res: Dictionary = main.start_run(1000, Main.DEFAULT_RUN_CONFIG)
 	await tree.process_frame
