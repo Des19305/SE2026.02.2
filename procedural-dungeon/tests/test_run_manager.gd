@@ -365,6 +365,138 @@ func test_run_record_uses_generator_version() -> void:
 	check_eq(manager.current_run["generation_version"], DungeonGenerator.GENERATOR_VERSION, "generation_version")
 
 
+func test_version2_dash_aim_recording_and_resize_ticks() -> void:
+	manager.start_new_run(42, CONFIG)
+	check_eq(manager.current_run["input_version"], 2, "new records use input_version 2")
+	check(manager.record_input(
+		2,
+		{
+			"move": {"x": 1, "y": 0},
+			"attack": true,
+			"dash": true,
+			"aim": {"x": -1, "y": 1},
+		}
+	), "version 2 tick should record")
+	var inputs: Array = manager.current_run["inputs_by_tick"]
+	check_eq(inputs.size(), 3, "resize creates tick 0 through tick 2")
+	check_eq(inputs[0], {
+		"move": {"x": 0, "y": 0},
+		"attack": false,
+		"dash": false,
+		"aim": {"x": 0, "y": 0},
+	}, "resize-created tick 0 is neutral")
+	check_eq(inputs[1]["dash"], false, "resize-created tick 1 Dash defaults false")
+	check_eq(inputs[1]["aim"], {"x": 0, "y": 0}, "resize-created tick 1 Aim defaults neutral")
+	check_eq(inputs[2]["dash"], true, "Dash is preserved")
+	check_eq(inputs[2]["aim"], {"x": -1, "y": 1}, "Aim is preserved")
+
+
+func test_record_input_updates_in_place_and_preserves_out_of_order_tick_integrity() -> void:
+	manager.start_new_run(42, CONFIG)
+	check(manager.record_input(
+		2,
+		{
+			"move": {"x": 1, "y": 0},
+			"attack": true,
+			"dash": true,
+			"aim": {"x": -1, "y": 1},
+		}
+	), "later tick records")
+	var inputs: Array = manager.current_run["inputs_by_tick"]
+	check_eq(inputs[0]["move"], {"x": 0, "y": 0}, "tick 0 remains neutral")
+	check_eq(inputs[1]["attack"], false, "tick 1 remains neutral")
+	check_eq(inputs[2]["move"], {"x": 1, "y": 0}, "tick 2 preserves movement")
+	check_eq(manager.current_run["tick_count"], 3, "tick count follows highest recorded tick")
+
+	check(manager.record_input(
+		0,
+		{
+			"move": {"x": -1, "y": 1},
+			"attack": false,
+			"dash": false,
+			"aim": {"x": 1, "y": -1},
+		}
+	), "earlier tick updates")
+	check_eq(inputs.size(), 3, "out-of-order update does not resize or drop ticks")
+	check_eq(inputs[0]["move"], {"x": -1, "y": 1}, "earlier tick updates in place")
+	check_eq(inputs[2]["aim"], {"x": -1, "y": 1}, "later tick remains intact")
+	check_eq(manager.current_run["tick_count"], 3, "out-of-order update does not shrink tick count")
+
+
+func test_record_input_handles_long_sequence_at_10000_ticks() -> void:
+	manager.start_new_run(42, CONFIG)
+	var all_recorded := true
+	for tick in range(10000):
+		if not manager.record_input(
+			tick,
+			{
+				"move": {"x": tick % 2, "y": -1 if tick % 3 == 0 else 0},
+				"attack": tick % 7 == 0,
+				"dash": tick % 11 == 0,
+				"aim": {"x": 1 if tick % 5 == 0 else 0, "y": -1 if tick % 13 == 0 else 0},
+			}
+		):
+			all_recorded = false
+	check(all_recorded, "all 10,000 ticks record successfully")
+
+	var inputs: Array = manager.current_run["inputs_by_tick"]
+	check_eq(inputs.size(), 10000, "10,000-tick array is complete")
+	check_eq(manager.current_run["tick_count"], 10000, "10,000-tick count is complete")
+	check_eq(inputs[0], {
+		"move": {"x": 0, "y": -1},
+		"attack": true,
+		"dash": true,
+		"aim": {"x": 1, "y": -1},
+	}, "first tick remains exact")
+	check_eq(inputs[9999]["move"], {"x": 1, "y": -1}, "last tick movement remains exact")
+	check_eq(inputs[9999]["attack"], false, "last tick attack remains exact")
+	check_eq(inputs[9999]["dash"], true, "last tick dash remains exact")
+	check_eq(inputs[9999]["aim"], {"x": 0, "y": 0}, "last tick aim remains exact")
+
+
+func test_legacy_dash_aim_defaults_and_malformed_fields() -> void:
+	var legacy: Dictionary = {
+		"status": "completed",
+		"tick_rate": 60,
+		"tick_count": 1,
+		"inputs_by_tick": [{
+			"move": {"x": 0, "y": 0},
+			"attack": false,
+		}],
+	}
+	check(manager.validate_replay_record(legacy)["ok"],
+		"legacy record missing input_version/dash/aim should remain valid")
+
+	var future: Dictionary = legacy.duplicate(true)
+	future["input_version"] = 3
+	var future_result: Dictionary = manager.validate_replay_record(future)
+	check(not future_result["ok"], "future input_version should reject")
+	check(future_result["error"].begins_with("Unsupported replay input_version"),
+		"future input_version should report a clear error")
+
+	var bad_dash: Dictionary = legacy.duplicate(true)
+	bad_dash["input_version"] = 2
+	bad_dash["inputs_by_tick"] = [{
+		"move": {"x": 0, "y": 0},
+		"attack": false,
+		"dash": 1,
+		"aim": {"x": 0, "y": 0},
+	}]
+	check(not manager.validate_replay_record(bad_dash)["ok"],
+		"present non-Boolean Dash must reject")
+
+	var bad_aim: Dictionary = legacy.duplicate(true)
+	bad_aim["input_version"] = 2
+	bad_aim["inputs_by_tick"] = [{
+		"move": {"x": 0, "y": 0},
+		"attack": false,
+		"dash": false,
+		"aim": {"x": 2, "y": 0},
+	}]
+	check(not manager.validate_replay_record(bad_aim)["ok"],
+		"present out-of-range Aim must reject")
+
+
 # --- helpers ----------------------------------------------------------------
 
 ## end_run returns {ok, error}. Before the fix it returned nothing.

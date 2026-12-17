@@ -104,6 +104,27 @@ func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> voi
 	check_eq(main.tick_counter, 2, "preserved remainder reaches the next fixed tick")
 
 
+func test_live_attack_hold_respects_fixed_tick_cooldown() -> void:
+	var fired: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		fired.append(projectile)
+	)
+	main.clear_tick_input()
+
+	Input.action_press("attack")
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack fires on the first live fixed tick")
+
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack does not fire again while cooldown is active")
+
+	main.player._attack_cooldown = 0.0
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 2, "Holding attack fires again after cooldown expires")
+
+	Input.action_release("attack")
+
+
 func test_fixed_tick_catch_up_budget_does_not_drop_elapsed_ticks() -> void:
 	main._process(1.0)
 	check_eq(main.tick_counter, Main.MAX_FIXED_STEPS_PER_FRAME,
@@ -214,6 +235,72 @@ func test_watch_replay_button_label() -> void:
 		"PanelContainer/VBoxContainer/Buttons/ReplayButton"
 	)
 	check_eq(replay_button.text, "Watch Replay", "result popup names the replay action")
+
+
+func test_dash_aim_set_tick_input_is_recorded_and_consumed_once() -> void:
+	var start_cell: Vector2i = main.player.cell
+	main.set_tick_input(
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i(1, 1)
+	)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var tick_input: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index]
+	check_eq(tick_input["move"], {"x": 1, "y": 0}, "movement is recorded")
+	check_eq(tick_input["dash"], true, "Dash is recorded")
+	check_eq(tick_input["aim"], {"x": 1, "y": 1}, "Aim is recorded")
+	check(main.player.cell != start_cell, "Dash or movement should advance the Player")
+
+	var cell_after_dash: Vector2i = main.player.cell
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.ZERO)
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check_eq(main.player.cell, cell_after_dash, "cleared Dash edge is not replayed")
+
+
+func test_legacy_replay_inputs_get_neutral_dash_and_aim() -> void:
+	main.set_replay_input_sequence([
+		{
+			"move": {"x": 0, "y": 0},
+			"attack": false,
+		}
+	])
+	main.advance_fixed_tick()
+	var replay_tick_index: int = maxi(main.tick_counter - 1, 0)
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index]["move"], {"x": 0, "y": 0},
+		"legacy replay movement injects safely")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("dash", false), false,
+		"legacy replay default Dash is false")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("aim", {"x": 0, "y": 0}),
+		{"x": 0, "y": 0}, "legacy replay default Aim is neutral")
+
+
+func test_recorded_dash_aim_replay_matches_live_fixed_tick_state() -> void:
+	main.clear_tick_input()
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var recorded: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index].duplicate(true)
+	var live_cell: Vector2i = main.player.cell
+	var live_aim: Vector2i = main.player.get_aim_direction()
+
+	main.clear_tick_input()
+	main.player.setup(main.dungeon_grid)
+	main.tick_counter = 0
+	main.current_tick = 0
+	main.set_replay_input_sequence([recorded])
+	main.advance_fixed_tick()
+
+	check_eq(main.player.cell, live_cell,
+		"replay Dash/Aim reproduce the live fixed-tick Player cell")
+	check_eq(main.player.get_aim_direction(), live_aim,
+		"replay Aim reproduces the live fixed-tick Aim")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["dash"], true,
+		"replay tick preserves recorded Dash")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["aim"], {"x": 1, "y": 0},
+		"replay tick preserves recorded Aim")
 
 
 func _advance_original(target: Main, checkpoints: Array[int], snapshots: Dictionary) -> void:

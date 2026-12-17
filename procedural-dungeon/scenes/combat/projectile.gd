@@ -30,36 +30,51 @@ var grid: DungeonGrid = null
 var _combat_manager: Node = null
 var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
+var _combat_boundary_checker: Callable = Callable()
+var _origin_cell: Vector2i = Vector2i.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var is_enemy_projectile: bool = false
 
 
-## Initializes the projectile at owner_actor's cell along an 8-directional vector.
+## Initializes the projectile at owner_actor's cell along an 8-directional step
+## or an arbitrary normalized Vector2 flight vector.
 ## Returns {"ok": bool, "error": String}.
 func setup(
 	new_owner: Node,
-	dir: Vector2i,
+	dir: Variant,
 	new_grid: DungeonGrid,
 	combat_manager: Node = null,
 	dmg: int = 10,
 	range_cells: float = 8.0,
 	target_provider: Callable = Callable(),
-	passable_checker: Callable = Callable()
+	passable_checker: Callable = Callable(),
+	combat_boundary_checker: Callable = Callable()
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
-	if dir == Vector2i.ZERO or absi(dir.x) > 1 or absi(dir.y) > 1:
-		return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
 	if dmg <= 0:
 		return {"ok": false, "error": "damage must be positive"}
 	if range_cells <= 0.0:
 		return {"ok": false, "error": "range_cells must be positive"}
 
+	if dir is Vector2i:
+		var step_dir := dir as Vector2i
+		if step_dir == Vector2i.ZERO or absi(step_dir.x) > 1 or absi(step_dir.y) > 1:
+			return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
+		direction = step_dir
+		velocity_dir = Vector2(step_dir).normalized()
+	elif dir is Vector2:
+		var vec_dir := dir as Vector2
+		if vec_dir.is_zero_approx():
+			return {"ok": false, "error": "direction must be non-zero"}
+		velocity_dir = vec_dir.normalized()
+		direction = _snap_vector_to_8dir(velocity_dir)
+	else:
+		return {"ok": false, "error": "direction must be Vector2i or Vector2"}
+
 	owner_actor = new_owner
-	direction = dir
-	velocity_dir = Vector2(dir).normalized()
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
@@ -68,6 +83,7 @@ func setup(
 	traveled_px = 0.0
 	_target_provider = target_provider
 	_cell_passable_checker = passable_checker
+	_combat_boundary_checker = combat_boundary_checker
 
 	if new_owner != null and new_owner.has_method("get_cell"):
 		cell = new_owner.get_cell()
@@ -76,6 +92,7 @@ func setup(
 	else:
 		cell = new_grid.start_cell
 
+	_origin_cell = cell
 	position = new_grid.cell_center(cell)
 	_active = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -95,6 +112,10 @@ func is_alive() -> bool:
 
 func get_cell() -> Vector2i:
 	return cell
+
+
+func get_origin_cell() -> Vector2i:
+	return _origin_cell
 
 
 func get_attack_damage() -> int:
@@ -130,6 +151,10 @@ func set_fixed_tick_managed(enabled: bool) -> void:
 	_fixed_tick_managed = enabled
 
 
+func set_combat_boundary_checker(checker: Callable) -> void:
+	_combat_boundary_checker = checker
+
+
 ## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
 ## or large delta values cannot tunnel through 1-tile walls, doors, or targets.
 func advance(delta: float) -> void:
@@ -152,11 +177,21 @@ func advance(delta: float) -> void:
 			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
 				var side_x := Vector2i(next_cell.x, prev_cell.y)
 				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if _is_static_obstacle(side_x) or _is_static_obstacle(side_y):
+				if (
+					not _is_combat_boundary_passable(_origin_cell, side_x)
+					or not _is_combat_boundary_passable(_origin_cell, side_y)
+					or _is_static_obstacle(side_x)
+					or _is_static_obstacle(side_y)
+				):
 					hit_obstacle.emit(next_cell)
 					_despawn()
 					return
 			cell = next_cell
+
+		if cell != prev_cell and not _is_combat_boundary_passable(_origin_cell, cell):
+			hit_obstacle.emit(cell)
+			_despawn()
+			return
 
 		if cell != start_cell:
 			var target: Node = _find_target_at_cell(cell)
@@ -182,10 +217,34 @@ func _position_to_cell(pos: Vector2) -> Vector2i:
 	)
 
 
+static func _snap_vector_to_8dir(delta: Vector2) -> Vector2i:
+	if delta.is_zero_approx():
+		return Vector2i.ZERO
+	var norm := delta.normalized()
+	var best_dir := Vector2i.ZERO
+	var best_dot: float = -2.0
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var candidate := Vector2i(dx, dy)
+			var dot := norm.dot(Vector2(candidate).normalized())
+			if dot > best_dot:
+				best_dot = dot
+				best_dir = candidate
+	return best_dir
+
+
 func _is_cell_passable(target_cell: Vector2i) -> bool:
 	if _cell_passable_checker.is_valid():
 		return bool(_cell_passable_checker.call(target_cell))
 	return grid != null and grid.is_walkable(target_cell)
+
+
+func _is_combat_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
+	if _combat_boundary_checker.is_valid():
+		return bool(_combat_boundary_checker.call(origin_cell, target_cell))
+	return true
 
 
 func _is_static_obstacle(target_cell: Vector2i) -> bool:
@@ -195,6 +254,8 @@ func _is_static_obstacle(target_cell: Vector2i) -> bool:
 
 
 func _find_target_at_cell(target_cell: Vector2i) -> Node:
+	if not _is_combat_boundary_passable(_origin_cell, target_cell):
+		return null
 	if not _target_provider.is_valid():
 		return null
 	var candidate: Variant = _target_provider.call(target_cell)

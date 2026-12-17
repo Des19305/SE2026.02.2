@@ -100,6 +100,7 @@ Returns `{"ok": bool, "error": String, "enemy": Enemy}` (`"enemy"` is `null` on 
 ## 4. Lifecycle & Cleanup Contract
 
 - **Defeat cleanup:** When `Enemy` emits `died(source)`, `Main._on_combat_target_died(_source, target_cell, target)` immediately erases `target_cell` from `_combat_targets_by_cell` (when it still maps to `target`) and calls `target.queue_free()`. A defeated enemy is immediately unavailable to `_get_attack_target_at_cell(...)` and `CombatManager.resolve_attack(...)`.
+- **Target-registry fallback:** `_combat_targets_by_cell` is the normal target lookup and one target is allowed per grid cell. A Rusher charge may pass through occupied entities, so charge settlement must move the Rusher to a free cell. Main additionally advances living combat enemies through `_combat_group` and active `_enemies_by_room` entries if a registry anomaly temporarily omits one. `_on_enemy_moved` repairs stale duplicate registrations and never overwrites another live entity at the destination.
 - **Run-reset cleanup:** `Main._on_run_started(...)` calls `_clear_combat_targets()`, which calls `queue_free()` on all valid registered targets and clears `_combat_targets_by_cell`, ensuring run start and `replay_last_run()` retain no stale enemy references.
 
 ---
