@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainScene := preload("res://main.tscn")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RendererScript := preload("res://scenes/dungeon/dungeon_renderer.gd")
+const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
 const CONFIG := {
 	"width": 50,
@@ -260,7 +261,7 @@ func test_player_defeat_ends_run_once_without_hud_result_text() -> void:
 	await _remove_fixture(fixture)
 
 
-func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
+func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -279,6 +280,11 @@ func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
 	)
 	DirAccess.remove_absolute(record_path)
 	DirAccess.make_dir_recursive_absolute(record_path)
+	main.set_process(false)
+	main.set_tick_input(Vector2i.ZERO)
+	main.advance_fixed_ticks(3)
+	var inputs: Array = main.run_manager.current_run["inputs_by_tick"].duplicate(true)
+	var end_tick := inputs.size()
 
 	var attacker := Node2D.new()
 	main.add_child(attacker)
@@ -305,15 +311,116 @@ func test_player_defeat_save_failure_shows_no_popup_or_hud_result() -> void:
 	check(main._player_defeat_handled, "duplicate player death must remain protected")
 
 	check(main.hud == null or not main.hud.has_node("MarginContainer/VBoxContainer/RunStatusLabel"), "HUD should not contain obsolete save-failure result text")
-	check(not main.result_popup.visible, "save failure should not show the ResultPopup")
+	check(main.result_popup.visible, "defeat shows the ResultPopup even when saving fails")
+	check_eq(main.result_popup.get_display_state()["reason"], "player died", "popup retains the defeat reason")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(error_label.visible and error_label.text.contains("Cannot save run record"), "popup reports the save error")
+	var retry_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/ReplayButton")
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	check_eq(retry_button.text, "Retry Save", "the result offers a save retry")
+	check(not new_run_button.disabled, "the result offers an enabled discard action")
+	check_eq(new_run_button.text, "Discard & New Run", "starting a new run requires discarding the result")
+	retry_button.pressed.emit()
+	check(ended_events.is_empty() and error_label.visible, "a failed retry preserves the result and error")
+	check(not main.start_run_with_seed(43)["ok"], "a seed change cannot discard the unsaved result")
+	main.advance_fixed_ticks(3)
+	check_eq(main.run_manager.current_run["tick_count"], end_tick, "waiting for storage must not add replay inputs")
+
+	new_run_button.pressed.emit()
+	check_eq(new_run_button.text, "Confirm Discard", "discard asks for confirmation")
+	DirAccess.remove_absolute(record_path)
+	retry_button.pressed.emit()
+	check_eq(ended_events, [[false, "player died"]], "retry emits one saved defeat")
+	var saved := RunRecordRepository.new(main.records_dir).load_last_run()
+	check_eq(saved.get("inputs_by_tick"), inputs, "retry writes the original timeline to disk")
+	check_eq(saved.get("reason"), "player died", "retry writes the original reason to disk")
+	check(main.result_popup.visible and not error_label.visible, "saving clears the error and keeps the result")
+	check(not new_run_button.disabled, "new run is available again after saving")
+	check_eq(retry_button.text, "Watch Replay", "saving restores the replay action")
+	check_eq(new_run_button.text, "New Run", "saving clears the discard confirmation")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)
 
 
-func test_camera_follows_the_player_inside_the_current_room() -> void:
+func test_confirmed_discard_replaces_unsaved_run_and_preserves_previous_replay() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	main.set_process(false)
+	check(main.run_manager.end_run(false, "previous defeat")["ok"], "save a previous run")
+	var repo := RunRecordRepository.new(main.records_dir)
+	var last_run_path := main.records_dir.path_join("last_run.json")
+	var previous_text := FileAccess.get_file_as_string(last_run_path)
+	var previous := repo.load_last_run()
+	check(main.start_run_with_seed(43)["ok"], "start the next run")
+	var unsaved_id: String = main.run_manager.current_run["run_id"]
+	var record_path := main.records_dir.path_join(unsaved_id + ".json")
+	DirAccess.remove_absolute(record_path)
+	check_eq(DirAccess.make_dir_recursive_absolute(record_path), OK, "block writes to the current record")
+	var ended_events: Array = []
+	main.run_manager.run_ended.connect(
+		func(won: bool, reason: String) -> void: ended_events.append([won, reason])
+	)
+
+	main._finish_run(true, "boss defeated")
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(not new_run_button.disabled, "discard is available during a save failure")
+	new_run_button.pressed.emit()
+	check_eq(new_run_button.text, "Confirm Discard", "the first press asks for confirmation")
+	check(error_label.visible and error_label.text.contains("Discard this unsaved result?"), "confirmation appears on the popup")
+	check_eq(main.run_manager.current_run.get("run_id"), unsaved_id, "the first press keeps the current run")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "the first press keeps the previous file")
+	main.advance_fixed_ticks(30)
+	check_eq(new_run_button.text, "Confirm Discard", "failed automatic retries keep the confirmation")
+
+	new_run_button.pressed.emit()
+	check(not main.result_popup.visible, "confirming discard hides the popup")
+	check(main.run_manager.current_run.get("run_id") != unsaved_id, "confirming discard replaces the current run")
+	check_eq(main.run_manager.current_run.get("status"), "in_progress", "the replacement run is in progress")
+	main.advance_fixed_ticks(1)
+	check_eq(main.current_tick, 1, "the replacement run advances gameplay")
+	check(ended_events.is_empty(), "discard does not report a completed run")
+	check(not main.run_manager.validate_replay_record(repo.load_run(unsaved_id))["ok"], "the discarded run cannot be replayed")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "discard keeps last_run.json byte for byte")
+	check_eq(main.run_manager.last_run, previous, "discard keeps the previous replay in memory")
+
+	check(main.run_manager.abandon_run()["ok"], "leave the replacement run to replay the previous run")
+	check(main.run_manager.load_last_run()["ok"], "reload the previous replay from disk")
+	var replay: Dictionary = main.replay_last_run()
+	check(replay["ok"], "the previous completed run is still playable")
+	check_eq(replay.get("replay_source_run_id"), previous.get("run_id"), "replay uses the previous completed run")
+	await _remove_fixture(fixture)
+
+
+func test_confirmed_discard_starts_new_run_while_storage_is_unavailable() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	main.set_process(false)
+	var unsaved_id: String = main.run_manager.current_run["run_id"]
+	var last_run_path := main.records_dir.path_join("last_run.json")
+	var previous_text := FileAccess.get_file_as_string(last_run_path)
+	main.run_manager.records_dir = last_run_path.path_join("unavailable")
+	expect_error("Could not create directory")
+	main._on_player_died(null)
+	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
+	new_run_button.pressed.emit()
+	new_run_button.pressed.emit()
+
+	check(not main.result_popup.visible, "the player can leave despite the storage failure")
+	check(main.run_manager.current_run.get("run_id") != unsaved_id, "a fresh run starts without storage")
+	check_eq(FileAccess.get_file_as_string(last_run_path), previous_text, "discard preserves the existing index")
+	main.run_manager.records_dir = main.records_dir
+	main._on_player_died(null)
+	var saved := RunRecordRepository.new(main.records_dir).load_last_run()
+	check_eq(saved.get("status"), "completed", "the replacement run can save after storage recovers")
+	check(saved.get("run_id") != unsaved_id, "saving after recovery does not complete the discarded run")
+	await _remove_fixture(fixture)
+
+
+func test_camera_zooms_in_and_follows_the_player() -> void:
 	# The default run uses the room-grid layout: after the floor intro the
-	# camera zooms in on the player, follows them and stays inside their room.
+	# camera zooms in on the player and follows them.
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -331,7 +438,7 @@ func test_camera_follows_the_player_inside_the_current_room() -> void:
 	var room_index: int = main.room_controller.room_at(main.player.cell)
 	check(room_index != -1, "player should start inside a room")
 	var rect: Rect2i = main.room_controller.get_room_rect(room_index).grow(1)
-	check_eq(main.get_camera_focus_rect(), rect, "camera should be heading to the start room")
+	check_eq(main.get_camera_focus_rect(), rect, "fog should be heading to the start room")
 	var tree := Engine.get_main_loop() as SceneTree
 	# Another test may leave the tree paused; the camera only moves unpaused.
 	var was_paused := tree.paused
@@ -350,14 +457,6 @@ func test_camera_follows_the_player_inside_the_current_room() -> void:
 		camera.position.distance_to(main.get_follow_camera_target()) < DungeonGrid.CELL_SIZE * 0.5,
 		"camera should have caught up with the player"
 	)
-	# The view above the hotbar stays inside the room (unless the room is smaller).
-	var half_view := Vector2(viewport_size.x, viewport_size.y - Main.HOTBAR_RESERVED_HEIGHT) * 0.5 / camera.zoom.x
-	var view_center := camera.position - Vector2(0.0, Main.HOTBAR_RESERVED_HEIGHT * 0.5 / camera.zoom.y)
-	var area := Rect2(Vector2(rect.position) * DungeonGrid.CELL_SIZE, room_size)
-	if half_view.y * 2.0 <= area.size.y:
-		check(view_center.y - half_view.y >= area.position.y - 1.0, "view should not go above the room")
-		check(view_center.y + half_view.y <= area.end.y + 1.0, "view should not go below the room")
-
 	# Moving the player moves the camera with them (visual only).
 	var before: Vector2 = main.get_follow_camera_target()
 	var moved := false
@@ -365,10 +464,12 @@ func test_camera_follows_the_player_inside_the_current_room() -> void:
 		for _i in 3:
 			if main.player.try_move(direction)["ok"]:
 				moved = true
-		if moved and main.get_follow_camera_target() != before:
+		if moved:
 			break
+	check(moved, "fixture should allow the player to move")
 	if moved:
 		await tree.create_timer(0.6).timeout
+		check(main.get_follow_camera_target() != before, "follow target should move with the sprite")
 		check(
 			camera.position.distance_to(main.get_follow_camera_target()) < DungeonGrid.CELL_SIZE * 0.5,
 			"camera should follow the player after they move"
@@ -376,6 +477,176 @@ func test_camera_follows_the_player_inside_the_current_room() -> void:
 	tree.paused = was_paused
 
 	await _remove_fixture(fixture)
+
+
+func test_camera_centres_the_sprite_at_room_edge_door_and_corridor() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	var tree := main.get_tree()
+	var was_paused := tree.paused
+	tree.paused = false
+	await tree.create_timer(Main.FLOOR_INTRO_HOLD + Main.ROOM_ZOOM_TIME * 2.0).timeout
+
+	# Seed 42's start room has a passage to the right, one row below the spawn.
+	var start_room: int = main.room_controller.room_at(main.player.cell)
+	var rect: Rect2i = main.room_controller.get_room_rect(start_room)
+	_walk_camera_player(main, Vector2i.RIGHT, rect.end.x - 1 - main.player.cell.x)
+	await tree.create_timer(0.65).timeout
+	_check_camera_player_centred(main, "room edge")
+	check_eq(main.dungeon_renderer.view_rect, rect.grow(1), "room edge should keep the room fog bounds")
+	check(not main.dungeon_renderer.view_is_overview, "room edge should keep room fog")
+
+	_walk_camera_player(main, Vector2i.DOWN, 1)
+	_walk_camera_player(main, Vector2i.RIGHT, 1)
+	check(main.room_controller.is_door(main.player.cell), "player should be at the door")
+	await tree.create_timer(0.65).timeout
+	_check_camera_player_centred(main, "door")
+	check(main.dungeon_renderer.view_is_overview, "door should use passage fog")
+	for room_index in main.room_controller.rooms_of_passage(main.player.cell):
+		var room_rect: Rect2i = main.room_controller.get_room_rect(room_index)
+		check(main.dungeon_renderer.view_rect.encloses(room_rect.grow(1)), "passage view should include the joined room")
+		if room_index != start_room:
+			check(not main.dungeon_renderer.is_cell_visible_in_fog(room_rect.get_center()), "unvisited room should stay hidden from lock-on")
+
+	_walk_camera_player(main, Vector2i.RIGHT, 1)
+	check(main.room_controller.is_corridor(main.player.cell), "player should be in the corridor")
+	await tree.create_timer(0.65).timeout
+	_check_camera_player_centred(main, "corridor")
+	check(main.dungeon_renderer.view_is_overview, "corridor should keep passage fog")
+	tree.paused = was_paused
+	await _remove_fixture(fixture)
+
+
+func test_camera_tab_returns_to_the_player_after_crossing_a_door() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	var tree := main.get_tree()
+	var was_paused := tree.paused
+	tree.paused = false
+	var camera := main.dungeon_camera
+	var start_room: int = main.room_controller.room_at(main.player.cell)
+	_set_camera_tab(main, true)
+	await tree.create_timer(Main.ROOM_ZOOM_TIME + 0.1).timeout
+	check(camera.zoom.x < main.get_follow_zoom(), "Tab should show the whole floor")
+	var floor_rect := main.dungeon_renderer.view_rect
+	var floor_position := camera.position
+	var room_rect: Rect2i = main.room_controller.get_room_rect(start_room)
+	_walk_camera_player(main, Vector2i.RIGHT, room_rect.end.x - 1 - main.player.cell.x)
+	_walk_camera_player(main, Vector2i.DOWN, 1)
+	_walk_camera_player(main, Vector2i.RIGHT, 2)
+	await _process_frame()
+	check_eq(camera.position, floor_position, "held Tab should keep the floor framed while moving")
+	check_eq(main.dungeon_renderer.view_rect, floor_rect, "held Tab should keep floor fog bounds")
+	check(main.room_controller.is_corridor(main.player.cell), "player should release Tab in the corridor")
+
+	_set_camera_tab(main, false)
+	var return_tween := main._camera_tween
+	check(return_tween != null and return_tween.is_valid(), "Tab release should start a return tween")
+	_walk_camera_player(main, Vector2i.RIGHT, 5)
+	var entered: int = main.room_controller.room_at(main.player.cell)
+	check(entered >= 0 and entered != start_room, "player should reach the next room during the return")
+	check_eq(main._camera_tween, return_tween, "crossing the door should keep the running return tween")
+	await tree.create_timer(Main.ROOM_ZOOM_TIME + 0.45).timeout
+	_check_camera_player_centred(main, "Tab release")
+	check_eq(main.dungeon_renderer.view_rect, main.room_controller.get_room_rect(entered).grow(1), "release should restore fog for the room reached during the zoom")
+	check(not main.dungeon_renderer.view_is_overview, "release should restore room fog")
+	tree.paused = was_paused
+	await _remove_fixture(fixture)
+
+
+func test_camera_restarts_the_intro_on_floor_new_run_and_replay() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	var tree := main.get_tree()
+	var was_paused := tree.paused
+	tree.paused = false
+	var camera := main.dungeon_camera
+	_set_camera_tab(main, true)
+	var previous_tween := main._camera_tween
+	main.boss.take_damage(main.boss.get_current_hp(), main.player)
+	var stairs: Vector2i = main.get_staircase_cell()
+	check(stairs.x >= 0, "defeating the boss should open the stairs")
+	main.player.cell = stairs + Vector2i.LEFT
+	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
+	main.set_tick_input(Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	main.set_tick_input(Vector2i.ZERO)
+	check_eq(main.current_floor, 2, "fixed tick on stairs should load the next floor")
+	_check_camera_intro_reset(main, previous_tween, "floor two")
+	var overview_position := camera.position
+	await tree.create_timer(Main.FLOOR_INTRO_HOLD * 0.5).timeout
+	check_eq(camera.position, overview_position, "intro should hold the whole floor before zooming")
+	var overview_offset := _camera_player_offset(main)
+	var largest_offset := overview_offset
+	while main._camera_tween != null and main._camera_tween.is_running():
+		await _process_frame()
+		largest_offset = largest_offset.max(_camera_player_offset(main))
+	check(largest_offset.x <= overview_offset.x + 1.0 and largest_offset.y <= overview_offset.y + 1.0,
+		"floor intro should move the stationary player towards the screen centre throughout the zoom")
+	_check_camera_player_centred(main, "floor two")
+
+	check(main.run_manager.end_run(false, "camera replay fixture").get("ok", false), "fixture run should end before replay")
+	_set_camera_tab(main, true)
+	previous_tween = main._camera_tween
+	check(main.replay_last_run().get("ok", false), "fixture should start replay")
+	check_eq(main.current_floor, 1, "replay should return to the first floor")
+	_check_camera_intro_reset(main, previous_tween, "replay")
+	await tree.create_timer(Main.FLOOR_INTRO_HOLD + Main.ROOM_ZOOM_TIME * 2.0 + 0.25).timeout
+	_check_camera_player_centred(main, "replay")
+	_set_camera_tab(main, true)
+	previous_tween = main._camera_tween
+	check(main.start_run_with_seed(777).get("ok", false), "fixture should start a new run")
+	_check_camera_intro_reset(main, previous_tween, "new run")
+	await tree.create_timer(Main.FLOOR_INTRO_HOLD + Main.ROOM_ZOOM_TIME * 2.0 + 0.25).timeout
+	_check_camera_player_centred(main, "new run")
+	tree.paused = was_paused
+	await _remove_fixture(fixture)
+
+
+func _walk_camera_player(main: Main, direction: Vector2i, steps: int) -> void:
+	main.set_tick_input(direction)
+	for _step in steps:
+		var target := main.player.cell + direction
+		for _tick in 20:
+			main.advance_fixed_tick()
+			if main.player.cell == target:
+				break
+		check_eq(main.player.cell, target, "camera fixture should reach %s" % target)
+	main.set_tick_input(Vector2i.ZERO)
+
+
+func _set_camera_tab(main: Main, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_TAB
+	event.pressed = pressed
+	main.get_viewport().push_input(event)
+
+
+func _check_camera_player_centred(main: Main, label: String) -> void:
+	var play_size := _camera_play_size(main)
+	var offset := _camera_player_offset(main)
+	check(offset.x <= play_size.x * 0.15 and offset.y <= play_size.y * 0.15,
+		"%s: rendered player should be in the middle of the play area (offset %s)" % [label, offset])
+	check(is_equal_approx(main.dungeon_camera.zoom.x, main.get_follow_zoom()), "%s: follow zoom should be restored" % label)
+
+
+func _camera_player_offset(main: Main) -> Vector2:
+	var viewport := main.get_viewport()
+	main.dungeon_camera.force_update_scroll()
+	var sprite := main.player.get_node("VisualSprite") as Sprite2D
+	var screen_point: Vector2 = viewport.get_canvas_transform() * sprite.global_position
+	return (screen_point - _camera_play_size(main) * 0.5).abs()
+
+
+func _camera_play_size(main: Main) -> Vector2:
+	return main.get_viewport().get_visible_rect().size - Vector2(0.0, Main.HOTBAR_RESERVED_HEIGHT)
+
+
+func _check_camera_intro_reset(main: Main, previous_tween: Tween, label: String) -> void:
+	check(previous_tween != null and not previous_tween.is_valid(), "%s: previous camera tween should be cancelled" % label)
+	check(not main._overview_held, "%s: held Tab should be reset" % label)
+	check(main.dungeon_renderer.view_is_overview, "%s: intro should start with floor fog" % label)
+	check(main.dungeon_camera.zoom.x < main.get_follow_zoom(), "%s: intro should start zoomed out" % label)
 
 
 func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> void:
@@ -480,6 +751,34 @@ func test_multi_seed_and_multi_config_runs_update_rendering_and_collision() -> v
 					check(not move_result["ok"], "%s: blocked step to %s should fail" % [label, target])
 					check_eq(main.player.cell, before_cell, "%s: blocked step should keep player cell" % label)
 			check(moved, "%s: player should have at least one walkable neighbor from start" % label)
+
+	await _remove_fixture(fixture)
+
+
+func test_switching_layouts_cancels_previous_floor_camera_intro() -> void:
+	var fixture := await _create_fixture()
+	var main: Main = fixture["main"]
+	if main == null:
+		await _remove_fixture(fixture)
+		return
+	var intro := main._camera_tween
+	if intro == null or not intro.is_valid():
+		check(false, "the starting room-grid floor should have an active camera intro")
+		await _remove_fixture(fixture)
+		return
+	intro.pause()
+
+	check(main.run_manager.end_run(true, "switch layouts")["ok"], "finish the room-grid run")
+	check(main.start_run(12345, CONFIG)["ok"], "start a run with the BSP layout")
+	check(not main.is_room_grid_run(), "the replacement run should use the BSP layout")
+	var camera := main.dungeon_camera
+	var frame_position := camera.position
+	var frame_zoom := camera.zoom
+	# Check the old animation past its zoom and callback without waiting on frames.
+	if intro.is_valid():
+		intro.custom_step(Main.FLOOR_INTRO_HOLD + Main.ROOM_ZOOM_TIME * 2.0 + 0.1)
+	check_eq(camera.position, frame_position, "the previous intro must not move the BSP camera")
+	check_eq(camera.zoom, frame_zoom, "the previous intro must not overwrite the BSP zoom")
 
 	await _remove_fixture(fixture)
 

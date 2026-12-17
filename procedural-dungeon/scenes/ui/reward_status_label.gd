@@ -1,5 +1,5 @@
 extends Label
-## Top-right line with the run's coins and the sound volume (Issue #69).
+## Top-right sound status line above the minimap (Coins moved to top-left Player HUD in Issue #87).
 
 
 var _coins := 0
@@ -9,8 +9,8 @@ var _muted := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	offset_left = -260.0
-	offset_right = -20.0
+	offset_left = -220.0
+	offset_right = -12.0
 	offset_top = 18.0
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -33,6 +33,9 @@ func setup(reward_manager: Node, sound_manager: Node) -> void:
 	_refresh()
 
 
+func get_coins() -> int:
+	return _coins
+
+
 func _refresh() -> void:
-	var sound := "Sound: off (N)" if _muted else "Sound: %d%% (-/=, N)" % roundi(_volume * 100.0)
-	text = "Coins: %d\n%s" % [_coins, sound]
+	text = "Sound: off (N)" if _muted else "Sound: %d%% (-/=, N)" % roundi(_volume * 100.0)

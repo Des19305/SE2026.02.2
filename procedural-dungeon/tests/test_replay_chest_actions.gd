@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 
 var main: Main
 
@@ -65,6 +66,10 @@ func test_chest_choice_is_recorded_and_replayed_on_the_same_tick() -> void:
 	check_eq(replay_record["actions"].size(), 1, "action before the end is kept")
 	check(main.run_manager.validate_replay_record(replay_record)["ok"],
 		"a replay that ended early can itself be replayed")
+	var second_replay := main.replay_last_run()
+	check(second_replay["ok"], "shorter replay can be used as the next source")
+	check_eq(second_replay.get("replay_source_run_id"), replay_record["run_id"],
+		"second replay uses the shorter record")
 
 
 func test_no_action_recorded_while_replaying() -> void:
@@ -76,33 +81,17 @@ func test_no_action_recorded_while_replaying() -> void:
 	if chests.is_empty():
 		return
 	_stand_next_to(chests[0])
-	main.try_interact_with_chest()
+	check(not main.try_interact_with_chest()["ok"], "live chest interaction is blocked in replay")
 	main.chest_loot_ui.choose_offer_at(0)
 	main.chest_loot_ui.close_chest()
 	check(main.run_manager.current_run["actions"].is_empty(), "replay never adds actions")
 
 
-func test_replay_of_old_record_rolls_the_original_offer_pool() -> void:
-	var chest: TreasureChest = main.get_treasure_chests()[0]
-	chest.setup(chest.room_index, chest.cell, 42, null, false)
-	var offers := chest.get_loot_items()
-	_stand_next_to(chest)
-	main.try_interact_with_chest()
-	check(main.chest_loot_ui.choose_offer_at(0).get("ok", false), "Record a legacy choice by slot")
-	main.chest_loot_ui.close_chest()
-	var chosen := chest.get_chosen_offer_id()
-	main.advance_fixed_tick()
-	main.run_manager.current_run.erase("combat_boon_offers")
-	check(main.run_manager.end_run(false, "test").get("ok", false), "Save a record with no offer-pool flag")
-	check(main.replay_last_run().get("ok", false), "Old replay starts")
-	chest = main.get_treasure_chests()[0]
-	check_eq(chest.get_loot_items(), offers, "Old replay rolls the legacy pool")
-	main.advance_fixed_tick()
-	check_eq(chest.get_chosen_offer_id(), chosen, "The legacy slot still gives the original offer")
-
-
 func _record(actions: Variant) -> Dictionary:
 	var record := {
+		"seed": 42, "config": Main.DEFAULT_RUN_CONFIG,
+		"generation_version": RoomGridGenerator.GENERATOR_VERSION,
+		"gameplay_version": RunManager.GAMEPLAY_VERSION,
 		"status": "completed", "tick_rate": 60, "tick_count": 2,
 		"inputs_by_tick": [
 			{"move": {"x": 0, "y": 0}, "attack": false},
@@ -129,4 +118,40 @@ func test_validation_of_actions() -> void:
 	check(not rm.validate_replay_record(_record([{"tick": 0, "type": "take", "chest": 3, "index": 0.5}]))["ok"],
 		"fractional index is rejected")
 	check(not rm.record_action(0, {"type": "offer", "chest": 0, "index": 0}), "no run in progress")
+	rm.free()
+
+
+func test_fractional_action_tick_near_one_is_rejected_in_memory_and_on_disk() -> void:
+	var rm := RunManager.new()
+	rm.records_dir = main.records_dir
+	var record := _record([{"tick": 0.999999, "type": "offer", "chest": 3, "index": 0}])
+	check(not rm.validate_replay_record(record)["ok"], "action tick 0.999999 is not an integer")
+	var file := FileAccess.open(main.records_dir.path_join("last_run.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify(record, "", true, true))
+	file.close()
+	check(rm.load_last_run()["ok"], "record can be read for validation")
+	check(not rm.validate_replay_record(rm.last_run)["ok"], "disk action tick 0.999999 is rejected")
+	rm.free()
+
+
+func test_inventory_action_payloads_and_tick_order_are_validated() -> void:
+	var rm := RunManager.new()
+	var actions := [
+		{"tick": 0, "type": "queue_use", "item": "healing_potion"},
+		{"tick": 0, "type": "equip", "item": "vital_helm", "slot": "helmet"},
+		{"tick": 0, "type": "unequip", "slot": "helmet"},
+		{"tick": 0, "type": "drop", "item": "vital_helm", "amount": 1},
+		{"tick": 0, "type": "hotbar_assign", "slot": 3, "item": "healing_potion"},
+		{"tick": 0, "type": "hotbar_use", "slot": 3, "deferred": true},
+		{"tick": 0, "type": "flush_uses"},
+		{"tick": 1, "type": "use", "item": "healing_potion"},
+	]
+	check(rm.validate_replay_record(_record(actions))["ok"], "supported inventory actions are accepted")
+	for change in [[0, "item", ""], [1, "slot", 1], [2, "slot", ""], [3, "amount", 0],
+			[3, "amount", 1.1], [4, "slot", 4], [5, "deferred", 1], [7, "item", {}]]:
+		var malformed: Array = actions.duplicate(true)
+		malformed[change[0]][change[1]] = change[2]
+		check(not rm.validate_replay_record(_record(malformed))["ok"], "malformed payload %s" % [change])
+	check(not rm.validate_replay_record(_record([actions.back(), actions.front()]))["ok"],
+		"actions must be ordered by tick")
 	rm.free()

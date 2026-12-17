@@ -176,7 +176,31 @@ func _fire_adjacent_on_fixed_tick() -> void:
 	main.advance_fixed_tick()
 
 
+## Enters a combat room through the real entry path and clears its first wave,
+## so the room holds its final wave (rooms spawn two waves on entry).
+func _enter_final_wave(room_index: int) -> void:
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var cell := Vector2i(x, y)
+			if player.is_cell_passable(cell) and main._get_attack_target_at_cell(cell) == null:
+				_stand_on(cell)
+				player.moved.emit(cell)
+				break
+		if main._wave_states_by_room.has(room_index):
+			break
+	for _attempt in 8:
+		var state: Dictionary = main._wave_states_by_room.get(room_index, {})
+		if int(state.get("phase", 0)) >= 2 and not main._enemies_by_room.get(room_index, []).is_empty():
+			return
+		for enemy in main._enemies_by_room.get(room_index, []).duplicate():
+			if is_instance_valid(enemy) and enemy.is_alive():
+				enemy.take_damage(enemy.get_current_hp())
+		main.advance_fixed_ticks(2)
+
+
 func _last_enemy(room_index: int) -> Node:
+	_enter_final_wave(room_index)
 	var enemies: Array = main._enemies_by_room.get(room_index, []).duplicate()
 	check(not enemies.is_empty(), "Combat room should have enemies")
 	if enemies.is_empty():
@@ -361,7 +385,22 @@ func test_enemy_arrows_do_not_inherit_player_boons() -> void:
 	_start_main()
 	for offer in OFFERS:
 		_choose(offer)
-	var spitter: Enemy = main._combat_targets_by_cell.values()[0]
+	var room_index := main.room_types.find(RoomTypesScript.Type.COMBAT)
+	_enter_final_wave(room_index)
+	var spitter: Enemy = null
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var cell := Vector2i(x, y)
+			if spitter == null and cell != player.cell and player.is_cell_passable(cell) \
+					and main._get_attack_target_at_cell(cell) == null:
+				spitter = main._spawn_enemy_for_archetype(cell, 20, Enemy.Archetype.SPITTER, room_index).get("enemy")
+	check(spitter != null, "A Spitter can be placed in the combat room")
+	if spitter == null:
+		return
+	# A freshly spawned wave enemy may not have turned yet.
+	if spitter.facing_direction == Vector2i.ZERO:
+		spitter.facing_direction = Vector2i.RIGHT
 	check(spitter._fire_spitter_projectile(player, main.combat_manager), "An enemy can fire its usual arrow")
 	var shots := main.get_tree().get_nodes_in_group(Enemy.ENEMY_PROJECTILE_GROUP)
 	check_eq(shots.size(), 1, "The enemy fires one arrow even while the player has Triple Shot")

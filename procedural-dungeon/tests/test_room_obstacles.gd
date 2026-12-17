@@ -160,12 +160,14 @@ func test_obstacle_stops_player_projectile() -> void:
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
 	player.set_facing_direction(Vector2i.RIGHT)
+	player.set_equipment_combat_stats({"pierce_count": 1, "bounce_count": 1})
 	var hits: Array = []
-	var projectile: Node2D = player.fire_projectile()["projectile"]
+	var projectile: Projectile = player.fire_projectile()["projectile"]
 	projectile.hit_obstacle.connect(func(c: Vector2i) -> void: hits.append(c))
 	projectile.advance(0.5)
 	check(not projectile.is_active(), "projectile despawns on the obstacle")
 	check_eq(hits, [Vector2i(4, 1)], "projectile hits the obstacle cell")
+	check_eq(projectile.bounce_count, 1, "solid floor obstacles do not reflect the shot")
 	projectile.free()
 	player.free()
 

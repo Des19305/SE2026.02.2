@@ -3,6 +3,7 @@ extends RefCounted
 ## storage happens. Pure functions: no state, no I/O.
 
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const REQUIRED_KEYS := ["width", "height", "min_rooms", "max_rooms", "min_room_size", "max_room_size"]
 const MIN_DUNGEON_SIZE := 20
@@ -15,8 +16,9 @@ const MAX_FLOORS := 9
 
 ## Returns an empty string when the input is valid, otherwise the first error.
 static func validate(run_seed: int, config: Dictionary) -> String:
-	if run_seed < 0:
-		return "Seed must be non-negative"
+	var seed_error := validate_seed(run_seed)
+	if seed_error != "":
+		return seed_error
 	if config.has("floors") and (typeof(config["floors"]) != TYPE_INT
 			or config["floors"] < 1 or config["floors"] > MAX_FLOORS):
 		return "Config key floors must be an integer from 1 to %d" % MAX_FLOORS
@@ -35,6 +37,14 @@ static func validate(run_seed: int, config: Dictionary) -> String:
 		return "Room size range is invalid"
 	if config["max_room_size"] * 2 > mini(config["width"], config["height"]):
 		return "Rooms do not fit in the dungeon"
+	return ""
+
+
+static func validate_seed(run_seed: int) -> String:
+	if run_seed < 0:
+		return "Seed must be non-negative"
+	if not SeedUtils.is_valid_seed(run_seed):
+		return SeedUtils.ERR_TOO_LARGE
 	return ""
 
 

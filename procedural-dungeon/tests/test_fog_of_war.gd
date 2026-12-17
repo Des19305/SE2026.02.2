@@ -115,6 +115,7 @@ func test_player_lock_on_respects_target_visibility_checker_and_defaults_true() 
 	var grid := _open_grid(10, 10)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.set_facing_direction(Vector2i.LEFT)
 
 	var dummy := CombatDummyScript.new()
@@ -207,6 +208,7 @@ func test_issue_105_seed_42_lock_on_ignores_unexplored_room_enemies() -> void:
 		var enemy_cell: Vector2i = enemy.get_cell()
 
 		# Position player right outside the unexplored room while Fog of War still covers it.
+		main.player.set_auto_target_enabled(true)
 		main.player.cell = outside_cell
 		main.player.position = main.dungeon_grid.cell_center(outside_cell)
 		main._on_player_moved(outside_cell)
@@ -284,6 +286,7 @@ func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
 		var inside_cell: Vector2i = setup_info["inside_cell"]
 		var enemy: Enemy = setup_info["enemy"]
 
+		main.player.set_auto_target_enabled(true)
 		main.player.cell = outside_cell
 		main.player.position = main.dungeon_grid.cell_center(outside_cell)
 		main._on_player_moved(outside_cell)
@@ -298,6 +301,70 @@ func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
 		check(enemy.is_visible_in_tree(), "Entering room-grid room must reveal enemy")
 		check(main.player.get_locked_target() != null, "Entering room-grid room must allow lock-on")
 		check(main.player.has_lock_on_reticle(), "Entering room-grid room must activate lock-on reticle")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func _setup_visited_target_outside_camera(main: Main) -> Node:
+	var lane := _find_unvisited_room_threshold(main)
+	check(not lane.is_empty(), "seed 42 has a target in range across a doorway")
+	if lane.is_empty():
+		return null
+	var outside: Vector2i = lane["outside_cell"]
+	var target: Node = lane["enemy"]
+	main.room_controller.unlock_all_rooms()
+	main.player.cell = outside
+	main.player.position = main.dungeon_grid.cell_center(outside)
+	main.player.set_facing_direction(-PlayerScript.snap_vector_to_8dir(Vector2(target.get_cell() - outside)))
+	main.player.set_target_provider(func() -> Array: return [target])
+	check(main.player.get_locked_target() == null, "boss unlock alone does not make an unvisited target eligible")
+	main.room_controller.on_player_moved(lane["inside_cell"])
+	main._on_player_moved(outside)
+	# A room camera can still be showing the previous view during a tween.
+	var previous_view := Rect2i(outside, Vector2i.ONE)
+	main._focus_rect(previous_view, 0.0)
+	main.dungeon_renderer.set_view(previous_view, false)
+	main._refresh_player_lock_on()
+	check(not main.dungeon_renderer.is_cell_visible_in_fog(target.get_cell()), "room camera hides the target")
+	return target
+
+
+func test_tab_overview_does_not_change_replayed_lock_on_or_shot() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_lock_on_replay/%d" % Time.get_ticks_usec()
+	var main: Main = MainScene.instantiate()
+	main.records_dir = records_dir
+	main.set_process(false)
+	tree.root.add_child(main)
+	main.player.set_auto_target_enabled(true)
+
+	var shots: Array[Vector2i] = []
+	main.player.projectile_fired.connect(func(_shot: Node, direction: Vector2i) -> void: shots.append(direction))
+	var target := _setup_visited_target_outside_camera(main)
+	if target != null:
+		var tab := InputEventKey.new()
+		tab.keycode = KEY_TAB
+		tab.pressed = true
+		main._unhandled_input(tab)
+		main._camera_tween.custom_step(0.01)
+		check(main.dungeon_renderer.is_cell_visible_in_fog(target.get_cell()), "Tab reveals the target in the overview")
+		main.set_tick_input(Vector2i.ZERO, true)
+		main.advance_fixed_tick()
+		check_eq(main.player.get_locked_target(), target, "live tick locks the visited target")
+		check(main.player.has_lock_on_reticle(), "Tab shows the reticle")
+		check(main.run_manager.end_run(false, "test replay")["ok"], "save the live inputs")
+		var inputs: Array = main.run_manager.last_run["inputs_by_tick"].duplicate(true)
+		check(main.replay_last_run()["ok"], "replay the same inputs without Tab")
+		var replay_target := _setup_visited_target_outside_camera(main)
+		main.advance_fixed_tick()
+		check_eq(main.player.get_locked_target(), replay_target, "the same visited target locks without Tab")
+		check(not main.player.has_lock_on_reticle(), "the room camera hides the reticle")
+		check_eq(main.run_manager.current_run["inputs_by_tick"], inputs, "gameplay inputs are identical")
+		check_eq(shots.size(), 2, "one shot fired in live play and one in replay")
+		if shots.size() == 2:
+			check_eq(shots[1], shots[0], "camera and Tab do not change the shot direction")
 
 	main.queue_free()
 	await tree.process_frame

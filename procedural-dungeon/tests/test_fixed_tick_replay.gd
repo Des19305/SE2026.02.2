@@ -2,6 +2,7 @@ extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
+const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 
 var main: Main
 var records_dir: String
@@ -26,6 +27,74 @@ func after_each() -> void:
 	main = null
 
 
+func test_t_toggles_a_dummy_in_a_live_debug_run() -> void:
+	var target_cell := _face_open_cell()
+	_press_test_target_key()
+	var target := main._get_attack_target_at_cell(target_cell)
+	if OS.is_debug_build():
+		check(target is CombatDummy, "T should spawn a CombatDummy in a live debug run")
+		_press_test_target_key()
+		check_eq(main._get_attack_target_at_cell(target_cell), null, "T should unregister the dummy")
+		check(is_instance_valid(target) and target.is_queued_for_deletion(), "T should free the dummy")
+	else:
+		check_eq(target, null, "T should leave the cell empty in a release build")
+
+
+func test_t_preserves_enemies_and_boss() -> void:
+	var target_cell := _face_open_cell()
+	var spawn := main.spawn_enemy(target_cell)
+	check(spawn.get("ok", false), "fixture should spawn a real enemy")
+	if not spawn.get("ok", false):
+		return
+	var enemy: Enemy = spawn["enemy"]
+	var room_index: int = main.room_controller.room_at(target_cell)
+	var living_count: int = main.room_controller.get_living_enemy_count(room_index)
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), enemy, "T should keep the enemy registered")
+	check(enemy.is_alive() and not enemy.is_queued_for_deletion(), "T should leave the enemy alive")
+	check_eq(main.room_controller.get_living_enemy_count(room_index), living_count,
+		"T should preserve the room's living enemy count")
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	main.player.cell = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	main.player.facing_direction = boss_cell - main.player.cell
+	var boss: Boss = main.boss
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(boss_cell), boss, "T should keep the boss targetable")
+	check(boss.is_alive() and not boss.is_queued_for_deletion(), "T should leave the boss alive")
+	check_eq(main.run_manager.current_run.get("status"), "in_progress", "T should leave the run active")
+
+
+func test_t_is_ignored_during_replay() -> void:
+	var target_cell := _face_open_cell()
+	var dummy := main.spawn_test_target(target_cell)
+	main.set_replay_input_sequence([])
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), dummy, "T should preserve a dummy during replay")
+	check(is_instance_valid(dummy) and not dummy.is_queued_for_deletion(),
+		"replay should leave the dummy alive")
+
+
+func test_t_is_ignored_without_an_active_run() -> void:
+	var target_cell := _face_open_cell()
+	check(main.run_manager.end_run(false, "test")["ok"], "fixture should end the run")
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), null, "T should be ignored after the run ends")
+
+
+func _face_open_cell() -> Vector2i:
+	var target_cell := _find_adjacent_walkable(main.dungeon_grid, main.player.cell)
+	main.player.facing_direction = target_cell - main.player.cell
+	return target_cell
+
+
+func _press_test_target_key() -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_T
+	event.pressed = true
+	main._unhandled_input(event)
+
+
 func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> void:
 	main._process(Main.FIXED_TICK_SECONDS * 1.5)
 	check_eq(main.tick_counter, 1, "one fixed tick consumes 1.5 tick delta")
@@ -34,6 +103,27 @@ func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> voi
 
 	main._process(Main.FIXED_TICK_SECONDS * 0.5)
 	check_eq(main.tick_counter, 2, "preserved remainder reaches the next fixed tick")
+
+
+func test_live_attack_hold_respects_fixed_tick_cooldown() -> void:
+	var fired: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		fired.append(projectile)
+	)
+	main.clear_tick_input()
+
+	Input.action_press("attack")
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack fires on the first live fixed tick")
+
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack does not fire again while cooldown is active")
+
+	main.player._attack_cooldown = 0.0
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 2, "Holding attack fires again after cooldown expires")
+
+	Input.action_release("attack")
 
 
 func test_fixed_tick_catch_up_budget_does_not_drop_elapsed_ticks() -> void:
@@ -79,6 +169,251 @@ func test_run_record_persists_tick_indexed_input() -> void:
 	reloader.free()
 
 
+func test_replay_from_disk_restores_config_and_tick_inputs() -> void:
+	main.set_process(false)
+	check(main.start_run_with_seed(42)["ok"], "disk test starts at tick zero")
+	var original_shots := _observe_projectiles()
+	main.set_tick_input(Vector2i.LEFT)
+	main.advance_fixed_ticks(3)
+	main.set_tick_input(Vector2i.ZERO, true)
+	main.advance_fixed_ticks(2)
+	check_eq(original_shots.size(), 1, "original run actually fires once")
+	if not original_shots.is_empty():
+		check_eq(original_shots[0]["tick"], 3, "original projectile fires at tick 3")
+	var expected_cell := main.player.cell
+	var expected_position := main.player.position
+	var expected_hp := main.player.get_current_hp()
+	var expected_grid := main.dungeon_grid
+	check(main.run_manager.end_run(false, "disk replay test")["ok"], "source run saves")
+	var source: Dictionary = main.run_manager.last_run.duplicate(true)
+	var repo := RunRecordRepository.new(records_dir)
+	check_eq(repo.load_run(source["run_id"]), source, "separate repository reads the completed run file")
+
+	await _reload_main(false)
+	var replay := main.replay_last_run()
+	check(replay["ok"], "replay after reload: %s" % replay["error"])
+	if not replay["ok"]:
+		return
+	check_eq(replay["replay_source_run_id"], source["run_id"], "replay uses the saved source")
+	check_eq(replay["seed"], source["seed"], "replay uses the saved seed")
+	check_eq(main.dungeon_grid.start_cell, expected_grid.start_cell, "replay keeps the start cell")
+	check_eq(main.dungeon_grid.boss_cell, expected_grid.boss_cell, "replay keeps the boss cell")
+	check_eq(main.dungeon_grid._cells, expected_grid._cells, "replay regenerates the saved tiles")
+	check_eq(main.floor_count, 3, "disk replay keeps all three floors")
+	var replay_shots := _observe_projectiles()
+	main.advance_fixed_ticks(source["tick_count"])
+	check_eq(main.player.cell, expected_cell, "replay applies the saved movement")
+	check_eq(main.player.position, expected_position, "replay movement follows the same tick")
+	check_eq(main.player.get_current_hp(), expected_hp, "disk replay reaches the original HP")
+	check_eq(replay_shots, original_shots, "disk replay fires at the same tick, position and HP")
+	check_eq(main.run_manager.current_run["inputs_by_tick"], source["inputs_by_tick"],
+		"replay records the same movement and attack input")
+
+
+func test_restart_auto_start_keeps_completed_run_available_for_replay() -> void:
+	main.set_process(false)
+	check(main.start_run_with_seed(777)["ok"], "source uses a different seed from auto-start")
+	main.advance_fixed_tick()
+	check(main.run_manager.end_run(false, "restart test")["ok"], "source is completed")
+	var source: Dictionary = main.run_manager.last_run.duplicate(true)
+
+	await _reload_main(true)
+	check_eq(main.get_current_seed(), Main.DEFAULT_START_SEED, "reopened game auto-starts a new run")
+	check_eq(main.run_manager.last_run, source, "auto-start keeps the previously completed run")
+	var reloader := RunManager.new()
+	reloader.records_dir = records_dir
+	check(reloader.load_last_run()["ok"], "fresh RunManager reads the persisted last run")
+	var replay := reloader.replay_last_run()
+	check(replay["ok"], "fresh RunManager can replay the completed run")
+	check_eq(replay["seed"], 777, "restart retained the completed run's seed")
+	reloader.free()
+
+
+func test_inventory_actions_replay_in_order_across_floors_and_disk() -> void:
+	main.set_process(false)
+	main.run_manager.run_started.connect(_prepare_inventory_replay)
+	check(main.start_run_with_seed(42)["ok"], "inventory replay source starts")
+	main.advance_fixed_ticks(2)
+	var original_health := _observe_inventory_health()
+	check(main.inventory_ui.open_inventory(), "inventory opens")
+	check(main.inventory_ui.select_item("healing_potion"), "select potion")
+	check(main.inventory_ui.use_selected_item(main.player)["queued"], "inventory queues a potion")
+	check_eq(main.player.get_current_hp(), 10, "queued healing waits for the inventory to close")
+	check(main.inventory_ui.select_item("vital_helm"), "select helmet")
+	check(main.inventory_ui.equip_selected_item("helmet")["ok"], "equip helmet")
+	check(main.inventory_ui.select_item("vital_armor"), "select armor")
+	check(main.inventory_ui.equip_selected_item("armor")["ok"], "equip armor")
+	check(main.inventory_ui.select_item("healing_potion"), "select potion for hotbar")
+	check(main.inventory_ui.assign_selected_item_to_hotbar(0)["ok"], "assign a hotbar slot")
+	check(main.hotbar_ui.use_slot(0)["queued"], "inventory hotbar use also queues")
+	check_eq(main.player.get_current_hp(), 60, "equipment applies before queued healing")
+	check(main.inventory_ui.close_inventory(), "closing inventory flushes queued uses")
+	var original_floor_one := _inventory_snapshot()
+	var original_health_changes: Array = original_health.duplicate(true)
+	check_eq(original_floor_one["hp"], 130, "both queued potions heal")
+	check_eq(original_floor_one["max_hp"], 150, "helmet and armor both increase max HP")
+
+	_take_stairs_for_inventory_replay()
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "healing_potion", "slots carry across floors")
+	check(main.inventory_manager.use_item("healing_potion", main.player)["ok"], "use potion directly")
+	check(main.hotbar_ui.use_slot(0)["ok"], "use hotbar on floor two")
+	check(main.inventory_ui.unequip_selected_slot("helmet")["ok"], "unequip helmet")
+	check(main.inventory_ui.select_item("vital_helm"), "select the unequipped helmet")
+	check(main.inventory_ui.remove_selected_item()["ok"], "drop the helmet")
+	var original_floor_two := _inventory_snapshot()
+	_finish_inventory_replay(true)
+	var completed: Dictionary = main.run_manager.last_run.duplicate(true)
+	check_eq(completed["reason"], "player died", "recorded attack triggers fixture damage and run defeat")
+	var timeline: Array = []
+	for action in completed["actions"]:
+		timeline.append([action["tick"], action["type"]])
+	check_eq(timeline, [
+		[2, "queue_use"], [2, "equip"], [2, "equip"], [2, "hotbar_assign"],
+		[2, "hotbar_use"], [2, "flush_uses"], [3, "use"], [3, "hotbar_use"],
+		[3, "unequip"], [3, "drop"],
+	], "actions keep their call order on a continuous tick timeline")
+
+	for from_disk in [false, true]:
+		if from_disk:
+			await _reload_main(false)
+			main.run_manager.run_started.connect(_prepare_inventory_replay)
+			main.run_manager.last_run = RunRecordRepository.new(records_dir).load_run(completed["run_id"])
+			check_eq(main.run_manager.last_run, completed, "read the original inventory run from its file")
+		var replay: Dictionary = main.run_manager.replay_last_run()
+		check(replay["ok"], "inventory replay starts (from disk: %s)" % from_disk)
+		check_eq(main.hotbar_ui.get_slot_item_id(0), "", "replay clears old hotbar slots")
+		main.advance_fixed_ticks(2)
+		check_eq(main.player.get_current_hp(), 10, "no action happens before its tick")
+		var replay_health := _observe_inventory_health()
+		_take_stairs_for_inventory_replay(original_floor_one)
+		check_eq(replay_health, original_health_changes, "equip and deferred healing affect HP in recorded order")
+		check_eq(main.hotbar_ui.get_slot_item_id(0), "healing_potion", "replay retains slot across stairs")
+		check(not main.inventory_ui.open_inventory(), "live inventory cannot open in replay")
+		var floor_two_before_input := _inventory_snapshot()
+		_press_hotbar_key(KEY_1)
+		check_eq(_inventory_snapshot(), floor_two_before_input, "live hotbar shortcut is ignored in replay")
+		check(not main.hotbar_ui.use_slot(0)["ok"], "live hotbar use is blocked")
+		check(not main.inventory_manager.use_item("healing_potion", main.player)["ok"], "live direct use is blocked")
+		check(not main.inventory_manager.queue_consumable_use("healing_potion", main.player)["ok"], "live queued use is blocked")
+		check(not main.inventory_manager.remove_item("healing_potion"), "live dropping is blocked")
+		check(not main.equipment_manager.unequip_item("armor")["ok"], "live unequip is blocked")
+		check(not main.hotbar_ui.assign_item(1, "healing_potion")["ok"], "live assignment is blocked")
+		_finish_inventory_replay(false, original_floor_two)
+		check_eq(main.run_manager.last_run["won"], completed["won"], "replay result matches")
+		check_eq(main.run_manager.last_run["reason"], completed["reason"], "replay reason matches")
+		check_eq(main.run_manager.last_run["actions"], completed["actions"], "replay records no live actions")
+
+
+func test_hotbar_keys_work_during_play_and_inventory_only() -> void:
+	main.set_process(false)
+	for slot in range(4):
+		main.inventory_manager.add_item("healing_potion", 1)
+		check(main.hotbar_ui.assign_item(slot, "healing_potion")["ok"], "assign shortcut %d" % (slot + 1))
+	main.player.take_damage(95)
+	var chest: TreasureChest = main.get_treasure_chests()[0]
+	main.chest_loot_ui.open_chest(chest)
+	_press_hotbar_key(KEY_1)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 4, "chest blocks hotbar keys")
+	main.chest_loot_ui.close_chest()
+	main.result_popup.show_result(false, "test", 42)
+	_press_hotbar_key(KEY_1)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 4, "result blocks hotbar keys")
+	main.result_popup.hide_result()
+	_press_hotbar_key(KEY_1)
+	_press_hotbar_key(KEY_2)
+	check_eq(main.inventory_manager.get_item_count("healing_potion"), 2, "shortcuts consume during play")
+	check_eq(main.player.get_current_hp(), 75, "shortcuts heal immediately during play")
+	check(main.inventory_ui.open_inventory(), "inventory opens")
+	_press_hotbar_key(KEY_3)
+	_press_hotbar_key(KEY_4)
+	check_eq(main.inventory_manager.get_deferred_effect_count(), 2, "shortcuts still queue while inventory is open")
+	check_eq(main.player.get_current_hp(), 75, "queued shortcuts wait for inventory close")
+	main.inventory_ui.close_inventory()
+	check_eq(main.player.get_current_hp(), 100, "closing inventory applies queued shortcut healing")
+	check(main.start_run_with_seed(43)["ok"], "start another run")
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "", "new run clears hotbar assignments")
+
+
+func _observe_projectiles() -> Array:
+	var shots: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		shots.append({"tick": main.current_tick, "position": projectile.position,
+			"player_position": main.player.position, "hp": main.player.get_current_hp()})
+	)
+	return shots
+
+
+func _observe_inventory_health() -> Array:
+	var changes: Array = []
+	main.player.health_changed.connect(func(hp: int, max_hp: int) -> void:
+		if main.current_floor == 1:
+			changes.append([hp, max_hp])
+	)
+	return changes
+
+
+func _reload_main(auto_start: bool) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	main.queue_free()
+	await tree.process_frame
+	main = MainScene.instantiate() as Main
+	main.auto_start_run = auto_start
+	main.records_dir = records_dir
+	tree.root.add_child(main)
+	main.set_process(false)
+
+
+func _prepare_inventory_replay(_seed: int, _dungeon: Dictionary) -> void:
+	main.inventory_manager.add_item("healing_potion", 5)
+	main.inventory_manager.add_item("vital_helm")
+	main.inventory_manager.add_item("vital_armor")
+	main.player.take_damage(90)
+
+
+func _take_stairs_for_inventory_replay(floor_one: Dictionary = {}) -> void:
+	main._open_staircase()
+	main._descend_pending = true
+	if not floor_one.is_empty():
+		main.run_manager.floor_started.connect(func(_floor: int, _seed: int, _dungeon: Dictionary):
+			check_eq(main.player.get_max_hp(), floor_one["max_hp"], "first-floor equipment applies before stairs")
+		, CONNECT_ONE_SHOT)
+	main.advance_fixed_tick()
+	check_eq(main.current_floor, 2, "fixed tick takes the stairs to floor two")
+	if not floor_one.is_empty():
+		check_eq(main.inventory_manager.get_items(), floor_one["items"], "first-floor inventory is replayed")
+	main.player._current_hp = 55
+	main.player._invulnerability_timer = 0.0
+
+
+func _finish_inventory_replay(live: bool, expected: Dictionary = {}) -> void:
+	main.player.projectile_fired.connect(func(_projectile: Node, _direction: Vector2i) -> void:
+		if not expected.is_empty():
+			check_eq(_inventory_snapshot(), expected, "inventory actions apply before the recorded attack")
+		main.player.take_damage(200)
+	, CONNECT_ONE_SHOT)
+	if live:
+		main.set_tick_input(Vector2i.ZERO, true)
+	main.advance_fixed_tick()
+	check_eq(main.player.get_current_hp(), 0, "fixture damage ends both runs through Player death")
+
+
+func _inventory_snapshot() -> Dictionary:
+	return {
+		"hp": main.player.get_current_hp(),
+		"max_hp": main.player.get_max_hp(),
+		"items": main.inventory_manager.get_items(),
+		"equipment": main.equipment_manager.get_equipment(),
+		"hotbar": main.hotbar_ui.get_slot_item_id(0),
+	}
+
+
+func _press_hotbar_key(key: Key) -> void:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = key
+	main.get_viewport().push_input(event)
+
+
 func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:
 	var boss_cell: Vector2i = main.boss.get_cell()
 	var adjacent: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
@@ -116,6 +451,10 @@ func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:
 	check_eq(replay_30_final["boss_cell"], original_final["boss_cell"], "30 FPS replay Boss position matches original")
 	check_eq(replay_30_final["won"], original_result["won"], "30 FPS replay result matches original")
 	check_eq(replay_30_final["reason"], original_result["reason"], "30 FPS replay reason matches original")
+	check(is_equal_approx(
+		replay_30_final["play_time"],
+		original_final["play_time"]
+	), "30 FPS replay final play time matches live fixed-tick play time")
 
 	var replay_irregular: Dictionary = main.replay_last_run()
 	check(replay_irregular.get("ok", false), "irregular replay should start")
@@ -139,6 +478,10 @@ func test_fixed_tick_replay_matches_intermediate_and_final_state() -> void:
 	check_eq(irregular_final["boss_cell"], original_final["boss_cell"], "irregular replay Boss position matches original")
 	check_eq(irregular_final["won"], original_result["won"], "irregular replay result matches original")
 	check_eq(irregular_final["reason"], original_result["reason"], "irregular replay reason matches original")
+	check(is_equal_approx(
+		irregular_final["play_time"],
+		original_final["play_time"]
+	), "Irregular replay final play time matches live fixed-tick play time")
 
 
 func test_watch_replay_button_label() -> void:
@@ -146,6 +489,72 @@ func test_watch_replay_button_label() -> void:
 		"PanelContainer/VBoxContainer/Buttons/ReplayButton"
 	)
 	check_eq(replay_button.text, "Watch Replay", "result popup names the replay action")
+
+
+func test_dash_aim_set_tick_input_is_recorded_and_consumed_once() -> void:
+	var start_cell: Vector2i = main.player.cell
+	main.set_tick_input(
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i(1, 1)
+	)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var tick_input: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index]
+	check_eq(tick_input["move"], {"x": 1, "y": 0}, "movement is recorded")
+	check_eq(tick_input["dash"], true, "Dash is recorded")
+	check_eq(tick_input["aim"], {"x": 1, "y": 1}, "Aim is recorded")
+	check(main.player.cell != start_cell, "Dash or movement should advance the Player")
+
+	var cell_after_dash: Vector2i = main.player.cell
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.ZERO)
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check_eq(main.player.cell, cell_after_dash, "cleared Dash edge is not replayed")
+
+
+func test_legacy_replay_inputs_get_neutral_dash_and_aim() -> void:
+	main.set_replay_input_sequence([
+		{
+			"move": {"x": 0, "y": 0},
+			"attack": false,
+		}
+	])
+	main.advance_fixed_tick()
+	var replay_tick_index: int = maxi(main.tick_counter - 1, 0)
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index]["move"], {"x": 0, "y": 0},
+		"legacy replay movement injects safely")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("dash", false), false,
+		"legacy replay default Dash is false")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("aim", {"x": 0, "y": 0}),
+		{"x": 0, "y": 0}, "legacy replay default Aim is neutral")
+
+
+func test_recorded_dash_aim_replay_matches_live_fixed_tick_state() -> void:
+	main.clear_tick_input()
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var recorded: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index].duplicate(true)
+	var live_cell: Vector2i = main.player.cell
+	var live_aim: Vector2i = main.player.get_aim_direction()
+
+	main.clear_tick_input()
+	main.player.setup(main.dungeon_grid)
+	main.tick_counter = 0
+	main.current_tick = 0
+	main.set_replay_input_sequence([recorded])
+	main.advance_fixed_tick()
+
+	check_eq(main.player.cell, live_cell,
+		"replay Dash/Aim reproduce the live fixed-tick Player cell")
+	check_eq(main.player.get_aim_direction(), live_aim,
+		"replay Aim reproduces the live fixed-tick Aim")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["dash"], true,
+		"replay tick preserves recorded Dash")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["aim"], {"x": 1, "y": 0},
+		"replay tick preserves recorded Aim")
 
 
 func _advance_original(target: Main, checkpoints: Array[int], snapshots: Dictionary) -> void:
@@ -185,6 +594,14 @@ func _assert_combat_checkpoint(original: Dictionary, replay_snapshot: Dictionary
 	check_eq(replay_snapshot["position"], original["position"], "Replay Player position at tick %d" % tick)
 	check_eq(replay_snapshot["boss_hp"], original["boss_hp"], "Replay Boss HP at tick %d" % tick)
 	check_eq(replay_snapshot["boss_cell"], original["boss_cell"], "Replay Boss position at tick %d" % tick)
+	check(is_equal_approx(
+		original["play_time"],
+		original["tick"] * Main.FIXED_TICK_SECONDS
+	), "Live snapshot play time is derived from fixed tick count")
+	check(is_equal_approx(
+		replay_snapshot["play_time"],
+		replay_snapshot["tick"] * Main.FIXED_TICK_SECONDS
+	), "Replay snapshot play time is derived from fixed tick count")
 
 
 func _find_adjacent_walkable(grid: DungeonGrid, center: Vector2i) -> Vector2i:
@@ -226,6 +643,7 @@ func _snapshot(target: Main) -> Dictionary:
 		"cell": target.player.cell,
 		"position": target.player.position,
 		"tick": target.tick_counter,
+		"play_time": target.play_time_seconds,
 		"boss_hp": boss_hp,
 		"boss_cell": boss_cell,
 		"won": won,

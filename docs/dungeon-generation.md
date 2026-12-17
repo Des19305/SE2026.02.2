@@ -1,14 +1,15 @@
 # Dungeon Generation — Implementation Notes
 
-Owner: Nguyễn Thanh Hùng (Issue #4). Status as of commit `e6bf4d7` on `feature/run-record` (PR #6).
+Owner (Issue #4) — Nguyễn Thanh Hùng.
 
-This document explains what the generator does today, how other modules should call it, and what is still open. The agreed contract itself lives in `architecture.md` §5–§7.2; this file only describes the implementation and must not contradict it.
+Sections 1–5 cover the BSP generator and its shared interfaces. Section 9 describes the room-grid generator used by the default game. The shared contracts are in `architecture.md` §§5–7.3.
 
 ## 1. Files
 
 | File | Purpose |
 |---|---|
 | `procedural-dungeon/scripts/generation/dungeon_generator.gd` | Generator and validator. Pure data, no nodes or scenes. |
+| `procedural-dungeon/scripts/generation/room_grid_generator.gd` | Room-grid generator and validator with shared-wall or walled-corridor layouts. |
 | `procedural-dungeon/scripts/generation/seed_utils.gd` | Creating a new seed, reading a seed typed by a player, seed text for the HUD and for bug reports. |
 | `procedural-dungeon/tests/test_dungeon_generator.gd` | Generator and validator tests. |
 | `procedural-dungeon/tests/test_seed_utils.gd` | Seed utility tests. |
@@ -77,8 +78,6 @@ Always checked:
 
 Only checked when `config` is passed: the config itself is valid, the grid size matches it, the room count is within `min_rooms..max_rooms`, and each room side is within `min_room_size..max_room_size`.
 
-The optional `config` parameter is an addition to the §7.2 signature. Existing calls with one argument still work.
-
 ## 3. Determinism and retries
 
 - Every random choice comes from a `RandomNumberGenerator` created for the attempt. Nothing uses the global `randi()` / `randf()`.
@@ -114,11 +113,11 @@ hud_seed_label.text = "Seed: " + SeedUtils.format_seed(seed_value)
 print(SeedUtils.seed_report(seed_value, config))  # for bug reports
 ```
 
-`RunConfigValidator` still only rejects negative seeds. Rejecting seeds above `MAX_SEED` there too is a small change for the Run Management owner.
+`Main.start_run_with_seed()` uses `SeedUtils.is_valid_seed()` to check an explicit seed and generates a new seed for a negative value. The lower-level `RunConfigValidator` rejects negative seeds.
 
 ## 4. `GENERATOR_VERSION` — when to change it
 
-`GENERATOR_VERSION` (currently `1`) identifies the algorithm. Increase it whenever a change can give a different layout for an existing seed and config. Examples: changing the BSP split rule, the room placement, the corridor shape, or the number or order of RNG calls.
+Each generator exposes `GENERATOR_VERSION` (currently `1` for both). Increase the affected generator's version when a previously supported seed and config can produce a different layout. The run record stores the selected version as `generation_version`, and replay requires an exact match.
 
 `test_known_seed_layout_is_unchanged` pins the layout of seed `12345` with the default config (room count, start, boss and a hash of `tiles`). If that test fails after your change, either the change was accidental (fix it), or it is intended. In the second case, bump `GENERATOR_VERSION`, update the pinned values, and say so in the PR, because saved seeds will no longer replay to the same map.
 
@@ -140,19 +139,19 @@ var grid_result := DungeonGrid.from_dungeon(dungeon)  # Player/Render module (PR
 - For `DungeonGrid` (PR #7): `tiles[y][x]` is confirmed as the convention, and tiles are always `int` `0`/`1`.
 - Do not modify the returned dictionary in place if other code still uses it. Make a copy first, as `DungeonGrid` does.
 
-## 6. Configs and measured results
+## 6. BSP test configurations and benchmarks
 
 | Config | Use | Seeds tested | Result |
 |---|---|---|---|
-| 50 × 50, 8–12 rooms, room side 5–10 | Default (`architecture.md` §5.2) | 1000 | All generated on the first attempt, no room overlap |
-| 30 × 30, 2–4 rooms, room side 3–6 | Debug (used in tests; not yet agreed) | 100 | All valid |
+| 50 × 50, 8–12 rooms, room side 5–10 | Medium BSP benchmark preset | 1000 | All generated on the first attempt, no room overlap |
+| 30 × 30, 2–4 rooms, room side 3–6 | Debug configuration used in tests | 100 | All valid |
 | 30 × 30, 8–12 rooms, room side 5–10 | Debug with default room counts | 100 | None generated: BSP fits only about 4 rooms at this size |
 
 On 2026-11-05, commit `4f92e44` averaged 1.0 ms with a P95 of 1.2 ms across 1,000 seeds with the default config (Godot 4.7.2, Windows 11). These historical measurements predate the additional validation checks in `e6bf4d7`.
 
 ### Benchmark
 
-The headless BSP benchmark measures timing, memory deltas, retries, and validation across three size presets. See the [benchmark guide and results](benchmark.md).
+The headless benchmark measures timing, memory deltas, retries, and validity across three presets per generator. The small room-grid preset generates all three floors of `Main.DEFAULT_RUN_CONFIG` for each seed. [Benchmark guide and results](benchmark.md)
 
 On 2026-11-29, the previous benchmark measured seeds 1–1,000 with the medium config and generator version 1. The first run averaged 1.254 ms with a P95 of 1.494 ms, and a second run averaged 1.236 ms with a P95 of 1.479 ms. All seeds in the first run succeeded on their first attempt. The runs used Godot 4.7.2-stable (official, ed1daf0bf) on Windows with an Intel Core i5-11400H @ 2.70GHz (12 logical cores).
 
@@ -170,15 +169,9 @@ The checks were confirmed to catch real faults: disabling `check_config()` or th
 
 The current `.github/workflows/ci.yml` validates the Godot project in `procedural-dungeon/` and runs the shared automated test suite with `godot --headless --path . -s res://tests/run_tests.gd`. The runner automatically discovers `test_*.gd` scripts in `procedural-dungeon/tests/`, including Dungeon Generation and Run Management tests, and exits nonzero on failures or unexpected script errors. CI runs the separate benchmark after the suite and uploads its log and JSON report.
 
-## 8. Open items
+## 8. Run records
 
-| Item | Needs |
-|---|---|
-| Accept the optional `config` parameter of `validate_dungeon` | Agreement from Long (shared API) |
-| Agree on a debug config for 30 × 30 | Team decision; tests currently use 2–4 rooms, side 3–6 |
-| Merge `tests/run_tests.gd` with the runner in PR #7 | Agreement with Duy (both PRs add this file) |
-| Use `SeedUtils` when a game starts (random seed or typed seed) and show `format_seed()` on the HUD | Hùng (seed utilities) / Long (Inventory/Equipment UI and HUD integration) |
-| Run record retention is finalized at 70 days (`RECORD_RETENTION_DAYS = 70`) | Nguyễn Thanh Hùng (Run Management Backend owner) |
+`RunManager` saves the seed, effective config, generation version and input timeline in `user://runs/`. Completed records loaded from `last_run.json` can start a replay. `RunRecordRepository` restores whole JSON numbers to integers before replay validation. When a new run is saved, the repository prunes individual records past their 70-day expiration.
 
 ## 9. Room-grid layout (`room_grid_generator.gd`)
 
@@ -191,8 +184,8 @@ the config, so replay works for both layouts.
 ### Algorithm
 
 1. The floor is a `grid_cols x grid_rows` grid of slots. Every room has the same
-   interior size `room_width x room_height`; neighbouring slots share one wall
-   tile, so `width = grid_cols * (room_width + 1) + 1` (same for height).
+   interior size `room_width x room_height`. In shared-wall mode,
+   `width = grid_cols * (room_width + 1) + 1` (same formula for height).
 2. Target room count = `rng.randi_range(min_rooms, max_rooms)`.
 3. Start slot = grid centre. Queue expansion: for each slot, try its neighbours
    in the fixed order up, right, down, left. A neighbour is added when it is in
@@ -201,8 +194,8 @@ the config, so replay works for both layouts.
    empties, expansion restarts from every room (at most 64 passes).
 4. Dead ends = rooms other than the start with exactly one neighbour. At least
    two are needed (boss + treasure), otherwise the attempt fails.
-5. Boss room = dead end with the largest BFS room distance from the start
-   (ties: lowest index).
+5. The boss room is the dead end with the largest BFS room distance from the start.
+   Ties go to the lowest index. The attempt fails if the distance is below `min_boss_distance`.
 6. Without `corridor_length` (or 0): each pair of neighbouring rooms gets one
    door, a FLOOR tile in the middle of the shared wall, and there are no
    corridors. With `corridor_length` = L > 0 every room has its own wall ring,
@@ -224,10 +217,16 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `layout` | `"room_grid"` | must be `"room_grid"` |
 | `grid_cols`, `grid_rows` | 5, 5 | >= 3 (run validator: <= 15) |
 | `room_width`, `room_height` | 13, 9 | >= 3 (run validator: 5..25) |
-| `min_rooms`, `max_rooms` | 4, 5 | `3 <= min <= max <= grid_cols * grid_rows` |
+| `min_rooms`, `max_rooms` | 7, 9 | `3 <= min <= max <= grid_cols * grid_rows` |
+| `min_boss_distance` | 3 | optional, `0..min_rooms - 1`, missing = 0 |
 | `corridor_length` | 4 | optional, 0..12; 0 / missing = shared walls |
 | `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
+| `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
+
+The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively, on the same 91 × 71 tile grid. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
+
+Room-grid stays at version `1`. The new room counts are part of the saved config. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively. Corridor carving uses the same room graph and draws zero additional random numbers.
 
 ### Result
 
@@ -241,8 +240,8 @@ doors also have `room`, the room whose wall they are in), `corridors`
 
 `validate_dungeon()` runs the BSP validity rules (tiles, rooms in bounds and
 non-overlapping, full connectivity) plus: room count, one slot per room, doors
-only between adjacent rooms, start and boss in different rooms, boss room is a
-dead end.
+only between adjacent rooms, start and boss in different rooms, and a dead-end
+boss room at least `min_boss_distance` steps from the start.
 
 ### Room logic on top of the layout (`scripts/rooms/`)
 
@@ -264,17 +263,8 @@ dead end.
   coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
   next to a door or on the room centre; does not block movement.
 
-The default floor has 7-9 rooms (start, treasure, boss and 4-6 combat rooms)
-on a 5x5 slot grid, so one run lasts a few minutes. The optional config key
-`min_boss_distance` (default config: 3) makes the generator retry until the boss
-room is at least that many room steps from the start room; leaving it out (or 0)
-keeps the old behaviour, so stored run records still replay the same floor. The camera opens on the whole
-floor, zooms out over neighbouring rooms in a doorway, zooms into a room when
-the player enters it, and shows the whole floor while Tab is held.
+The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held.
 
 ### Tests
 
-`tests/test_room_grid_generator.gd` (determinism, config, pinned seed 12345,
-1000-seed property test), `tests/test_room_types.gd` (1000 seeds on each
-layout), `tests/test_room_controller.gd` (locking, clearing, no relock),
-`tests/test_room_decor.gd` (determinism, placement rules over 300 seeds).
+`tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, and corridor walls and doors. Additional suites cover room types, door locking and decoration placement.
