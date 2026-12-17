@@ -19,8 +19,9 @@ const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
-## Chest actions kept in a record's "actions" list (see record_action).
-const ACTION_TYPES := ["take", "offer", "take_all"]
+## UI actions kept in a record's "actions" list (see record_action).
+const ACTION_USE_HEALING_POTION := "use_healing_potion"
+const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 ## Same value as the generator, so a run record always names the algorithm
 ## that produced its layout (review on PR #6: one source for the version).
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
@@ -205,7 +206,7 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			if absi(aim_x) > 1 or absi(aim_y) > 1:
 				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be in range -1..1" % tick}
 
-	# "actions" is optional: records made before it existed have no chest actions.
+	# "actions" is optional for older records.
 	var actions: Variant = record.get("actions", [])
 	if not (actions is Array):
 		return {"ok": false, "error": "Invalid replay record: actions must be an array"}
@@ -216,21 +217,21 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 	return {"ok": true, "error": ""}
 
 
-## Records a UI action that changes the run outside the per-tick input (taking
-## from a chest while the game is paused). [param action] keys: "type" (one of
-## ACTION_TYPES), "chest" (the chest's room index) and "index" (slot, -1 for
-## take_all). Replay applies it at the start of [param tick], before that tick's
-## input. Returns false and changes nothing when no run is in progress or the
-## action is malformed.
+## Records a UI action outside the per-tick input. Replay applies it at the
+## start of [param tick]. Chest actions carry "chest" (room) and "index" (slot).
+## Potion actions carry "healed", since deferred use can spend a potion at full HP.
 func record_action(tick: int, action: Dictionary) -> bool:
 	if current_run.is_empty() or tick < 0:
 		return false
 	var normalized := {
 		"tick": tick,
 		"type": str(action.get("type", "")),
-		"chest": int(action.get("chest", -1)),
-		"index": int(action.get("index", -1)),
 	}
+	if normalized["type"] == ACTION_USE_HEALING_POTION:
+		normalized["healed"] = action.get("healed")
+	else:
+		normalized["chest"] = int(action.get("chest", -1))
+		normalized["index"] = int(action.get("index", -1))
 	if not _is_valid_action(normalized, -1):
 		return false
 	var actions: Array = current_run.get("actions", []).duplicate(true)
@@ -247,17 +248,17 @@ func get_replay_actions() -> Array:
 
 ## [param tick_count] -1 skips the upper bound (run still in progress).
 static func _is_valid_action(action: Variant, tick_count: int) -> bool:
-	if not (action is Dictionary):
+	if not (action is Dictionary) or not _is_whole_number(action.get("tick")):
 		return false
-	if not ACTION_TYPES.has(str(action.get("type", ""))):
-		return false
-	for key in ["tick", "chest", "index"]:
-		if not _is_whole_number(action.get(key)):
-			return false
 	var tick := int(action["tick"])
 	if tick < 0 or (tick_count >= 0 and tick >= tick_count):
 		return false
-	return int(action["chest"]) >= 0 and int(action["index"]) >= -1
+	var action_type := str(action.get("type", ""))
+	if action_type == ACTION_USE_HEALING_POTION:
+		return action.get("healed") is bool
+	return CHEST_ACTION_TYPES.has(action_type) \
+		and _is_whole_number(action.get("chest")) and int(action["chest"]) >= 0 \
+		and _is_whole_number(action.get("index")) and int(action["index"]) >= -1
 
 
 ## JSON loads every number as float, so 3.0 counts as a whole number too.

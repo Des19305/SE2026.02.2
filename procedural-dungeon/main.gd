@@ -291,8 +291,13 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	room_reward_manager.potion_pickup_blocked.connect(_on_potion_pickup_blocked)
+	room_reward_manager.is_cell_visible = dungeon_renderer.is_cell_visible_in_fog
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
 	room_reward_manager.inventory_manager = inventory_manager
+	inventory_manager.item_used.connect(_on_item_used)
+	inventory_manager.deferred_effect_applied.connect(_on_deferred_item_resolved)
+	inventory_manager.deferred_effect_failed.connect(_on_deferred_item_resolved)
 	var reward_layer := CanvasLayer.new()
 	reward_layer.name = "RewardStatusUI"
 	add_child(reward_layer)
@@ -382,9 +387,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_reward_collected(kind: int, _amount: int) -> void:
+	var reward := RoomRewardManagerScript.RoomReward
 	if sound_manager != null:
-		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
-		sound_manager.play("heal" if heals else "coin")
+		sound_manager.play("heal" if kind == reward.Kind.HEART else "coin")
+	if kind == reward.Kind.POTION and is_instance_valid(hud):
+		var definition: ItemData = item_database.get_item_definition(TreasureLootScript.HEALING_POTION_ID)["definition"]
+		hud.show_loot_status("Picked up %s" % definition.name)
+
+
+func _on_potion_pickup_blocked() -> void:
+	if is_instance_valid(hud):
+		hud.show_loot_status("Inventory full")
 
 
 func _process(delta: float) -> void:
@@ -859,8 +872,7 @@ func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
 
 
 ## Hits the crate at [param cell]. Returns true when there was a crate.
-## Pillars and walls ignore hits. A crate that breaks frees its cell and drops
-## the loot rolled for it when the floor was built.
+## Pillars and walls ignore hits. A broken crate frees its cell and drops loot.
 func damage_obstacle(cell: Vector2i) -> bool:
 	var entry: Variant = _obstacle_at.get(cell)
 	if entry == null or entry["kind"] != RoomObstaclesScript.Kind.CRATE:
@@ -873,8 +885,10 @@ func damage_obstacle(cell: Vector2i) -> bool:
 		_obstacle_at.erase(cell)
 		if dungeon_grid != null:
 			dungeon_grid.set_cell_solid(cell, false)
-		if room_reward_manager != null and not entry["loot"].is_empty():
-			room_reward_manager.drop_loot(cell, entry["loot"])
+		if room_reward_manager != null:
+			room_reward_manager.try_drop_potion(cell, RoomRewardManagerScript.RoomReward.CRATE_POTION_CHANCE)
+			if not entry["loot"].is_empty():
+				room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
 	return true
@@ -1181,6 +1195,8 @@ func _on_boss_died(_source: Node) -> void:
 		if hud != null and hud.has_method("hide_boss_health_bar"):
 			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
+			if room_reward_manager != null:
+				room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
 			_pending_defeated_boss = boss
@@ -2139,6 +2155,8 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 		_combat_targets_by_cell.erase(current_cell)
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
+	if target is Enemy and room_reward_manager != null:
+		room_reward_manager.try_drop_potion(current_cell, RoomRewardManagerScript.RoomReward.ENEMY_POTION_CHANCE)
 	_remove_from_combat_group(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:
@@ -2371,10 +2389,32 @@ func _on_chest_action_done(action: Dictionary) -> void:
 	run_manager.record_action(current_tick, action)
 
 
+func _on_item_used(item_id: String, result: Dictionary) -> void:
+	if result.get("consumed", false) and not result.get("queued", false):
+		_record_potion_use(item_id, result.get("ok", false))
+
+
+func _on_deferred_item_resolved(_request_id: int, item_id: String, result: Dictionary) -> void:
+	_record_potion_use(item_id, result["ok"])
+
+
+func _record_potion_use(item_id: String, healed: bool) -> void:
+	if not _replay_mode and item_id == TreasureLootScript.HEALING_POTION_ID:
+		run_manager.record_action(current_tick, {
+			"type": RunManagerScript.ACTION_USE_HEALING_POTION, "healed": healed,
+		})
+
+
 func _apply_replay_actions(tick: int) -> void:
 	for action in _replay_actions:
 		if action is Dictionary and int(action.get("tick", -1)) == tick:
-			apply_chest_action(action)
+			if action["type"] == RunManagerScript.ACTION_USE_HEALING_POTION:
+				if action["healed"]:
+					inventory_manager.use_item(TreasureLootScript.HEALING_POTION_ID, player)
+				else:
+					inventory_manager.remove_item(TreasureLootScript.HEALING_POTION_ID, 1)
+			else:
+				apply_chest_action(action)
 
 
 ## Repeats a recorded chest action on the chest model, without opening the UI.

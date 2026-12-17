@@ -1,5 +1,5 @@
 extends RefCounted
-## Decoration layout for rooms (visual only: skulls, flasks, bombs...).
+## Decoration layout for rooms (visual only: skulls and bombs).
 ## Spikes are real traps now (SpikeTraps), so decor never draws harmless ones.
 ##
 ## Pure function of the dungeon, the room types and the run seed. It uses its own
@@ -17,27 +17,12 @@ const DECOR_RNG_SALT := 3_571_000
 ## Sprite pixel regions in 0x72_DungeonTilesetII_v1.7.png.
 const BOMBS: Array[Rect2] = [Atlas.BOMB]
 const SKULLS: Array[Rect2] = [Atlas.SKULL]
-const FLASKS: Array[Rect2] = [
-	Atlas.FLASK_RED,
-	Atlas.FLASK_BLUE,
-	Atlas.FLASK_GREEN,
-	Atlas.FLASK_YELLOW,
-]
-const TREASURE_PROPS: Array[Rect2] = [
-	Atlas.FLASK_BIG_RED,
-	Atlas.FLASK_BIG_BLUE,
-	Atlas.FLASK_BIG_YELLOW,
-]
-const BOSS_EDGE: Array[Rect2] = [
-	Atlas.SKULL,
-	Atlas.BOMB,
-]
 
 ## Per room type: sprites along the walls ("edge") and anywhere ("floor"),
 ## each with an inclusive [min, max] count.
 const STYLE := {
 	RoomTypes.Type.START: {
-		"edge": FLASKS, "edge_count": [2, 3],
+		"edge": BOMBS, "edge_count": [2, 3],
 		"floor": SKULLS, "floor_count": [1, 2],
 	},
 	RoomTypes.Type.COMBAT: {
@@ -45,11 +30,11 @@ const STYLE := {
 		"floor": SKULLS, "floor_count": [3, 5],
 	},
 	RoomTypes.Type.TREASURE: {
-		"edge": TREASURE_PROPS, "edge_count": [4, 6],
-		"floor": FLASKS, "floor_count": [1, 2],
+		"edge": SKULLS + BOMBS, "edge_count": [4, 6],
+		"floor": SKULLS, "floor_count": [1, 2],
 	},
 	RoomTypes.Type.BOSS: {
-		"edge": BOSS_EDGE, "edge_count": [4, 6],
+		"edge": SKULLS + BOMBS, "edge_count": [4, 6],
 		"floor": SKULLS, "floor_count": [5, 7],
 	},
 }
