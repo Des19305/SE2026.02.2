@@ -1,4 +1,4 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scenes/hud/hud.gd" id="1_hud"]
 
@@ -12,6 +12,36 @@ expand_margin_left = 8.0
 expand_margin_top = 8.0
 expand_margin_right = 8.0
 expand_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_hud"]
+bg_color = Color(0.06, 0.07, 0.09, 0.8)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.24, 0.28, 0.36, 0.85)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+expand_margin_left = 10.0
+expand_margin_top = 8.0
+expand_margin_right = 10.0
+expand_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_bar_bg"]
+bg_color = Color(0.14, 0.14, 0.18, 0.95)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_player_bar_fill"]
+bg_color = Color(0.26, 0.75, 0.41, 1.0)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_boss_bar_bg"]
 bg_color = Color(0.14, 0.14, 0.18, 0.9)
@@ -27,49 +57,246 @@ corner_radius_top_right = 4
 corner_radius_bottom_right = 4
 corner_radius_bottom_left = 4
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_tooltip"]
+bg_color = Color(0.08, 0.09, 0.13, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.36, 0.42, 0.54, 0.95)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 8.0
+content_margin_top = 4.0
+content_margin_right = 8.0
+content_margin_bottom = 4.0
+
 [node name="HUD" type="CanvasLayer" unique_id=1791590247]
 script = ExtResource("1_hud")
 
 [node name="MarginContainer" type="MarginContainer" parent="." unique_id=908675430]
-offset_left = 20.0
-offset_top = 18.0
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 216.0
+offset_bottom = 120.0
+size_flags_horizontal = 0
+size_flags_vertical = 0
 mouse_filter = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
 
 [node name="Background" type="Panel" parent="MarginContainer"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_hud")
+theme_override_styles/panel = SubResource("StyleBoxFlat_player_hud")
 
 [node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=337312932]
 layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 0
 mouse_filter = 2
+theme_override_constants/separation = 4
 
-[node name="HPLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=111126334]
+[node name="HPRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
-text = "HP: 100 / 100"
+mouse_filter = 2
+theme_override_constants/separation = 6
 
-[node name="SpeedSeedLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+[node name="HeartIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/HPRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
 layout_mode = 2
-text = "Speed: 100% | Seed: —"
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
 
-[node name="BagGearLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+[node name="HPLabel" type="Label" parent="MarginContainer/VBoxContainer/HPRow" unique_id=111126334]
 layout_mode = 2
-text = "Bag: 0/12 | Gear: 0"
+mouse_filter = 2
+text = "100 / 100"
+
+[node name="HPBar" type="ProgressBar" parent="MarginContainer/VBoxContainer/HPRow"]
+custom_minimum_size = Vector2(100, 12)
+layout_mode = 2
+size_flags_horizontal = 0
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/background = SubResource("StyleBoxFlat_player_bar_bg")
+theme_override_styles/fill = SubResource("StyleBoxFlat_player_bar_fill")
+value = 100.0
+show_percentage = false
+
+[node name="CoinsSpeedRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="CoinGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="CoinIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="CoinsLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.98, 0.84, 0.32, 1.0)
+text = "0"
+
+[node name="SpeedGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="SpeedIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "100%"
+
+[node name="BagGearRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="BagGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="BagIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="BagLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "0/12"
+
+[node name="GearGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="ArmorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="HelmIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="GearLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = "0"
+
+[node name="FloorSeedRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="FloorGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="FloorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="FloorLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+layout_mode = 2
+mouse_filter = 2
+text = ""
+
+[node name="SeedLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
+layout_mode = 2
+mouse_filter = 2
+text = "Seed: —"
+
+[node name="BuffsRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="BuffIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BuffsRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+stretch_mode = 5
+
+[node name="BuffsLabel" type="Label" parent="MarginContainer/VBoxContainer/BuffsRow"]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.56, 0.88, 0.72, 1.0)
+text = ""
+autowrap_mode = 3
 
 [node name="AttackLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1987587848]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="PromptLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="LootLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
 visible = false
+layout_mode = 2
+mouse_filter = 2
 text = ""
+autowrap_mode = 3
 
 [node name="BossHealthBanner" type="MarginContainer" parent="."]
 visible = false
@@ -112,3 +339,17 @@ layout_mode = 2
 mouse_filter = 2
 text = "100 / 100"
 horizontal_alignment = 1
+
+[node name="IconTooltip" type="PanelContainer" parent="."]
+visible = false
+z_index = 100
+offset_right = 40.0
+offset_bottom = 28.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_tooltip")
+
+[node name="TooltipLabel" type="Label" parent="IconTooltip"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.94, 0.98, 1.0)
+text = ""

@@ -293,6 +293,8 @@ func _ready() -> void:
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
 	room_reward_manager.inventory_manager = inventory_manager
+	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
+		hud.bind_reward_manager(room_reward_manager)
 	var reward_layer := CanvasLayer.new()
 	reward_layer.name = "RewardStatusUI"
 	add_child(reward_layer)
