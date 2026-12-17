@@ -36,6 +36,7 @@ const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
 const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
+const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
 const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
@@ -73,6 +74,7 @@ var inventory_ui
 var hotbar_ui
 var result_popup
 var chest_loot_ui
+var pause_menu
 var settings_ui: SettingsUIScript
 var ui_layer: CanvasLayer
 var minimap: MinimapScript
@@ -325,6 +327,16 @@ func _ready() -> void:
 	result_popup.retry_save_requested.connect(_save_pending_run_result)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
 
+	var pause_menu_layer := CanvasLayer.new()
+	pause_menu_layer.name = "PauseMenuUILayer"
+	pause_menu_layer.layer = 16
+	add_child(pause_menu_layer)
+	pause_menu = PauseMenuScene.instantiate()
+	pause_menu_layer.add_child(pause_menu)
+	pause_menu.continue_requested.connect(_on_pause_continue_requested)
+	pause_menu.replay_requested.connect(_on_pause_replay_requested)
+	pause_menu.back_to_menu_requested.connect(_on_pause_back_to_menu_requested)
+
 	var settings_layer := CanvasLayer.new()
 	settings_layer.name = "SettingsUILayer"
 	settings_layer.layer = 14
@@ -428,9 +440,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 			return
-		if is_instance_valid(settings_ui):
+		if is_instance_valid(result_popup) and result_popup.visible:
+			return
+		if is_instance_valid(pause_menu) and pause_menu.is_pause_open():
 			get_viewport().set_input_as_handled()
-			settings_ui.toggle_panel()
+			pause_menu.close_pause()
+			return
+		if is_instance_valid(settings_ui):
+			if settings_ui.is_panel_open():
+				get_viewport().set_input_as_handled()
+				settings_ui.close_panel()
+				return
+		if _replay_mode:
+			return
+		open_pause_menu()
+		get_viewport().set_input_as_handled()
 		return
 	if key_event.keycode == KEY_E:
 		if inventory_ui == null:
@@ -479,6 +503,9 @@ func _on_potion_pickup_blocked() -> void:
 
 
 func _process(delta: float) -> void:
+	if get_tree().paused:
+		_tick_accumulator = 0.0
+		return
 	_tick_accumulator += maxf(delta, 0.0)
 	var steps_this_frame: int = 0
 	var hit_budget: bool = false
@@ -497,6 +524,8 @@ func _process(delta: float) -> void:
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
 func advance_fixed_tick() -> void:
+	if get_tree().paused:
+		return
 	if not _pending_run_result.is_empty():
 		# Keep the completed input timeline fixed while storage is unavailable.
 		_advance_boss_victory_retry(FIXED_TICK_SECONDS)
@@ -1470,6 +1499,67 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
 	return run_manager.start_new_run(run_seed, config)
+
+
+func open_pause_menu() -> bool:
+	if not is_instance_valid(pause_menu):
+		return false
+	if _replay_mode or not _pending_run_result.is_empty():
+		return false
+	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+		return false
+	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		return false
+	if is_instance_valid(result_popup) and result_popup.visible:
+		return false
+	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
+		return false
+	return pause_menu.open_pause()
+
+
+func close_pause_menu() -> bool:
+	if not is_instance_valid(pause_menu):
+		return false
+	return pause_menu.close_pause()
+
+
+func _on_pause_continue_requested() -> void:
+	close_pause_menu()
+
+
+func _on_pause_replay_requested() -> void:
+	if not is_instance_valid(pause_menu):
+		return
+
+	var replay_seed := get_current_seed()
+	if replay_seed < 0:
+		pause_menu.set_error("No active run to replay")
+		return
+
+	close_pause_menu()
+	var replay_result: Dictionary = start_run_with_seed(replay_seed)
+	if not bool(replay_result.get("ok", false)):
+		open_pause_menu()
+		pause_menu.set_error(str(replay_result.get("error", "Replay failed")))
+
+
+func _on_pause_back_to_menu_requested() -> void:
+	if not is_instance_valid(pause_menu) or run_manager == null:
+		return
+
+	close_pause_menu()
+	var abandon_result: Dictionary = run_manager.abandon_run()
+	if not bool(abandon_result.get("ok", false)):
+		open_pause_menu()
+		pause_menu.set_error(str(abandon_result.get("error", "Could not leave the run")))
+		return
+
+	var change_error: Error = get_tree().change_scene_to_file(
+		"res://scenes/ui/main_menu.tscn"
+	)
+	if change_error != OK:
+		open_pause_menu()
+		pause_menu.set_error("Could not open the Main Menu")
 
 
 ## --- Seed API for the start menu -------------------------------------------
