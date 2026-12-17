@@ -242,7 +242,7 @@ func _ready() -> void:
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
-	player.setup_combat(combat_manager, _get_player_attack_target_at_cell)
+	player.setup_combat(combat_manager, _get_attack_target_at_cell)
 	player.set_target_provider(_get_auto_target_candidates)
 	player.set_target_visibility_checker(_is_target_in_explored_area)
 	player.set_reticle_visibility_checker(dungeon_renderer.is_cell_visible_in_fog)
@@ -926,22 +926,10 @@ func _on_player_projectile_fired(projectile: Node, _direction: Vector2i) -> void
 		projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
 
 
-## Called inside the fixed tick (Projectile.step_tick), so crate damage and
-## crate loot replay exactly. A diagonal shot reports the cell it was heading
-## to; the crate may be one of the two side cells it clipped.
-func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Node) -> void:
-	var candidates: Array[Vector2i] = [hit_cell]
-	var has_origin := is_instance_valid(projectile) and projectile.has_method("get_origin_cell")
-	var origin_cell: Vector2i = projectile.get_origin_cell() if has_origin else Vector2i.ZERO
-	if is_instance_valid(projectile) and "cell" in projectile:
-		var from: Vector2i = projectile.cell
-		candidates.append(Vector2i(hit_cell.x, from.y))
-		candidates.append(Vector2i(from.x, hit_cell.y))
-	for candidate in candidates:
-		if has_origin and not _is_projectile_boundary_passable(origin_cell, candidate):
-			continue
-		if damage_obstacle(candidate):
-			return
+## A projectile reports the actual obstacle tile it crossed on this tick.
+func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Projectile) -> void:
+	if _is_projectile_boundary_passable(projectile.get_origin_cell(), hit_cell):
+		damage_obstacle(hit_cell)
 
 
 ## Hits the crate at [param cell]. Returns true when there was a crate.
@@ -981,12 +969,7 @@ func _is_node_living_occupant(node: Variant) -> bool:
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
 		return true
-	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
-	if _is_node_living_occupant(target):
-		return true
-	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
-		return true
-	return false
+	return _get_attack_target_at_cell(target_cell) != null
 
 
 ## True when the current run uses the room-by-room layout.
@@ -1449,10 +1432,13 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 
 func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
-	if target != null and is_instance_valid(target):
+	if _is_node_living_occupant(target):
 		return target
-	if boss != null and is_instance_valid(boss) and boss.is_alive() and boss.get_cell() == target_cell:
+	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
 		return boss
+	for fighter in _combat_group:
+		if _is_node_living_occupant(fighter) and fighter.get_cell() == target_cell:
+			return fighter
 	return null
 
 
@@ -1460,12 +1446,6 @@ func _is_projectile_boundary_passable(origin_cell: Vector2i, target_cell: Vector
 	if room_controller == null:
 		return true
 	return room_controller.can_projectile_cross_cell(origin_cell, target_cell)
-
-
-func _get_player_attack_target_at_cell(target_cell: Vector2i) -> Node:
-	if player != null and not _is_projectile_boundary_passable(player.cell, target_cell):
-		return null
-	return _get_attack_target_at_cell(target_cell)
 
 
 func _get_auto_target_candidates() -> Array:
@@ -1515,7 +1495,7 @@ func _is_target_in_explored_area(target: Node) -> bool:
 		var prop: Variant = target.get("cell")
 		if prop is Vector2i:
 			target_cell = prop
-	if target_cell == Vector2i(-1, -1):
+	if not dungeon_grid.in_bounds(target_cell):
 		return false
 	var room_index: int = room_controller.room_at(target_cell)
 	return room_index == -1 or room_controller.has_visited_room(room_index)
@@ -1535,6 +1515,8 @@ func get_combat_end_timer() -> float:
 
 func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
+	if player != null and target_cell == player.cell:
 		return true
 	return _get_attack_target_at_cell(target_cell) != null
 
@@ -1570,6 +1552,8 @@ func _spawn_enemy_for_archetype(
 			"error": "cell_already_occupied",
 			"enemy": null,
 		}
+	if room_index != -1 and (room_controller == null or room_controller.room_at(target_cell) != room_index):
+		return {"ok": false, "error": "cell_outside_spawn_room", "enemy": null}
 
 	var enemy := EnemyScript.new()
 	var setup_result: Dictionary = enemy.setup(dungeon_grid, target_cell, initial_hp)
@@ -1609,6 +1593,8 @@ func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
 	if room_index < 0 or room_index >= room_controller.rooms.size():
 		return
 
+	if not enemy is BossScript:
+		enemy.room_bounds = room_controller.get_room_rect(room_index)
 	room_controller.register_enemy(enemy.get_instance_id(), room_index)
 	if not _enemies_by_room.has(room_index):
 		_enemies_by_room[room_index] = []
@@ -1936,14 +1922,13 @@ func _remove_enemy_from_room_tracking(target: Node) -> void:
 				_enemies_by_room[room_index] = room_enemies
 
 
-func _advance_room_wave(room_index: int, target: Node = null) -> void:
+func _advance_room_wave(room_index: int, target_id: int) -> void:
 	if room_controller == null:
 		return
 	if not _wave_states_by_room.has(room_index):
 		return
 
 	var state: Dictionary = _wave_states_by_room[room_index]
-	var target_id: int = target.get_instance_id() if target != null else -1
 	if int(state.get("phase", 0)) == 1:
 		if not state["wave1_ids"].has(target_id):
 			_wave_states_by_room[room_index] = state
@@ -2199,7 +2184,7 @@ func _on_enemy_moved(old_cell: Vector2i, new_cell: Vector2i, enemy: Node) -> voi
 			_combat_targets_by_cell.erase(key)
 	# A charging Rusher can pass through another entity; keep that entity registered.
 	var occupant: Variant = _combat_targets_by_cell.get(new_cell, null)
-	if occupant != null and occupant != enemy and is_instance_valid(occupant):
+	if occupant != enemy and _is_node_living_occupant(occupant):
 		# Not in the cell map any more, but it must keep receiving ticks or it
 		# freezes mid-charge.
 		_overlapping_enemies[enemy] = true
@@ -2292,7 +2277,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
 	if wave_room_index != -1:
-		_advance_room_wave(wave_room_index, target)
+		_advance_room_wave(wave_room_index, target.get_instance_id())
 	_remove_enemy_from_room_tracking(target)
 	if is_instance_valid(target):
 		target.queue_free()
@@ -2313,9 +2298,10 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
 	_remove_from_combat_group(target)
+	var room_index := _find_enemy_room_index(target)
 	_remove_enemy_from_room_tracking(target)
-	if room_controller != null and target != null:
-		room_controller.on_enemy_died(target.get_instance_id())
+	if room_index != -1:
+		_defer_unregistered_enemy(target, room_index)
 
 
 func _on_boss_tree_exiting(target: Node) -> void:
@@ -2326,16 +2312,33 @@ func _on_boss_tree_exiting(target: Node) -> void:
 	if _pending_defeated_boss == target:
 		_pending_defeated_boss = null
 	_remove_from_combat_group(target)
+	_defer_unregistered_enemy(target)
+
+
+func _defer_unregistered_enemy(target: Node, room_index: int = -1) -> void:
+	if room_controller != null:
+		# External removals can happen while the scene is shutting down.
+		# Normal enemy deaths update the count immediately in their fixed tick.
+		_on_room_enemy_removed.call_deferred(
+			target.get_instance_id(), room_controller.get_instance_id(), room_index
+		)
+
+
+func _on_room_enemy_removed(enemy_id: int, controller_id: int, room_index: int) -> void:
+	if is_inside_tree() and room_controller != null and room_controller.get_instance_id() == controller_id:
+		room_controller.on_enemy_died(enemy_id)
+		if room_index != -1:
+			_advance_room_wave(room_index, enemy_id)
 
 
 func _reset_combat_state() -> void:
+	_clear_combat_targets()
 	_combat_group.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false
 	_boss_victory_retry_timer = 0.0
 	_wave_states_by_room.clear()
-	_clear_combat_targets()
 	_clear_poison_pools()
 	if player != null:
 		player.end_combat()
@@ -2357,6 +2360,13 @@ func _clear_combat_targets() -> void:
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()
+	for room_enemies in _enemies_by_room.values():
+		for enemy in room_enemies:
+			if is_instance_valid(enemy):
+				enemy.queue_free()
+	for enemy in _combat_group:
+		if is_instance_valid(enemy):
+			enemy.queue_free()
 	for overlapping in _overlapping_enemies.keys():
 		if is_instance_valid(overlapping):
 			overlapping.queue_free()

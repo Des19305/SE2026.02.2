@@ -8,6 +8,7 @@ const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 
 var main: Main
@@ -188,6 +189,95 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
 	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.5)), "floor 2 boss is tougher")
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
+
+
+func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
+	await _start_main(1)
+	main.set_process(false)
+	_kill_boss()
+	_take_stairs()
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	var room := 3
+	var start := Vector2i(49, 51)
+	check_eq(main.room_controller.room_at(start), room, "seed 1 floor 2 combat room")
+	main.player._max_hp = 10000
+	main.player._current_hp = 10000
+	main.player.cell = start
+	main.player.position = main.dungeon_grid.cell_center(start)
+	main.player.facing_direction = Vector2i.DOWN
+	main.player.moved.emit(start)
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
+	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
+	var saw_overlap := false
+	for wave in [1, 2]:
+		for _tick in 480:
+			main.set_tick_input(Vector2i.ZERO, true)
+			main.advance_fixed_tick()
+			for enemy in main._enemies_by_room.get(room, []):
+				if enemy._rusher_overlapping:
+					saw_overlap = true
+			if main.room_controller.get_living_enemy_count(room) == 0:
+				break
+			if int(main._wave_states_by_room[room]["phase"]) > wave:
+				break
+		if wave == 1:
+			check_eq(main._wave_states_by_room[room]["phase"], 2, "first wave clears within its tick budget")
+	check(saw_overlap, "the seed reproduces a charge through another enemy")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "the overlapping Rusher can be defeated")
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "room clears")
+	check(main.room_controller.get_locked_cells().is_empty(), "doors open")
+
+
+func test_room_rejects_wrong_spawn_room_and_clears_when_enemies_are_removed() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	var room := main.room_types.find(Main.RoomTypesScript.Type.COMBAT)
+	var start_room: int = main.room_controller.get_current_room()
+	var foreign_cell: Vector2i = main.room_controller.get_room_rect(start_room).position
+	var outside := main._spawn_enemy_for_archetype(foreign_cell, 20, Enemy.Archetype.RUSHER, room)
+	check_eq(outside.get("error", ""), "cell_outside_spawn_room", "a room cannot count a foreign spawn")
+	var entry: Vector2i = main.room_controller.get_room_rect(room).position
+	while main._get_attack_target_at_cell(entry) != null:
+		entry.x += 1
+	main.player.cell = entry
+	main.player.position = main.dungeon_grid.cell_center(entry)
+	main.player.moved.emit(entry)
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
+	var tree := Engine.get_main_loop() as SceneTree
+	for wave in [1, 2]:
+		var enemies: Array = main._enemies_by_room.get(room, []).duplicate()
+		check(not enemies.is_empty(), "wave %d has enemies to remove" % wave)
+		for enemy in enemies:
+			enemy.queue_free()
+		await tree.process_frame
+		await tree.process_frame
+		if wave == 1:
+			check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT,
+				"the first wave's removal starts the next wave without opening the doors")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "removed enemies leave the count")
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "no ghost enemies block the door")
+
+
+func test_repeated_floors_release_old_room_controllers_and_nodes() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	var tree := Engine.get_main_loop() as SceneTree
+	var initial_nodes := tree.get_node_count()
+	var initial_orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	for _run in 3:
+		for _floor in 2:
+			var old_controller: WeakRef = weakref(main.room_controller)
+			_kill_boss()
+			_take_stairs()
+			await tree.process_frame
+			check(old_controller.get_ref() == null, "the previous floor controller is freed")
+		var last_controller: WeakRef = weakref(main.room_controller)
+		check(main.start_run_with_seed(42)["ok"], "restart with the same seed")
+		await tree.process_frame
+		check(last_controller.get_ref() == null, "the last floor controller is freed on restart")
+		check_eq(tree.get_node_count(), initial_nodes, "restarting the same floor keeps the node count")
+		check_eq(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), initial_orphans, "no new orphan nodes")
+		check_eq(main.room_controller.room_cleared.get_connections().size(), 3, "one connection per listener")
 
 
 func test_play_time_carries_to_the_next_floor() -> void:

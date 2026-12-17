@@ -711,40 +711,29 @@ func _read_node_cell(node: Node) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i) -> bool:
+func _has_line_of_sight(from_cell: Vector2i, to_cell: Vector2i, check_boundary: bool = false) -> bool:
 	if grid == null:
 		return false
-	if from_cell == to_cell:
-		return true
-	var start_pos := grid.cell_center(from_cell)
-	var end_pos := grid.cell_center(to_cell)
-	var total_dist := start_pos.distance_to(end_pos)
-	if total_dist <= 0.0:
-		return true
-	var dir_vec := (end_pos - start_pos) / total_dist
-	var max_step := 0.25 * float(DungeonGrid.CELL_SIZE)
-	var traveled := 0.0
+	var ray := to_cell - from_cell
 	var prev_cell := from_cell
-	while traveled < total_dist:
-		var step := minf(max_step, total_dist - traveled)
-		traveled += step
-		var pos := start_pos + dir_vec * traveled
-		var next_cell := Vector2i(
-			floori(pos.x / float(DungeonGrid.CELL_SIZE)),
-			floori(pos.y / float(DungeonGrid.CELL_SIZE))
-		)
-		if next_cell != prev_cell:
-			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
-				var side_x := Vector2i(next_cell.x, prev_cell.y)
-				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if not _is_cell_los_passable(side_x) or not _is_cell_los_passable(side_y):
-					return false
-			if not _is_cell_los_passable(next_cell):
+	while prev_cell != to_cell:
+		var next_cell := ProjectileScript.next_ray_cell(from_cell, prev_cell, Vector2(ray))
+		if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
+			if not _is_shot_path_passable(from_cell, Vector2i(next_cell.x, prev_cell.y), check_boundary):
 				return false
-			prev_cell = next_cell
-		if prev_cell == to_cell:
-			return true
+			if not _is_shot_path_passable(from_cell, Vector2i(prev_cell.x, next_cell.y), check_boundary):
+				return false
+		if not _is_shot_path_passable(from_cell, next_cell, check_boundary):
+			return false
+		prev_cell = next_cell
 	return true
+
+
+func _is_shot_path_passable(from_cell: Vector2i, target_cell: Vector2i, check_boundary: bool) -> bool:
+	return _is_cell_los_passable(target_cell) and (
+		not check_boundary or not _projectile_boundary_checker.is_valid()
+		or bool(_projectile_boundary_checker.call(from_cell, target_cell))
+	)
 
 
 func find_nearest_valid_target() -> Node:
@@ -769,15 +758,14 @@ func find_nearest_valid_target() -> Node:
 			continue
 		var delta := Vector2(target_cell - cell)
 		var dist_sq := delta.length_squared()
-		if dist_sq > max_range_sq:
+		if dist_sq > max_range_sq or dist_sq >= best_dist_sq:
 			continue
 		if not _is_target_eligible(target):
 			continue
-		if not _has_line_of_sight(cell, target_cell):
+		if not _has_line_of_sight(cell, target_cell, true):
 			continue
-		if dist_sq < best_dist_sq:
-			best_dist_sq = dist_sq
-			best_target = target
+		best_dist_sq = dist_sq
+		best_target = target
 	return best_target
 
 
@@ -1180,6 +1168,11 @@ func fire_projectile(
 	var active_provider: Callable = (
 		target_provider if target_provider.is_valid() else _attack_target_provider
 	)
+	# Aim at the locked target's cell centre so off-axis shots do not graze past it.
+	if is_instance_valid(_locked_target):
+		var aim_offset: Vector2i = _read_node_cell(_locked_target) - cell
+		if aim_offset != Vector2i.ZERO:
+			fire_vector = Vector2(aim_offset).normalized()
 	var count: int = get_projectile_count()
 	var dmg: int = get_attack_damage()
 	var pierce: int = get_projectile_pierce_count()

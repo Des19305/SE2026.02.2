@@ -61,8 +61,8 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 		if _player != null:
 			_player.moved.connect(_on_player_moved)
 	if room_controller != null:
-		_room_locked_callback = _on_room_locked.bind(room_controller)
-		_room_cleared_callback = _on_room_cleared.bind(room_controller)
+		_room_locked_callback = _on_room_locked.bind(room_controller.get_instance_id())
+		_room_cleared_callback = _on_room_cleared.bind(room_controller.get_instance_id())
 		room_controller.room_locked.connect(_room_locked_callback)
 		room_controller.room_cleared.connect(_room_cleared_callback)
 	queue_redraw()
@@ -98,20 +98,20 @@ func get_drops() -> Dictionary:
 	return _drops.duplicate(true)
 
 
-func _on_room_locked(room_index: int, room_controller: Object) -> void:
-	if room_controller == _room_controller:
+func _on_room_locked(room_index: int, controller_id: int) -> void:
+	if _room_controller != null and controller_id == _room_controller.get_instance_id():
 		_fought_rooms[room_index] = true
 
 
-func _on_room_cleared(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller or not _fought_rooms.has(room_index):
+func _on_room_cleared(room_index: int, controller_id: int) -> void:
+	if _room_controller == null or controller_id != _room_controller.get_instance_id() or not _fought_rooms.has(room_index):
 		return
 	_fought_rooms.erase(room_index)
-	if room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
+	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
 	var drops: Array = RoomReward.room_reward(_run_seed, room_index)
 	var cells := RoomReward.drop_cells(
-		room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
+		_room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
 	var placed: Array = []
 	for i in cells.size():
 		_drops[cells[i]] = drops[i]

@@ -25,7 +25,7 @@ const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## Increment when gameplay rules change the outcome for the same inputs
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
-const GAMEPLAY_VERSION := 2
+const GAMEPLAY_VERSION := 3
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
@@ -379,6 +379,7 @@ func record_input(tick: int, input: Dictionary) -> bool:
 		"dash": dash_pressed,
 		"aim": normalized_aim,
 	}
+	# The run owns this array. Replay and saved records take their own copies.
 	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
 		var previous_size: int = inputs.size()

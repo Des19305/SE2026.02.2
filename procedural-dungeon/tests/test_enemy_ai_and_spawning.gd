@@ -915,6 +915,41 @@ func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
 	combat.free()
 
 
+func test_rusher_settles_beside_charge_when_reverse_path_is_blocked() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(5, 5), true)
+	grid.set_cell_solid(Vector2i(7, 5), true)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy._rusher_charge_direction = Vector2i.LEFT
+	enemy._rusher_overlapping = true
+	enemy._end_rusher_charge(func(target_cell: Vector2i) -> bool: return target_cell == Vector2i(6, 5))
+	check_eq(enemy.get_cell(), Vector2i(6, 4), "Rusher settles on the first open tile beside the charge")
+	check_eq(enemy.get_state(), EnemyScript.State.STUNNED, "settling still starts the stun")
+	enemy.free()
+
+
+func test_room_rusher_cannot_charge_out_an_open_entrance() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.room_bounds = Rect2i(5, 3, 5, 5)
+	enemy.setup_ai(player, null)
+	enemy.step_ai(0.1)
+	check_eq(enemy.get_rusher_charge_path(), [Vector2i(6, 5), Vector2i(5, 5)], "the room bounds the telegraph")
+	enemy.step_ai(0.6)
+	for _i in 4:
+		enemy.step_ai(0.1)
+	check_eq(enemy.get_cell(), Vector2i(5, 5), "the charge stops inside the room")
+	check_eq(enemy.get_state(), EnemyScript.State.STUNNED, "the charge ends at the entrance")
+	enemy.free()
+	player.free()
+
+
 func test_auto_target_candidates_combat_group_fallback_and_deduplication() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_auto_target_candidates/%d" % Time.get_ticks_usec()

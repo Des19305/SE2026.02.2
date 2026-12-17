@@ -842,6 +842,33 @@ func test_diagonal_projectile_hits_target_past_occupied_side_cell_but_blocks_on_
 	return message
 
 
+func test_off_axis_lock_on_hits_the_selected_cell_in_every_quadrant() -> String:
+	var grid := _open_grid(12, 12)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(5, 5)
+	var combat := CombatManagerScript.new()
+	var message := ""
+	for offset in [Vector2i(3, 1), Vector2i(-3, 1), Vector2i(3, -1), Vector2i(-3, -1)]:
+		var dummy := CombatDummyScript.new()
+		var target_cell: Vector2i = player.cell + offset
+		dummy.setup(target_cell, grid, 20)
+		player.set_target_provider(func() -> Array: return [dummy])
+		player.setup_combat(combat, func(c: Vector2i) -> Node: return dummy if c == target_cell else null)
+		var projectile: Projectile = player.fire_projectile()["projectile"]
+		projectile.advance(1.0)
+		if dummy.get_current_hp() != 10:
+			message = "A lock-on shot should hit the off-axis target at %s" % target_cell
+		projectile.free()
+		dummy.free()
+		player._attack_cooldown = 0.0
+		if not message.is_empty():
+			break
+	player.free()
+	combat.free()
+	return message
+
+
 func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 	var grid := _open_grid(10, 10)
 	var combat := CombatManagerScript.new()
