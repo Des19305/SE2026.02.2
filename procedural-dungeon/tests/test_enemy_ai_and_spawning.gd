@@ -11,6 +11,7 @@ const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -69,6 +70,54 @@ func _remove_dir(path: String) -> void:
 	for file_name in dir.get_files():
 		dir.remove(file_name)
 	DirAccess.remove_absolute(path)
+
+
+func _block_wave_spawn_candidates(main: Main, room_index: int, leave_count: int) -> Dictionary:
+	var candidates: Array[Vector2i] = []
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var candidate := Vector2i(x, y)
+			if not main.dungeon_grid.is_walkable(candidate):
+				continue
+			if candidate == main.player.cell:
+				continue
+			if main._get_attack_target_at_cell(candidate) != null:
+				continue
+			var excluded := false
+			for door in main.room_controller.room_doors[room_index]:
+				if abs(candidate.x - door.x) + abs(candidate.y - door.y) <= 3:
+					excluded = true
+					break
+			if not excluded:
+				candidates.append(candidate)
+
+	candidates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.y < b.y or (a.y == b.y and a.x < b.x)
+	)
+	var blockers: Array = []
+	var blocked_cells: Array[Vector2i] = []
+	var block_count: int = maxi(candidates.size() - leave_count, 0)
+	for idx in range(block_count):
+		var blocker: Node = main.spawn_test_target(candidates[idx], 30)
+		if blocker != null:
+			blockers.append(blocker)
+			blocked_cells.append(candidates[idx])
+	return {
+		"blockers": blockers,
+		"blocked_cells": blocked_cells,
+		"candidate_count": maxi(candidates.size() - block_count, leave_count),
+	}
+
+
+func _unblock_wave_spawn_candidates(main: Main, blocked: Dictionary) -> void:
+	for blocker in blocked["blockers"]:
+		if not is_instance_valid(blocker):
+			continue
+		if blocker.has_method("get_cell"):
+			var blocker_cell: Vector2i = blocker.get_cell()
+			main._combat_targets_by_cell.erase(blocker_cell)
+		blocker.queue_free()
 
 
 func test_detection_boundary_and_sticky_aggro() -> void:
@@ -216,6 +265,128 @@ func _active_projectiles(parent: Node) -> Array:
 		if child is Projectile and child.is_active():
 			active.append(child)
 	return active
+
+
+func test_spitter_shot_is_fixed_tick_from_spawn() -> void:
+	var main := _create_spitter_test_main()
+	main._process(Main.FIXED_TICK_SECONDS)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "Spitter should fire on the first tick")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var spawn_position := shot.position
+		shot._process(Main.FIXED_TICK_SECONDS)
+		check_eq(shot.position, spawn_position, "render processing on the spawn frame must leave the shot still")
+		main._process(Main.FIXED_TICK_SECONDS)
+		check(shot.position != spawn_position, "the next fixed tick should move the shot")
+	main.free()
+
+
+func test_spitter_shot_belongs_to_its_own_run() -> void:
+	var main := _create_spitter_test_main()
+	var other := _create_spitter_test_main()
+	main.advance_fixed_tick()
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "fixture should fire a projectile")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var start := shot.position
+		other.advance_fixed_tick()
+		check_eq(shot.position, start, "another run's tick should leave the shot still")
+		other._clear_projectiles()
+		other._clear_combat_targets()
+		check(not shot.is_queued_for_deletion(), "another run's cleanup should leave the shot active")
+		main.advance_fixed_tick()
+		check(shot.position != start, "the owning run's next tick should move the shot")
+	other.free()
+	main.free()
+
+
+func test_spitter_shot_hits_after_shooter_is_freed_at_same_tick_across_frames() -> void:
+	var single_ticks := await _run_spitter_shot([1])
+	for schedule in [[2], [3, 1, 4, 2]]:
+		var result := await _run_spitter_shot(schedule)
+		check_eq(result, single_ticks, "position and hit should match for frame schedule %s" % [schedule])
+
+
+func _create_spitter_test_main() -> Main:
+	var main := MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.process_mode = Node.PROCESS_MODE_DISABLED
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	main.dungeon_grid = _create_open_grid(12, Vector2i(7, 5))
+	main.player.setup(main.dungeon_grid)
+	main.set_tick_input(Vector2i.ZERO, false)
+	var spawn := main._spawn_enemy_for_archetype(Vector2i(5, 5), 20, EnemyScript.Archetype.SPITTER)
+	check(spawn.get("ok", false), "fixture should spawn a Spitter")
+	return main
+
+
+func _run_spitter_shot(schedule: Array) -> Dictionary:
+	var main := _create_spitter_test_main()
+	var enemy := main._get_attack_target_at_cell(Vector2i(5, 5)) as Enemy
+	var hits: Array = []
+	main.combat_manager.attack_resolved.connect(
+		func(attacker: Node, target: Node, damage: int) -> void:
+			if target == main.player:
+				check(attacker is Projectile, "the in-flight projectile should resolve its own hit")
+				hits.append([main.tick_counter, damage])
+	)
+	_advance_spitter_frames(main, 4, schedule)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "shot should still be in flight when the Spitter dies")
+	var position_at_death: Vector2 = shots[0].position if shots.size() == 1 else Vector2.ZERO
+	var initial_hp := main.player.get_current_hp()
+	var death := enemy.take_damage(enemy.get_current_hp(), main.player)
+	check(death.get("defeated", false), "fixture should kill the Spitter")
+	var tree := main.get_tree()
+	await tree.process_frame
+	await tree.process_frame
+	check(not is_instance_valid(enemy), "the Spitter must be freed before the shot lands")
+	check(hits.is_empty(), "the shot must land after the Spitter is freed")
+	_advance_spitter_frames(main, 30, schedule)
+	check_eq(main.player.get_current_hp(), initial_hp - 8, "the shot should still damage the player")
+	check_eq(hits.size(), 1, "CombatManager should resolve exactly one hit")
+	var result := {"position_at_death": position_at_death, "hits": hits, "hp": main.player.get_current_hp()}
+	main.free()
+	return result
+
+
+func _advance_spitter_frames(main: Main, end_tick: int, schedule: Array) -> void:
+	var frame_index := 0
+	while main.tick_counter < end_tick:
+		var ticks := mini(schedule[frame_index % schedule.size()], end_tick - main.tick_counter)
+		var delta := Main.FIXED_TICK_SECONDS * ticks
+		main._process(delta)
+		for shot in _active_projectiles(main.dungeon_renderer):
+			shot._process(delta)
+		frame_index += 1
+
+
+func test_spitter_shot_hits_with_freed_shooter_and_combat_manager() -> void:
+	var grid := _create_open_grid(12, Vector2i(7, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
+	enemy.step_tick(Main.FIXED_TICK_SECONDS)
+	enemy.free()
+	combat.free()
+
+	var shots := _active_projectiles(parent)
+	check_eq(shots.size(), 1, "the shot should outlive its shooter and combat manager")
+	if shots.size() == 1:
+		for tick in 30:
+			shots[0].step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(player.get_current_hp(), 92, "the shot should safely apply damage directly")
+	parent.free()
+	player.free()
 
 
 func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
@@ -744,6 +915,222 @@ func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
 	combat.free()
 
 
+func test_auto_target_candidates_combat_group_fallback_and_deduplication() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_auto_target_candidates/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var enemy_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var candidate: Vector2i = main.player.cell + dir
+		if main.dungeon_grid.is_walkable(candidate) \
+				and main._get_attack_target_at_cell(candidate) == null:
+			enemy_cell = candidate
+			break
+	check(enemy_cell != Vector2i(-1, -1),
+		"Candidate fallback fixture needs an adjacent walkable cell")
+	if enemy_cell == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var spawn_result: Dictionary = main.spawn_enemy(enemy_cell, 30)
+	check(spawn_result.get("ok", false), "Candidate fallback enemy should spawn")
+	var enemy: Enemy = spawn_result.get("enemy") as Enemy
+	if enemy == null:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	main._on_enemy_aggro_entered(enemy)
+	main._combat_targets_by_cell.erase(enemy_cell)
+
+	var combat_group_candidates: Array = main._get_auto_target_candidates()
+	check(combat_group_candidates.has(enemy),
+		"Alive combat-group enemy absent from the cell registry must remain a candidate")
+	var combat_group_enemy_count: int = 0
+	for candidate in combat_group_candidates:
+		if candidate == enemy:
+			combat_group_enemy_count += 1
+	check_eq(combat_group_enemy_count, 1,
+		"Combat-group-only enemy must appear once")
+
+	main._combat_targets_by_cell[enemy_cell] = enemy
+	var duplicate_candidates: Array = main._get_auto_target_candidates()
+	var duplicate_enemy_count: int = 0
+	for candidate in duplicate_candidates:
+		if candidate == enemy:
+			duplicate_enemy_count += 1
+	check_eq(duplicate_enemy_count, 1,
+		"Enemy registered in both sources must appear once")
+
+	var dead_enemy := EnemyScript.new()
+	main._combat_group.append(dead_enemy)
+	main._combat_targets_by_cell[Vector2i(-2, -2)] = dead_enemy
+	main._combat_targets_by_cell[Vector2i(-3, -3)] = null
+
+	var filtered_candidates: Array = main._get_auto_target_candidates()
+	check(not filtered_candidates.has(dead_enemy),
+		"Dead combat-group and registry candidate must be excluded")
+	check(not filtered_candidates.has(null),
+		"Null candidate must be excluded")
+
+	dead_enemy.free()
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_rusher_no_settlement_uses_fixed_tick_fallback_and_recovers() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_rusher_no_settlement/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var rusher_cell := Vector2i(main.dungeon_grid.start_cell.x + 2, main.dungeon_grid.start_cell.y)
+	if main.dungeon_grid.is_walkable(rusher_cell):
+		var spawn_result: Dictionary = main._spawn_enemy_for_archetype(
+			rusher_cell,
+			30,
+			EnemyScript.Archetype.RUSHER,
+			-1
+		)
+		check(spawn_result.get("ok", false), "Rusher fixture should spawn")
+		var rusher: Enemy = spawn_result.get("enemy") as Enemy
+		if rusher != null:
+			main._on_enemy_aggro_entered(rusher)
+			main._combat_targets_by_cell.erase(rusher_cell)
+
+			rusher._rusher_charge_direction = Vector2i.LEFT
+			rusher._rusher_overlapping = true
+			var no_free_cell: Callable = Callable()
+			no_free_cell = func(_candidate: Vector2i) -> bool:
+				return true
+			rusher._end_rusher_charge(no_free_cell)
+
+			check(rusher.get_state() == EnemyScript.State.STUNNED,
+				"Rusher with no settlement cell should enter stun")
+			check(not main._combat_targets_by_cell.has(rusher_cell),
+				"occupancy anomaly must not leave a stale Rusher target entry")
+			check(main.get_combat_group().has(rusher),
+				"combat-group fallback must retain the Rusher")
+
+			main.step_fixed_tick(EnemyScript.RUSHER_STUN_DURATION)
+			check(rusher.get_state() == EnemyScript.State.AGGRO,
+				"combat-group fixed-tick fallback must advance stun recovery")
+
+			var died_sources: Array = []
+			rusher.died.connect(func(source: Node) -> void: died_sources.append(source))
+			var damage_result: Dictionary = rusher.take_damage(
+				rusher.get_current_hp(),
+				main.player
+			)
+			await tree.process_frame
+			check(damage_result.get("defeated", false),
+				"Rusher should remain damageable after stun recovery")
+			check(died_sources == [main.player],
+				"Rusher death should emit exactly once")
+			check(not main.get_combat_group().has(rusher),
+				"Rusher death should remove it from combat tracking")
+			check(main._combat_targets_by_cell.values().has(rusher) == false,
+				"Rusher death should remove every target-registry entry")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_rusher_recovery_does_not_block_room_wave_progression() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_rusher_room_wave/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var combat_room := -1
+	for i in main.room_types.size():
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
+	if combat_room == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rect: Rect2i = main.room_controller.get_room_rect(combat_room)
+	var center: Vector2i = rect.position + rect.size / 2
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+	main.player.moved.emit(center)
+
+	var wave1: Array = main._enemies_by_room.get(combat_room, []).duplicate()
+	check(wave1.size() >= 2 and wave1.size() <= 4,
+		"fixture should start 2-4 Wave 1 enemies")
+	if wave1.is_empty():
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rusher: Enemy = wave1[wave1.size() - 1] as Enemy
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher._begin_rusher_stun()
+	main.step_fixed_tick(EnemyScript.RUSHER_STUN_DURATION)
+	check(rusher.get_state() == EnemyScript.State.AGGRO,
+		"Rusher should recover through fixed-tick updates")
+
+	var died_sources: Array = []
+	rusher.died.connect(func(source: Node) -> void: died_sources.append(source))
+
+	for enemy in wave1:
+		var enemy_node: Enemy = enemy as Enemy
+		if enemy_node == rusher:
+			continue
+		main._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+
+	rusher.take_damage(rusher.get_current_hp(), main.player)
+	await tree.process_frame
+	check(died_sources == [main.player],
+		"final Wave 1 Rusher death should emit exactly once")
+
+	var wave2: Array = []
+	for enemy in main._enemies_by_room.get(combat_room, []):
+		if not wave1.has(enemy):
+			wave2.append(enemy)
+	check(wave2.size() >= 2 and wave2.size() <= 4,
+		"Rusher recovery/death should allow a 2-4 enemy Wave 2")
+	check_eq(
+		main.room_controller.get_living_enemy_count(combat_room),
+		wave2.size(),
+		"Rusher death should decrement old-wave count and register Wave 2 exactly once"
+	)
+	check(main.room_controller.get_state(combat_room) == RoomController.State.IN_COMBAT,
+		"RoomController should remain held while Wave 2 replaces Wave 1")
+
+	for enemy in wave2:
+		var enemy_node: Enemy = enemy as Enemy
+		main._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+	check(main.room_controller.get_state(combat_room) == RoomController.State.CLEARED,
+		"room hold should release and doors should clear after Wave 2 dies")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_exploder_warning_and_square_explosion() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
@@ -1070,13 +1457,14 @@ func test_main_spawn_registers_enemy_with_room_and_dormant_activation() -> void:
 			"entering the room should reveal each Enemy sprite and HP label")
 
 	var hp_before := enemy.get_current_hp()
+	var living_after_entry: int = main.room_controller.get_living_enemy_count(room_index)
 	enemy.take_damage(hp_before, main.player)
 	await tree.process_frame
-	check(main.room_controller.get_living_enemy_count(room_index) == living_before,
+	check(main.room_controller.get_living_enemy_count(room_index) == living_after_entry - 1,
 		"Enemy death should decrement the correct RoomController count")
-	if living_before == 0:
-		check(main.room_controller.get_state(room_index) == RoomController.State.CLEARED,
-			"the room should clear after its registered Enemy dies")
+	check(main.room_controller.get_state(room_index) != RoomController.State.CLEARED
+			or main.room_controller.get_living_enemy_count(room_index) == 0,
+		"a held room stays in combat until its wave enemies are resolved")
 
 	main.queue_free()
 	await tree.process_frame
@@ -1301,85 +1689,426 @@ func test_archetype_stats_apply_damage_and_move_speed() -> void:
 		check_eq(enemy.get_attack_damage(), expected_damage[archetype],
 			"archetype %d should use its balanced attack damage" % archetype)
 		enemy.free()
+func test_real_room_entry_starts_one_held_two_wave_encounter() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_room_entry_waves/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var combat_room := -1
+	for i in main.room_types.size():
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
+	if combat_room == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rect: Rect2i = main.room_controller.get_room_rect(combat_room)
+	var center: Vector2i = rect.position + rect.size / 2
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+	main.player.moved.emit(center)
+
+	check_eq(
+		main.room_controller.get_state(combat_room),
+		RoomController.State.IN_COMBAT,
+		"room entry starts combat instead of clearing a zero-startup room"
+	)
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"room clear is held before RoomController evaluates the entered room")
+	check(main.room_controller.get_locked_cells().size() > 0,
+		"combat room doors remain locked during Wave 1")
+
+	var wave1: Array = main._enemies_by_room.get(combat_room, []).duplicate()
+	check(wave1.size() >= 2 and wave1.size() <= 4,
+		"real room entry starts 2-4 Wave 1 enemies")
+	check_eq(main.room_controller.get_living_enemy_count(combat_room), wave1.size(),
+		"Wave 1 enemies are registered before RoomController lock evaluation completes")
+
+	main.player.moved.emit(center)
+	main.room_controller.room_entered.emit(combat_room)
+	check_eq(main._enemies_by_room.get(combat_room, []).size(), wave1.size(),
+		"repeated room-entry notifications do not duplicate Wave 1")
+
+	for enemy in wave1:
+		var enemy_node: Enemy = enemy as Enemy
+		main._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+
+	check(main.room_controller.get_state(combat_room) == RoomController.State.IN_COMBAT,
+		"room stays in combat while Wave 2 replaces Wave 1")
+	check(not main.room_controller.is_room_clear_held(combat_room),
+		"hold is released only after Wave 2 registration")
+	check(main.room_controller.get_locked_cells().size() > 0,
+		"doors remain locked between waves and while Wave 2 is alive")
+
+	var wave2: Array = []
+	for enemy in main._enemies_by_room.get(combat_room, []):
+		if not wave1.has(enemy):
+			wave2.append(enemy)
+	check(wave2.size() >= 2 and wave2.size() <= 4,
+		"Wave 2 contains 2-4 registered enemies")
+	check_eq(
+		main.room_controller.get_living_enemy_count(combat_room),
+		wave2.size(),
+		"all Wave 2 enemies are registered before hold release"
+	)
+
+	for enemy in wave2:
+		var enemy_node: Enemy = enemy as Enemy
+		main._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+
+	check(main.room_controller.get_state(combat_room) == RoomController.State.CLEARED,
+		"room clears after the last Wave 2 enemy dies")
+	check(main.room_controller.get_locked_cells().is_empty(),
+		"doors unlock after both waves are defeated")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_small_room_without_spawn_cells_keeps_hold_and_can_retry() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_small_room_wave/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var combat_room := -1
+	for i in main.room_types.size():
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
+	if combat_room == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rect: Rect2i = main.room_controller.get_room_rect(combat_room)
+	var center: Vector2i = rect.position + rect.size / 2
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+
+	var blocked: Dictionary = _block_wave_spawn_candidates(main, combat_room, 0)
+	check(blocked["candidate_count"] == 0,
+		"fixture should leave zero valid spawn candidates")
+
+	main.player.moved.emit(center)
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"insufficient Wave 1 candidates must keep the room hold")
+	check(main.room_controller.get_state(combat_room) == RoomController.State.IN_COMBAT,
+		"insufficient candidates must not complete the room")
+	check(main._enemies_by_room.get(combat_room, []).is_empty(),
+		"insufficient candidates must not silently spawn a partial wave")
+	check(main._wave_states_by_room[combat_room]["wave1_pending"],
+		"insufficient candidates must leave Wave 1 pending")
+
+	main._retry_pending_room_waves()
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"retry with no candidates must preserve the hold")
+	check(main._enemies_by_room.get(combat_room, []).is_empty(),
+		"retry with no candidates must not report Wave 1 complete")
+
+	_unblock_wave_spawn_candidates(main, blocked)
+	await tree.process_frame
+	main._retry_pending_room_waves()
+	var retried_wave: Array = main._enemies_by_room.get(combat_room, []).duplicate()
+	check(retried_wave.size() >= 2 and retried_wave.size() <= 4,
+		"unblocking creates a valid 2-4 enemy retry for Wave 1")
+	check(not main._wave_states_by_room[combat_room]["wave1_pending"],
+		"successful retry clears the pending Wave 1 state")
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"successful Wave 1 retry retains hold through the encounter")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_many_occupied_cells_leave_one_candidate_and_hold() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_occupied_room_wave/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var combat_room := -1
+	for i in main.room_types.size():
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
+	if combat_room == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rect: Rect2i = main.room_controller.get_room_rect(combat_room)
+	var center: Vector2i = rect.position + rect.size / 2
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+
+	var blocked: Dictionary = _block_wave_spawn_candidates(main, combat_room, 1)
+	check(blocked["candidate_count"] == 1,
+		"fixture should leave exactly one valid spawn candidate")
+
+	main.player.moved.emit(center)
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"room with only one valid candidate must remain held")
+	check(main.room_controller.get_state(combat_room) == RoomController.State.IN_COMBAT,
+		"room with only one candidate must stay in combat")
+	check(main._enemies_by_room.get(combat_room, []).is_empty(),
+		"room must not spawn a partial 1-enemy Wave 1")
+	check(main._wave_states_by_room[combat_room]["wave1_pending"],
+		"one-candidate condition must leave Wave 1 pending")
+
+	_unblock_wave_spawn_candidates(main, blocked)
+	await tree.process_frame
+	main._retry_pending_room_waves()
+	check(main._enemies_by_room.get(combat_room, []).size() >= 2,
+	"unblocking the occupied room should restore a valid Wave 1")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_wave2_candidate_loss_keeps_hold_until_retry() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_wave2_candidate_loss/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(
+		321,
+		RoomGridGenerator.DEFAULT_CONFIG,
+		records_dir
+	)
+
+	var combat_room := -1
+	for i in main.room_types.size():
+		if main.room_types[i] == RoomTypes.Type.COMBAT:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
+	if combat_room == -1:
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var rect: Rect2i = main.room_controller.get_room_rect(combat_room)
+	var center: Vector2i = rect.position + rect.size / 2
+	main.player.cell = center
+	main.player.position = main.dungeon_grid.cell_center(center)
+	main.player.moved.emit(center)
+
+	var wave1: Array = main._enemies_by_room.get(combat_room, []).duplicate()
+	check(wave1.size() >= 2 and wave1.size() <= 4,
+		"fixture should start 2-4 Wave 1 enemies")
+	if wave1.is_empty():
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var blocked: Dictionary = _block_wave_spawn_candidates(main, combat_room, 0)
+
+	var last_enemy: Enemy = wave1[wave1.size() - 1] as Enemy
+	var last_cell: Vector2i = last_enemy.get_cell()
+
+	for idx in range(wave1.size() - 1):
+		var enemy_node: Enemy = wave1[idx] as Enemy
+		main._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+
+	var additional_blocked: Dictionary = _block_wave_spawn_candidates(main, combat_room, 0)
+	var last_blocker := CombatDummyScript.new()
+	last_blocker.setup(last_cell, main.dungeon_grid, 30)
+	main._combat_targets_by_cell[last_cell] = last_blocker
+	main._on_combat_target_died(last_enemy, last_cell, last_enemy)
+
+	check(main._wave_states_by_room[combat_room]["phase"] == 2,
+		"Wave 1 defeat advances to the Wave 2 phase")
+	check(main._wave_states_by_room[combat_room]["wave2_pending"],
+		"insufficient Wave 2 candidates leave Wave 2 pending")
+	check(main.room_controller.is_room_clear_held(combat_room),
+		"Wave 2 candidate failure must keep the room hold")
+	check(main.room_controller.get_state(combat_room) == RoomController.State.IN_COMBAT,
+		"Wave 2 candidate failure must not clear the room")
+
+	var wave2_before_retry: Array = []
+	for enemy in main._enemies_by_room.get(combat_room, []):
+		if not wave1.has(enemy):
+			wave2_before_retry.append(enemy)
+	check(wave2_before_retry.is_empty(),
+		"Wave 2 candidate failure must not leave a partial Wave 2")
+
+	_unblock_wave_spawn_candidates(main, blocked)
+	_unblock_wave_spawn_candidates(main, additional_blocked)
+	main._combat_targets_by_cell.erase(last_cell)
+	last_blocker.free()
+	await tree.process_frame
+	main._retry_pending_room_waves()
+	var wave2: Array = []
+	for enemy in main._enemies_by_room.get(combat_room, []):
+		if not wave1.has(enemy):
+			wave2.append(enemy)
+	check(wave2.size() >= 2 and wave2.size() <= 4,
+		"Wave 2 retry should fully register 2-4 enemies")
+	check(not main._wave_states_by_room[combat_room]["wave2_pending"],
+		"successful Wave 2 retry clears the pending state")
+	check(not main.room_controller.is_room_clear_held(combat_room),
+	"successful Wave 2 registration-before-release drops the hold")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
 
 
 func test_deterministic_enemy_spawning() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var seed_val := 12345
-	var spawn_config: Dictionary = Main.STARTUP_RUN_CONFIG
-	var baseline_dungeon: Dictionary = DungeonGenerator.generate_dungeon(seed_val, spawn_config)
-	check(baseline_dungeon.get("ok", false), "baseline dungeon should generate")
-
+	var spawn_config: Dictionary = Main.DEFAULT_RUN_CONFIG
 	var records_dir_1 := "user://test_enemy_spawn_1/%d" % Time.get_ticks_usec()
 	var main_1: Main = await _spawn_main_with_config(seed_val, spawn_config, records_dir_1)
 
-	var positions_1: Array[Vector2i] = []
-	var seen_1: Dictionary = {}
-	var start_rect := Rect2i()
-	var boss_rect := Rect2i()
-	for r in baseline_dungeon["rooms"]:
-		var rect := Rect2i(r["position"], r["size"])
-		if rect.has_point(baseline_dungeon["start_cell"]):
-			start_rect = rect
-		if rect.has_point(baseline_dungeon["boss_cell"]):
-			boss_rect = rect
+	check(main_1._combat_targets_by_cell.is_empty(),
+		"eligible rooms must not spawn startup enemies before room lock")
 
-	for cell_key in main_1._combat_targets_by_cell:
-		var c: Vector2i = cell_key
-		positions_1.append(c)
-		check(main_1.dungeon_grid.is_walkable(c), "spawned enemy must be on walkable tile")
-		check(c != main_1.player.cell, "spawned enemy must not overlap player")
-		check(not seen_1.has(c), "spawned enemies must not overlap each other")
-		seen_1[c] = true
-		check(not start_rect.has_point(c), "start room must have no spawned enemies")
-		check(not boss_rect.has_point(c), "boss room must have no spawned enemies")
-
-	positions_1.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
-	check(positions_1.size() > 0, "valid non-start/non-boss rooms should spawn enemies")
-
-	# Verify per-room counts match 2-3 (Small), 3-4 (Medium), 4-5 (Large)
-	var room_types: Array = RoomTypes.assign_room_types(baseline_dungeon, RoomTypes.room_rng(seed_val))
-	for room_index in baseline_dungeon["rooms"].size():
-		var r: Dictionary = baseline_dungeon["rooms"][room_index]
-		var rect := Rect2i(r["position"], r["size"])
-		if rect == start_rect or rect == boss_rect:
+	var combat_room := -1
+	for i in main_1.room_types.size():
+		if main_1.room_types[i] != RoomTypes.Type.COMBAT:
 			continue
-		var count_in_room := 0
-		if room_types[room_index] == RoomTypes.Type.TREASURE:
-			for c in positions_1:
-				if rect.has_point(c):
-					count_in_room += 1
-			check_eq(count_in_room, 0, "treasure room must have no spawned enemies")
-			continue
-		for c in positions_1:
-			if rect.has_point(c):
-				count_in_room += 1
-		var area: int = rect.size.x * rect.size.y
-		if area <= 36:
-			check(count_in_room >= 2 and count_in_room <= 3, "Small room must spawn 2-3 enemies, got %d" % count_in_room)
-		elif area <= 64:
-			check(count_in_room >= 3 and count_in_room <= 4, "Medium room must spawn 3-4 enemies, got %d" % count_in_room)
-		else:
-			check(count_in_room >= 4 and count_in_room <= 5, "Large room must spawn 4-5 enemies, got %d" % count_in_room)
+		var candidate_rect: Rect2i = main_1.room_controller.get_room_rect(i)
+		var candidate_center: Vector2i = candidate_rect.position + candidate_rect.size / 2
+		main_1.player.cell = candidate_center
+		main_1.player.position = main_1.dungeon_grid.cell_center(candidate_center)
+		main_1.player.moved.emit(candidate_center)
+		if main_1._wave_states_by_room.has(i) \
+				and int(main_1._wave_states_by_room[i].get("wave1_remaining", 0)) >= 2:
+			combat_room = i
+			break
+	check(combat_room != -1, "fixture needs an eligible combat room")
 
-	# Second run with same seed must produce identical spawn positions
+	var rect_1: Rect2i = main_1.room_controller.get_room_rect(combat_room)
+	var center_1: Vector2i = rect_1.position + rect_1.size / 2
+	main_1.room_controller.on_player_moved(center_1)
+
+	var wave1_1: Array = main_1._enemies_by_room.get(combat_room, []).duplicate()
+	check(wave1_1.size() >= 2 and wave1_1.size() <= 4,
+		"Wave 1 must contain 2-4 enemies")
+	check(main_1.room_controller.is_room_clear_held(combat_room),
+		"Wave 1 keeps room-clear held")
+
+	var wave1_positions_1: Array[Vector2i] = []
+	var wave1_archetypes_1: Array = []
+	for enemy in wave1_1:
+		var enemy_node: Enemy = enemy as Enemy
+		check(main_1.dungeon_grid.is_walkable(enemy_node.get_cell()),
+			"Wave 1 enemy must be on a walkable cell")
+		check(enemy_node.get_cell() != main_1.player.cell,
+			"Wave 1 enemy must not overlap the Player")
+		for door in main_1.room_controller.room_doors[combat_room]:
+			check(
+				abs(enemy_node.get_cell().x - door.x) + abs(enemy_node.get_cell().y - door.y) > 3,
+				"Wave 1 enemy must respect Door Exclusion"
+			)
+		wave1_positions_1.append(enemy_node.get_cell())
+		wave1_archetypes_1.append(enemy_node._archetype)
+
+	for enemy in wave1_1:
+		var enemy_node: Enemy = enemy as Enemy
+		main_1._on_combat_target_died(enemy_node, enemy_node.get_cell(), enemy_node)
+
+	check(main_1._wave_states_by_room.has(combat_room),
+		"Wave state must exist for the entered combat room")
+	check(not main_1._wave_states_by_room.has(combat_room)
+			or main_1._wave_states_by_room[combat_room]["phase"] == 2,
+		"Wave 2 starts after all Wave 1 enemies die")
+	check(not main_1.room_controller.is_room_clear_held(combat_room),
+		"room-clear hold releases after Wave 2 registration")
+	var wave2_1: Array = []
+	for enemy in main_1._enemies_by_room.get(combat_room, []):
+		if not wave1_1.has(enemy):
+			wave2_1.append(enemy)
+	check(wave2_1.size() >= 2 and wave2_1.size() <= 4,
+		"Wave 2 must contain 2-4 enemies")
+
 	var records_dir_2 := "user://test_enemy_spawn_2/%d" % Time.get_ticks_usec()
 	var main_2: Main = await _spawn_main_with_config(seed_val, spawn_config, records_dir_2)
-	var positions_2: Array[Vector2i] = []
-	for cell_key in main_2._combat_targets_by_cell:
-		positions_2.append(cell_key)
-	positions_2.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
-	check(positions_1 == positions_2, "same seed must produce identical enemy spawn positions")
-
-	# Verify DungeonGenerator output itself is unperturbed
-	var after_dungeon: Dictionary = DungeonGenerator.generate_dungeon(seed_val, spawn_config)
-	check(baseline_dungeon["tiles"] == after_dungeon["tiles"], "dungeon generation must not be perturbed")
+	check(main_2._combat_targets_by_cell.is_empty(),
+		"second run must also start without startup enemies")
+	main_2.player.cell = center_1
+	main_2.player.position = main_2.dungeon_grid.cell_center(center_1)
+	main_2.player.moved.emit(center_1)
+	var wave1_2: Array = main_2._enemies_by_room.get(combat_room, []).duplicate()
+	var wave1_positions_2: Array[Vector2i] = []
+	var wave1_archetypes_2: Array = []
+	for enemy in wave1_2:
+		var enemy_node: Enemy = enemy as Enemy
+		wave1_positions_2.append(enemy_node.get_cell())
+		wave1_archetypes_2.append(enemy_node._archetype)
+	check(wave1_positions_1 == wave1_positions_2,
+		"same seed and room index must produce identical Wave 1 positions")
+	check(wave1_archetypes_1 == wave1_archetypes_2,
+		"same seed and room index must produce identical Wave 1 archetypes")
 
 	main_1.queue_free()
 	main_2.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir_1)
 	_remove_dir(records_dir_2)
+
+
+func test_repeated_death_cleanup_removes_all_room_references() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_enemy_repeat_cleanup/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var adjacent: Vector2i = Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var candidate: Vector2i = main.player.cell + dir
+		if main.dungeon_grid.is_walkable(candidate) and main._get_attack_target_at_cell(candidate) == null:
+			adjacent = candidate
+			break
+	check(adjacent != Vector2i(-1, -1), "fixture should find a free adjacent cell")
+	if adjacent == Vector2i(-1, -1):
+		main.queue_free()
+		await tree.process_frame
+		_remove_dir(records_dir)
+		return
+
+	var result: Dictionary = main.spawn_enemy(adjacent, 20)
+	check(result.get("ok", false), "fixture should spawn one enemy")
+	var enemy: Enemy = result["enemy"]
+	main._enemies_by_room[12345] = [enemy, enemy]
+	main._enemies_by_room[12346] = [enemy]
+
+	main._on_combat_target_died(enemy, adjacent, enemy)
+	main._on_combat_target_died(enemy, adjacent, enemy)
+
+	var remaining_enemy_refs := false
+	for entries in main._enemies_by_room.values():
+		if entries.has(enemy):
+			remaining_enemy_refs = true
+	check(not remaining_enemy_refs, "repeated death cleanup removes every room-array reference")
+	check(main._combat_targets_by_cell.values().find(enemy) == -1,
+		"repeated death cleanup removes target-registry references")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
 
 
 func test_tree_exiting_cleans_registry_and_combat_group_without_death() -> void:
@@ -1402,12 +2131,19 @@ func test_tree_exiting_cleans_registry_and_combat_group_without_death() -> void:
 	enemy.step_ai(0.01)
 	check(main.player.is_in_combat(), "player should be in combat after aggro")
 	check(main.get_combat_group() == [enemy], "combat group should contain enemy")
+	main._enemies_by_room[12345] = [enemy, enemy]
+	main._enemies_by_room[12346] = [enemy]
 
 	# Free enemy directly without emitting died
 	enemy.queue_free()
 	await tree.process_frame
 	check(main._get_attack_target_at_cell(adj_cell) == null, "tree_exiting must clear target registry")
 	check(main.get_combat_group().is_empty(), "tree_exiting must remove enemy from combat group")
+	var remaining_enemy_refs := false
+	for entries in main._enemies_by_room.values():
+		if entries.has(enemy):
+			remaining_enemy_refs = true
+	check(not remaining_enemy_refs, "tree_exiting must remove every room-array duplicate")
 	check(main.is_combat_end_countdown_active(), "combat-end grace countdown must start when last group enemy exits tree")
 
 	main.advance_combat_timer(3.0)

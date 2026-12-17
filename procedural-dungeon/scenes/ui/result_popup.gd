@@ -2,6 +2,7 @@ class_name ResultPopup
 extends Control
 
 signal replay_requested
+signal retry_save_requested
 signal new_run_requested
 
 const SeedUtilsScript := preload(
@@ -11,6 +12,8 @@ const SeedUtilsScript := preload(
 var _won := false
 var _reason := ""
 var _seed := 0
+var _save_error := ""
+var _discard_confirmation_pending := false
 
 
 func _ready() -> void:
@@ -60,6 +63,26 @@ func set_error(error: String) -> void:
 	error_label.visible = not error.is_empty()
 
 
+func set_save_error(error: String) -> void:
+	_save_error = error
+	if _save_error.is_empty():
+		_discard_confirmation_pending = false
+	_refresh_save_state()
+
+
+func _refresh_save_state() -> void:
+	var save_retry_pending := not _save_error.is_empty()
+	set_error("Discard this unsaved result?" if _discard_confirmation_pending else _save_error)
+	var replay_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/ReplayButton") as Button
+	if replay_button != null:
+		replay_button.text = "Retry Save" if save_retry_pending else "Watch Replay"
+	var new_run_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/NewRunButton") as Button
+	if new_run_button != null:
+		new_run_button.text = "Discard & New Run" if save_retry_pending else "New Run"
+		if _discard_confirmation_pending:
+			new_run_button.text = "Confirm Discard"
+
+
 func _refresh_ui() -> void:
 	var title_label := get_node_or_null("PanelContainer/VBoxContainer/TitleLabel") as Label
 	if title_label != null:
@@ -73,12 +96,22 @@ func _refresh_ui() -> void:
 	if seed_label != null:
 		seed_label.text = "Seed: %s" % SeedUtilsScript.format_seed(_seed)
 
-	set_error("")
+	set_save_error("")
 
 
 func _on_replay_pressed() -> void:
-	replay_requested.emit()
+	if not _save_error.is_empty():
+		_discard_confirmation_pending = false
+		_refresh_save_state()
+		retry_save_requested.emit()
+	else:
+		replay_requested.emit()
 
 
 func _on_new_run_pressed() -> void:
+	if not _save_error.is_empty():
+		_discard_confirmation_pending = not _discard_confirmation_pending
+		_refresh_save_state()
+		if _discard_confirmation_pending:
+			return
 	new_run_requested.emit()

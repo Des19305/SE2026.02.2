@@ -335,6 +335,22 @@ func test_can_projectile_cross_cell_blocks_unvisited_until_entered() -> void:
 		"shot into cleared room must be allowed")
 
 
+func test_projectile_boundary_stays_closed_to_unvisited_room_after_boss_unlock() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	check(room != -1, "fixture needs a combat room")
+	if room == -1:
+		return
+	var door_cell: Vector2i = controller.room_doors[room][0]
+	controller.unlock_all_rooms()
+	check_eq(controller.get_state(room), RoomController.State.CLEARED, "boss unlock clears the room")
+	check(not controller.has_visited_room(room), "clearing the floor leaves the room unvisited")
+	check(not controller.can_projectile_cross_cell(door_cell, _center(room)),
+		"shots from outside remain blocked until the player visits the room")
+	controller.on_player_moved(_center(room))
+	check(controller.can_projectile_cross_cell(door_cell, _center(room)),
+		"shots can enter after the player visits the room")
+
+
 func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_issue_104_seed42/%d" % Time.get_ticks_usec()
