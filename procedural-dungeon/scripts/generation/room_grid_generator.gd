@@ -117,11 +117,11 @@ static func check_config(config: Dictionary) -> String:
 			or config["corridor_length"] < 0 or config["corridor_length"] > MAX_CORRIDOR_LENGTH):
 		return "corridor_length must be an integer from 0 to %d" % MAX_CORRIDOR_LENGTH
 	if config.has("corridor_width"):
-		var corridor_width: Variant = config["corridor_width"]
-		if typeof(corridor_width) != TYPE_INT or corridor_width < 1 or corridor_width % 2 == 0:
+		var configured_width: Variant = config["corridor_width"]
+		if typeof(configured_width) != TYPE_INT or configured_width < 1 or configured_width % 2 == 0:
 			return "corridor_width must be an odd positive integer"
 		# Keep a wall tile on each side of the doorway (room corners stay solid).
-		if corridor_width > mini(config["room_width"], config["room_height"]) - 2:
+		if configured_width > mini(config["room_width"], config["room_height"]) - 2:
 			return "corridor_width must leave a wall tile on each side of the door"
 	return ""
 

@@ -27,6 +27,74 @@ func after_each() -> void:
 	main = null
 
 
+func test_t_toggles_a_dummy_in_a_live_debug_run() -> void:
+	var target_cell := _face_open_cell()
+	_press_test_target_key()
+	var target := main._get_attack_target_at_cell(target_cell)
+	if OS.is_debug_build():
+		check(target is CombatDummy, "T should spawn a CombatDummy in a live debug run")
+		_press_test_target_key()
+		check_eq(main._get_attack_target_at_cell(target_cell), null, "T should unregister the dummy")
+		check(is_instance_valid(target) and target.is_queued_for_deletion(), "T should free the dummy")
+	else:
+		check_eq(target, null, "T should leave the cell empty in a release build")
+
+
+func test_t_preserves_enemies_and_boss() -> void:
+	var target_cell := _face_open_cell()
+	var spawn := main.spawn_enemy(target_cell)
+	check(spawn.get("ok", false), "fixture should spawn a real enemy")
+	if not spawn.get("ok", false):
+		return
+	var enemy: Enemy = spawn["enemy"]
+	var room_index: int = main.room_controller.room_at(target_cell)
+	var living_count: int = main.room_controller.get_living_enemy_count(room_index)
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), enemy, "T should keep the enemy registered")
+	check(enemy.is_alive() and not enemy.is_queued_for_deletion(), "T should leave the enemy alive")
+	check_eq(main.room_controller.get_living_enemy_count(room_index), living_count,
+		"T should preserve the room's living enemy count")
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	main.player.cell = _find_adjacent_walkable(main.dungeon_grid, boss_cell)
+	main.player.facing_direction = boss_cell - main.player.cell
+	var boss: Boss = main.boss
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(boss_cell), boss, "T should keep the boss targetable")
+	check(boss.is_alive() and not boss.is_queued_for_deletion(), "T should leave the boss alive")
+	check_eq(main.run_manager.current_run.get("status"), "in_progress", "T should leave the run active")
+
+
+func test_t_is_ignored_during_replay() -> void:
+	var target_cell := _face_open_cell()
+	var dummy := main.spawn_test_target(target_cell)
+	main.set_replay_input_sequence([])
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), dummy, "T should preserve a dummy during replay")
+	check(is_instance_valid(dummy) and not dummy.is_queued_for_deletion(),
+		"replay should leave the dummy alive")
+
+
+func test_t_is_ignored_without_an_active_run() -> void:
+	var target_cell := _face_open_cell()
+	check(main.run_manager.end_run(false, "test")["ok"], "fixture should end the run")
+	_press_test_target_key()
+	check_eq(main._get_attack_target_at_cell(target_cell), null, "T should be ignored after the run ends")
+
+
+func _face_open_cell() -> Vector2i:
+	var target_cell := _find_adjacent_walkable(main.dungeon_grid, main.player.cell)
+	main.player.facing_direction = target_cell - main.player.cell
+	return target_cell
+
+
+func _press_test_target_key() -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_T
+	event.pressed = true
+	main._unhandled_input(event)
+
+
 func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> void:
 	main._process(Main.FIXED_TICK_SECONDS * 1.5)
 	check_eq(main.tick_counter, 1, "one fixed tick consumes 1.5 tick delta")
@@ -35,6 +103,27 @@ func test_fixed_tick_accumulator_consumes_ticks_and_preserves_remainder() -> voi
 
 	main._process(Main.FIXED_TICK_SECONDS * 0.5)
 	check_eq(main.tick_counter, 2, "preserved remainder reaches the next fixed tick")
+
+
+func test_live_attack_hold_respects_fixed_tick_cooldown() -> void:
+	var fired: Array = []
+	main.player.projectile_fired.connect(func(projectile: Node, _direction: Vector2i) -> void:
+		fired.append(projectile)
+	)
+	main.clear_tick_input()
+
+	Input.action_press("attack")
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack fires on the first live fixed tick")
+
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 1, "Holding attack does not fire again while cooldown is active")
+
+	main.player._attack_cooldown = 0.0
+	main.advance_fixed_tick()
+	check_eq(fired.size(), 2, "Holding attack fires again after cooldown expires")
+
+	Input.action_release("attack")
 
 
 func test_fixed_tick_catch_up_budget_does_not_drop_elapsed_ticks() -> void:
@@ -392,6 +481,72 @@ func test_watch_replay_button_label() -> void:
 		"PanelContainer/VBoxContainer/Buttons/ReplayButton"
 	)
 	check_eq(replay_button.text, "Watch Replay", "result popup names the replay action")
+
+
+func test_dash_aim_set_tick_input_is_recorded_and_consumed_once() -> void:
+	var start_cell: Vector2i = main.player.cell
+	main.set_tick_input(
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i(1, 1)
+	)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var tick_input: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index]
+	check_eq(tick_input["move"], {"x": 1, "y": 0}, "movement is recorded")
+	check_eq(tick_input["dash"], true, "Dash is recorded")
+	check_eq(tick_input["aim"], {"x": 1, "y": 1}, "Aim is recorded")
+	check(main.player.cell != start_cell, "Dash or movement should advance the Player")
+
+	var cell_after_dash: Vector2i = main.player.cell
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.ZERO)
+	main.clear_tick_input()
+	main.advance_fixed_tick()
+	check_eq(main.player.cell, cell_after_dash, "cleared Dash edge is not replayed")
+
+
+func test_legacy_replay_inputs_get_neutral_dash_and_aim() -> void:
+	main.set_replay_input_sequence([
+		{
+			"move": {"x": 0, "y": 0},
+			"attack": false,
+		}
+	])
+	main.advance_fixed_tick()
+	var replay_tick_index: int = maxi(main.tick_counter - 1, 0)
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index]["move"], {"x": 0, "y": 0},
+		"legacy replay movement injects safely")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("dash", false), false,
+		"legacy replay default Dash is false")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][replay_tick_index].get("aim", {"x": 0, "y": 0}),
+		{"x": 0, "y": 0}, "legacy replay default Aim is neutral")
+
+
+func test_recorded_dash_aim_replay_matches_live_fixed_tick_state() -> void:
+	main.clear_tick_input()
+	main.set_tick_input(Vector2i.ZERO, false, true, Vector2i.RIGHT)
+	main.advance_fixed_tick()
+	var live_tick_index: int = maxi(main.tick_counter - 1, 0)
+	var recorded: Dictionary = main.run_manager.current_run["inputs_by_tick"][live_tick_index].duplicate(true)
+	var live_cell: Vector2i = main.player.cell
+	var live_aim: Vector2i = main.player.get_aim_direction()
+
+	main.clear_tick_input()
+	main.player.setup(main.dungeon_grid)
+	main.tick_counter = 0
+	main.current_tick = 0
+	main.set_replay_input_sequence([recorded])
+	main.advance_fixed_tick()
+
+	check_eq(main.player.cell, live_cell,
+		"replay Dash/Aim reproduce the live fixed-tick Player cell")
+	check_eq(main.player.get_aim_direction(), live_aim,
+		"replay Aim reproduces the live fixed-tick Aim")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["dash"], true,
+		"replay tick preserves recorded Dash")
+	check_eq(main.run_manager.current_run["inputs_by_tick"][0]["aim"], {"x": 1, "y": 0},
+		"replay tick preserves recorded Aim")
 
 
 func _advance_original(target: Main, checkpoints: Array[int], snapshots: Dictionary) -> void:

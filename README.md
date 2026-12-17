@@ -48,7 +48,6 @@ godot --path procedural-dungeon
 | `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
 | `1`–`4` | Dùng vật phẩm ở ô hotbar tương ứng. Khi mở túi, hiệu ứng chờ đến lúc đóng túi. Phím tắt bị khóa khi mở rương, hiện kết quả hoặc đang phát lại. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
-| `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
 | `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
 | `N` | Tắt hoặc bật âm thanh. |
 | `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
@@ -168,3 +167,13 @@ Bản trong thư mục tài liệu: [`docs/team-assignment.md`](docs/team-assign
 - Khi thiếu tài nguyên đồ họa, game dùng hình khối đơn giản để hiển thị. Test và CI hỗ trợ cả trường hợp có và không có sprite.
 - **Âm thanh**: mọi hiệu ứng âm thanh hiện được tổng hợp bằng code trong `procedural-dungeon/scripts/audio/sfx_library.gd` (sóng vuông, tam giác, răng cưa, sin và nhiễu), không dùng file của bên thứ ba nên không cần ghi nguồn. Đặt file `procedural-dungeon/assets/audio/<tên>.ogg` hoặc `.wav` (tên trong `SfxLibrary.NAMES`, ví dụ `shoot`, `hit`, `coin`) để thay tiếng tổng hợp; khi đó ghi nguồn và giấy phép của file vào mục này.
 - **Nhạc nền**: có 2 vòng lặp, `explore` (nhịp chậm, cung La thứ) phát ở các phòng thường và `boss` (nhịp nhanh, có trống) phát khi vào phòng boss chưa hạ; đổi bài thì chuyển mượt (crossfade 1,5 giây), hạ boss thì về nhạc thường, kết thúc lượt thì nhạc tắt dần. Cả hai bài cũng tổng hợp bằng code trong `procedural-dungeon/scripts/audio/music_library.gd` nên không cần ghi nguồn. Phím N (tắt tiếng) và `-`/`=` (âm lượng) áp dụng cho cả nhạc. Muốn dùng nhạc thật thì đặt `procedural-dungeon/assets/audio/music_explore.ogg` hoặc `music_boss.ogg` (game tự cho lặp lại) và ghi nguồn, giấy phép vào mục này. Nhạc chỉ là đầu ra, không đụng tới trạng thái chơi nên không ảnh hưởng replay.
+
+## Builds and releases
+
+CI (`.github/workflows/ci.yml`) exports **Windows** and **Web** builds using the presets in `procedural-dungeon/export_presets.cfg`; each push uploads them as workflow artifacts.
+Pushing a tag that starts with `v` publishes both zips to a GitHub Release:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
