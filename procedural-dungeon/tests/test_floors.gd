@@ -205,6 +205,7 @@ func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
 	main.player.cell = start
 	main.player.position = main.dungeon_grid.cell_center(start)
 	main.player.facing_direction = Vector2i.DOWN
+	main.player.set_auto_target_enabled(true)
 	main.player.moved.emit(start)
 	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
 	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
