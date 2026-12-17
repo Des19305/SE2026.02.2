@@ -676,7 +676,7 @@ func _begin_inventory_publication_scope(kind: String) -> void:
 
 func _end_inventory_publication_scope(
 	status: String,
-	inventory_changed: bool = false,
+	inventory_was_changed: bool = false,
 	correction: bool = false
 ) -> void:
 	if _inventory_publication_frames.is_empty():
@@ -690,7 +690,7 @@ func _end_inventory_publication_scope(
 
 	if status == "success":
 		frame["pending_inventory"] = (
-			(inventory_changed or frame["nested_pending"])
+			(inventory_was_changed or frame["nested_pending"])
 			and state_changed
 		)
 	elif status == "failure":

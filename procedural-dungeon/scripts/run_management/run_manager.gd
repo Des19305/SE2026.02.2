@@ -31,6 +31,7 @@ const GAMEPLAY_VERSION := 2
 ## configs and run records from before floors existed keep one floor.
 const FLOORS_KEY := "floors"
 const MAX_FLOORS := 9
+const SUPPORTED_INPUT_VERSION := 2
 
 var records_dir := "user://runs"
 ## Returns the current Unix time in seconds; replaceable in tests.
@@ -179,6 +180,14 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 	var seed_error := RunConfigValidator.validate_seed(record["seed"])
 	if seed_error != "":
 		return {"ok": false, "error": "Invalid replay record: " + seed_error}
+	var input_version_value: Variant = record.get("input_version", 1)
+	if not _is_whole_number(input_version_value):
+		return {"ok": false, "error": "Invalid replay record: input_version must be an integer"}
+	var input_version: int = int(input_version_value)
+	if input_version > SUPPORTED_INPUT_VERSION:
+		return {"ok": false, "error": "Unsupported replay input_version %d; supported maximum is %d" % [input_version, SUPPORTED_INPUT_VERSION]}
+	if input_version < 1:
+		return {"ok": false, "error": "Invalid replay record: input_version must be 1 or 2"}
 	if typeof(record.get("tick_rate")) != TYPE_INT:
 		return {"ok": false, "error": "Invalid replay record: tick_rate must be an integer"}
 	if int(record["tick_rate"]) != 60:
@@ -201,7 +210,7 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 		var move: Variant = entry.get("move")
 		if not (move is Dictionary):
 			return {"ok": false, "error": "Invalid replay record: move at tick %d must be a dictionary" % tick}
-		if typeof(move.get("x")) != TYPE_INT or typeof(move.get("y")) != TYPE_INT:
+		if not _is_whole_number(move.get("x")) or not _is_whole_number(move.get("y")):
 			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be integers" % tick}
 		var move_x: int = int(move["x"])
 		var move_y: int = int(move["y"])
@@ -209,6 +218,18 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be in range -1..1" % tick}
 		if typeof(entry.get("attack")) != TYPE_BOOL:
 			return {"ok": false, "error": "Invalid replay record: attack at tick %d must be a boolean" % tick}
+		if entry.has("dash") and typeof(entry["dash"]) != TYPE_BOOL:
+			return {"ok": false, "error": "Invalid replay record: dash at tick %d must be a boolean" % tick}
+		if entry.has("aim"):
+			var aim: Variant = entry["aim"]
+			if not (aim is Dictionary):
+				return {"ok": false, "error": "Invalid replay record: aim at tick %d must be a dictionary" % tick}
+			if not _is_whole_number(aim.get("x")) or not _is_whole_number(aim.get("y")):
+				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be integers" % tick}
+			var aim_x: int = int(aim["x"])
+			var aim_y: int = int(aim["y"])
+			if absi(aim_x) > 1 or absi(aim_y) > 1:
+				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be in range -1..1" % tick}
 
 	# An absent action list represents a run with no actions.
 	var actions: Variant = record.get("actions", [])
@@ -303,6 +324,8 @@ func record_input(tick: int, input: Dictionary) -> bool:
 	var movement: Variant = input.get("move", {})
 	var normalized_move := {"x": 0, "y": 0}
 	if movement is Dictionary:
+		if not _is_whole_number(movement.get("x")) or not _is_whole_number(movement.get("y")):
+			return false
 		normalized_move = {
 			"x": int(movement.get("x", 0)),
 			"y": int(movement.get("y", 0)),
@@ -312,35 +335,88 @@ func record_input(tick: int, input: Dictionary) -> bool:
 			"x": int((movement as Vector2i).x),
 			"y": int((movement as Vector2i).y),
 		}
+	elif not movement is Dictionary:
+		return false
+
+	if not _is_whole_number(normalized_move["x"]) or not _is_whole_number(normalized_move["y"]):
+		return false
+	var move_x: int = int(normalized_move["x"])
+	var move_y: int = int(normalized_move["y"])
+	if absi(move_x) > 1 or absi(move_y) > 1:
+		return false
+	normalized_move = {"x": move_x, "y": move_y}
+
+	if input.has("attack") and typeof(input["attack"]) != TYPE_BOOL:
+		return false
+	var dash_pressed: bool = false
+	if input.has("dash"):
+		if typeof(input["dash"]) != TYPE_BOOL:
+			return false
+		dash_pressed = bool(input["dash"])
+
+	var normalized_aim := {"x": 0, "y": 0}
+	if input.has("aim"):
+		var aim_value: Variant = input["aim"]
+		if aim_value is Dictionary:
+			if not _is_whole_number(aim_value.get("x")) or not _is_whole_number(aim_value.get("y")):
+				return false
+			var aim_x: int = int(aim_value["x"])
+			var aim_y: int = int(aim_value["y"])
+			if absi(aim_x) > 1 or absi(aim_y) > 1:
+				return false
+			normalized_aim = {"x": aim_x, "y": aim_y}
+		elif aim_value is Vector2i:
+			var aim_vector: Vector2i = aim_value as Vector2i
+			if absi(aim_vector.x) > 1 or absi(aim_vector.y) > 1:
+				return false
+			normalized_aim = {"x": aim_vector.x, "y": aim_vector.y}
+		else:
+			return false
 
 	var normalized := {
 		"move": normalized_move,
 		"attack": bool(input.get("attack", false)),
+		"dash": dash_pressed,
+		"aim": normalized_aim,
 	}
-	var inputs: Array = current_run.get("inputs_by_tick", []).duplicate(true)
+	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
+		var previous_size: int = inputs.size()
 		inputs.resize(tick + 1)
-		for index in range(tick + 1):
-			if index >= inputs.size():
-				continue
-			if not (inputs[index] is Dictionary):
-				inputs[index] = {
-					"move": {"x": 0, "y": 0},
-					"attack": false,
-				}
+		for index in range(previous_size, tick + 1):
+			inputs[index] = {
+				"move": {"x": 0, "y": 0},
+				"attack": false,
+				"dash": false,
+				"aim": {"x": 0, "y": 0},
+			}
 	inputs[tick] = normalized
 	current_run["inputs_by_tick"] = inputs
-	current_run["tick_count"] = tick + 1
+	if not replay_source_record.is_empty():
+		current_run["tick_count"] = tick + 1
+	else:
+		current_run["tick_count"] = maxi(
+			int(current_run.get("tick_count", 0)),
+			tick + 1
+		)
 	return true
 
 
 ## Convenience API for callers that already have movement and attack-edge values.
-func record_tick_input(tick: int, movement: Vector2i, attack_pressed: bool = false) -> bool:
+func record_tick_input(
+	tick: int,
+	movement: Vector2i,
+	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO
+) -> bool:
 	return record_input(
 		tick,
 		{
 			"move": {"x": movement.x, "y": movement.y},
 			"attack": attack_pressed,
+			"dash": dash_pressed,
+			"aim": {"x": aim_dir.x, "y": aim_dir.y},
 		}
 	)
 
@@ -469,6 +545,7 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"run_id": run_id,
 		"seed": run_seed,
 		"config": run_config,
+		"input_version": SUPPORTED_INPUT_VERSION,
 		"generation_version": _generation_version(run_config),
 		"gameplay_version": GAMEPLAY_VERSION,
 		"created_at": now,

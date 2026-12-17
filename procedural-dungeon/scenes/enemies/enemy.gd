@@ -8,6 +8,7 @@ const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
+signal damaged(amount: int, source: Node)
 signal died(source: Node)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
@@ -402,6 +403,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
 		_state = State.DEAD
@@ -621,7 +623,7 @@ func _step_crawler(
 
 
 func _step_spitter(
-	delta: float,
+	_delta: float,
 	target_player: Node,
 	player_cell: Vector2i,
 	combat_manager_override: Node,
@@ -672,11 +674,12 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		active_combat,
 		get_attack_damage(),
 		SPITTER_PROJECTILE_RANGE_CELLS,
-		Callable(self, "_projectile_target_at").bind(target_player)
+		Enemy._projectile_target_at.bind(weakref(target_player))
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
+	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
@@ -685,8 +688,9 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	return true
 
 
-func _projectile_target_at(target_cell: Vector2i, target_player: Node) -> Node:
-	if target_player == null or not is_instance_valid(target_player):
+static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target_player := target_ref.get_ref() as Node
+	if target_player == null:
 		return null
 	if _read_entity_cell(target_player) != target_cell:
 		return null
@@ -1009,7 +1013,7 @@ func _update_facing(target_cell: Vector2i) -> void:
 		_set_facing(Vector2i(0, signi(dy)))
 
 
-func _read_entity_cell(entity: Node) -> Vector2i:
+static func _read_entity_cell(entity: Node) -> Vector2i:
 	if entity.has_method("get_cell"):
 		var val: Variant = entity.get_cell()
 		if val is Vector2i:
@@ -1045,6 +1049,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 ## settles back along its charge line onto the nearest free cell so that no two
 ## entities stay stacked.
 func _end_rusher_charge(occ_checker: Callable) -> void:
+	var settled: bool = false
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
@@ -1056,10 +1061,49 @@ func _end_rusher_charge(occ_checker: Callable) -> void:
 				cell = candidate
 				position = grid.cell_center(cell)
 				moved.emit(old_cell, cell)
+				settled = true
 				break
 			candidate += back
+		if not settled:
+			var nearest: Vector2i = _find_nearest_free_settlement_cell(occ_checker)
+			if nearest != Vector2i(-1, -1):
+				var old_cell := cell
+				cell = nearest
+				position = grid.cell_center(cell)
+				moved.emit(old_cell, cell)
+				settled = true
+		if settled:
+			_rusher_overlapping = false
 	_rusher_overlapping = false
 	_begin_rusher_stun()
+
+
+## Finds a nearby walkable, unoccupied cell when the Rusher's charge line
+## does not provide a free settlement position. Capped to a room-sized radius
+## so fallback settlement never jumps across the dungeon.
+func _find_nearest_free_settlement_cell(occ_checker: Callable) -> Vector2i:
+	if grid == null:
+		return Vector2i(-1, -1)
+	var queue: Array[Vector2i] = [cell]
+	var visited: Dictionary = {cell: true}
+	var head: int = 0
+	while head < queue.size() and head < PATH_SEARCH_LIMIT:
+		var current: Vector2i = queue[head]
+		head += 1
+		for dir in CARDINAL_DIRS:
+			var candidate: Vector2i = current + dir
+			if visited.has(candidate):
+				continue
+			if absi(candidate.x - cell.x) + absi(candidate.y - cell.y) > TELEGRAPH_MAX_CELLS:
+				continue
+			visited[candidate] = true
+			if not grid.in_bounds(candidate) or not grid.is_walkable(candidate):
+				continue
+			if _is_cell_occupied(candidate, occ_checker):
+				queue.append(candidate)
+				continue
+			return candidate
+	return Vector2i(-1, -1)
 
 
 func _is_cell_occupied(target_cell: Vector2i, occ_checker: Callable) -> bool:

@@ -34,6 +34,8 @@ var _player: Node = null
 var _fought_rooms: Dictionary = {}
 ## cell -> {"kind": RoomReward.Kind, "amount": int}
 var _drops: Dictionary = {}
+var _room_locked_callback: Callable = Callable()
+var _room_cleared_callback: Callable = Callable()
 
 
 func _ready() -> void:
@@ -44,6 +46,7 @@ func _ready() -> void:
 ## [param keep_coins]: next floor of the same run (coins carry over).
 func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false) -> void:
 	_run_seed = run_seed
+	_disconnect_room_controller()
 	_room_controller = room_controller
 	_grid = grid
 	_fought_rooms.clear()
@@ -57,9 +60,29 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 		_player = player
 		if _player != null:
 			_player.moved.connect(_on_player_moved)
-	room_controller.room_locked.connect(_on_room_locked.bind(room_controller))
-	room_controller.room_cleared.connect(_on_room_cleared.bind(room_controller))
+	if room_controller != null:
+		_room_locked_callback = _on_room_locked.bind(room_controller)
+		_room_cleared_callback = _on_room_cleared.bind(room_controller)
+		room_controller.room_locked.connect(_room_locked_callback)
+		room_controller.room_cleared.connect(_room_cleared_callback)
 	queue_redraw()
+
+
+func _disconnect_room_controller() -> void:
+	if not is_instance_valid(_room_controller):
+		_room_locked_callback = Callable()
+		_room_cleared_callback = Callable()
+		return
+	if _room_controller.has_signal("room_locked") \
+			and not _room_locked_callback.is_null() \
+			and _room_controller.room_locked.is_connected(_room_locked_callback):
+		_room_controller.room_locked.disconnect(_room_locked_callback)
+	if _room_controller.has_signal("room_cleared") \
+			and not _room_cleared_callback.is_null() \
+			and _room_controller.room_cleared.is_connected(_room_cleared_callback):
+		_room_controller.room_cleared.disconnect(_room_cleared_callback)
+	_room_locked_callback = Callable()
+	_room_cleared_callback = Callable()
 
 
 ## Adds coins from outside a room drop (e.g. a Treasure Room "Coin Pouch").

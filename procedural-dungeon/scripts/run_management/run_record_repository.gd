@@ -90,7 +90,7 @@ func _read(file_name: String) -> Dictionary:
 	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not (record is Dictionary):
 		return {}
-	_restore_integers(record, ["seed", "generation_version", "gameplay_version", "created_at", "expires_at", "floor", "tick_rate", "tick_count"])
+	_restore_integers(record, ["seed", "generation_version", "gameplay_version", "input_version", "created_at", "expires_at", "floor", "tick_rate", "tick_count"])
 	var config: Variant = record.get("config")
 	if config is Dictionary:
 		# The layout selector is a string. The numeric config keys are integers.
@@ -98,8 +98,10 @@ func _read(file_name: String) -> Dictionary:
 	var inputs: Variant = record.get("inputs_by_tick")
 	if inputs is Array:
 		for entry in inputs:
-			if entry is Dictionary and entry.get("move") is Dictionary:
-				_restore_integers(entry["move"], ["x", "y"])
+			if entry is Dictionary:
+				for field in ["move", "aim"]:
+					if entry.get(field) is Dictionary:
+						_restore_integers(entry[field], ["x", "y"])
 	var actions: Variant = record.get("actions")
 	if actions is Array:
 		for action in actions:

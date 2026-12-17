@@ -87,7 +87,7 @@ func _create_grid() -> DungeonGrid:
 	return GridScript.from_dungeon(dungeon)["grid"]
 
 
-func test_attack_input_action_configured_without_space() -> String:
+func test_attack_input_action_configured_with_space() -> String:
 	if not InputMap.has_action("attack"):
 		return "project.godot must define the 'attack' input action"
 
@@ -494,4 +494,85 @@ func test_combat_dummy_can_be_damaged_and_defeated() -> String:
 	dummy.free()
 	player.free()
 	combat.free()
+	return message
+
+
+func test_hold_to_fire_continuous_cadence_and_replay_determinism() -> String:
+	var main_scene: PackedScene = preload("res://main.tscn")
+	var tree := Engine.get_main_loop() as SceneTree
+	var temp_dir := "user://test_hold_fire_runs_%d" % Time.get_ticks_usec()
+	var main: Main = main_scene.instantiate() as Main
+	main.records_dir = temp_dir
+	tree.root.add_child(main)
+	main.set_process(false)
+	await tree.process_frame
+	await tree.process_frame
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	var player_cell := Vector2i(-1, -1)
+	for offset: Vector2i in [Vector2i(-3, 0), Vector2i(3, 0), Vector2i(0, -3), Vector2i(0, 3), Vector2i(-2, -1), Vector2i(2, 1)]:
+		var candidate: Vector2i = boss_cell + offset
+		if main.dungeon_grid.in_bounds(candidate) and main.dungeon_grid.is_walkable(candidate):
+			player_cell = candidate
+			break
+
+	var message := ""
+	if player_cell == Vector2i(-1, -1):
+		message = "Could not find walkable cell near boss for hold-to-fire test"
+	else:
+		main.player.cell = player_cell
+		main.player.position = main.dungeon_grid.cell_center(player_cell)
+		main.player.facing_direction = Vector2i(signi(boss_cell.x - player_cell.x), signi(boss_cell.y - player_cell.y))
+
+		var live_shot_ticks: Array[int] = []
+		var live_conn := func(_proj: Node, _dir: Vector2i) -> void:
+			live_shot_ticks.append(main.tick_counter)
+		main.player.projectile_fired.connect(live_conn)
+
+		Input.action_press("attack")
+		main.advance_fixed_ticks(60)
+		Input.action_release("attack")
+		main.player.projectile_fired.disconnect(live_conn)
+
+		var live_boss_hp: int = main.boss.get_current_hp()
+		var live_player_pos: Vector2 = main.player.position
+		var end_res: Dictionary = main.run_manager.end_run(false, "hold fire test")
+		if not end_res.get("ok", false):
+			message = "Failed to end live hold-to-fire run: %s" % str(end_res)
+		elif live_shot_ticks.size() < 2:
+			message = "Holding attack across 60 ticks should fire multiple shots, got %s" % str(live_shot_ticks)
+		else:
+			var replay_res: Dictionary = main.replay_last_run()
+			if not replay_res.get("ok", false):
+				message = "Failed to start replay: %s" % str(replay_res)
+			else:
+				main.player.cell = player_cell
+				main.player.position = main.dungeon_grid.cell_center(player_cell)
+				main.player.facing_direction = Vector2i(signi(boss_cell.x - player_cell.x), signi(boss_cell.y - player_cell.y))
+
+				var replay_shot_ticks: Array[int] = []
+				var replay_conn := func(_proj: Node, _dir: Vector2i) -> void:
+					replay_shot_ticks.append(main.tick_counter)
+				main.player.projectile_fired.connect(replay_conn)
+				main.advance_fixed_ticks(60)
+				main.player.projectile_fired.disconnect(replay_conn)
+
+				var replay_boss_hp: int = main.boss.get_current_hp()
+				var replay_player_pos: Vector2 = main.player.position
+				if replay_shot_ticks != live_shot_ticks:
+					message = "Replay shot ticks %s did not match live %s" % [str(replay_shot_ticks), str(live_shot_ticks)]
+				elif replay_boss_hp != live_boss_hp:
+					message = "Replay boss HP %d did not match live %d" % [replay_boss_hp, live_boss_hp]
+				elif not replay_player_pos.is_equal_approx(live_player_pos):
+					message = "Replay player position %s did not match live %s" % [str(replay_player_pos), str(live_player_pos)]
+
+	Input.action_release("attack")
+	if is_instance_valid(main):
+		tree.root.remove_child(main)
+		main.free()
+	var dir := DirAccess.open(temp_dir)
+	if dir != null:
+		for f in dir.get_files():
+			dir.remove(f)
+		DirAccess.remove_absolute(temp_dir)
 	return message
