@@ -155,6 +155,12 @@ func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	check(main._get_attack_target_at_cell(main.boss.get_cell()) == main.boss, "Boss must be targetable at its cell")
 	check(not main._combat_targets_by_cell.values().has(main.boss), "Boss must not be registered in regular enemy registry")
 
+	var boss_enemy := main.boss as Boss
+	var anim_before := boss_enemy._anim_time
+	main.advance_fixed_tick()
+	check(is_equal_approx(boss_enemy._anim_time - anim_before, Main.FIXED_TICK_SECONDS),
+		"a Boss registered with its room should step exactly once per fixed tick")
+
 	var dup_res: Dictionary = main.spawn_boss(main.boss.get_cell(), BossScript.BOSS_MAX_HP)
 	check(not dup_res.get("ok", true), "Second spawn_boss must fail while boss is alive")
 	check_eq(dup_res.get("error", ""), "boss_already_spawned", "Duplicate boss error")
