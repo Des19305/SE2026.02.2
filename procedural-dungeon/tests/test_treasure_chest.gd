@@ -426,6 +426,7 @@ func test_take_all_partial_transfer_and_hud_status() -> void:
 	check(hud_loot.contains("+1 Vital Armor"), "HUD loot status should list +1 Vital Armor")
 	check(hud_loot.contains("+1 Healing Potion"), "HUD loot status should list +1 Healing Potion")
 	check(not hud_loot.contains("Vital Helm"), "HUD loot status must not list uncollected Vital Helm")
+	check_eq(main.get_items_collected(), 2, "Partial chest transfer counts only collected items")
 
 	main.chest_loot_ui.close_chest()
 	await _cleanup_main(main)
@@ -467,6 +468,7 @@ func test_take_all_when_inventory_completely_full_transfers_zero_and_skips_hud()
 	check(status_lbl.visible, "StatusLabel should be visible when take_all fails with 0 transferred")
 	check_eq(status_lbl.text, "Inventory Full!", "StatusLabel text should show Inventory Full!")
 	check_eq(main.hud.get_loot_status(), "", "HUD loot status must not trigger when 0 items taken")
+	check_eq(main.get_items_collected(), 0, "Rejected chest transfer does not increase items collected")
 
 	main.chest_loot_ui.close_chest()
 	await _cleanup_main(main)

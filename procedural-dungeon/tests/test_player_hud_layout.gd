@@ -244,6 +244,28 @@ func test_active_buffs_display_updates_with_run_boons_and_clears_on_reset() -> v
 	check_eq(buffs_label.text, "", "BuffsLabel clears text after player.reset_hp()")
 	check(main.hud.get_active_buffs().is_empty(), "Active buffs list clears after player.reset_hp()")
 
+	check(main.player.add_run_boon("pierce_count", 1)["ok"], "Pierce boon should apply")
+	check(buffs_label.text.contains("Pierce +1"), "BuffsLabel displays Pierce +1")
+	main.player.reset_hp()
+	check(not buffs_row.visible, "Reset hides BuffsRow when pierce was the only boon")
+
+	var bow := ItemDataScript.new()
+	bow.id = "test_hud_bow"
+	bow.name = "Test HUD Bow"
+	bow.category = "Equipment"
+	bow.item_type = "equipment"
+	bow.allowed_slot_types = ["weapon"]
+	bow.slots_required = 1
+	bow.max_stack = 1
+	bow.stats = {"attack_damage": 4, "attack_speed": 0.5, "extra_projectiles": 1, "bounce_count": 2}
+	check(main.register_item_definition(bow)["ok"], "Register the HUD test bow")
+	check(main.inventory_manager.add_item(bow.id), "Add the HUD test bow to inventory")
+	check(main.equipment_manager.equip_item(bow.id, "weapon_1")["ok"], "Equip the HUD test bow")
+	check_eq(main.hud.get_active_buffs(), ["Damage +4", "Fire Rate +50%", "Multi-Shot +1", "Bounce +2"],
+		"HUD updates matching stats when equipment changes")
+	check(main.equipment_manager.unequip_item("weapon_1")["ok"], "Unequip the HUD test bow")
+	check(not buffs_row.visible, "Unequipping the bow clears its buffs")
+
 	check(main.player.add_run_boon("attack_damage", 8)["ok"], "Second damage boon should apply")
 	check(buffs_row.visible and buffs_label.text.contains("Damage +8"), "BuffsLabel displays Damage +8")
 
