@@ -80,6 +80,10 @@ var _pending_run_result := {}
 var _pending_boss_victory_retry := false
 var _boss_victory_retry_timer: float = 0.0
 const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
+var play_time_seconds: float = 0.0
+var enemies_defeated: int = 0
+var items_collected: int = 0
+var _counted_enemy_death_ids: Dictionary = {}
 ## Room & Map state of the current run (rebuilt on every run start).
 var room_controller = null
 var room_types: Array = []
@@ -305,6 +309,7 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	room_reward_manager.equipment_collected.connect(_on_equipment_collected)
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
 	room_reward_manager.inventory_manager = inventory_manager
 	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
@@ -403,6 +408,15 @@ func _on_reward_collected(kind: int, _amount: int) -> void:
 	if sound_manager != null:
 		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
 		sound_manager.play("heal" if heals else "coin")
+	if kind in [
+		RoomRewardManagerScript.RoomReward.Kind.HEART,
+		RoomRewardManagerScript.RoomReward.Kind.POTION,
+	]:
+		items_collected += 1
+
+
+func _on_equipment_collected(_item_id: String) -> void:
+	items_collected += 1
 
 
 func _process(delta: float) -> void:
@@ -427,6 +441,9 @@ func advance_fixed_tick() -> void:
 		# Keep the completed input timeline fixed while storage is unavailable.
 		_advance_boss_victory_retry(FIXED_TICK_SECONDS)
 		return
+	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
+		play_time_seconds += FIXED_TICK_SECONDS
+
 	var movement := Vector2i.ZERO
 	var attack_pressed := false
 	var dash_pressed := false
@@ -655,6 +672,10 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	if is_instance_valid(result_popup):
 		result_popup.hide_result()
 
+	play_time_seconds = 0.0
+	enemies_defeated = 0
+	items_collected = 0
+	_counted_enemy_death_ids.clear()
 	tick_counter = 0
 	current_tick = 0
 	_tick_accumulator = 0.0
@@ -1169,7 +1190,14 @@ func _on_run_ended(won: bool, reason: String) -> void:
 	if not is_instance_valid(result_popup) or run_manager == null:
 		return
 	var run_seed := int(run_manager.last_run.get("seed", 0))
-	result_popup.show_result(won, reason, run_seed)
+	result_popup.show_result(
+		won,
+		reason,
+		run_seed,
+		play_time_seconds,
+		enemies_defeated,
+		items_collected
+	)
 
 
 func _on_player_died(_source: Node) -> void:
@@ -1184,6 +1212,7 @@ func _on_boss_died(_source: Node) -> void:
 		return
 	if not _boss_defeat_handled:
 		_boss_defeat_handled = true
+		enemies_defeated += 1
 		if room_controller != null and boss != null:
 			room_controller.on_enemy_died(boss.get_instance_id())
 		if room_controller != null:
@@ -1231,7 +1260,10 @@ func _save_pending_run_result() -> void:
 		_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
 	if is_instance_valid(result_popup):
 		if not result_popup.visible:
-			result_popup.show_result(won, reason, int(run_manager.current_run["seed"]))
+			result_popup.show_result(
+				won, reason, int(run_manager.current_run["seed"]),
+				play_time_seconds, enemies_defeated, items_collected
+			)
 		result_popup.set_save_error(str(result["error"]))
 
 
@@ -1309,6 +1341,26 @@ func get_current_seed() -> int:
 	if run_manager == null or run_manager.current_run.is_empty():
 		return -1
 	return int(run_manager.current_run.get("seed", -1))
+
+
+func get_play_time_seconds() -> float:
+	return play_time_seconds
+
+
+func get_enemies_defeated() -> int:
+	return enemies_defeated
+
+
+func get_items_collected() -> int:
+	return items_collected
+
+
+func get_result_stats() -> Dictionary:
+	return {
+		"play_time_seconds": play_time_seconds,
+		"enemies_defeated": enemies_defeated,
+		"items_collected": items_collected,
+	}
 
 
 ## Menu scene: call before change_scene_to_file("res://main.tscn").
@@ -2146,6 +2198,12 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 		_combat_targets_by_cell.erase(current_cell)
 	if _combat_targets_by_cell.get(target_cell, null) == target:
 		_combat_targets_by_cell.erase(target_cell)
+	if is_instance_valid(target) and target is Enemy \
+			and not target is Boss and not target is CombatDummy:
+		var enemy_id: int = target.get_instance_id()
+		if not _counted_enemy_death_ids.has(enemy_id):
+			_counted_enemy_death_ids[enemy_id] = true
+			enemies_defeated += 1
 	_remove_from_combat_group(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:
@@ -2466,6 +2524,17 @@ func apply_chest_action(action: Dictionary) -> Dictionary:
 		_:
 			res = {"ok": false, "error": "unknown_action"}
 	_update_chest_prompt()
+	if bool(res.get("ok", false)):
+		match str(action.get("type", "")):
+			"take":
+				items_collected += maxi(int(res.get("added", 0)), 0)
+			"take_all":
+				items_collected += _count_taken_items(res.get("taken", []))
+			"offer":
+				var offer_id := str(res.get("offer_id", ""))
+				var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
+				if str(offer.get("kind", "")) == "item":
+					items_collected += maxi(int(offer.get("amount", 0)), 0)
 	return res
 
 
@@ -2485,8 +2554,17 @@ func _update_chest_prompt() -> void:
 func _on_chest_items_taken(taken_items: Array) -> void:
 	if taken_items.is_empty():
 		return
+	items_collected += _count_taken_items(taken_items)
 	if hud != null and hud.has_method("show_loot_status"):
 		hud.show_loot_status(_format_loot_status(taken_items))
+
+
+func _count_taken_items(taken_items: Array) -> int:
+	var count := 0
+	for entry in taken_items:
+		if entry is Dictionary:
+			count += maxi(int(entry.get("amount", 0)), 0)
+	return count
 
 
 ## Boon offers do not go to the Inventory, so the HUD line is built here;

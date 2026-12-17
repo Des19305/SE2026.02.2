@@ -280,6 +280,18 @@ func test_repeated_floors_release_old_room_controllers_and_nodes() -> void:
 		check_eq(main.room_controller.room_cleared.get_connections().size(), 3, "one connection per listener")
 
 
+func test_play_time_carries_to_the_next_floor() -> void:
+	await _start_main(42)
+	main.play_time_seconds = 123.4
+	_kill_boss()
+	_take_stairs()
+	check_eq(main.current_floor, 2, "stairs reach floor 2")
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		123.4 + Main.FIXED_TICK_SECONDS
+	), "Floor transition preserves play time and advances the stairs fixed tick")
+
+
 func test_floors_are_reproducible_from_the_run_seed() -> void:
 	await _start_main(777)
 	_kill_boss()

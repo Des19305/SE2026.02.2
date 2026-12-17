@@ -310,6 +310,7 @@ func test_equipment_pickup_goes_to_inventory_and_can_be_equipped() -> void:
 	main.player.moved.emit(Vector2i(1, 1))
 	check(not manager.get_drops().has(Vector2i(1, 1)), "picked up")
 	check_eq(main.inventory_manager.get_item_count("iron_helm"), 1, "in the Inventory")
+	check_eq(main.get_items_collected(), 1, "successful equipment pickup is counted")
 	main.player.end_combat()
 	var result: Dictionary = main.equipment_manager.equip_item("iron_helm", "helmet")
 	check(bool(result.get("ok", false)), "equips in the helmet slot: %s" % result.get("error", ""))
@@ -326,3 +327,4 @@ func test_equipment_stays_on_floor_when_inventory_is_full() -> void:
 	main.player.moved.emit(Vector2i(1, 1))
 	check(manager.get_drops().has(Vector2i(1, 1)), "nowhere to put it, so it stays")
 	check_eq(main.inventory_manager.get_item_count("leather_cap"), 0, "not added")
+	check_eq(main.get_items_collected(), 0, "rejected equipment pickup is not counted")

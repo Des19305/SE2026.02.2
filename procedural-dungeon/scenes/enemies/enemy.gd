@@ -667,6 +667,8 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		Enemy._projectile_target_at.bind(weakref(target_player)),
 		Callable(),
 		Callable(),
+		0,
+		0,
 		_read_entity_cell(target_player) - cell
 	)
 	if not setup_result.get("ok", false):
