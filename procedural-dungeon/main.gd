@@ -349,6 +349,8 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	room_reward_manager.potion_pickup_blocked.connect(_on_potion_pickup_blocked)
+	room_reward_manager.is_cell_visible = dungeon_renderer.is_cell_visible_in_fog
 	room_reward_manager.equipment_collected.connect(_on_equipment_collected)
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
 	room_reward_manager.inventory_manager = inventory_manager
@@ -462,10 +464,18 @@ func _on_reward_collected(kind: int, _amount: int) -> void:
 		RoomRewardManagerScript.RoomReward.Kind.POTION,
 	]:
 		items_collected += 1
+	if kind == RoomRewardManagerScript.RoomReward.Kind.POTION and is_instance_valid(hud):
+		var definition: ItemData = item_database.get_item_definition(TreasureLootScript.HEALING_POTION_ID)["definition"]
+		hud.show_loot_status("Picked up %s" % definition.name)
 
 
 func _on_equipment_collected(_item_id: String) -> void:
 	items_collected += 1
+
+
+func _on_potion_pickup_blocked() -> void:
+	if is_instance_valid(hud):
+		hud.show_loot_status("Inventory full")
 
 
 func _process(delta: float) -> void:
@@ -1071,8 +1081,7 @@ func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Projectile) -> 
 
 
 ## Hits the crate at [param cell]. Returns true when there was a crate.
-## Pillars and walls ignore hits. A crate that breaks frees its cell and drops
-## the loot rolled for it when the floor was built.
+## Pillars and walls ignore hits. A broken crate frees its cell and drops loot.
 func damage_obstacle(cell: Vector2i) -> bool:
 	var entry: Variant = _obstacle_at.get(cell)
 	if entry == null or entry["kind"] != RoomObstaclesScript.Kind.CRATE:
@@ -1085,8 +1094,10 @@ func damage_obstacle(cell: Vector2i) -> bool:
 		_obstacle_at.erase(cell)
 		if dungeon_grid != null:
 			dungeon_grid.set_cell_solid(cell, false)
-		if room_reward_manager != null and not entry["loot"].is_empty():
-			room_reward_manager.drop_loot(cell, entry["loot"])
+		if room_reward_manager != null:
+			room_reward_manager.try_drop_potion(cell, RoomRewardManagerScript.RoomReward.CRATE_POTION_CHANCE)
+			if not entry["loot"].is_empty():
+				room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
 		dungeon_renderer.queue_redraw()
 	return true
@@ -1384,6 +1395,8 @@ func _on_boss_died(_source: Node) -> void:
 		if hud != null and hud.has_method("hide_boss_health_bar"):
 			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
+			if room_reward_manager != null:
+				room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
 			_pending_defeated_boss = boss
@@ -2415,6 +2428,8 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 		if not _counted_enemy_death_ids.has(enemy_id):
 			_counted_enemy_death_ids[enemy_id] = true
 			enemies_defeated += 1
+	if target is Enemy and room_reward_manager != null:
+		room_reward_manager.try_drop_potion(current_cell, RoomRewardManagerScript.RoomReward.ENEMY_POTION_CHANCE)
 	_remove_from_combat_group(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:

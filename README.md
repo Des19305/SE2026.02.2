@@ -13,6 +13,7 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
 - Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Người chơi nhặt đồ khi đi qua và xem số xu ở góc màn hình. Mở rương phòng kho báu bằng `F` để chọn một trong ba phần thưởng.
 - Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng giữ qua các tầng như bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
+- Quái thường có 20% cơ hội rơi một `Healing Potion`, thùng gỗ vỡ có 35%, còn Boss luôn rơi một bình. Bước lên ô có bình để nhặt vào túi, sau đó dùng bình để hồi 35 HP. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả rơi và nhặt khi phát lại.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện các phòng đã ghé và vị trí nhân vật.
 - Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng. Bước lên để xuống tầng sau, hồi một nửa máu và mang theo túi đồ, trang bị, buff từ rương và xu. Giới hạn số phòng tăng thêm một ở mỗi tầng sau. Hạ Boss tầng 3 để thắng lượt chơi. HUD hiện số tầng, ví dụ `Floor 2/3`.

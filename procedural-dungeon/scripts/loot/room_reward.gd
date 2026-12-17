@@ -7,12 +7,20 @@ extends RefCounted
 ## never shift spawns, room types or decor (they use other salts).
 
 const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 ## Distinct from Main.SPAWN_RNG_SALT, RoomTypes.ROOM_RNG_SALT and
 ## RoomDecor.DECOR_RNG_SALT.
 const LOOT_RNG_SALT := 6_700_417
 ## Large prime between room streams so neighbouring rooms do not share seeds.
 const ROOM_STRIDE := 1_000_003
+
+## Separate stream for death and crate-break events, numbered in floor tick order.
+const POTION_DROP_RNG_SALT := 7_834_609
+const POTION_EVENT_STRIDE := 1_000_033
+const ENEMY_POTION_CHANCE := 20
+const CRATE_POTION_CHANCE := 35
+const BOSS_POTION_CHANCE := 100
 
 enum Kind { COIN, HEART, POTION, EQUIPMENT }
 
@@ -23,14 +31,13 @@ const HEART_CHANCE := 30
 const POTION_CHANCE := 15
 ## Chance in percent for a helmet or armour piece (EquipmentRewards.ITEMS).
 const EQUIPMENT_CHANCE := 20
-## HP restored on pickup. Player max HP is 100.
+## HP restored on heart pickup.
 const HEART_HEAL := 15
-const POTION_HEAL := 40
 
 ## Sprite regions in 0x72_DungeonTilesetII_v1.7.png (tile_list_v1.7).
 const COIN_REGION := Rect2(289, 385, 6, 7)    # coin_anim_f0
 const HEART_REGION := Rect2(289, 370, 13, 12) # ui_heart_full
-const POTION_REGION := Rect2(288, 336, 16, 16) # flask_big_red
+const POTION_REGION := Atlas.FLASK_BIG_RED
 
 
 static func loot_rng(run_seed: int, room_index: int) -> RandomNumberGenerator:
@@ -39,17 +46,23 @@ static func loot_rng(run_seed: int, room_index: int) -> RandomNumberGenerator:
 	return rng
 
 
+static func rolls_potion(floor_seed: int, event_index: int, chance: int) -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = floor_seed + POTION_DROP_RNG_SALT + event_index * POTION_EVENT_STRIDE
+	return rng.randi_range(0, 99) < chance
+
+
 ## Drops for one cleared room: always coins, sometimes a heart or a potion,
 ## sometimes a helmet or armour piece.
-## Each drop is {"kind": Kind, "amount": int}; amount is coins or HP healed
-## (1 for equipment). Equipment drops also carry "item_id".
+## Each drop is {"kind": Kind, "amount": int}; amount is coins, HP healed,
+## or item count. Equipment drops also carry "item_id".
 ## The equipment roll comes after the others, so adding it did not change
 ## which rooms drop coins, hearts or potions for a given seed.
 static func roll_room_reward(rng: RandomNumberGenerator) -> Array:
 	var drops: Array = [{"kind": Kind.COIN, "amount": rng.randi_range(COIN_RANGE.x, COIN_RANGE.y)}]
 	var roll := rng.randi_range(0, 99)
 	if roll < POTION_CHANCE:
-		drops.append({"kind": Kind.POTION, "amount": POTION_HEAL})
+		drops.append({"kind": Kind.POTION, "amount": 1})
 	elif roll < POTION_CHANCE + HEART_CHANCE:
 		drops.append({"kind": Kind.HEART, "amount": HEART_HEAL})
 	if rng.randi_range(0, 99) < EQUIPMENT_CHANCE:
@@ -66,8 +79,9 @@ static func room_reward(run_seed: int, room_index: int) -> Array:
 ## first (ties broken by y then x, so the order is stable).
 ## [param is_free] is called with a Vector2i and returns true when a drop may
 ## lie there.
-static func drop_cells(rect: Rect2i, count: int, is_free: Callable) -> Array[Vector2i]:
-	var center := rect.position + rect.size / 2
+static func drop_cells(rect: Rect2i, count: int, is_free: Callable,
+		origin: Vector2i = Vector2i(-1, -1)) -> Array[Vector2i]:
+	var center := rect.position + rect.size / 2 if origin == Vector2i(-1, -1) else origin
 	var cells: Array[Vector2i] = []
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
