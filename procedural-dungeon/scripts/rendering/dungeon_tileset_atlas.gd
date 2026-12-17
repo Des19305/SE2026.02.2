@@ -49,7 +49,8 @@ const FLASK_BIG_BLUE := Rect2(304, 336, 16, 16)
 const FLASK_BIG_YELLOW := Rect2(336, 336, 16, 16)
 const BOMB := Rect2(288, 320, 16, 16)
 
-# --- Player: Elf Ranger (16x28 source pixels) ---
+# --- Player skins (16x28 source pixels) ---
+const DEFAULT_PLAYER_SKIN := "elf_m"
 const PLAYER_IDLE_FRAMES: Array[Rect2] = [
 	Rect2(128, 36, 16, 28),
 	Rect2(144, 36, 16, 28),
@@ -64,7 +65,49 @@ const PLAYER_RUN_FRAMES: Array[Rect2] = [
 ]
 const PLAYER_HIT_FRAMES: Array[Rect2] = [Rect2(256, 36, 16, 28)]
 
-# --- Projectile: Arrow (7x21 source pixels, pointing UP) ---
+const DWARF_M_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(128, 292, 16, 28),
+	Rect2(144, 292, 16, 28),
+	Rect2(160, 292, 16, 28),
+	Rect2(176, 292, 16, 28),
+]
+const DWARF_M_RUN_FRAMES: Array[Rect2] = [
+	Rect2(192, 292, 16, 28),
+	Rect2(208, 292, 16, 28),
+	Rect2(224, 292, 16, 28),
+	Rect2(240, 292, 16, 28),
+]
+const DWARF_M_HIT_FRAMES: Array[Rect2] = [Rect2(256, 292, 16, 28)]
+
+const KNIGHT_M_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(128, 100, 16, 28),
+	Rect2(144, 100, 16, 28),
+	Rect2(160, 100, 16, 28),
+	Rect2(176, 100, 16, 28),
+]
+const KNIGHT_M_RUN_FRAMES: Array[Rect2] = [
+	Rect2(192, 100, 16, 28),
+	Rect2(208, 100, 16, 28),
+	Rect2(224, 100, 16, 28),
+	Rect2(240, 100, 16, 28),
+]
+const KNIGHT_M_HIT_FRAMES: Array[Rect2] = [Rect2(256, 100, 16, 28)]
+
+const PLAYER_SKIN_FRAMES := {
+	DEFAULT_PLAYER_SKIN: {
+		"idle": PLAYER_IDLE_FRAMES, "run": PLAYER_RUN_FRAMES, "hit": PLAYER_HIT_FRAMES,
+	},
+	"dwarf_m": {
+		"idle": DWARF_M_IDLE_FRAMES, "run": DWARF_M_RUN_FRAMES, "hit": DWARF_M_HIT_FRAMES,
+	},
+	"knight_m": {
+		"idle": KNIGHT_M_IDLE_FRAMES, "run": KNIGHT_M_RUN_FRAMES, "hit": KNIGHT_M_HIT_FRAMES,
+	},
+}
+
+# --- Weapons ---
+const WEAPON_BOW := Rect2(289, 195, 14, 26)
+const WEAPON_REGULAR_SWORD := Rect2(323, 10, 10, 21)
 const WEAPON_ARROW := Rect2(324, 202, 7, 21)
 
 # --- Enemies (distinct per archetype) ---
