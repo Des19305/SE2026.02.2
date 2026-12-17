@@ -121,10 +121,10 @@ func watch_player(player: Node) -> void:
 		player.connect("health_changed", _on_player_health_changed)
 	if player.has_signal("moved"):
 		_player_moved_callback = _on_player_moved.bind(player)
-		player.moved.connect(_player_moved_callback)
+		player.connect("moved", _player_moved_callback)
 	if player.has_signal("dash_started"):
 		_player_dash_callback = _on_player_dash_started
-		player.dash_started.connect(_player_dash_callback)
+		player.connect("dash_started", _player_dash_callback)
 
 
 func reset_run_state() -> void:
