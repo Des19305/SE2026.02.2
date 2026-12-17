@@ -4,6 +4,7 @@ extends Control
 signal replay_requested
 signal retry_save_requested
 signal new_run_requested
+signal back_to_menu_requested
 
 const SeedUtilsScript := preload(
 	"res://scripts/generation/seed_utils.gd"
@@ -17,6 +18,7 @@ var _discard_confirmation_pending := false
 var _play_time_seconds := 0.0
 var _enemies_defeated := 0
 var _items_collected := 0
+var _coins := 0
 
 
 func _ready() -> void:
@@ -28,6 +30,10 @@ func _ready() -> void:
 	if new_run_button != null:
 		new_run_button.pressed.connect(_on_new_run_pressed)
 
+	var back_to_menu_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/BackToMenuButton") as Button
+	if back_to_menu_button != null:
+		back_to_menu_button.pressed.connect(_on_back_to_menu_pressed)
+
 	_refresh_ui()
 	visible = false
 
@@ -38,7 +44,8 @@ func setup(
 	run_seed: int,
 	play_time_seconds: float = 0.0,
 	enemies_defeated: int = 0,
-	items_collected: int = 0
+	items_collected: int = 0,
+	coins: int = 0
 ) -> void:
 	_won = won
 	_reason = reason
@@ -46,6 +53,7 @@ func setup(
 	_play_time_seconds = maxf(play_time_seconds, 0.0)
 	_enemies_defeated = maxi(enemies_defeated, 0)
 	_items_collected = maxi(items_collected, 0)
+	_coins = maxi(coins, 0)
 	_refresh_ui()
 
 
@@ -55,9 +63,10 @@ func show_result(
 	run_seed: int,
 	play_time_seconds: float = 0.0,
 	enemies_defeated: int = 0,
-	items_collected: int = 0
+	items_collected: int = 0,
+	coins: int = 0
 ) -> void:
-	setup(won, reason, run_seed, play_time_seconds, enemies_defeated, items_collected)
+	setup(won, reason, run_seed, play_time_seconds, enemies_defeated, items_collected, coins)
 	visible = true
 
 
@@ -76,6 +85,7 @@ func get_display_state() -> Dictionary:
 		"play_time_text": format_play_time(_play_time_seconds),
 		"enemies_defeated": _enemies_defeated,
 		"items_collected": _items_collected,
+		"coins": _coins,
 		"visible": visible,
 	}
 
@@ -138,7 +148,7 @@ func _refresh_save_state() -> void:
 		replay_button.text = "Retry Save" if save_retry_pending else "Watch Replay"
 	var new_run_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/NewRunButton") as Button
 	if new_run_button != null:
-		new_run_button.text = "Discard & New Run" if save_retry_pending else "New Run"
+		new_run_button.text = "Discard & Play Again" if save_retry_pending else "Play Again"
 		if _discard_confirmation_pending:
 			new_run_button.text = "Confirm Discard"
 
@@ -147,6 +157,10 @@ func _refresh_ui() -> void:
 	var title_label := get_node_or_null("PanelContainer/VBoxContainer/TitleLabel") as Label
 	if title_label != null:
 		title_label.text = "Victory" if _won else "Defeat"
+		title_label.add_theme_color_override(
+			"font_color",
+			Color(0.45, 0.95, 0.55) if _won else Color(1.0, 0.42, 0.42)
+		)
 
 	var reason_label := get_node_or_null("PanelContainer/VBoxContainer/ReasonLabel") as Label
 	if reason_label != null:
@@ -168,6 +182,10 @@ func _refresh_ui() -> void:
 	if items_label != null:
 		items_label.text = "Items Collected: %d" % _items_collected
 
+	var coins_label := get_node_or_null("PanelContainer/VBoxContainer/CoinsLabel") as Label
+	if coins_label != null:
+		coins_label.text = "Coins: %d" % _coins
+
 	set_save_error("")
 
 
@@ -187,3 +205,7 @@ func _on_new_run_pressed() -> void:
 		if _discard_confirmation_pending:
 			return
 	new_run_requested.emit()
+
+
+func _on_back_to_menu_pressed() -> void:
+	back_to_menu_requested.emit()
