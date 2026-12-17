@@ -54,6 +54,53 @@ func test_volume_is_clamped_and_mute_toggles() -> void:
 	check(not sound.muted, "unmuted")
 
 
+func test_player_movement_plays_one_footstep_per_successful_step() -> void:
+	var player := Node.new()
+	player.add_user_signal("moved", [{"name": "cell"}])
+	player.add_user_signal("dash_started", [{"name": "direction"}])
+	player.set_script(_movement_script())
+	sound.add_child(player)
+	sound.watch_player(player)
+
+	player.emit_signal("moved", Vector2i(1, 1))
+	check_eq(sound.history, ["footstep_1"] as Array[String], "one successful step plays one footstep")
+
+	player.emit_signal("moved", Vector2i(2, 1))
+	check_eq(sound.history, ["footstep_1", "footstep_2"] as Array[String], "footsteps vary deterministically")
+
+	player.set("dashing", true)
+	player.emit_signal("dash_started", Vector2i.RIGHT)
+	player.emit_signal("moved", Vector2i(3, 1))
+	check_eq(sound.history, ["footstep_1", "footstep_2", "dash"] as Array[String],
+		"dash plays once and suppresses footstep")
+
+
+func test_muted_movement_does_not_play_audio_player() -> void:
+	sound.toggle_mute()
+	var player := Node.new()
+	player.add_user_signal("moved", [{"name": "cell"}])
+	player.set_script(_movement_script())
+	sound.add_child(player)
+	sound.watch_player(player)
+
+	player.emit_signal("moved", Vector2i(1, 1))
+	check(sound.muted, "movement remains under mute")
+	for audio_player in sound._players:
+		check(not audio_player.playing, "muted movement does not start an audio player")
+
+
+func _movement_script() -> GDScript:
+	var script := GDScript.new()
+	script.source_code = """
+extends Node
+var dashing: bool = false
+func is_dashing() -> bool:
+	return dashing
+"""
+	script.reload()
+	return script
+
+
 func test_combat_hits_and_kills_play_sounds() -> void:
 	var combat := CombatManagerScript.new()
 	sound.add_child(combat)

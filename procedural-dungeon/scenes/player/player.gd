@@ -13,6 +13,7 @@ signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
 signal projectile_fired(projectile: Node, direction: Vector2i)
+signal dash_started(direction: Vector2i)
 signal run_boons_changed()
 signal movement_speed_changed(speed_multiplier: float)
 
@@ -1555,6 +1556,7 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 	if absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
 
+	_dash_active_ticks_remaining = DASH_ACTIVE_TICKS
 	var moved_any := false
 	for step_index in range(DASH_DISTANCE_CELLS):
 		var move_result: Dictionary = try_move(direction, true)
@@ -1562,13 +1564,14 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 			break
 		moved_any = true
 	if not moved_any:
+		_dash_active_ticks_remaining = 0
 		return false
 
-	_dash_active_ticks_remaining = DASH_ACTIVE_TICKS
 	_dash_cooldown_ticks_remaining = DASH_COOLDOWN_TICKS
 	_invulnerability_timer = maxf(_invulnerability_timer, delta * float(DASH_ACTIVE_TICKS))
 	modulate.a = INVULNERABILITY_BLINK_ALPHA
 	_request_redraw()
+	dash_started.emit(direction)
 	return true
 
 

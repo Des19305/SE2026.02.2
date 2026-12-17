@@ -1129,6 +1129,8 @@ func is_room_grid_run() -> bool:
 func _on_player_moved(cell: Vector2i) -> void:
 	_update_chest_prompt()
 	if is_instance_valid(staircase) and cell == staircase.cell and not _player_defeat_handled:
+		if sound_manager != null:
+			sound_manager.play("stairs")
 		_descend_pending = true
 	if room_controller == null:
 		return
