@@ -57,6 +57,21 @@ layout_mode = 2
 text = "Seed: 0"
 horizontal_alignment = 1
 
+[node name="PlayTimeLabel" type="Label" parent="PanelContainer/VBoxContainer" unique_id=1002010]
+layout_mode = 2
+text = "Play Time: 00:00"
+horizontal_alignment = 1
+
+[node name="EnemiesDefeatedLabel" type="Label" parent="PanelContainer/VBoxContainer" unique_id=1002011]
+layout_mode = 2
+text = "Enemies Defeated: 0"
+horizontal_alignment = 1
+
+[node name="ItemsCollectedLabel" type="Label" parent="PanelContainer/VBoxContainer" unique_id=1002012]
+layout_mode = 2
+text = "Items Collected: 0"
+horizontal_alignment = 1
+
 [node name="ErrorLabel" type="Label" parent="PanelContainer/VBoxContainer" unique_id=1002007]
 layout_mode = 2
 text = ""

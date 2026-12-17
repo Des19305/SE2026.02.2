@@ -202,15 +202,14 @@ func get_active_buffs() -> Array[String]:
 	var max_hp_bonus: int = _max_hp - Player._INITIAL_MAX_HP
 	if max_hp_bonus > 0:
 		buffs.append("Max HP +%d" % max_hp_bonus)
-	if _player != null and is_instance_valid(_player) and _player.has_method("get_run_boons"):
-		var boons: Dictionary = _player.get_run_boons()
-		var multi_shot := int(boons.get("multi_shot", 0))
+	if _player != null and is_instance_valid(_player):
+		var multi_shot := _player.get_projectile_count() - 1
 		if multi_shot > 0:
 			buffs.append("Multi-Shot +%d" % multi_shot)
-		var pierce := int(boons.get("pierce", 0))
+		var pierce := _player.get_projectile_pierce_count()
 		if pierce > 0:
 			buffs.append("Pierce +%d" % pierce)
-		var bounce := int(boons.get("bounce", 0))
+		var bounce := _player.get_projectile_bounce_count()
 		if bounce > 0:
 			buffs.append("Bounce +%d" % bounce)
 	return buffs
@@ -398,7 +397,7 @@ func _on_coins_changed(coins: int) -> void:
 func _refresh_equipment() -> void:
 	var snapshot: Dictionary = _equipment_manager.get_equipment()
 	_equipment = snapshot.duplicate()
-	_refresh_ui()
+	_refresh_boons()
 
 
 func _refresh_inventory(_items: Array) -> void:
