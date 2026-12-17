@@ -102,9 +102,10 @@ var _wave_states_by_room: Dictionary = {}
 var _wave_run_seed: int = 0
 var _camera_tween: Tween = null
 var _room_grid_run := false
-## Room the camera is zoomed into; -1 while showing a doorway or the floor.
+## Room used for the follow view's fog; -1 in a passage or floor overview.
 var _camera_room := -1
 var _camera_focus_rect := Rect2i()
+var _follow_view_overview := false
 var _overview_held := false
 ## True once the camera is zoomed in on the player and following them.
 var _camera_follow := false
@@ -735,9 +736,10 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_camera_focus_rect = Rect2i()
 	_overview_held = false
 	if is_room_grid_run():
-		# Intro: show the whole floor, then zoom into the start room.
+		# Intro: show the whole floor, then zoom in on the player.
 		_focus_floor(0.0)
-		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
+		_focus_room(room_controller.room_at(player.cell))
+		_start_follow(ROOM_ZOOM_TIME * 2.0, FLOOR_INTRO_HOLD)
 	else:
 		_frame_camera(new_grid)
 	spawn_dungeon_enemies(run_seed, dungeon)
@@ -836,10 +838,14 @@ func set_floor_overview(held: bool) -> void:
 	if held:
 		_camera_room = -1
 		_focus_floor(ROOM_ZOOM_TIME)
-	elif room_controller.room_at(player.cell) != -1:
-		_focus_room(room_controller.room_at(player.cell), ROOM_ZOOM_TIME)
 	else:
-		_focus_doorway(player.cell)
+		var room_index: int = room_controller.room_at(player.cell)
+		if room_index != -1:
+			_focus_room(room_index)
+			_start_follow(ROOM_ZOOM_TIME)
+		else:
+			_focus_doorway(player.cell)
+			_start_follow(DOORWAY_ZOOM_TIME)
 
 
 ## Builds room types and the RoomController for a new run.
@@ -989,7 +995,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 	var room_index: int = room_controller.room_at(cell)
 	if room_index != -1:
 		if room_index != _camera_room:
-			_focus_room(room_index, ROOM_ZOOM_TIME)
+			_focus_room(room_index)
 	elif not room_controller.rooms_of_passage(cell).is_empty():
 		_focus_doorway(cell)
 
@@ -1060,31 +1066,37 @@ func _set_room_lock_aggro(
 			enemy.set_room_lock_aggro(room_locked, player_present)
 
 
-## Camera for room-grid runs. Three views:
-##  - room view: zoomed in on the player and following them smoothly, kept
-##    inside the room (fog hides everything else);
-##  - doorway view (door or corridor): still following the player, kept inside
-##    the two rooms the passage joins (and their neighbours, shown dimmed);
-##  - floor view: every room of the floor (run intro, and while Tab is held).
-## The camera is visual only: it never touches the fixed-tick gameplay state.
-func _focus_room(room_index: int, duration: float, delay: float = 0.0) -> void:
+## Updates the renderer's fog view while the camera follows the player.
+func _focus_room(room_index: int) -> void:
 	if room_controller == null or room_index < 0:
 		return
 	_camera_room = room_index
-	_follow_in(room_controller.get_room_rect(room_index).grow(1), duration, delay, false)
+	_set_follow_view(room_controller.get_room_rect(room_index).grow(1), false)
 
 
 func _focus_doorway(cell: Vector2i) -> void:
 	var joined: Array = room_controller.rooms_of_passage(cell)
 	if joined.is_empty():
 		return
-	# Keep the camera over both rooms of the door and the rooms next to them.
+	# Include both rooms of the passage and their neighbours in the fog view.
 	var rect: Rect2i = room_controller.get_room_rect(joined[0]).grow(1)
 	for room_index in joined:
 		for shown in [room_index] + room_controller.get_neighbors(room_index):
 			rect = rect.merge(room_controller.get_room_rect(shown).grow(1))
 	_camera_room = -1
-	_follow_in(rect, DOORWAY_ZOOM_TIME, 0.0, true)
+	_set_follow_view(rect, true)
+
+
+func _set_follow_view(rect: Rect2i, overview: bool) -> void:
+	_camera_focus_rect = rect
+	_follow_view_overview = overview
+	if _camera_follow:
+		_apply_follow_view()
+
+
+func _apply_follow_view() -> void:
+	dungeon_renderer.set_view(_camera_focus_rect, _follow_view_overview)
+	_refresh_player_lock_on()
 
 
 func _cancel_camera_tween() -> void:
@@ -1093,36 +1105,28 @@ func _cancel_camera_tween() -> void:
 		_camera_tween = null
 
 
-## Switches to the follow camera kept inside [param rect] (tiles). If the camera
-## is not following yet (floor view), it first zooms in on the player.
-func _follow_in(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
-	if dungeon_camera == null:
-		return
-	_camera_focus_rect = rect
-	if _camera_follow:
-		dungeon_renderer.set_view(rect, overview)
-		player.queue_redraw()
-		return
+## Returns from floor view, following the moving sprite during the zoom.
+func _start_follow(duration: float, delay: float = 0.0) -> void:
 	_cancel_camera_tween()
-	var target_zoom := Vector2.ONE * get_follow_zoom()
-	var target_position := get_follow_camera_target()
-	var start_follow := func() -> void:
-		dungeon_renderer.set_view(rect, overview)
-		_camera_follow = true
-		player.queue_redraw()
-	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
-		dungeon_camera.position = target_position
-		dungeon_camera.zoom = target_zoom
-		start_follow.call()
-		return
+	var start_position := dungeon_camera.position
+	var start_zoom := dungeon_camera.zoom.x
 	_camera_tween = create_tween()
 	if delay > 0.0:
 		_camera_tween.tween_interval(delay)
-	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) \
+	var zoom_in := func(weight: float) -> void:
+		var follow_zoom := get_follow_zoom()
+		var zoom_scale := lerpf(start_zoom, follow_zoom, weight)
+		# Weight the pan by zoom so the sprite approaches the centre in screen space.
+		var pan_weight := weight * follow_zoom / zoom_scale
+		dungeon_camera.position = start_position.lerp(get_follow_camera_target(), pan_weight)
+		dungeon_camera.zoom = Vector2.ONE * zoom_scale
+	_camera_tween.tween_method(zoom_in, 0.0, 1.0, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
-		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.tween_callback(start_follow)
+	_camera_tween.tween_callback(func() -> void:
+		_camera_tween = null
+		_camera_follow = true
+		_apply_follow_view()
+	)
 
 
 ## Zoom of the follow camera: FOLLOW_TILES_HIGH tiles above the hotbar.
@@ -1132,22 +1136,10 @@ func get_follow_zoom() -> float:
 	return maxf(usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE), 0.01)
 
 
-## Where the follow camera wants to be: the player centred in the screen area
-## above the hotbar, clamped so the view stays inside the focus rect.
+## Centres the rendered player in the screen area above the hotbar.
 func get_follow_camera_target() -> Vector2:
-	var zoom_scale := get_follow_zoom()
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	var half_view := Vector2(viewport_size.x, maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)) \
-		* 0.5 / zoom_scale
-	var center: Vector2 = player.position if player != null else Vector2.ZERO
-	if _camera_focus_rect.size != Vector2i.ZERO:
-		var cell_size := float(DungeonGrid.CELL_SIZE)
-		var area := Rect2(Vector2(_camera_focus_rect.position) * cell_size, Vector2(_camera_focus_rect.size) * cell_size)
-		for axis in 2:
-			var low: float = area.position[axis] + half_view[axis]
-			var high: float = area.end[axis] - half_view[axis]
-			center[axis] = (low + high) * 0.5 if low > high else clampf(center[axis], low, high)
-	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var center := to_local(player.get_visual_center()) if player != null else Vector2.ZERO
+	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / get_follow_zoom())
 
 
 ## Glides the camera towards the player every rendered frame (visual only).
@@ -1165,20 +1157,19 @@ func _focus_floor(duration: float) -> void:
 	var rect: Rect2i = room_controller.get_room_rect(0).grow(1)
 	for room_index in room_controller.rooms.size():
 		rect = rect.merge(room_controller.get_room_rect(room_index).grow(1))
-	_focus_rect(rect, duration, 0.0, true)
+	_focus_rect(rect, duration)
 
 
-## Tiles the camera shows (or is moving to) in room-grid runs.
+## Fog view bounds in room-grid runs (including the pending view during a zoom).
 func get_camera_focus_rect() -> Rect2i:
 	return _camera_focus_rect
 
 
-## Moves the camera so [param rect] (in tiles) fills the usable screen.
-## [param overview] lets the renderer show the surrounding rooms dimmed instead
-## of hiding them.
-func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) -> void:
+## Frames the floor and reveals the surrounding rooms dimmed.
+func _focus_rect(rect: Rect2i, duration: float) -> void:
 	if dungeon_camera == null:
 		return
+	_cancel_camera_tween()
 	_camera_follow = false
 	_camera_focus_rect = rect
 	var cell_size := float(DungeonGrid.CELL_SIZE)
@@ -1188,27 +1179,25 @@ func _focus_rect(rect: Rect2i, duration: float, delay: float, overview: bool) ->
 	# the screen as possible; the view is centred in the area above the hotbar.
 	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
 	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
-	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
+	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 \
+		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
 	var target_zoom := Vector2(zoom_scale, zoom_scale)
-	_cancel_camera_tween()
-	var apply_view := func() -> void:
-		dungeon_renderer.set_view(rect, overview)
-		player.queue_redraw()
-	if (duration <= 0.0 and delay <= 0.0) or not is_inside_tree():
+	if duration <= 0.0:
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
-		apply_view.call()
+		dungeon_renderer.set_view(rect, true)
+		_refresh_player_lock_on()
 		return
 	_camera_tween = create_tween()
-	if delay > 0.0:
-		_camera_tween.tween_interval(delay)
-	# Lift the fog first when zooming out, drop it last when zooming in.
-	if overview:
-		_camera_tween.tween_callback(apply_view)
-	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	if not overview:
-		_camera_tween.tween_callback(apply_view)
+	_camera_tween.tween_callback(func() -> void:
+		dungeon_renderer.set_view(rect, true)
+		_refresh_player_lock_on()
+	)
+	_camera_tween.tween_property(dungeon_camera, "position", target_position, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.tween_callback(func() -> void: _camera_tween = null)
 
 
 func _on_run_ended(won: bool, reason: String) -> void:

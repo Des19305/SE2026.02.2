@@ -427,6 +427,13 @@ func has_sprite_texture() -> bool:
 	return _sprite_sheet != null
 
 
+## World-space centre of the drawn player, including visual movement and bob.
+func get_visual_center() -> Vector2:
+	if is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
+		return _visual_sprite.global_position
+	return global_position
+
+
 func is_sprite_flipped_h() -> bool:
 	return _sprite_flip_h
 

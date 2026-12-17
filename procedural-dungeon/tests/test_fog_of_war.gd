@@ -320,7 +320,10 @@ func _setup_visited_target_outside_camera(main: Main) -> Node:
 	main.room_controller.on_player_moved(lane["inside_cell"])
 	main._on_player_moved(outside)
 	# A room camera can still be showing the previous view during a tween.
-	main._focus_rect(Rect2i(outside, Vector2i.ONE), 0.0, 0.0, false)
+	var previous_view := Rect2i(outside, Vector2i.ONE)
+	main._focus_rect(previous_view, 0.0)
+	main.dungeon_renderer.set_view(previous_view, false)
+	main._refresh_player_lock_on()
 	check(not main.dungeon_renderer.is_cell_visible_in_fog(target.get_cell()), "room camera hides the target")
 	return target
 

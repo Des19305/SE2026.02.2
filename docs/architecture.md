@@ -800,7 +800,7 @@ Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(ro
 
 `RoomController.hold_room_clear()` and `release_room_clear()` control whether an empty combat room can clear. `setup()` and `unlock_all_rooms()` drop these holds.
 
-Treasure rooms get no enemies. In room-grid runs the camera frames the current room and the renderer covers the rest of the floor.
+Treasure rooms get no enemies. In room-grid runs the camera follows the player. The renderer uses the current room or passage to determine what the fog covers.
 
 ## 8. Dungeon Validity and Testing Strategy
 
