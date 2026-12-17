@@ -267,6 +267,128 @@ func _active_projectiles(parent: Node) -> Array:
 	return active
 
 
+func test_spitter_shot_is_fixed_tick_from_spawn() -> void:
+	var main := _create_spitter_test_main()
+	main._process(Main.FIXED_TICK_SECONDS)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "Spitter should fire on the first tick")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var spawn_position := shot.position
+		shot._process(Main.FIXED_TICK_SECONDS)
+		check_eq(shot.position, spawn_position, "render processing on the spawn frame must leave the shot still")
+		main._process(Main.FIXED_TICK_SECONDS)
+		check(shot.position != spawn_position, "the next fixed tick should move the shot")
+	main.free()
+
+
+func test_spitter_shot_belongs_to_its_own_run() -> void:
+	var main := _create_spitter_test_main()
+	var other := _create_spitter_test_main()
+	main.advance_fixed_tick()
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "fixture should fire a projectile")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var start := shot.position
+		other.advance_fixed_tick()
+		check_eq(shot.position, start, "another run's tick should leave the shot still")
+		other._clear_projectiles()
+		other._clear_combat_targets()
+		check(not shot.is_queued_for_deletion(), "another run's cleanup should leave the shot active")
+		main.advance_fixed_tick()
+		check(shot.position != start, "the owning run's next tick should move the shot")
+	other.free()
+	main.free()
+
+
+func test_spitter_shot_hits_after_shooter_is_freed_at_same_tick_across_frames() -> void:
+	var single_ticks := await _run_spitter_shot([1])
+	for schedule in [[2], [3, 1, 4, 2]]:
+		var result := await _run_spitter_shot(schedule)
+		check_eq(result, single_ticks, "position and hit should match for frame schedule %s" % [schedule])
+
+
+func _create_spitter_test_main() -> Main:
+	var main := MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.process_mode = Node.PROCESS_MODE_DISABLED
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	main.dungeon_grid = _create_open_grid(12, Vector2i(7, 5))
+	main.player.setup(main.dungeon_grid)
+	main.set_tick_input(Vector2i.ZERO, false)
+	var spawn := main._spawn_enemy_for_archetype(Vector2i(5, 5), 20, EnemyScript.Archetype.SPITTER)
+	check(spawn.get("ok", false), "fixture should spawn a Spitter")
+	return main
+
+
+func _run_spitter_shot(schedule: Array) -> Dictionary:
+	var main := _create_spitter_test_main()
+	var enemy := main._get_attack_target_at_cell(Vector2i(5, 5)) as Enemy
+	var hits: Array = []
+	main.combat_manager.attack_resolved.connect(
+		func(attacker: Node, target: Node, damage: int) -> void:
+			if target == main.player:
+				check(attacker is Projectile, "the in-flight projectile should resolve its own hit")
+				hits.append([main.tick_counter, damage])
+	)
+	_advance_spitter_frames(main, 4, schedule)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "shot should still be in flight when the Spitter dies")
+	var position_at_death: Vector2 = shots[0].position if shots.size() == 1 else Vector2.ZERO
+	var initial_hp := main.player.get_current_hp()
+	var death := enemy.take_damage(enemy.get_current_hp(), main.player)
+	check(death.get("defeated", false), "fixture should kill the Spitter")
+	var tree := main.get_tree()
+	await tree.process_frame
+	await tree.process_frame
+	check(not is_instance_valid(enemy), "the Spitter must be freed before the shot lands")
+	check(hits.is_empty(), "the shot must land after the Spitter is freed")
+	_advance_spitter_frames(main, 30, schedule)
+	check_eq(main.player.get_current_hp(), initial_hp - 8, "the shot should still damage the player")
+	check_eq(hits.size(), 1, "CombatManager should resolve exactly one hit")
+	var result := {"position_at_death": position_at_death, "hits": hits, "hp": main.player.get_current_hp()}
+	main.free()
+	return result
+
+
+func _advance_spitter_frames(main: Main, end_tick: int, schedule: Array) -> void:
+	var frame_index := 0
+	while main.tick_counter < end_tick:
+		var ticks := mini(schedule[frame_index % schedule.size()], end_tick - main.tick_counter)
+		var delta := Main.FIXED_TICK_SECONDS * ticks
+		main._process(delta)
+		for shot in _active_projectiles(main.dungeon_renderer):
+			shot._process(delta)
+		frame_index += 1
+
+
+func test_spitter_shot_hits_with_freed_shooter_and_combat_manager() -> void:
+	var grid := _create_open_grid(12, Vector2i(7, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
+	enemy.step_tick(Main.FIXED_TICK_SECONDS)
+	enemy.free()
+	combat.free()
+
+	var shots := _active_projectiles(parent)
+	check_eq(shots.size(), 1, "the shot should outlive its shooter and combat manager")
+	if shots.size() == 1:
+		for tick in 30:
+			shots[0].step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(player.get_current_hp(), 92, "the shot should safely apply damage directly")
+	parent.free()
+	player.free()
+
+
 func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()

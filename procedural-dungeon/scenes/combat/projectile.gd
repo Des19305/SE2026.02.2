@@ -344,7 +344,7 @@ func _find_target_at_cell(target_cell: Vector2i, skip_already_hit: bool = true) 
 	if candidate == null or not (candidate is Node):
 		return null
 	var target := candidate as Node
-	if not is_instance_valid(target) or target == owner_actor:
+	if not is_instance_valid(target) or (is_instance_valid(owner_actor) and target == owner_actor):
 		return null
 	if skip_already_hit and _hit_target_ids.has(target.get_instance_id()):
 		return null
@@ -357,10 +357,11 @@ func _find_target_at_cell(target_cell: Vector2i, skip_already_hit: bool = true) 
 
 func _resolve_hit(target: Node) -> void:
 	var result: Dictionary = {}
-	if _combat_manager != null and _combat_manager.has_method("resolve_attack"):
+	if is_instance_valid(_combat_manager) and _combat_manager.has_method("resolve_attack"):
 		result = _combat_manager.resolve_attack(self, target, damage)
 	else:
-		result = target.take_damage(damage, owner_actor)
+		var source := owner_actor if is_instance_valid(owner_actor) else null
+		result = target.take_damage(damage, source)
 	hit_target.emit(target, result)
 
 

@@ -48,7 +48,6 @@ godot --path procedural-dungeon
 | `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
 | `1`–`4` | Dùng vật phẩm được gán vào ô hotbar tương ứng. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
-| `T` | Bật hoặc tắt mục tiêu thử nghiệm trước mặt nhân vật. |
 | `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
 | `N` | Tắt hoặc bật âm thanh. |
 | `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
