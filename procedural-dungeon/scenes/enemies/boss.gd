@@ -572,7 +572,7 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 		dir = _direction_toward(cell + dir)
 	if absi(dir.x) + absi(dir.y) != 1:
 		return false
-	if not _is_charge_cell_passable(cell + dir):
+	if not _is_charge_cell_passable(cell + dir) or _is_cell_occupied(cell + dir, _occupancy_checker):
 		return false
 	if _state == State.IDLE:
 		_state = State.AGGRO
@@ -590,14 +590,14 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 	return true
 
 
-## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door/room bound.
+## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door/room bound/occupied enemy.
 func get_charge_telegraph_path() -> Array[Vector2i]:
 	var path: Array[Vector2i] = []
 	if grid == null or _charge_direction == Vector2i.ZERO:
 		return path
 	var next_cell: Vector2i = cell + _charge_direction
 	while path.size() < BOSS_CHARGE_MAX_CELLS:
-		if not _is_charge_cell_passable(next_cell):
+		if not _is_charge_cell_passable(next_cell) or _is_cell_occupied(next_cell, _occupancy_checker):
 			break
 		path.append(next_cell)
 		next_cell += _charge_direction

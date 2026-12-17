@@ -1301,6 +1301,18 @@ func test_boss_room_charge_stops_before_a_cell_occupied_during_telegraph() -> vo
 	check_eq(boss_actor._visual_world_position, boss_actor.position, "Visual world position must sync immediately on settle")
 	check(not boss_actor._visual_move_active, "Visual move interpolation must deactivate on settle")
 
+	# Pre-existing occupied cell caps telegraph path and refuses an adjacent 0-cell charge.
+	occupied.clear()
+	occupied[Vector2i(5, 3)] = true
+	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right with space ahead should start")
+	check_eq(
+		boss_actor.get_charge_telegraph_path(),
+		[Vector2i(3, 3), Vector2i(4, 3)],
+		"Charge telegraph path must stop before an already-occupied cell"
+	)
+	occupied[Vector2i(3, 3)] = true
+	check(not boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right must not start when adjacent cell is occupied")
+
 	boss_actor.free()
 	player.free()
 	combat.free()
