@@ -1,16 +1,17 @@
 class_name Projectile
 extends Node2D
-## 8-directional grid-aware projectile with sub-stepping to prevent tunneling.
+## Grid-aware projectile with sub-stepping to prevent tunneling.
 
 signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
+signal bounced(wall_cell: Vector2i, new_velocity_dir: Vector2)
 signal expired()
 
 const GROUP_NAME: StringName = &"projectiles"
+const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
-const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const ENEMY_BODY_COLOR := Color("#ff6b6b")
 const RADIUS: float = 5.0
@@ -24,6 +25,8 @@ var max_range_cells: float = 8.0
 var max_range_px: float = 8.0 * DungeonGrid.CELL_SIZE
 var traveled_px: float = 0.0
 var damage: int = 10
+var pierce_count: int = 0
+var bounce_count: int = 0
 var cell: Vector2i = Vector2i.ZERO
 var grid: DungeonGrid = null
 
@@ -32,46 +35,69 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _combat_boundary_checker: Callable = Callable()
 var _origin_cell: Vector2i = Vector2i.ZERO
+var _ray: Vector2 = Vector2.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var is_enemy_projectile: bool = false
+var _hit_target_ids: Dictionary = {}
+var _left_start_cell: bool = false
 
 
-## Initializes the projectile at owner_actor's cell along an 8-directional vector.
+## Initializes the projectile at owner_actor's cell along an 8-directional step
+## or an arbitrary normalized Vector2 flight vector.
 ## Returns {"ok": bool, "error": String}.
 func setup(
 	new_owner: Node,
-	dir: Vector2i,
+	dir: Variant,
 	new_grid: DungeonGrid,
 	combat_manager: Node = null,
 	dmg: int = 10,
 	range_cells: float = 8.0,
 	target_provider: Callable = Callable(),
 	passable_checker: Callable = Callable(),
-	combat_boundary_checker: Callable = Callable()
+	combat_boundary_checker: Callable = Callable(),
+	new_pierce_count: int = 0,
+	new_bounce_count: int = 0,
+	aim_offset: Vector2i = Vector2i.ZERO
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
-	if dir == Vector2i.ZERO or absi(dir.x) > 1 or absi(dir.y) > 1:
-		return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
 	if dmg <= 0:
 		return {"ok": false, "error": "damage must be positive"}
 	if range_cells <= 0.0:
 		return {"ok": false, "error": "range_cells must be positive"}
 
+	if dir is Vector2i:
+		var step_dir := dir as Vector2i
+		if step_dir == Vector2i.ZERO or absi(step_dir.x) > 1 or absi(step_dir.y) > 1:
+			return {"ok": false, "error": "direction must be a non-zero 8-directional step"}
+		direction = step_dir
+		velocity_dir = Vector2(step_dir).normalized()
+	elif dir is Vector2:
+		var vec_dir := dir as Vector2
+		if vec_dir.is_zero_approx():
+			return {"ok": false, "error": "direction must be non-zero"}
+		velocity_dir = vec_dir.normalized()
+		direction = _snap_vector_to_8dir(velocity_dir)
+	else:
+		return {"ok": false, "error": "direction must be Vector2i or Vector2"}
+
+	_ray = Vector2(dir) if aim_offset == Vector2i.ZERO else Vector2(aim_offset)
+	velocity_dir = _ray.normalized()
 	owner_actor = new_owner
-	direction = dir
-	velocity_dir = Vector2(dir).normalized()
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
+	pierce_count = maxi(new_pierce_count, 0)
+	bounce_count = maxi(new_bounce_count, 0)
 	max_range_cells = range_cells
 	max_range_px = range_cells * float(DungeonGrid.CELL_SIZE)
 	traveled_px = 0.0
 	_target_provider = target_provider
 	_cell_passable_checker = passable_checker
 	_combat_boundary_checker = combat_boundary_checker
+	_hit_target_ids.clear()
 
 	if new_owner != null and new_owner.has_method("get_cell"):
 		cell = new_owner.get_cell()
@@ -81,6 +107,7 @@ func setup(
 		cell = new_grid.start_cell
 
 	_origin_cell = cell
+	_left_start_cell = false
 	position = new_grid.cell_center(cell)
 	_active = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -143,59 +170,140 @@ func set_combat_boundary_checker(checker: Callable) -> void:
 	_combat_boundary_checker = checker
 
 
-## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
-## or large delta values cannot tunnel through 1-tile walls, doors, or targets.
+## Finds the next grid crossing from the origin cell's center without dividing
+## by a zero component. Equal crossing distances enter a diagonal tile.
+static func next_ray_cell(origin: Vector2i, current: Vector2i, ray: Vector2) -> Vector2i:
+	var offset := current - origin
+	var x_crossing := (2 * absi(offset.x) + 1) * absf(ray.y)
+	var y_crossing := (2 * absi(offset.y) + 1) * absf(ray.x)
+	return current + Vector2i(
+		int(signf(ray.x)) if x_crossing <= y_crossing else 0,
+		int(signf(ray.y)) if y_crossing <= x_crossing else 0
+	)
+
+
 func advance(delta: float) -> void:
 	if not _active or delta <= 0.0 or grid == null:
 		return
 
 	var remaining_range := maxf(max_range_px - traveled_px, 0.0)
 	var remaining := minf(speed * delta, remaining_range)
-	var start_cell := cell
 
 	while remaining > 0.0 and _active:
 		var step := minf(remaining, MAX_SUBSTEP_PX)
 		var prev_cell := cell
-		position += velocity_dir * step
+		var next_pos := position + velocity_dir * step
 		traveled_px += step
 		remaining -= step
 
-		var next_cell := _position_to_cell(position)
+		var next_cell := _position_to_cell(next_pos)
 		if next_cell != prev_cell:
-			if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
-				var side_x := Vector2i(next_cell.x, prev_cell.y)
-				var side_y := Vector2i(prev_cell.x, next_cell.y)
-				if (
-					not _is_combat_boundary_passable(_origin_cell, side_x)
-					or not _is_combat_boundary_passable(_origin_cell, side_y)
-					or _is_static_obstacle(side_x)
-					or _is_static_obstacle(side_y)
-				):
-					hit_obstacle.emit(next_cell)
-					_despawn()
-					return
-			cell = next_cell
+			var resolved := _handle_cell_transition(prev_cell, next_cell, next_pos)
+			if not bool(resolved.get("ok", false)):
+				return
+			next_pos = resolved["pos"]
+			next_cell = _position_to_cell(next_pos)
 
-		if cell != prev_cell and not _is_combat_boundary_passable(_origin_cell, cell):
-			hit_obstacle.emit(cell)
-			_despawn()
-			return
+		position = next_pos
+		cell = next_cell
+		if cell != _origin_cell:
+			_left_start_cell = true
 
-		if cell != start_cell:
+		if _left_start_cell:
 			var target: Node = _find_target_at_cell(cell)
 			if target != null:
+				_hit_target_ids[target.get_instance_id()] = true
 				_resolve_hit(target)
-				_despawn()
-				return
-
-		if cell != prev_cell and not _is_cell_passable(cell):
-			hit_obstacle.emit(cell)
-			_despawn()
-			return
+				if pierce_count > 0:
+					pierce_count -= 1
+				else:
+					_despawn()
+					return
 
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
 		_despawn()
+
+
+func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vector2) -> Dictionary:
+	var reflected_pos := next_pos
+	var boundary_passable := _is_combat_boundary_passable(_origin_cell, next_cell)
+	if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
+		var side_x := Vector2i(next_cell.x, prev_cell.y)
+		var side_y := Vector2i(prev_cell.x, next_cell.y)
+		var boundary_x := _is_combat_boundary_passable(_origin_cell, side_x)
+		var boundary_y := _is_combat_boundary_passable(_origin_cell, side_y)
+		if not boundary_x or not boundary_y:
+			# Report the side cell that actually blocked the diagonal step.
+			hit_obstacle.emit(side_x if not boundary_x else side_y)
+			_despawn()
+			return {"ok": false}
+		var block_x := _is_static_obstacle(side_x)
+		var block_y := _is_static_obstacle(side_y)
+		if block_x or block_y:
+			var can_bounce := (
+				bounce_count > 0
+				and boundary_passable
+				and (not block_x or _is_bounceable_wall(side_x))
+				and (not block_y or _is_bounceable_wall(side_y))
+			)
+			if can_bounce:
+				if block_x:
+					velocity_dir.x = -velocity_dir.x
+					reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
+				if block_y:
+					velocity_dir.y = -velocity_dir.y
+					reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
+				_commit_bounce(side_x if block_x else side_y)
+				return {"ok": true, "pos": reflected_pos}
+			hit_obstacle.emit(side_x if block_x else side_y)
+			_despawn()
+			return {"ok": false}
+
+	if not boundary_passable or _is_static_obstacle(next_cell):
+		if boundary_passable and bounce_count > 0 and _is_bounceable_wall(next_cell):
+			if next_cell.x != prev_cell.x:
+				velocity_dir.x = -velocity_dir.x
+				reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
+			if next_cell.y != prev_cell.y:
+				velocity_dir.y = -velocity_dir.y
+				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
+			_commit_bounce(next_cell)
+			return {"ok": true, "pos": reflected_pos}
+		position = next_pos
+		cell = next_cell
+		hit_obstacle.emit(next_cell)
+		_despawn()
+		return {"ok": false}
+
+	return {"ok": true, "pos": next_pos}
+
+
+func _commit_bounce(wall_cell: Vector2i) -> void:
+	bounce_count -= 1
+	direction = _snap_vector_to_8dir(velocity_dir)
+	queue_redraw()
+	bounced.emit(wall_cell, velocity_dir)
+
+
+func _reflect_coord_in_cell(coord: float, prev_idx: int, next_idx: int) -> float:
+	var wall_edge: float = float(maxi(prev_idx, next_idx) * DungeonGrid.CELL_SIZE)
+	var reflected: float = 2.0 * wall_edge - coord
+	var min_in_cell: float = float(prev_idx * DungeonGrid.CELL_SIZE) + 0.001
+	var max_in_cell: float = float((prev_idx + 1) * DungeonGrid.CELL_SIZE) - 0.001
+	return clampf(reflected, min_in_cell, max_in_cell)
+
+
+func _is_bounceable_wall(target_cell: Vector2i) -> bool:
+	if grid == null or not grid.in_bounds(target_cell):
+		return false
+	if grid.is_cell_locked(target_cell):
+		return false
+	if owner_actor != null and is_instance_valid(owner_actor) and "_locked_doors" in owner_actor:
+		var owner_locked: Variant = owner_actor.get("_locked_doors")
+		if owner_locked is Dictionary and (owner_locked as Dictionary).has(target_cell):
+			return false
+	return not grid.is_floor(target_cell)
 
 
 func _position_to_cell(pos: Vector2) -> Vector2i:
@@ -203,6 +311,24 @@ func _position_to_cell(pos: Vector2) -> Vector2i:
 		floori(pos.x / float(DungeonGrid.CELL_SIZE)),
 		floori(pos.y / float(DungeonGrid.CELL_SIZE))
 	)
+
+
+static func _snap_vector_to_8dir(delta: Vector2) -> Vector2i:
+	if delta.is_zero_approx():
+		return Vector2i.ZERO
+	var norm := delta.normalized()
+	var best_dir := Vector2i.ZERO
+	var best_dot: float = -2.0
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var candidate := Vector2i(dx, dy)
+			var dot := norm.dot(Vector2(candidate).normalized())
+			if dot > best_dot:
+				best_dot = dot
+				best_dir = candidate
+	return best_dir
 
 
 func _is_cell_passable(target_cell: Vector2i) -> bool:
@@ -218,12 +344,14 @@ func _is_combat_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) 
 
 
 func _is_static_obstacle(target_cell: Vector2i) -> bool:
+	if not grid.is_walkable(target_cell):
+		return true
 	if _is_cell_passable(target_cell):
 		return false
-	return _find_target_at_cell(target_cell) == null
+	return _find_target_at_cell(target_cell, false) == null
 
 
-func _find_target_at_cell(target_cell: Vector2i) -> Node:
+func _find_target_at_cell(target_cell: Vector2i, skip_already_hit: bool = true) -> Node:
 	if not _is_combat_boundary_passable(_origin_cell, target_cell):
 		return null
 	if not _target_provider.is_valid():
@@ -232,7 +360,9 @@ func _find_target_at_cell(target_cell: Vector2i) -> Node:
 	if candidate == null or not (candidate is Node):
 		return null
 	var target := candidate as Node
-	if not is_instance_valid(target) or target == owner_actor:
+	if not is_instance_valid(target) or (is_instance_valid(owner_actor) and target == owner_actor):
+		return null
+	if skip_already_hit and _hit_target_ids.has(target.get_instance_id()):
 		return null
 	if target.has_method("is_alive") and not bool(target.is_alive()):
 		return null
@@ -243,10 +373,11 @@ func _find_target_at_cell(target_cell: Vector2i) -> Node:
 
 func _resolve_hit(target: Node) -> void:
 	var result: Dictionary = {}
-	if _combat_manager != null and _combat_manager.has_method("resolve_attack"):
+	if is_instance_valid(_combat_manager) and _combat_manager.has_method("resolve_attack"):
 		result = _combat_manager.resolve_attack(self, target, damage)
 	else:
-		result = target.take_damage(damage, owner_actor)
+		var source := owner_actor if is_instance_valid(owner_actor) else null
+		result = target.take_damage(damage, source)
 	hit_target.emit(target, result)
 
 

@@ -9,7 +9,7 @@ func test_parse_args_defaults_and_overrides() -> void:
 	var defaults := BenchmarkStats.parse_args(PackedStringArray())
 	check_eq(defaults, {
 		"error": "", "seed_count": 1000, "start_seed": 1, "end_seed": 1000,
-		"size": "all", "generator": "bsp", "output_path": "",
+		"size": "all", "generator": "room_grid", "output_path": "",
 	}, "default arguments")
 	for size: String in ["small", "medium", "large", "all"]:
 		var options := BenchmarkStats.parse_args(PackedStringArray([
@@ -130,6 +130,8 @@ func test_write_report_returns_error_for_invalid_path() -> void:
 
 
 func test_grid_dimensions_for_bsp_and_room_grid_configs() -> void:
+	check_eq(BenchmarkStats.grid_dimensions(Main.DEFAULT_RUN_CONFIG), Vector2i(91, 71),
+		"default room-grid dimensions include the walled corridors")
 	check_eq(BenchmarkStats.grid_dimensions({"width": 50, "height": 40}), Vector2i(50, 40),
 		"BSP config uses width and height")
 	check_eq(BenchmarkStats.grid_dimensions({
