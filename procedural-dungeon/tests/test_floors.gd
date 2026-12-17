@@ -8,6 +8,7 @@ const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 
 var main: Main
@@ -102,6 +103,48 @@ func test_floor_config_adds_one_room_per_floor() -> void:
 	check(huge["min_rooms"] <= huge["max_rooms"], "min_rooms never exceeds max_rooms")
 
 
+func test_start_rejects_seed_when_later_floor_cannot_generate() -> void:
+	var config: Dictionary = Main.DEFAULT_RUN_CONFIG.duplicate()
+	config["floors"] = 2
+	config["max_attempts"] = 1
+	var run_seed := 7
+	check(RoomGridGenerator.generate_dungeon(run_seed, config)["ok"], "floor 1 is valid")
+	var next_config := RunManagerScript.floor_config(config, 2)
+	check(not RoomGridGenerator.generate_dungeon(SeedUtils.floor_seed(run_seed, 2), next_config)["ok"],
+		"floor 2 cannot be generated with this seed and attempt limit")
+
+	var manager := RunManagerScript.new()
+	var dir := "user://test_floor_preflight/%d" % Time.get_ticks_usec()
+	manager.records_dir = dir
+	var starts: Array[int] = []
+	manager.run_started.connect(func(seed: int, _dungeon: Dictionary) -> void: starts.append(seed))
+	var result := manager.start_new_run(run_seed, config)
+	check(not result["ok"], "reject the whole run before playing floor 1")
+	check(str(result["error"]).contains("Floor 2"), "error identifies the failing floor")
+	check(starts.is_empty(), "do not emit run_started")
+	check(manager.current_run.is_empty(), "do not start a run")
+	check(not DirAccess.dir_exists_absolute(dir), "do not write a run record")
+	manager.free()
+	_remove_dir(dir)
+
+
+func test_failed_descent_ends_run_with_floor_error() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	_kill_boss()
+	# Simulate a generation failure after a valid run has already started.
+	main.run_manager.current_run["config"]["grid_cols"] = 2
+	var result := main.descend_stairs()
+	check(not result["ok"], "the next floor failed to generate")
+	var saved: Dictionary = main.run_manager.last_run
+	check_eq(saved.get("won"), false, "a failed descent must never record a victory")
+	check(str(saved.get("reason", "")).contains("Floor 2"), "result identifies the failing floor")
+	check(str(saved.get("reason", "")).contains(str(result["error"])), "result explains the generation failure")
+	check(main.run_manager.current_run.is_empty(), "failed descent ends the run")
+	check(main.result_popup.visible, "failed descent shows the result")
+	check_eq(main.get_staircase_cell(), Vector2i(-1, -1), "failed stairs are removed")
+
+
 func test_non_final_boss_opens_stairs_instead_of_winning() -> void:
 	await _start_main(42)
 	var ended: Array = []
@@ -128,6 +171,7 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	var hp_before: int = main.player.get_current_hp()
 	var damage_before: int = main.player.get_attack_damage()
 	_kill_boss()
+	main.player.set_facing_direction(Vector2i.UP)
 	var tick_before: int = main.get_fixed_tick_count()
 	_take_stairs()
 	check_eq(main.current_floor, 2, "stairs lead to floor 2")
@@ -138,11 +182,115 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.get_staircase_cell(), Vector2i(-1, -1), "new floor starts without stairs")
 	check(main.room_controller.rooms != floor_one_rooms, "floor 2 has another layout")
 	check_eq(main.player.cell, main.dungeon_grid.start_cell, "player starts on the new start cell")
+	check_eq(main.player.facing_direction, Vector2i.UP, "facing direction carries over to the next floor")
+	check_eq(main.player.get_aim_direction(), Vector2i.UP, "aim falls back to that direction on the new floor")
 	check_eq(main.player.get_attack_damage(), damage_before, "run boons carry over")
 	check_eq(main.room_reward_manager.coins, 7, "coins carry over")
 	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
 	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.5)), "floor 2 boss is tougher")
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
+
+
+func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
+	await _start_main(1)
+	main.set_process(false)
+	_kill_boss()
+	_take_stairs()
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	var room := 3
+	var start := Vector2i(49, 51)
+	check_eq(main.room_controller.room_at(start), room, "seed 1 floor 2 combat room")
+	main.player._max_hp = 10000
+	main.player._current_hp = 10000
+	main.player.cell = start
+	main.player.position = main.dungeon_grid.cell_center(start)
+	main.player.facing_direction = Vector2i.DOWN
+	main.player.set_auto_target_enabled(true)
+	main.player.moved.emit(start)
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
+	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
+	var saw_overlap := false
+	for wave in [1, 2]:
+		for _tick in 480:
+			main.set_tick_input(Vector2i.ZERO, true)
+			main.advance_fixed_tick()
+			for enemy in main._enemies_by_room.get(room, []):
+				if enemy._rusher_overlapping:
+					saw_overlap = true
+			if main.room_controller.get_living_enemy_count(room) == 0:
+				break
+			if int(main._wave_states_by_room[room]["phase"]) > wave:
+				break
+		if wave == 1:
+			check_eq(main._wave_states_by_room[room]["phase"], 2, "first wave clears within its tick budget")
+	check(saw_overlap, "the seed reproduces a charge through another enemy")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "the overlapping Rusher can be defeated")
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "room clears")
+	check(main.room_controller.get_locked_cells().is_empty(), "doors open")
+
+
+func test_room_rejects_wrong_spawn_room_and_clears_when_enemies_are_removed() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	var room := main.room_types.find(Main.RoomTypesScript.Type.COMBAT)
+	var start_room: int = main.room_controller.get_current_room()
+	var foreign_cell: Vector2i = main.room_controller.get_room_rect(start_room).position
+	var outside := main._spawn_enemy_for_archetype(foreign_cell, 20, Enemy.Archetype.RUSHER, room)
+	check_eq(outside.get("error", ""), "cell_outside_spawn_room", "a room cannot count a foreign spawn")
+	var entry: Vector2i = main.room_controller.get_room_rect(room).position
+	while main._get_attack_target_at_cell(entry) != null:
+		entry.x += 1
+	main.player.cell = entry
+	main.player.position = main.dungeon_grid.cell_center(entry)
+	main.player.moved.emit(entry)
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
+	var tree := Engine.get_main_loop() as SceneTree
+	for wave in [1, 2]:
+		var enemies: Array = main._enemies_by_room.get(room, []).duplicate()
+		check(not enemies.is_empty(), "wave %d has enemies to remove" % wave)
+		for enemy in enemies:
+			enemy.queue_free()
+		await tree.process_frame
+		await tree.process_frame
+		if wave == 1:
+			check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT,
+				"the first wave's removal starts the next wave without opening the doors")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "removed enemies leave the count")
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "no ghost enemies block the door")
+
+
+func test_repeated_floors_release_old_room_controllers_and_nodes() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	var tree := Engine.get_main_loop() as SceneTree
+	var initial_nodes := tree.get_node_count()
+	var initial_orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	for _run in 3:
+		for _floor in 2:
+			var old_controller: WeakRef = weakref(main.room_controller)
+			_kill_boss()
+			_take_stairs()
+			await tree.process_frame
+			check(old_controller.get_ref() == null, "the previous floor controller is freed")
+		var last_controller: WeakRef = weakref(main.room_controller)
+		check(main.start_run_with_seed(42)["ok"], "restart with the same seed")
+		await tree.process_frame
+		check(last_controller.get_ref() == null, "the last floor controller is freed on restart")
+		check_eq(tree.get_node_count(), initial_nodes, "restarting the same floor keeps the node count")
+		check_eq(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), initial_orphans, "no new orphan nodes")
+		check_eq(main.room_controller.room_cleared.get_connections().size(), 3, "one connection per listener")
+
+
+func test_play_time_carries_to_the_next_floor() -> void:
+	await _start_main(42)
+	main.play_time_seconds = 123.4
+	_kill_boss()
+	_take_stairs()
+	check_eq(main.current_floor, 2, "stairs reach floor 2")
+	check(is_equal_approx(
+		main.get_play_time_seconds(),
+		123.4 + Main.FIXED_TICK_SECONDS
+	), "Floor transition preserves play time and advances the stairs fixed tick")
 
 
 func test_floors_are_reproducible_from_the_run_seed() -> void:
@@ -157,6 +305,33 @@ func test_floors_are_reproducible_from_the_run_seed() -> void:
 	_take_stairs()
 	check_eq(main.room_controller.rooms, first_rooms, "same seed gives the same floor 2")
 	check_eq(main.boss.get_cell(), first_boss, "same boss cell on floor 2")
+
+
+func test_new_run_and_replay_reset_facing_and_first_shot() -> void:
+	await _start_main(42)
+	main.set_process(false)
+	main.player.auto_target_enabled = false
+	var shots: Array[Vector2i] = []
+	main.player.projectile_fired.connect(
+		func(_projectile: Node, direction: Vector2i) -> void: shots.append(direction)
+	)
+	main.player.set_facing_direction(Vector2i.LEFT)
+	main.player.update_aim()
+	main.run_manager.end_run(false, "test restart")
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG)["ok"], "start a new run")
+	check_eq(main.player.facing_direction, Vector2i.DOWN, "new run resets facing")
+	check_eq(main.player.get_aim_direction(), Vector2i.DOWN, "new run resets aim")
+	main.set_tick_input(Vector2i.ZERO, true)
+	main.advance_fixed_tick()
+	main.player.set_facing_direction(Vector2i.RIGHT)
+	main.player.update_aim()
+	main.run_manager.end_run(false, "test replay")
+
+	check(main.replay_last_run()["ok"], "replay the recorded attack")
+	check_eq(main.player.facing_direction, Vector2i.DOWN, "replay resets facing")
+	check_eq(main.player.get_aim_direction(), Vector2i.DOWN, "replay resets aim")
+	main.advance_fixed_tick()
+	check_eq(shots, [Vector2i.DOWN, Vector2i.DOWN], "same first attack fires down in live play and replay")
 
 
 func test_last_floor_boss_wins_the_run() -> void:

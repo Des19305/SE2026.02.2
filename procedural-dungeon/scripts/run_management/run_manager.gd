@@ -19,17 +19,20 @@ const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
-## Chest actions kept in a record's "actions" list (see record_action).
-const ACTION_TYPES := ["take", "offer", "take_all"]
+const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 ## Same value as the generator, so a run record always names the algorithm
 ## that produced its layout (review on PR #6: one source for the version).
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
+## Increment when gameplay rules change the outcome for the same inputs
+## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
+const GAMEPLAY_VERSION := 4
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
 const FLOORS_KEY := "floors"
 const MAX_FLOORS := 9
 const AIM_VECTOR_QUANTIZE_SCALE := 1000000.0
+const SUPPORTED_INPUT_VERSION := 2
 
 var records_dir := "user://runs"
 ## Returns the current Unix time in seconds; replaceable in tests.
@@ -46,8 +49,10 @@ func _ready() -> void:
 	load_last_run()
 
 
-func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
-	if current_run.get("status", "") == "in_progress":
+## A confirmed discard can replace an unsaved result even while storage is
+## unavailable. The previous replay stays in place until a result is saved.
+func start_new_run(run_seed: int, config: Dictionary, discard_current: bool = false) -> Dictionary:
+	if not discard_current and current_run.get("status", "") == "in_progress":
 		return _rejected(run_seed, "A run is already in progress")
 	var config_error := RunConfigValidator.validate(run_seed, config)
 	if config_error != "":
@@ -57,16 +62,22 @@ func start_new_run(run_seed: int, config: Dictionary) -> Dictionary:
 	var generated := _generate_valid_dungeon(run_seed, run_config)
 	if generated["error"] != "":
 		return _rejected(run_seed, generated["error"])
+	for floor_number in range(2, floor_count_of(run_config) + 1):
+		var floor_seed := SeedUtils.floor_seed(run_seed, floor_number)
+		var floor_result := _generate_valid_dungeon(floor_seed, floor_config(run_config, floor_number))
+		if floor_result["error"] != "":
+			return _rejected(run_seed, "Floor %d: %s" % [floor_number, floor_result["error"]])
 
 	var record := _new_record(run_seed, run_config, clock.call())
-	var is_replay_start: bool = not _replay_source_override.is_empty()
-	var save_error := _repository().save_new_run(record, not is_replay_start)
-	if save_error != "":
+	var keep_last_run := discard_current or not _replay_source_override.is_empty()
+	var save_error := _repository().save_new_run(record, not keep_last_run)
+	if save_error != "" and not discard_current:
 		return _rejected(run_seed, save_error)
 
 	current_run = record
 	current_floor = 1
-	if not is_replay_start:
+	replay_source_record = _replay_source_override
+	if not keep_last_run and last_run.get("status", "") != "completed":
 		last_run = record
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}
@@ -125,21 +136,20 @@ static func floor_config(config: Dictionary, floor_number: int) -> Dictionary:
 	return floor_cfg
 
 
-## Starts a fresh run with the previous run's seed and configuration.
-## Does not restore health, inventory, enemies or combat progress.
+## Starts a fresh run with the previous run's seed, config and replay timeline.
 func replay_last_run() -> Dictionary:
 	if last_run.is_empty():
 		return {"ok": false, "error": "No previous run to replay", "seed": 0, "dungeon": {}}
 	var validation: Dictionary = validate_replay_record(last_run)
 	if not bool(validation.get("ok", false)):
+		var seed_value: Variant = last_run.get("seed")
 		return {
 			"ok": false,
 			"error": str(validation.get("error", "Invalid replay record")),
-			"seed": int(last_run.get("seed", 0)),
+			"seed": seed_value if typeof(seed_value) == TYPE_INT else 0,
 			"dungeon": {},
 		}
-	replay_source_record = last_run.duplicate(true)
-	_replay_source_override = replay_source_record
+	_replay_source_override = last_run.duplicate(true)
 	var replay_result: Dictionary = start_new_run(last_run["seed"], last_run["config"])
 	_replay_source_override = {}
 	if bool(replay_result.get("ok", false)):
@@ -148,13 +158,38 @@ func replay_last_run() -> Dictionary:
 	return replay_result
 
 
-## Validates the completed record fields required to replay movement and attack inputs.
+## Validates the versions and timeline of a completed replay record.
 func validate_replay_record(record: Dictionary) -> Dictionary:
 	if typeof(record) != TYPE_DICTIONARY:
 		return {"ok": false, "error": "Invalid replay record: record must be a dictionary"}
 	if record.get("status", "") != "completed":
 		return {"ok": false, "error": "Invalid replay record: source run is not completed"}
-	if not _is_whole_number(record.get("tick_rate")):
+	if not (record.get("config") is Dictionary):
+		return {"ok": false, "error": "Invalid replay record: config must be a dictionary"}
+	if typeof(record.get("gameplay_version")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: gameplay_version is required and must be an integer"}
+	if record["gameplay_version"] != GAMEPLAY_VERSION:
+		return {"ok": false, "error": "Invalid replay record: gameplay_version %d does not match current version %d" % [record["gameplay_version"], GAMEPLAY_VERSION]}
+	if typeof(record.get("generation_version")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: generation_version must be an integer"}
+	var version: int = record["generation_version"]
+	var expected_version := _generation_version(record["config"])
+	if version != expected_version:
+		return {"ok": false, "error": "Invalid replay record: generation_version %d does not match current version %d" % [version, expected_version]}
+	if typeof(record.get("seed")) != TYPE_INT:
+		return {"ok": false, "error": "Invalid replay record: seed must be an integer"}
+	var seed_error := RunConfigValidator.validate_seed(record["seed"])
+	if seed_error != "":
+		return {"ok": false, "error": "Invalid replay record: " + seed_error}
+	var input_version_value: Variant = record.get("input_version", 1)
+	if not _is_whole_number(input_version_value):
+		return {"ok": false, "error": "Invalid replay record: input_version must be an integer"}
+	var input_version: int = int(input_version_value)
+	if input_version > SUPPORTED_INPUT_VERSION:
+		return {"ok": false, "error": "Unsupported replay input_version %d; supported maximum is %d" % [input_version, SUPPORTED_INPUT_VERSION]}
+	if input_version < 1:
+		return {"ok": false, "error": "Invalid replay record: input_version must be 1 or 2"}
+	if typeof(record.get("tick_rate")) != TYPE_INT:
 		return {"ok": false, "error": "Invalid replay record: tick_rate must be an integer"}
 	if int(record["tick_rate"]) != 60:
 		return {"ok": false, "error": "Invalid replay record: tick_rate must be 60"}
@@ -184,6 +219,18 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			return {"ok": false, "error": "Invalid replay record: move x/y at tick %d must be in range -1..1" % tick}
 		if typeof(entry.get("attack")) != TYPE_BOOL:
 			return {"ok": false, "error": "Invalid replay record: attack at tick %d must be a boolean" % tick}
+		if entry.has("dash") and typeof(entry["dash"]) != TYPE_BOOL:
+			return {"ok": false, "error": "Invalid replay record: dash at tick %d must be a boolean" % tick}
+		if entry.has("aim"):
+			var aim: Variant = entry["aim"]
+			if not (aim is Dictionary):
+				return {"ok": false, "error": "Invalid replay record: aim at tick %d must be a dictionary" % tick}
+			if not _is_whole_number(aim.get("x")) or not _is_whole_number(aim.get("y")):
+				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be integers" % tick}
+			var aim_x: int = int(aim["x"])
+			var aim_y: int = int(aim["y"])
+			if absi(aim_x) > 1 or absi(aim_y) > 1:
+				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be in range -1..1" % tick}
 		if entry.has("auto_aim") and typeof(entry.get("auto_aim")) != TYPE_BOOL:
 			return {"ok": false, "error": "Invalid replay record: auto_aim at tick %d must be a boolean" % tick}
 		if entry.has("aim_vec"):
@@ -195,37 +242,33 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			if not _is_valid_aim_dir(aim_dir):
 				return {"ok": false, "error": "Invalid replay record: aim_dir at tick %d must be a valid 8-dir vector" % tick}
 
-	# "actions" is optional: records made before it existed have no chest actions.
+	# An absent action list represents a run with no actions.
 	var actions: Variant = record.get("actions", [])
 	if not (actions is Array):
 		return {"ok": false, "error": "Invalid replay record: actions must be an array"}
+	var previous_tick := -1
 	for i in (actions as Array).size():
 		if not _is_valid_action(actions[i], tick_count):
 			return {"ok": false, "error": "Invalid replay record: action %d is malformed" % i}
+		var tick := int(actions[i]["tick"])
+		if tick < previous_tick:
+			return {"ok": false, "error": "Invalid replay record: actions must be ordered by tick"}
+		previous_tick = tick
 
 	return {"ok": true, "error": ""}
 
 
-## Records a UI action that changes the run outside the per-tick input (taking
-## from a chest while the game is paused). [param action] keys: "type" (one of
-## ACTION_TYPES), "chest" (the chest's room index) and "index" (slot, -1 for
-## take_all). Replay applies it at the start of [param tick], before that tick's
-## input. Returns false and changes nothing when no run is in progress or the
-## action is malformed.
+## Records a chest or inventory change against the next gameplay tick. Replay
+## applies actions in append order before that tick's movement and attack.
 func record_action(tick: int, action: Dictionary) -> bool:
-	if current_run.is_empty() or tick < 0:
+	if current_run.get("status", "") != "in_progress" or not replay_source_record.is_empty():
 		return false
-	var normalized := {
-		"tick": tick,
-		"type": str(action.get("type", "")),
-		"chest": int(action.get("chest", -1)),
-		"index": int(action.get("index", -1)),
-	}
-	if not _is_valid_action(normalized, -1):
+	var entry := action.duplicate(true)
+	entry["tick"] = tick
+	var actions: Array = current_run["actions"]
+	if not _is_valid_action(entry, -1) or (not actions.is_empty() and tick < actions.back()["tick"]):
 		return false
-	var actions: Array = current_run.get("actions", []).duplicate(true)
-	actions.append(normalized)
-	current_run["actions"] = actions
+	actions.append(entry)
 	return true
 
 
@@ -237,24 +280,47 @@ func get_replay_actions() -> Array:
 
 ## [param tick_count] -1 skips the upper bound (run still in progress).
 static func _is_valid_action(action: Variant, tick_count: int) -> bool:
-	if not (action is Dictionary):
+	if not (action is Dictionary) or not _is_whole_number(action.get("tick")):
 		return false
-	if not ACTION_TYPES.has(str(action.get("type", ""))):
-		return false
-	for key in ["tick", "chest", "index"]:
-		if not _is_whole_number(action.get(key)):
-			return false
 	var tick := int(action["tick"])
 	if tick < 0 or (tick_count >= 0 and tick >= tick_count):
 		return false
-	return int(action["chest"]) >= 0 and int(action["index"]) >= -1
+	var type: Variant = action.get("type")
+	if not (type is String):
+		return false
+	var slot: Variant = action.get("slot")
+	var item: Variant = action.get("item")
+	var has_item: bool = item is String and not item.is_empty()
+	var has_equipment_slot: bool = slot is String and not slot.is_empty()
+	var has_hotbar_slot: bool = _is_whole_number(slot) and slot >= 0 and slot < HotbarUI.SLOT_COUNT
+	match type:
+		"take", "offer", "take_all":
+			var chest: Variant = action.get("chest")
+			var index: Variant = action.get("index")
+			return _is_whole_number(chest) and chest >= 0 and _is_whole_number(index) \
+				and (index == -1 if type == "take_all" else index >= 0)
+		"use", "queue_use":
+			return has_item
+		"flush_uses":
+			return true
+		"drop":
+			return has_item and _is_whole_number(action.get("amount")) and action["amount"] > 0
+		"equip":
+			return has_item and has_equipment_slot
+		"unequip":
+			return has_equipment_slot
+		"hotbar_assign":
+			return has_item and has_hotbar_slot
+		"hotbar_use":
+			return has_hotbar_slot and typeof(action.get("deferred")) == TYPE_BOOL
+	return false
 
 
 ## JSON loads every number as float, so 3.0 counts as a whole number too.
 static func _is_whole_number(value: Variant) -> bool:
 	if typeof(value) == TYPE_INT:
 		return true
-	return typeof(value) == TYPE_FLOAT and is_equal_approx(value, roundf(value))
+	return typeof(value) == TYPE_FLOAT and absf(value) <= 9_007_199_254_740_991.0 and value == floorf(value)
 
 
 ## Quantizes a normalized aim vector into a clean JSON-serializable [x, y] pair.
@@ -327,6 +393,8 @@ func record_input(tick: int, input: Dictionary) -> bool:
 	var movement: Variant = input.get("move", {})
 	var normalized_move := {"x": 0, "y": 0}
 	if movement is Dictionary:
+		if not _is_whole_number(movement.get("x")) or not _is_whole_number(movement.get("y")):
+			return false
 		normalized_move = {
 			"x": int(movement.get("x", 0)),
 			"y": int(movement.get("y", 0)),
@@ -336,6 +404,43 @@ func record_input(tick: int, input: Dictionary) -> bool:
 			"x": int((movement as Vector2i).x),
 			"y": int((movement as Vector2i).y),
 		}
+	elif not movement is Dictionary:
+		return false
+
+	if not _is_whole_number(normalized_move["x"]) or not _is_whole_number(normalized_move["y"]):
+		return false
+	var move_x: int = int(normalized_move["x"])
+	var move_y: int = int(normalized_move["y"])
+	if absi(move_x) > 1 or absi(move_y) > 1:
+		return false
+	normalized_move = {"x": move_x, "y": move_y}
+
+	if input.has("attack") and typeof(input["attack"]) != TYPE_BOOL:
+		return false
+	var dash_pressed: bool = false
+	if input.has("dash"):
+		if typeof(input["dash"]) != TYPE_BOOL:
+			return false
+		dash_pressed = bool(input["dash"])
+
+	var normalized_aim := {"x": 0, "y": 0}
+	if input.has("aim"):
+		var aim_value: Variant = input["aim"]
+		if aim_value is Dictionary:
+			if not _is_whole_number(aim_value.get("x")) or not _is_whole_number(aim_value.get("y")):
+				return false
+			var aim_x: int = int(aim_value["x"])
+			var aim_y: int = int(aim_value["y"])
+			if absi(aim_x) > 1 or absi(aim_y) > 1:
+				return false
+			normalized_aim = {"x": aim_x, "y": aim_y}
+		elif aim_value is Vector2i:
+			var aim_vector: Vector2i = aim_value as Vector2i
+			if absi(aim_vector.x) > 1 or absi(aim_vector.y) > 1:
+				return false
+			normalized_aim = {"x": aim_vector.x, "y": aim_vector.y}
+		else:
+			return false
 
 	var aim_source: Variant = input.get("aim_vec", null)
 	if aim_source == null and input.has("aim_dir"):
@@ -345,25 +450,35 @@ func record_input(tick: int, input: Dictionary) -> bool:
 	var normalized := {
 		"move": normalized_move,
 		"attack": bool(input.get("attack", false)),
-		"aim_vec": normalized_aim_vec,
-		"auto_aim": bool(input.get("auto_aim", false)),
+		"dash": dash_pressed,
+		"aim": normalized_aim,
 	}
-	var inputs: Array = current_run.get("inputs_by_tick", []).duplicate(true)
+	# Free-aim fields are only stored when used, so idle ticks keep the compact format.
+	if not (is_zero_approx(float(normalized_aim_vec[0])) and is_zero_approx(float(normalized_aim_vec[1]))):
+		normalized["aim_vec"] = normalized_aim_vec
+	if bool(input.get("auto_aim", false)):
+		normalized["auto_aim"] = true
+	# The run owns this array. Replay and saved records take their own copies.
+	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
+		var previous_size: int = inputs.size()
 		inputs.resize(tick + 1)
-		for index in range(tick + 1):
-			if index >= inputs.size():
-				continue
-			if not (inputs[index] is Dictionary):
-				inputs[index] = {
-					"move": {"x": 0, "y": 0},
-					"attack": false,
-					"aim_vec": [0.0, 0.0],
-					"auto_aim": false,
-				}
+		for index in range(previous_size, tick + 1):
+			inputs[index] = {
+				"move": {"x": 0, "y": 0},
+				"attack": false,
+				"dash": false,
+				"aim": {"x": 0, "y": 0},
+			}
 	inputs[tick] = normalized
 	current_run["inputs_by_tick"] = inputs
-	current_run["tick_count"] = tick + 1
+	if not replay_source_record.is_empty():
+		current_run["tick_count"] = tick + 1
+	else:
+		current_run["tick_count"] = maxi(
+			int(current_run.get("tick_count", 0)),
+			tick + 1
+		)
 	return true
 
 
@@ -372,6 +487,8 @@ func record_tick_input(
 	tick: int,
 	movement: Vector2i,
 	attack_pressed: bool = false,
+	dash_pressed: bool = false,
+	aim_dir: Vector2i = Vector2i.ZERO,
 	aim_input: Variant = Vector2.ZERO,
 	auto_aim: bool = false
 ) -> bool:
@@ -380,6 +497,8 @@ func record_tick_input(
 		{
 			"move": {"x": movement.x, "y": movement.y},
 			"attack": attack_pressed,
+			"dash": dash_pressed,
+			"aim": {"x": aim_dir.x, "y": aim_dir.y},
 			"aim_vec": aim_input,
 			"auto_aim": auto_aim,
 		}
@@ -510,7 +629,9 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		"run_id": run_id,
 		"seed": run_seed,
 		"config": run_config,
+		"input_version": SUPPORTED_INPUT_VERSION,
 		"generation_version": _generation_version(run_config),
+		"gameplay_version": GAMEPLAY_VERSION,
 		"created_at": now,
 		"expires_at": now + RECORD_RETENTION_DAYS * SECONDS_PER_DAY,
 		"status": "in_progress",
@@ -533,6 +654,11 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		record["inputs_by_tick"] = _replay_source_override.get("inputs_by_tick", []).duplicate(true)
 		record["actions"] = _replay_source_override.get("actions", []).duplicate(true)
 		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
+	var base_id: String = record["run_id"]
+	var suffix := 1
+	while FileAccess.file_exists(records_dir.path_join(record["run_id"] + ".json")):
+		record["run_id"] = "%s_%d" % [base_id, suffix]
+		suffix += 1
 	return record
 
 

@@ -11,5 +11,6 @@ extends Resource
 @export var allowed_slot_types: Array[String]
 @export var slots_required: int
 @export var effects: Array
+@export var stats: Dictionary = {}
 @export var stackable: bool
 @export var max_stack: int

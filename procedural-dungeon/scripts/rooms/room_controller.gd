@@ -148,7 +148,7 @@ func is_room_unvisited(room_index: int) -> bool:
 ## that unvisited room's interior until the player enters the room.
 func can_projectile_cross_cell(origin_cell: Vector2i, target_cell: Vector2i) -> bool:
 	var target_room := room_at(target_cell)
-	if target_room != -1 and is_room_unvisited(target_room):
+	if target_room != -1 and not has_visited_room(target_room):
 		return room_at(origin_cell) == target_room
 	return true
 

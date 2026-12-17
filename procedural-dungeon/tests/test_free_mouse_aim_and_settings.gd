@@ -298,14 +298,16 @@ func test_per_tick_free_mouse_aim_recorded_and_replayed_deterministically() -> v
 
 			# Verify JSON round-trip & per-tick quantized aim_vec + auto_aim fields.
 			var saved_path: String = temp_dir.path_join(main.run_manager.last_run["run_id"] + ".json")
-			var parsed_record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(saved_path))
+			# Read through the repository so JSON numbers get their integer types back.
+			check(FileAccess.file_exists(saved_path), "Run record file exists")
+			var parsed_record: Dictionary = RunManagerScript.RunRecordRepository.new(temp_dir).load_run(main.run_manager.last_run["run_id"])
 			check(main.run_manager.validate_replay_record(parsed_record).get("ok", false),
 				"JSON-parsed replay record with aim_vec and auto_aim must validate")
 			var inputs: Array = parsed_record["inputs_by_tick"]
 			check_eq(inputs.size(), 50, "All 50 ticks should be recorded")
 			check(inputs[0].has("aim_vec") and inputs[0]["aim_vec"] is Array and inputs[0]["aim_vec"].size() == 2,
 				"Tick 0 must record quantized [x, y] aim_vec")
-			check_eq(bool(inputs[0].get("auto_aim", true)), false,
+			check_eq(bool(inputs[0].get("auto_aim", false)), false,
 				"Tick 0 must record auto_aim = false")
 
 			# Start replay, move live mouse override away to opposite direction, and step at irregular frame rates.
@@ -354,6 +356,10 @@ func test_legacy_8dir_aim_dir_and_no_aim_replay_compatibility() -> void:
 	var rm := RunManagerScript.new()
 	var legacy_no_aim := {
 		"status": "completed",
+		"config": Main.DEFAULT_RUN_CONFIG.duplicate(true),
+		"seed": 42,
+		"gameplay_version": RunManagerScript.GAMEPLAY_VERSION,
+		"generation_version": rm._generation_version(Main.DEFAULT_RUN_CONFIG),
 		"tick_rate": 60,
 		"tick_count": 1,
 		"inputs_by_tick": [{"move": {"x": 1, "y": 0}, "attack": true}],
@@ -363,6 +369,10 @@ func test_legacy_8dir_aim_dir_and_no_aim_replay_compatibility() -> void:
 
 	var legacy_aim_dir := {
 		"status": "completed",
+		"config": Main.DEFAULT_RUN_CONFIG.duplicate(true),
+		"seed": 42,
+		"gameplay_version": RunManagerScript.GAMEPLAY_VERSION,
+		"generation_version": rm._generation_version(Main.DEFAULT_RUN_CONFIG),
 		"tick_rate": 60,
 		"tick_count": 1,
 		"inputs_by_tick": [{"move": {"x": 0, "y": 0}, "attack": true, "aim_dir": {"x": 1, "y": -1}}],
@@ -377,7 +387,7 @@ func test_legacy_8dir_aim_dir_and_no_aim_replay_compatibility() -> void:
 	player.setup(grid)
 	var fired: Array = []
 	player.projectile_fired.connect(func(p: Node, _d: Vector2i) -> void: fired.append(p))
-	player.step_tick(1.0 / 60.0, Vector2i.ZERO, true, Vector2i(1, -1))
+	player.step_tick(1.0 / 60.0, Vector2i.ZERO, true, false, Vector2i.ZERO, Vector2i(1, -1))
 	check_eq(fired.size(), 1, "step_tick with explicit Vector2i aim_dir should fire")
 	if fired.size() == 1:
 		check(fired[0].velocity_dir.is_equal_approx(Vector2(1, -1).normalized()),

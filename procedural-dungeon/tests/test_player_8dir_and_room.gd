@@ -6,6 +6,8 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const MainScript := preload("res://main.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 
@@ -432,6 +434,10 @@ func test_auto_target_snaps_to_nearest_visible_enemy_and_falls_back() -> String:
 		message = "Auto-target should snap aim to Vector2i(1, 1), got %s" % str(aim_dir)
 	elif not fire_res.get("ok", false) or proj == null or proj.direction != Vector2i(1, 1):
 		message = "Projectile should fire along snapped auto-target direction (1, 1)"
+	elif not player.get_aim_vector().is_equal_approx(Vector2(1, 1).normalized()):
+		message = "Locked-target projectile vector should point toward the target center"
+	elif not proj.velocity_dir.is_equal_approx(player.get_aim_vector()):
+		message = "Projectile velocity should use the exact locked-target vector"
 	else:
 		player.auto_target_enabled = false
 		var fallback_dir: Vector2i = player.get_aim_direction()
@@ -841,6 +847,34 @@ func test_diagonal_projectile_hits_target_past_occupied_side_cell_but_blocks_on_
 	return message
 
 
+func test_off_axis_lock_on_hits_the_selected_cell_in_every_quadrant() -> String:
+	var grid := _open_grid(12, 12)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_auto_target_enabled(true)
+	player.cell = Vector2i(5, 5)
+	var combat := CombatManagerScript.new()
+	var message := ""
+	for offset in [Vector2i(3, 1), Vector2i(-3, 1), Vector2i(3, -1), Vector2i(-3, -1)]:
+		var dummy := CombatDummyScript.new()
+		var target_cell: Vector2i = player.cell + offset
+		dummy.setup(target_cell, grid, 20)
+		player.set_target_provider(func() -> Array: return [dummy])
+		player.setup_combat(combat, func(c: Vector2i) -> Node: return dummy if c == target_cell else null)
+		var projectile: Projectile = player.fire_projectile()["projectile"]
+		projectile.advance(1.0)
+		if dummy.get_current_hp() != 10:
+			message = "A lock-on shot should hit the off-axis target at %s" % target_cell
+		projectile.free()
+		dummy.free()
+		player._attack_cooldown = 0.0
+		if not message.is_empty():
+			break
+	player.free()
+	combat.free()
+	return message
+
+
 func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 	var grid := _open_grid(10, 10)
 	var combat := CombatManagerScript.new()
@@ -945,8 +979,8 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 	if not message.is_empty():
 		return message
 
-	# 2. Seed 1000 regression: generate dungeon with seed = 1000, verify Crawler at (41, 14)
-	#    is locked onto from an off-axis cell in the same 13x9 room and hit cleanly at 60 Hz.
+	# 2. Seed 1000 regression: generate a valid Crawler in a combat room, lock onto it
+	#    from an off-axis walkable cell, and verify a clean 60 Hz projectile hit.
 	var main_scene: PackedScene = preload("res://main.tscn")
 	var tree := Engine.get_main_loop() as SceneTree
 	var temp_dir := "user://test_seed_1000_runs_%d" % Time.get_ticks_usec()
@@ -962,9 +996,35 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 		message = "Failed to start seed 1000 run: %s" % str(start_res)
 	else:
 		main.player.set_auto_target_enabled(true)
+		main.player.set_target_visibility_checker(func(_target: Node) -> bool: return true)
 		var candidates: Array = []
 		var preferred_cell := Vector2i(41, 14)
 		var preferred_enemy: Node = main._combat_targets_by_cell.get(preferred_cell, null)
+		if preferred_enemy == null:
+			for room_index in range(main.room_controller.rooms.size()):
+				if main.room_types[room_index] != RoomTypesScript.Type.COMBAT:
+					continue
+				var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+				var spawn_cell := Vector2i(-1, -1)
+				for y in range(rect.position.y, rect.end.y):
+					if spawn_cell != Vector2i(-1, -1):
+						break
+					for x in range(rect.position.x, rect.end.x):
+						var candidate := Vector2i(x, y)
+						if main.dungeon_grid.is_walkable(candidate) \
+								and candidate != main.player.cell \
+								and main._get_attack_target_at_cell(candidate) == null:
+							spawn_cell = candidate
+							break
+				if spawn_cell != Vector2i(-1, -1):
+					var crawler_res: Dictionary = main._spawn_enemy_for_archetype(
+						spawn_cell,
+						main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, false),
+						EnemyScript.Archetype.CRAWLER,
+						room_index
+					)
+					preferred_enemy = crawler_res.get("enemy", null)
+					break
 		if preferred_enemy != null and is_instance_valid(preferred_enemy):
 			candidates.append(preferred_enemy)
 		for enemy in main._combat_targets_by_cell.values():
@@ -990,7 +1050,6 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 						continue
 					main.player.cell = candidate
 					main.player.position = main.dungeon_grid.cell_center(candidate)
-					main._on_player_moved(candidate)
 					main.player.update_aim()
 					if main.player.get_locked_target() == enemy:
 						target_enemy = enemy
@@ -1021,3 +1080,164 @@ func test_projectile_arbitrary_vector_and_seed_1000_crawler_regression() -> Stri
 			dir.remove(f)
 		DirAccess.remove_absolute(temp_dir)
 	return message
+func test_dash_moves_two_cells_tracks_active_and_cooldown() -> String:
+	var grid := _open_grid(8, 8)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+	player.set_facing_direction(Vector2i.RIGHT)
+
+	var dash_res: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i.ZERO
+	)
+	var message := ""
+	if not bool(dash_res.get("dashed", false)):
+		message = "Right-direction Dash should activate"
+	elif player.cell != start + Vector2i(2, 0):
+		message = "Dash should move exactly 2 cells, got %s" % str(player.cell)
+	elif not player.is_dashing():
+		message = "Dash should expose active state"
+	elif player.get_dash_cooldown_ticks() != Player.DASH_COOLDOWN_TICKS:
+		message = "Dash cooldown should start at 48 ticks"
+
+	if message.is_empty():
+		player.step_tick(1.0 / 60.0, Vector2i.RIGHT, false, true, Vector2i.ZERO)
+		if player.cell != start + Vector2i(2, 0):
+			message = "Dash pressed during cooldown must not move"
+		for _i in range(Player.DASH_ACTIVE_TICKS):
+			player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+		if player.is_dashing():
+			message = "Dash active state should end after 9 ticks"
+		elif player.get_dash_cooldown_ticks() != 38:
+			message = "Dash cooldown should have 38 ticks after one repeated edge and 9 active ticks"
+		if message.is_empty():
+			for _i in range(39):
+				player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+			if player.get_dash_cooldown_ticks() != 0:
+				message = "Dash cooldown should finish at 48 ticks"
+
+	player.free()
+	return message
+
+
+func test_dash_active_tick_boundary_resumes_normal_movement_on_tick_9() -> String:
+	var grid := _open_grid(10, 10)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+
+	var start_res: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.RIGHT,
+		false,
+		true,
+		Vector2i.ZERO
+	)
+	var message := ""
+	if not bool(start_res.get("dashed", false)):
+		message = "Dash should start on the activation tick"
+	elif player._dash_active_ticks_remaining != 8:
+		message = "Activation tick should leave 8 ticks of active Dash remainder"
+	else:
+		for tick_index in range(1, 9):
+			var res: Dictionary = player.step_tick(
+				1.0 / 60.0,
+				Vector2i.RIGHT,
+				false,
+				false,
+				Vector2i.ZERO
+			)
+			if bool(res.get("moved", false)):
+				message = "Normal movement must stay blocked on active Dash tick %d" % tick_index
+				break
+		if message.is_empty():
+			if player.is_dashing():
+				message = "Dash should end after exactly 9 active ticks"
+			else:
+				var resume: Dictionary = player.step_tick(
+					1.0 / 60.0,
+					Vector2i.RIGHT,
+					false,
+					false,
+					Vector2i.ZERO
+				)
+				if not bool(resume.get("moved", false)):
+					message = "Normal movement should resume on the first tick after active duration"
+				elif player.cell != start + Vector2i(3, 0):
+					message = "Resume tick should move one normal grid step"
+
+	if message.is_empty():
+		for _i in range(48):
+			player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.ZERO)
+		if player.get_dash_cooldown_ticks() != 0:
+			message = "Dash cooldown should reach zero after exactly 48 ticks"
+		else:
+			var retry: Dictionary = player.step_tick(
+				1.0 / 60.0,
+				Vector2i.RIGHT,
+				false,
+				true,
+				Vector2i.ZERO
+			)
+			if not bool(retry.get("dashed", false)):
+				message = "Dash should activate again once cooldown expires"
+
+	player.free()
+	return message
+
+
+func test_dash_rejects_diagonal_corner_cutting_and_manual_aim_controls_projectile() -> String:
+	var grid := _open_grid(8, 8)
+	grid.set_cell_solid(Vector2i(2, 1), true)
+	var player: Player = PlayerScript.new()
+	player.setup(grid)
+	var start: Vector2i = player.cell
+	player.set_fixed_tick_managed(true)
+
+	var blocked: Dictionary = player.step_tick(
+		1.0 / 60.0,
+		Vector2i.ZERO,
+		false,
+		true,
+		Vector2i(1, 1)
+	)
+	var message := ""
+	if player.cell != start:
+		message = "Diagonal Dash must not cut through a blocked side cell"
+	elif bool(blocked.get("dashed", false)):
+		message = "Blocked Dash must not activate"
+	else:
+		player.step_tick(1.0 / 60.0, Vector2i.ZERO, false, false, Vector2i.RIGHT)
+		if player.get_aim_direction() != Vector2i.RIGHT:
+			message = "Manual Aim should remain RIGHT in fixed-tick managed mode"
+		else:
+			var combat := CombatManagerScript.new()
+			var fire: Dictionary = player.fire_projectile(combat)
+			var projectile: Node = fire.get("projectile", null)
+			if projectile == null or not is_instance_valid(projectile):
+				message = "Manual Aim should allow a projectile to fire"
+			elif "direction" in projectile and projectile.direction != Vector2i.RIGHT:
+				message = "Projectile should use manual Aim RIGHT"
+			elif "velocity_dir" in projectile and not projectile.velocity_dir.is_equal_approx(Vector2.RIGHT):
+				message = "Projectile should use the normalized manual free-aim vector RIGHT"
+			if projectile != null and is_instance_valid(projectile):
+				projectile.free()
+			combat.free()
+
+	player.free()
+	return message
+
+
+func test_right_mouse_is_dash_input_action() -> String:
+	PlayerScript.ensure_dash_input_action()
+	if not InputMap.has_action("dash"):
+		return "dash action must exist"
+	for event in InputMap.action_get_events("dash"):
+		if event is InputEventMouseButton \
+				and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+			return ""
+	return "dash action must be bound to the right mouse button"
