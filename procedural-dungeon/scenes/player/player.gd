@@ -50,6 +50,7 @@ const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
+const WEAPON_HAND_OFFSET := Vector2(11.0, 4.0)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
 
 var grid: DungeonGrid = null
@@ -60,6 +61,9 @@ var auto_target_enabled: bool = false
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
 var _sprite_sheet: Texture2D = null
 var _sprite_region: Rect2 = Rect2()
+var _skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
+var _weapon_id: String = ""
+var _weapon_region: Rect2 = Rect2()
 var _anim_state: String = "idle"
 var _anim_time: float = 0.0
 var _anim_frame_index: int = 0
@@ -116,6 +120,7 @@ var _is_cell_blocked: Callable = Callable()
 var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
 var _visual_sprite: Sprite2D = null
+var _weapon_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
 var _visual_move_from: Vector2 = Vector2.ZERO
 var _visual_move_to: Vector2 = Vector2.ZERO
@@ -486,6 +491,29 @@ func get_animation_frame_index() -> int:
 	return _anim_frame_index
 
 
+func set_equipment_visual(skin_id: String, weapon_id: String) -> void:
+	if not Atlas.PLAYER_SKIN_FRAMES.has(skin_id):
+		skin_id = Atlas.DEFAULT_PLAYER_SKIN
+	if _skin_id == skin_id and _weapon_id == weapon_id:
+		return
+	_skin_id = skin_id
+	_weapon_id = weapon_id
+	match _weapon_id:
+		"":
+			_weapon_region = Rect2()
+		"bow":
+			_weapon_region = Atlas.WEAPON_BOW
+		_:
+			_weapon_region = Atlas.WEAPON_REGULAR_SWORD
+	_update_active_sprite_frame()
+	_update_visual_sprite()
+	_request_redraw()
+
+
+func get_equipment_visual() -> Dictionary:
+	return {"skin_id": _skin_id, "weapon_id": _weapon_id}
+
+
 func _refresh_sprite_texture() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_sprite_sheet = Atlas.get_texture()
@@ -502,6 +530,10 @@ func _ensure_visual_sprite() -> void:
 	_visual_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_visual_sprite.centered = true
 	add_child(_visual_sprite)
+	_weapon_sprite = Sprite2D.new()
+	_weapon_sprite.name = "WeaponSprite"
+	_weapon_sprite.region_enabled = true
+	_visual_sprite.add_child(_weapon_sprite)
 
 
 func _update_visual_sprite() -> void:
@@ -520,6 +552,14 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
 		+ Vector2(0.0, bob_offset)
+	_weapon_sprite.visible = _sprite_sheet != null and not _weapon_id.is_empty()
+	_weapon_sprite.texture = _sprite_sheet
+	_weapon_sprite.region_rect = _weapon_region
+	_weapon_sprite.flip_h = _sprite_flip_h
+	_weapon_sprite.position = Vector2(
+		-WEAPON_HAND_OFFSET.x if _sprite_flip_h else WEAPON_HAND_OFFSET.x,
+		WEAPON_HAND_OFFSET.y
+	)
 
 
 func _update_active_sprite_frame() -> void:
@@ -533,14 +573,8 @@ func _update_active_sprite_frame() -> void:
 		_anim_state = next_state
 		_anim_time = 0.0
 
-	var frames: Array[Rect2] = Atlas.PLAYER_IDLE_FRAMES
-	var fps: float = IDLE_ANIM_FPS
-	if _anim_state == "run":
-		frames = Atlas.PLAYER_RUN_FRAMES
-		fps = RUN_ANIM_FPS
-	elif _anim_state == "hit":
-		frames = Atlas.PLAYER_HIT_FRAMES
-
+	var frames: Array[Rect2] = Atlas.PLAYER_SKIN_FRAMES[_skin_id][_anim_state]
+	var fps: float = RUN_ANIM_FPS if _anim_state == "run" else IDLE_ANIM_FPS
 	_anim_frame_index = int(floor(_anim_time * fps)) % frames.size()
 	_sprite_region = frames[_anim_frame_index]
 

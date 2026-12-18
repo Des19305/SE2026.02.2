@@ -5,7 +5,16 @@ signal equipment_changed
 signal equipment_slots_changed
 signal action_done(action: Dictionary)
 
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const _BOW_ITEM_ID := "bow"
+const _ARMOR_TIERS := {
+	"": 0,
+	"leather_cap": 1,
+	"leather_vest": 1,
+	"iron_helm": 2,
+	"chain_mail": 2,
+}
+const _PLAYER_SKINS_BY_TIER := [Atlas.DEFAULT_PLAYER_SKIN, "dwarf_m", "knight_m"]
 const _DEFAULT_SLOT_TYPES := {
 	"weapon_1": "weapon",
 	"weapon_2": "weapon",
@@ -42,6 +51,7 @@ func _init(
 	_run_manager = run_manager
 	_player = player
 	_reset_to_default_slots()
+	equipment_changed.connect(_sync_player_visual)
 	_run_manager.connect(&"run_started", _on_run_started)
 
 
@@ -165,6 +175,21 @@ func get_equipment() -> Dictionary:
 	var snapshot: Dictionary = _equipped_item_ids_by_slot.duplicate()
 	snapshot.make_read_only()
 	return snapshot
+
+
+static func select_player_skin(armor_id: String, helmet_id: String) -> String:
+	var tier := maxi(_ARMOR_TIERS.get(armor_id, 1), _ARMOR_TIERS.get(helmet_id, 1))
+	return _PLAYER_SKINS_BY_TIER[tier]
+
+
+func _sync_player_visual() -> void:
+	var skin_id := select_player_skin(
+		_equipped_item_ids_by_slot["armor"], _equipped_item_ids_by_slot["helmet"]
+	)
+	var weapon_id: String = _equipped_item_ids_by_slot["weapon_1"]
+	if weapon_id.is_empty():
+		weapon_id = _equipped_item_ids_by_slot["weapon_2"]
+	_player.set_equipment_visual(skin_id, weapon_id)
 
 
 ## Returns aggregated combat and projectile stats from all currently equipped items.
@@ -415,17 +440,17 @@ func _on_run_started(_seed: int, _dungeon: Dictionary) -> void:
 			equipment_state_changed = true
 			break
 	var slots_changed := _slot_types != _DEFAULT_SLOT_TYPES
-	if not equipment_state_changed and not slots_changed:
-		return
-
-	_reset_to_default_slots()
-	if is_instance_valid(_player) and _player.has_method("set_equipment_combat_stats"):
-		_player.set_equipment_combat_stats({})
-	call_deferred(
-		"_publish_run_reset_signals",
-		equipment_state_changed,
-		slots_changed
-	)
+	if equipment_state_changed or slots_changed:
+		_reset_to_default_slots()
+		if is_instance_valid(_player) and _player.has_method("set_equipment_combat_stats"):
+			_player.set_equipment_combat_stats({})
+		call_deferred(
+			"_publish_run_reset_signals",
+			equipment_state_changed,
+			slots_changed
+		)
+	# Apply the reset before Main sets up the player on the new floor.
+	_sync_player_visual()
 
 
 func _publish_run_reset_signals(
