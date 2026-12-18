@@ -86,6 +86,7 @@ var hit_effects
 ## Camera shake; its offset goes on the camera each frame (visual only).
 var screen_shake
 var boss: Node = null
+var _boss_minions: Array = []
 var _pending_defeated_boss: Node = null
 var _player_defeat_handled := false
 var _boss_defeat_handled := false
@@ -915,7 +916,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_floor_boss_cell = Vector2i(-1, -1)
 	if boss_cell_var is Vector2i and new_grid.in_bounds(boss_cell_var):
 		_floor_boss_cell = boss_cell_var
-		var boss_result: Dictionary = spawn_boss(boss_cell_var, get_floor_boss_hp())
+		var boss_result: Dictionary = spawn_boss(boss_cell_var, get_floor_boss_hp(), run_seed)
 		var new_boss: Node = boss_result.get("boss")
 		if new_boss != null and current_floor > 1:
 			new_boss._damage_multiplier = get_floor_damage_multiplier()
@@ -1795,6 +1796,13 @@ func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 	return _get_attack_target_at_cell(target_cell) != null
 
 
+func _is_cell_occupied_for_boss(target_cell: Vector2i) -> bool:
+	if room_controller != null and room_controller.is_cell_locked(target_cell):
+		return true
+	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
+	return _is_node_living_occupant(target)
+
+
 func spawn_enemy(
 	target_cell: Vector2i,
 	initial_hp: int = EnemyScript.DEFAULT_MAX_HP
@@ -1880,7 +1888,8 @@ func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
 
 func spawn_boss(
 	target_cell: Vector2i,
-	initial_hp: int = BossScript.BOSS_MAX_HP
+	initial_hp: int = BossScript.BOSS_MAX_HP,
+	encounter_seed: int = 0
 ) -> Dictionary:
 	if dungeon_grid == null or dungeon_renderer == null:
 		return {
@@ -1917,13 +1926,19 @@ func spawn_boss(
 			"boss": null,
 		}
 
+	new_boss.set_encounter_seed(encounter_seed)
+	if room_controller != null:
+		var boss_room_idx: int = room_controller.room_at(target_cell)
+		if boss_room_idx >= 0:
+			new_boss.set_room_bounds(room_controller.get_room_rect(boss_room_idx))
 	new_boss.set_fixed_tick_managed(true)
 	new_boss.died.connect(_on_enemy_died_effects.bind(new_boss))
 	new_boss.died.connect(_on_boss_died)
 	new_boss.damaged.connect(_on_target_damaged.bind(new_boss))
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
+	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
-	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_enemy)
+	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
 	_register_room_enemy(new_boss)
 	dungeon_renderer.add_child(new_boss)
@@ -1934,6 +1949,111 @@ func spawn_boss(
 		"error": "",
 		"boss": new_boss,
 	}
+
+
+func get_boss_minions() -> Array:
+	var living: Array = []
+	for minion in _boss_minions:
+		if _is_node_living_occupant(minion):
+			living.append(minion)
+	return living
+
+
+func _on_boss_summon_minions_requested(
+	spawn_cells: Array[Vector2i],
+	seed_value: int,
+	boss_node: Boss
+) -> void:
+	if dungeon_grid == null or dungeon_renderer == null or room_controller == null:
+		return
+	if not is_instance_valid(boss_node) or not boss_node.is_alive():
+		return
+
+	var boss_room_bounds := boss_node.get_room_bounds()
+	if not boss_room_bounds.has_area():
+		return
+	var boss_room_idx: int = room_controller.room_at(boss_room_bounds.position)
+	if boss_room_idx < 0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 1
+	var minion_pool: Array[EnemyScript.Archetype] = [
+		EnemyScript.Archetype.CRAWLER,
+		EnemyScript.Archetype.SPITTER,
+	]
+
+	var candidate_cells: Array[Vector2i] = []
+	for c in spawn_cells:
+		if not candidate_cells.has(c):
+			candidate_cells.append(c)
+
+	if candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
+		var fallback_rect: Rect2i = room_controller.get_room_rect(boss_room_idx)
+		var extra: Array[Vector2i] = []
+		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
+			for x in range(maxi(fallback_rect.position.x, 0), mini(fallback_rect.end.x, dungeon_grid.width)):
+				var c := Vector2i(x, y)
+				if candidate_cells.has(c):
+					continue
+				if not dungeon_grid.is_walkable(c):
+					continue
+				if player != null and c == player.cell:
+					continue
+				if _get_attack_target_at_cell(c) != null:
+					continue
+				extra.append(c)
+		for i in range(extra.size() - 1, 0, -1):
+			var j: int = rng.randi_range(0, i)
+			var tmp: Vector2i = extra[i]
+			extra[i] = extra[j]
+			extra[j] = tmp
+		for c in extra:
+			candidate_cells.append(c)
+
+	var spawned_count := 0
+	for spawn_cell in candidate_cells:
+		if spawned_count >= BossScript.BOSS_PHASE2_MINION_COUNT:
+			break
+		if room_controller.room_at(spawn_cell) != boss_room_idx:
+			continue
+		if not dungeon_grid.is_walkable(spawn_cell):
+			continue
+		if player != null and spawn_cell == player.cell:
+			continue
+		if _get_attack_target_at_cell(spawn_cell) != null:
+			continue
+		var archetype: EnemyScript.Archetype = minion_pool[rng.randi_range(0, minion_pool.size() - 1)]
+		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
+		if current_floor > 1:
+			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
+		var res: Dictionary = _spawn_enemy_for_archetype(
+			spawn_cell,
+			initial_hp,
+			archetype,
+			boss_room_idx
+		)
+		if not res.get("ok", false) or res.get("enemy") == null:
+			continue
+		var minion: Enemy = res["enemy"] as Enemy
+		if current_floor > 1:
+			minion._damage_multiplier *= get_floor_damage_multiplier()
+			minion._pool_damage_multiplier *= get_floor_damage_multiplier()
+		_boss_minions.append(minion)
+		if is_room_grid_run():
+			if room_controller.get_state(boss_room_idx) == RoomControllerScript.State.IN_COMBAT:
+				minion.show()
+				minion.process_mode = Node.PROCESS_MODE_INHERIT
+				minion.set_room_lock_aggro(true, true)
+			elif boss_node.visible or (boss_node.has_method("is_aggro") and bool(boss_node.is_aggro())):
+				if boss_node.visible:
+					minion.show()
+					minion.process_mode = Node.PROCESS_MODE_INHERIT
+				minion._enter_aggro()
+		else:
+			minion.show()
+			minion.process_mode = Node.PROCESS_MODE_INHERIT
+			minion._enter_aggro()
+		spawned_count += 1
 
 
 func spawn_dungeon_enemies(_dungeon_seed: int, _dungeon: Dictionary) -> Array:
@@ -2549,6 +2669,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if target is Enemy and room_reward_manager != null:
 		room_reward_manager.try_drop_potion(current_cell, RoomRewardManagerScript.RoomReward.ENEMY_POTION_CHANCE)
 	_remove_from_combat_group(target)
+	_boss_minions.erase(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
@@ -2573,6 +2694,7 @@ func _on_combat_target_tree_exiting(target: Node) -> void:
 			stale_keys.append(key)
 	for key in stale_keys:
 		_combat_targets_by_cell.erase(key)
+	_boss_minions.erase(target)
 	_remove_from_combat_group(target)
 	var room_index := _find_enemy_room_index(target)
 	_remove_enemy_from_room_tracking(target)
@@ -2633,7 +2755,36 @@ func _clear_poison_pools() -> void:
 
 func _clear_combat_targets() -> void:
 	_clearing_combat_targets = true
+	var targets_to_free: Array = []
+	var seen_ids: Dictionary = {}
+	var collect_target := func(node: Variant) -> void:
+		if node == null or not is_instance_valid(node):
+			return
+		if node is Node and (node as Node).is_queued_for_deletion():
+			return
+		var id: int = (node as Object).get_instance_id()
+		if seen_ids.has(id):
+			return
+		seen_ids[id] = true
+		targets_to_free.append(node)
+
 	for target in _combat_targets_by_cell.values():
+		collect_target.call(target)
+	for minion in _boss_minions:
+		collect_target.call(minion)
+	for room_enemies in _enemies_by_room.values():
+		if room_enemies is Array:
+			for room_enemy in room_enemies:
+				collect_target.call(room_enemy)
+	for combat_member in _combat_group:
+		collect_target.call(combat_member)
+
+	_combat_targets_by_cell.clear()
+	_boss_minions.clear()
+	_enemies_by_room.clear()
+	_combat_group.clear()
+
+	for target in targets_to_free:
 		if is_instance_valid(target):
 			target.queue_free()
 	_combat_targets_by_cell.clear()

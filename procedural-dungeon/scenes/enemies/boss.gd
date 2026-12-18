@@ -5,8 +5,14 @@ extends Enemy
 signal phase_changed(phase: int)
 signal ranged_telegraph_started(target_cell: Vector2i)
 signal ranged_attack_fired(projectiles: Array)
+signal ground_slam_telegraph_started(center_cell: Vector2i)
+signal ground_slam_impacted(center_cell: Vector2i, hit_player: bool, damage: int)
+signal charge_telegraph_started(direction: Vector2i, path: Array[Vector2i])
+signal charge_started(direction: Vector2i)
+signal charge_finished(stop_cell: Vector2i)
+signal summon_minions_requested(spawn_cells: Array[Vector2i], seed_value: int)
 
-const BOSS_MAX_HP: int = 100
+const BOSS_MAX_HP: int = 1500
 const BOSS_ATTACK_DAMAGE: int = 15
 const BOSS_DETECTION_RANGE: int = 16
 const BOSS_RANGED_MIN_RANGE: int = 2
@@ -15,20 +21,55 @@ const BOSS_RANGED_COOLDOWN: float = 2.4
 const BOSS_RANGED_TELEGRAPH_DURATION: float = 0.35
 const BOSS_RANGED_DAMAGE: int = 12
 const BOSS_RANGED_PROJECTILE_RANGE: float = 8.0
+const BOSS_SLAM_TELEGRAPH_TICKS: int = 42
+const BOSS_SLAM_TELEGRAPH_DURATION: float = float(BOSS_SLAM_TELEGRAPH_TICKS) / 60.0
+const BOSS_SLAM_COOLDOWN: float = 4.5
+const BOSS_SLAM_INITIAL_COOLDOWN: float = 1.5
+const BOSS_SLAM_TRIGGER_RANGE: int = 3
+const BOSS_SLAM_DAMAGE: int = 22
+const BOSS_SLAM_IMPACT_FLASH_DURATION: float = 0.25
+const BOSS_CHARGE_TELEGRAPH_DURATION: float = 0.5
+const BOSS_CHARGE_STEP_INTERVAL: float = 2.0 / 60.0
+const BOSS_CHARGE_COOLDOWN: float = 5.5
+const BOSS_CHARGE_INITIAL_COOLDOWN: float = 2.5
+const BOSS_CHARGE_MIN_RANGE: int = 2
+const BOSS_CHARGE_MAX_CELLS: int = 32
+const BOSS_CHARGE_DAMAGE: int = 20
 const BOSS_PHASE2_COOLDOWN_SCALE: float = 0.72
+const BOSS_PHASE2_MINION_COUNT: int = 2
+const BOSS_MINION_RNG_SALT: int = 0x517CC1B7
+const TICK_TIMER_EPSILON: float = 0.0001
 
 const BOSS_BODY_COLOR := Color("#ebcb8b")
 const BOSS_AGGRO_COLOR := Color("#bf616a")
 const BOSS_PHASE2_COLOR := Color("#e04f5f")
 const BOSS_PHASE2_AURA_COLOR := Color(1.0, 0.35, 0.2, 0.75)
 const BOSS_TELEGRAPH_COLOR := Color("#f0c674")
+const BOSS_SLAM_WARNING_COLOR := Color(0.95, 0.2, 0.2, 1.0)
+const BOSS_CHARGE_TELEGRAPH_COLOR := Color(0.95, 0.28, 0.22, 1.0)
 const BOSS_BORDER_COLOR := Color("#eceff4")
 
 var _phase_two: bool = false
+var _phase2_summoned: bool = false
+var _encounter_seed: int = 0
+var _room_bounds: Rect2i = Rect2i()
 var _ranged_cooldown: float = 0.0
 var _ranged_telegraph_timer: float = 0.0
 var _ranged_telegraph_target_cell: Vector2i = Vector2i(-1, -1)
 var _is_telegraphing_ranged: bool = false
+var _slam_cooldown: float = 0.0
+var _slam_telegraph_timer: float = 0.0
+var _slam_target_cell: Vector2i = Vector2i(-1, -1)
+var _is_telegraphing_slam: bool = false
+var _slam_impact_flash_timer: float = 0.0
+var _slam_impact_flash_cell: Vector2i = Vector2i(-1, -1)
+var _charge_cooldown: float = 0.0
+var _charge_telegraph_timer: float = 0.0
+var _charge_direction: Vector2i = Vector2i.ZERO
+var _is_telegraphing_charge: bool = false
+var _is_charging: bool = false
+var _charge_hit_player: bool = false
+var _resolving_ability_hit: bool = false
 
 
 func _init() -> void:
@@ -44,10 +85,26 @@ func setup(
 	if result.get("ok", false):
 		_attack_damage = BOSS_ATTACK_DAMAGE
 		_phase_two = false
+		_phase2_summoned = false
+		_encounter_seed = 0
+		_room_bounds = Rect2i()
 		_ranged_cooldown = 0.0
 		_ranged_telegraph_timer = 0.0
 		_ranged_telegraph_target_cell = Vector2i(-1, -1)
 		_is_telegraphing_ranged = false
+		_slam_cooldown = BOSS_SLAM_INITIAL_COOLDOWN
+		_slam_telegraph_timer = 0.0
+		_slam_target_cell = Vector2i(-1, -1)
+		_is_telegraphing_slam = false
+		_slam_impact_flash_timer = 0.0
+		_slam_impact_flash_cell = Vector2i(-1, -1)
+		_charge_cooldown = BOSS_CHARGE_INITIAL_COOLDOWN
+		_charge_telegraph_timer = 0.0
+		_charge_direction = Vector2i.ZERO
+		_is_telegraphing_charge = false
+		_is_charging = false
+		_charge_hit_player = false
+		_resolving_ability_hit = false
 		if _current_hp > 0 and _current_hp * 2 < _max_hp:
 			_phase_two = true
 	return result
@@ -57,11 +114,36 @@ func get_detection_range() -> int:
 	return BOSS_DETECTION_RANGE
 
 
+func set_encounter_seed(seed_value: int) -> void:
+	_encounter_seed = seed_value
+
+
+func get_encounter_seed() -> int:
+	return _encounter_seed
+
+
+func set_room_bounds(bounds: Rect2i) -> void:
+	_room_bounds = bounds
+
+
+func get_room_bounds() -> Rect2i:
+	return _room_bounds
+
+
 func _get_archetype_frames() -> Array[Rect2]:
-	return Atlas.BIG_DEMON_RUN_FRAMES if _move_cooldown > 0.0 else Atlas.BIG_DEMON_IDLE_FRAMES
+	var moving := _move_cooldown > 0.0 or _is_charging
+	return Atlas.BIG_DEMON_RUN_FRAMES if moving else Atlas.BIG_DEMON_IDLE_FRAMES
 
 
 func _get_boss_tint() -> Color:
+	if _is_charging:
+		return Color(1.5, 0.55, 0.45, 1.0)
+	if _is_telegraphing_slam:
+		var slam_pulse := int(floor(_slam_telegraph_timer * 18.0)) % 2 == 0
+		return Color(1.55, 0.45, 0.45, 1.0) if slam_pulse else (Color(1.35, 0.55, 0.55, 1.0) if is_phase_two() else Color.WHITE)
+	if _is_telegraphing_charge:
+		var charge_pulse := int(floor(_charge_telegraph_timer * 18.0)) % 2 == 0
+		return Color(1.45, 0.65, 0.45, 1.0) if charge_pulse else (Color(1.35, 0.55, 0.55, 1.0) if is_phase_two() else Color.WHITE)
 	if _is_telegraphing_ranged:
 		var pulse_on := int(floor(_ranged_telegraph_timer * 18.0)) % 2 == 0
 		return Color(1.4, 1.1, 0.65, 1.0) if pulse_on else (Color(1.35, 0.55, 0.55, 1.0) if is_phase_two() else Color.WHITE)
@@ -110,6 +192,40 @@ func get_ranged_cooldown() -> float:
 	return _ranged_cooldown
 
 
+func is_slam_telegraphing() -> bool:
+	return _is_telegraphing_slam
+
+
+func get_slam_target_cell() -> Vector2i:
+	return _slam_target_cell
+
+
+func get_slam_telegraph_ticks_remaining() -> int:
+	if not _is_telegraphing_slam:
+		return 0
+	return ceili(maxf(_slam_telegraph_timer - 0.0001, 0.0) * 60.0)
+
+
+func get_slam_cooldown() -> float:
+	return _slam_cooldown
+
+
+func is_charge_telegraphing() -> bool:
+	return _is_telegraphing_charge
+
+
+func is_charging() -> bool:
+	return _is_charging
+
+
+func get_charge_direction() -> Vector2i:
+	return _charge_direction
+
+
+func get_charge_cooldown() -> float:
+	return _charge_cooldown
+
+
 func _cooldown_scale() -> float:
 	return BOSS_PHASE2_COOLDOWN_SCALE if is_phase_two() else 1.0
 
@@ -126,6 +242,28 @@ func get_effective_ranged_cooldown() -> float:
 	return BOSS_RANGED_COOLDOWN * _cooldown_scale()
 
 
+func get_effective_slam_cooldown() -> float:
+	return BOSS_SLAM_COOLDOWN * _cooldown_scale()
+
+
+func get_effective_charge_cooldown() -> float:
+	return BOSS_CHARGE_COOLDOWN * _cooldown_scale()
+
+
+func get_slam_damage() -> int:
+	return int(floor(float(BOSS_SLAM_DAMAGE) * _damage_multiplier))
+
+
+func get_charge_damage() -> int:
+	return int(floor(float(BOSS_CHARGE_DAMAGE) * _damage_multiplier))
+
+
+func is_attack_target_in_range(target: Node) -> bool:
+	if _resolving_ability_hit:
+		return target != null and is_instance_valid(target)
+	return super.is_attack_target_in_range(target)
+
+
 func take_damage(amount: int, source: Node = null) -> Dictionary:
 	var was_phase_two := _phase_two
 	var result: Dictionary = super.take_damage(amount, source)
@@ -133,8 +271,67 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		if not was_phase_two and _current_hp * 2 < _max_hp:
 			_phase_two = true
 			phase_changed.emit(2)
+			if not _phase2_summoned:
+				_request_phase2_minions()
 			queue_redraw()
 	return result
+
+
+func _compute_minion_summon_seed() -> int:
+	var base_seed: int = _encounter_seed
+	if base_seed == 0:
+		base_seed = absi(cell.x * 73856093 ^ cell.y * 19349663 ^ _max_hp)
+	return (base_seed ^ BOSS_MINION_RNG_SALT) & 0x7FFFFFFF
+
+
+func _select_minion_spawn_cells(count: int, seed_value: int) -> Array[Vector2i]:
+	var chosen: Array[Vector2i] = []
+	if grid == null or count <= 0 or not _room_bounds.has_area():
+		return chosen
+
+	var min_x: int = maxi(_room_bounds.position.x, 0)
+	var min_y: int = maxi(_room_bounds.position.y, 0)
+	var max_x: int = mini(_room_bounds.end.x, grid.width)
+	var max_y: int = mini(_room_bounds.end.y, grid.height)
+
+	var player_cell := Vector2i(-999, -999)
+	if _player != null and is_instance_valid(_player):
+		player_cell = _read_entity_cell(_player)
+
+	var candidates: Array[Vector2i] = []
+	for y in range(min_y, max_y):
+		for x in range(min_x, max_x):
+			var candidate := Vector2i(x, y)
+			if candidate == cell or candidate == player_cell:
+				continue
+			if not grid.is_walkable(candidate):
+				continue
+			if _occupancy_checker.is_valid() and bool(_occupancy_checker.call(candidate)):
+				continue
+			candidates.append(candidate)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for i in range(candidates.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: Vector2i = candidates[i]
+		candidates[i] = candidates[j]
+		candidates[j] = tmp
+
+	var limit: int = mini(count, candidates.size())
+	for i in range(limit):
+		chosen.append(candidates[i])
+	return chosen
+
+
+func _request_phase2_minions() -> void:
+	_phase2_summoned = true
+	var summon_seed: int = _compute_minion_summon_seed()
+	var spawn_cells: Array[Vector2i] = _select_minion_spawn_cells(
+		BOSS_PHASE2_MINION_COUNT,
+		summon_seed
+	)
+	summon_minions_requested.emit(spawn_cells, summon_seed)
 
 
 func _has_line_of_sight(target_cell: Vector2i) -> bool:
@@ -186,6 +383,11 @@ func step_ai(
 	_move_cooldown = maxf(_move_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 	_ranged_cooldown = maxf(_ranged_cooldown - delta, 0.0)
+	_slam_cooldown = maxf(_slam_cooldown - delta, 0.0)
+	_charge_cooldown = maxf(_charge_cooldown - delta, 0.0)
+	if _slam_impact_flash_timer > 0.0:
+		_slam_impact_flash_timer = maxf(_slam_impact_flash_timer - delta, 0.0)
+		queue_redraw()
 
 	var target_player: Node = player_override if player_override != null else _player
 	if target_player == null or not is_instance_valid(target_player):
@@ -207,19 +409,46 @@ func step_ai(
 		else:
 			return
 
+	if _is_telegraphing_slam:
+		_slam_telegraph_timer = maxf(_slam_telegraph_timer - delta, 0.0)
+		queue_redraw()
+		if _slam_telegraph_timer <= TICK_TIMER_EPSILON:
+			_execute_ground_slam(target_player, combat_manager_override)
+		return
+
+	if _is_telegraphing_charge:
+		_charge_telegraph_timer = maxf(_charge_telegraph_timer - delta, 0.0)
+		queue_redraw()
+		if _charge_telegraph_timer <= TICK_TIMER_EPSILON:
+			_is_telegraphing_charge = false
+			_is_charging = true
+			_charge_hit_player = false
+			_move_cooldown = 0.0
+			charge_started.emit(_charge_direction)
+			queue_redraw()
+		return
+
+	if _is_charging:
+		_step_room_charge(target_player, combat_manager_override, occupancy_override)
+		return
+
 	if _is_telegraphing_ranged:
 		_ranged_telegraph_timer = maxf(_ranged_telegraph_timer - delta, 0.0)
 		queue_redraw()
-		if _ranged_telegraph_timer <= 0.0:
+		if _ranged_telegraph_timer <= TICK_TIMER_EPSILON:
 			_is_telegraphing_ranged = false
 			_fire_ranged_spread(target_player, _ranged_telegraph_target_cell, combat_manager_override)
 			_ranged_cooldown = get_effective_ranged_cooldown()
 			queue_redraw()
 		return
 
+	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= TICK_TIMER_EPSILON:
+		if start_ground_slam(player_cell):
+			return
+
 	if manhattan_distance == ATTACK_RANGE:
 		_update_facing(player_cell)
-		if player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
+		if player_cell == cell + facing_direction and _attack_cooldown <= TICK_TIMER_EPSILON:
 			var active_combat: Node = (
 				combat_manager_override if combat_manager_override != null else _combat_manager
 			)
@@ -235,9 +464,18 @@ func step_ai(
 		return
 
 	if (
+		chebyshev_distance >= BOSS_CHARGE_MIN_RANGE
+		and _charge_cooldown <= TICK_TIMER_EPSILON
+		and (player_cell.x == cell.x or player_cell.y == cell.y)
+		and _has_line_of_sight(player_cell)
+	):
+		if start_room_charge(_direction_toward(player_cell)):
+			return
+
+	if (
 		chebyshev_distance >= BOSS_RANGED_MIN_RANGE
 		and chebyshev_distance <= BOSS_RANGED_MAX_RANGE
-		and _ranged_cooldown <= 0.0
+		and _ranged_cooldown <= TICK_TIMER_EPSILON
 		and _has_line_of_sight(player_cell)
 	):
 		_is_telegraphing_ranged = true
@@ -248,12 +486,234 @@ func step_ai(
 		ranged_telegraph_started.emit(player_cell)
 		return
 
-	if manhattan_distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+	if manhattan_distance > ATTACK_RANGE and _move_cooldown <= TICK_TIMER_EPSILON:
 		var occ_checker: Callable = (
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
 		if _try_step_toward(player_cell, occ_checker):
 			_move_cooldown = get_effective_move_interval()
+
+
+## Starts a 42-tick (0.7s) 3x3 Ground Slam telegraph centered on [param target_cell].
+func start_ground_slam(target_cell: Vector2i) -> bool:
+	if not is_alive() or grid == null:
+		return false
+	if _state == State.IDLE:
+		_state = State.AGGRO
+		aggro_entered.emit(self)
+	_slam_target_cell = target_cell
+	_slam_telegraph_timer = BOSS_SLAM_TELEGRAPH_DURATION
+	_is_telegraphing_slam = true
+	_is_telegraphing_ranged = false
+	_is_telegraphing_charge = false
+	_is_charging = false
+	_charge_direction = Vector2i.ZERO
+	_charge_hit_player = false
+	_update_facing(target_cell)
+	queue_redraw()
+	ground_slam_telegraph_started.emit(target_cell)
+	return true
+
+
+func _execute_ground_slam(
+	target_player: Node,
+	combat_manager_override: Node
+) -> void:
+	_is_telegraphing_slam = false
+	_slam_telegraph_timer = 0.0
+	_slam_cooldown = get_effective_slam_cooldown()
+	_slam_impact_flash_timer = BOSS_SLAM_IMPACT_FLASH_DURATION
+	_slam_impact_flash_cell = _slam_target_cell
+
+	var hit_player := false
+	var dealt_damage := 0
+	if target_player != null and is_instance_valid(target_player):
+		var player_alive := not target_player.has_method("is_alive") or bool(target_player.is_alive())
+		var p_cell := _read_entity_cell(target_player)
+		var in_slam_zone := (
+			absi(p_cell.x - _slam_target_cell.x) <= 1
+			and absi(p_cell.y - _slam_target_cell.y) <= 1
+		)
+		var player_invuln := (
+			target_player.has_method("is_invulnerable")
+			and bool(target_player.is_invulnerable())
+		)
+		if player_alive and in_slam_zone and not player_invuln:
+			var slam_damage := get_slam_damage()
+			var res := _deal_ability_damage(target_player, slam_damage, combat_manager_override)
+			if res.get("ok", false):
+				hit_player = true
+				dealt_damage = int(res.get("damage", slam_damage))
+				attacked.emit(target_player, dealt_damage)
+
+	queue_redraw()
+	ground_slam_impacted.emit(_slam_target_cell, hit_player, dealt_damage)
+
+
+func _is_charge_cell_passable(check_cell: Vector2i) -> bool:
+	if grid == null or not grid.is_walkable(check_cell):
+		return false
+	if _room_bounds.size != Vector2i.ZERO and not _room_bounds.has_point(check_cell):
+		return false
+	return true
+
+
+## Starts an across-room charge telegraph along a cardinal direction.
+func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
+	if not is_alive() or grid == null:
+		return false
+	var dir := direction
+	if dir == Vector2i.ZERO:
+		if _player != null and is_instance_valid(_player):
+			dir = _direction_toward(_read_entity_cell(_player))
+		else:
+			dir = facing_direction
+	if absi(dir.x) + absi(dir.y) != 1:
+		dir = _direction_toward(cell + dir)
+	if absi(dir.x) + absi(dir.y) != 1:
+		return false
+	if not _is_charge_cell_passable(cell + dir) or _is_cell_occupied(cell + dir, _occupancy_checker):
+		return false
+	if _state == State.IDLE:
+		_state = State.AGGRO
+		aggro_entered.emit(self)
+	_charge_direction = dir
+	_charge_telegraph_timer = BOSS_CHARGE_TELEGRAPH_DURATION
+	_is_telegraphing_charge = true
+	_is_telegraphing_slam = false
+	_is_telegraphing_ranged = false
+	_is_charging = false
+	_charge_hit_player = false
+	_set_facing(dir)
+	queue_redraw()
+	charge_telegraph_started.emit(dir, get_charge_telegraph_path())
+	return true
+
+
+## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door/room bound/occupied enemy.
+func get_charge_telegraph_path() -> Array[Vector2i]:
+	var path: Array[Vector2i] = []
+	if grid == null or _charge_direction == Vector2i.ZERO:
+		return path
+	var next_cell: Vector2i = cell + _charge_direction
+	while path.size() < BOSS_CHARGE_MAX_CELLS:
+		if not _is_charge_cell_passable(next_cell) or _is_cell_occupied(next_cell, _occupancy_checker):
+			break
+		path.append(next_cell)
+		next_cell += _charge_direction
+	return path
+
+
+func _step_room_charge(
+	target_player: Node,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	if _move_cooldown > TICK_TIMER_EPSILON:
+		return
+	var occ_checker: Callable = (
+		occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+	)
+	if grid == null or _charge_direction == Vector2i.ZERO:
+		_finish_room_charge(target_player, occ_checker)
+		return
+
+	var next_cell: Vector2i = cell + _charge_direction
+	var has_player := target_player != null and is_instance_valid(target_player)
+	var player_cell := _read_entity_cell(target_player) if has_player else Vector2i(-999, -999)
+
+	if has_player and not _charge_hit_player and (next_cell == player_cell or cell == player_cell):
+		_try_deal_charge_contact_damage(target_player, combat_manager_override)
+
+	if not _is_charge_cell_passable(next_cell) or _is_cell_occupied(next_cell, occ_checker):
+		_finish_room_charge(target_player, occ_checker)
+		return
+
+	var old_cell := cell
+	cell = next_cell
+	_set_facing(_charge_direction)
+	var from_visual_world := _get_rendered_movement_world_position()
+	position = grid.cell_center(cell)
+	_start_visual_move(from_visual_world, position, BOSS_CHARGE_STEP_INTERVAL)
+	_move_cooldown = BOSS_CHARGE_STEP_INTERVAL
+	queue_redraw()
+	moved.emit(old_cell, cell)
+
+
+func _try_deal_charge_contact_damage(
+	target_player: Node,
+	combat_manager_override: Node
+) -> void:
+	if target_player == null or not is_instance_valid(target_player):
+		return
+	if target_player.has_method("is_alive") and not bool(target_player.is_alive()):
+		return
+	if target_player.has_method("is_invulnerable") and bool(target_player.is_invulnerable()):
+		return
+	var charge_damage := get_charge_damage()
+	var res := _deal_ability_damage(target_player, charge_damage, combat_manager_override)
+	if res.get("ok", false):
+		_charge_hit_player = true
+		attacked.emit(target_player, int(res.get("damage", charge_damage)))
+
+
+func _finish_room_charge(target_player: Node, occ_checker: Callable) -> void:
+	if grid != null and _charge_direction != Vector2i.ZERO:
+		var has_player := (
+			target_player != null
+			and is_instance_valid(target_player)
+			and (not target_player.has_method("is_alive") or bool(target_player.is_alive()))
+		)
+		var player_cell := _read_entity_cell(target_player) if has_player else Vector2i(-999, -999)
+		var overlapping_at_stop := (
+			(has_player and cell == player_cell)
+			or _is_cell_occupied(cell, occ_checker)
+		)
+		if overlapping_at_stop:
+			var back: Vector2i = -_charge_direction
+			var candidate: Vector2i = cell + back
+			for _step in BOSS_CHARGE_MAX_CELLS:
+				if not _is_charge_cell_passable(candidate):
+					break
+				if (not has_player or candidate != player_cell) and not _is_cell_occupied(candidate, occ_checker):
+					var old_cell := cell
+					cell = candidate
+					position = grid.cell_center(cell)
+					_visual_world_position = position
+					_visual_move_active = false
+					_visual_move_elapsed = 0.0
+					_visual_move_duration = 0.0
+					_visual_bob_time = 0.0
+					_update_visual_sprite()
+					moved.emit(old_cell, cell)
+					break
+				candidate += back
+	_is_charging = false
+	_charge_direction = Vector2i.ZERO
+	_charge_cooldown = get_effective_charge_cooldown()
+	_move_cooldown = get_effective_move_interval()
+	queue_redraw()
+	charge_finished.emit(cell)
+
+
+func _deal_ability_damage(
+	target_player: Node,
+	amount: int,
+	combat_manager_override: Node
+) -> Dictionary:
+	var active_combat: Node = (
+		combat_manager_override if combat_manager_override != null else _combat_manager
+	)
+	if active_combat != null and active_combat.has_method("resolve_attack"):
+		_resolving_ability_hit = true
+		var res: Dictionary = active_combat.resolve_attack(self, target_player, amount)
+		_resolving_ability_hit = false
+		return res
+	if target_player.has_method("take_damage"):
+		var direct_res: Variant = target_player.take_damage(amount, self)
+		if direct_res is Dictionary and direct_res.get("ok", false):
+			return {"ok": true, "damage": amount}
+	return {"ok": false, "damage": 0}
 
 
 func _fire_ranged_spread(
@@ -313,9 +773,94 @@ func _fire_ranged_spread(
 	return spawned
 
 
+func _draw_ground_slam_telegraph() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var center_offset := Vector2(_slam_target_cell - cell) * cell_size
+	var area := Rect2(
+		center_offset - Vector2.ONE * (cell_size * 1.5),
+		Vector2.ONE * (cell_size * 3.0)
+	)
+	var progress: float = 1.0 - clampf(_slam_telegraph_timer / BOSS_SLAM_TELEGRAPH_DURATION, 0.0, 1.0)
+	var pulse_on: bool = int(floor(_slam_telegraph_timer * 18.0)) % 2 == 0
+	var fill_alpha: float = lerpf(0.18, 0.42, progress) + (0.08 if pulse_on else 0.0)
+	draw_rect(area, Color(BOSS_SLAM_WARNING_COLOR, fill_alpha))
+	draw_rect(area, Color(BOSS_SLAM_WARNING_COLOR, 0.95), false, 2.5)
+	for i in [1, 2]:
+		var line_offset := -cell_size * 1.5 + cell_size * float(i)
+		draw_line(
+			center_offset + Vector2(line_offset, -cell_size * 1.5),
+			center_offset + Vector2(line_offset, cell_size * 1.5),
+			Color(BOSS_SLAM_WARNING_COLOR, 0.45),
+			1.0
+		)
+		draw_line(
+			center_offset + Vector2(-cell_size * 1.5, line_offset),
+			center_offset + Vector2(cell_size * 1.5, line_offset),
+			Color(BOSS_SLAM_WARNING_COLOR, 0.45),
+			1.0
+		)
+	draw_arc(
+		center_offset,
+		cell_size * 1.45 * progress,
+		0.0,
+		TAU,
+		32,
+		Color(1.0, 0.45, 0.35, 0.85),
+		2.0
+	)
+
+
+func _draw_slam_impact_flash() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var center_offset := Vector2(_slam_impact_flash_cell - cell) * cell_size
+	var ratio: float = clampf(_slam_impact_flash_timer / BOSS_SLAM_IMPACT_FLASH_DURATION, 0.0, 1.0)
+	var area := Rect2(
+		center_offset - Vector2.ONE * (cell_size * 1.5),
+		Vector2.ONE * (cell_size * 3.0)
+	)
+	draw_rect(area, Color(1.0, 0.35, 0.2, 0.35 * ratio))
+	draw_rect(area, Color(1.0, 0.5, 0.25, 0.9 * ratio), false, 3.0)
+
+
+func _draw_charge_telegraph() -> void:
+	var path: Array[Vector2i] = get_charge_telegraph_path()
+	if path.is_empty():
+		return
+	var progress: float = 1.0 - clampf(_charge_telegraph_timer / BOSS_CHARGE_TELEGRAPH_DURATION, 0.0, 1.0)
+	var alpha: float = lerpf(0.28, 0.78, progress)
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var direction := Vector2(_charge_direction)
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var lane_color := Color(BOSS_CHARGE_TELEGRAPH_COLOR, alpha * 0.42)
+	for path_cell in path:
+		var center := Vector2(path_cell - cell) * cell_size
+		draw_rect(
+			Rect2(center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size),
+			lane_color
+		)
+	var line_color := Color(BOSS_CHARGE_TELEGRAPH_COLOR, alpha)
+	var tip := Vector2(path[path.size() - 1] - cell) * cell_size
+	draw_line(direction * (cell_size * 0.5), tip, line_color, 3.5)
+	var head_size: float = cell_size * 0.4
+	draw_colored_polygon(
+		PackedVector2Array([
+			tip + direction * (head_size * 0.5),
+			tip - direction * head_size + perpendicular * head_size * 0.75,
+			tip - direction * head_size - perpendicular * head_size * 0.75,
+		]),
+		line_color
+	)
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
+	if _is_telegraphing_slam:
+		_draw_ground_slam_telegraph()
+	if _slam_impact_flash_timer > 0.0:
+		_draw_slam_impact_flash()
+	if _is_telegraphing_charge:
+		_draw_charge_telegraph()
 	var side := DungeonGrid.CELL_SIZE * 0.85
 	var hp_y := -side * 0.65
 	var visual_offset := Vector2.ZERO
@@ -337,7 +882,12 @@ func _draw() -> void:
 	else:
 		var rect := Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side)
 		var fill_color := BOSS_BODY_COLOR
-		if _is_telegraphing_ranged:
+		if _is_telegraphing_slam:
+			var slam_pulse := int(floor(_slam_telegraph_timer * 18.0)) % 2 == 0
+			fill_color = BOSS_SLAM_WARNING_COLOR if slam_pulse else (BOSS_PHASE2_COLOR if is_phase_two() else BOSS_AGGRO_COLOR)
+		elif _is_telegraphing_charge or _is_charging:
+			fill_color = BOSS_CHARGE_TELEGRAPH_COLOR
+		elif _is_telegraphing_ranged:
 			var pulse_on := int(floor(_ranged_telegraph_timer * 18.0)) % 2 == 0
 			fill_color = BOSS_TELEGRAPH_COLOR if pulse_on else (BOSS_PHASE2_COLOR if is_phase_two() else BOSS_AGGRO_COLOR)
 		elif is_phase_two():
