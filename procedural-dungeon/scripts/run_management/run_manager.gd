@@ -656,7 +656,11 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
 	var base_id: String = record["run_id"]
 	var suffix := 1
-	while FileAccess.file_exists(records_dir.path_join(record["run_id"] + ".json")):
+	while (
+		FileAccess.file_exists(records_dir.path_join(record["run_id"] + ".json"))
+		or record["run_id"] == str(current_run.get("run_id", ""))
+		or record["run_id"] == str(last_run.get("run_id", ""))
+	):
 		record["run_id"] = "%s_%d" % [base_id, suffix]
 		suffix += 1
 	return record

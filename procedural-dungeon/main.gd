@@ -326,6 +326,7 @@ func _ready() -> void:
 	result_popup.replay_requested.connect(_on_result_popup_replay_requested)
 	result_popup.retry_save_requested.connect(_save_pending_run_result)
 	result_popup.new_run_requested.connect(_on_result_popup_new_run_requested)
+	result_popup.back_to_menu_requested.connect(_on_result_popup_back_to_menu_requested)
 
 	var pause_menu_layer := CanvasLayer.new()
 	pause_menu_layer.name = "PauseMenuUILayer"
@@ -1399,7 +1400,8 @@ func _on_run_ended(won: bool, reason: String) -> void:
 		run_seed,
 		play_time_seconds,
 		enemies_defeated,
-		items_collected
+		items_collected,
+		room_reward_manager.coins if room_reward_manager != null else 0
 	)
 
 
@@ -1467,7 +1469,8 @@ func _save_pending_run_result() -> void:
 		if not result_popup.visible:
 			result_popup.show_result(
 				won, reason, int(run_manager.current_run["seed"]),
-				play_time_seconds, enemies_defeated, items_collected
+				play_time_seconds, enemies_defeated, items_collected,
+				room_reward_manager.coins if room_reward_manager != null else 0
 			)
 		result_popup.set_save_error(str(result["error"]))
 
@@ -1548,18 +1551,26 @@ func _on_pause_back_to_menu_requested() -> void:
 		return
 
 	close_pause_menu()
+	var leave_result: Dictionary = _leave_run_to_main_menu()
+	if not bool(leave_result.get("ok", false)):
+		open_pause_menu()
+		pause_menu.set_error(str(leave_result.get("error", "Could not leave the run")))
+
+
+func _leave_run_to_main_menu() -> Dictionary:
+	if run_manager == null:
+		return {"ok": false, "error": "Production composition is not ready"}
+
 	var abandon_result: Dictionary = run_manager.abandon_run()
 	if not bool(abandon_result.get("ok", false)):
-		open_pause_menu()
-		pause_menu.set_error(str(abandon_result.get("error", "Could not leave the run")))
-		return
+		return abandon_result
 
 	var change_error: Error = get_tree().change_scene_to_file(
 		"res://scenes/ui/main_menu.tscn"
 	)
 	if change_error != OK:
-		open_pause_menu()
-		pause_menu.set_error("Could not open the Main Menu")
+		return {"ok": false, "error": "Could not open the Main Menu"}
+	return {"ok": true, "error": ""}
 
 
 ## --- Seed API for the start menu -------------------------------------------
@@ -1663,11 +1674,26 @@ func _on_result_popup_replay_requested() -> void:
 func _on_result_popup_new_run_requested() -> void:
 	if not is_instance_valid(result_popup):
 		return
-	var new_seed := SeedUtilsScript.new_seed()
+	var play_again_seed := 0
+	if run_manager != null and not run_manager.current_run.is_empty():
+		play_again_seed = int(run_manager.current_run.get("seed", 0))
+	elif run_manager != null and not run_manager.last_run.is_empty():
+		play_again_seed = int(run_manager.last_run.get("seed", 0))
+	if not SeedUtilsScript.is_valid_seed(play_again_seed):
+		result_popup.set_error("No completed run seed available")
+		return
 	var discard_current := not _pending_run_result.is_empty()
-	var new_run_result: Dictionary = run_manager.start_new_run(new_seed, DEFAULT_RUN_CONFIG, discard_current)
+	var new_run_result: Dictionary = run_manager.start_new_run(play_again_seed, DEFAULT_RUN_CONFIG, discard_current)
 	if not bool(new_run_result.get("ok", false)):
-		result_popup.set_error(String(new_run_result.get("error", "New run failed")))
+		result_popup.set_error(String(new_run_result.get("error", "Could not start Play Again")))
+
+
+func _on_result_popup_back_to_menu_requested() -> void:
+	if not is_instance_valid(result_popup):
+		return
+	var leave_result: Dictionary = _leave_run_to_main_menu()
+	if not bool(leave_result.get("ok", false)):
+		result_popup.set_error(str(leave_result.get("error", "Could not leave the run")))
 
 
 func register_item_definition(definition: ItemData) -> Dictionary:
