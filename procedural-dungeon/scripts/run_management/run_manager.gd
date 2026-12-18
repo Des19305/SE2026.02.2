@@ -25,12 +25,13 @@ const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## Increment when gameplay rules change the outcome for the same inputs
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
-const GAMEPLAY_VERSION := 2
+const GAMEPLAY_VERSION := 8
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
 const FLOORS_KEY := "floors"
 const MAX_FLOORS := 9
+const AIM_VECTOR_QUANTIZE_SCALE := 1000000.0
 const SUPPORTED_INPUT_VERSION := 2
 
 var records_dir := "user://runs"
@@ -192,7 +193,7 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Invalid replay record: tick_rate must be an integer"}
 	if int(record["tick_rate"]) != 60:
 		return {"ok": false, "error": "Invalid replay record: tick_rate must be 60"}
-	if typeof(record.get("tick_count")) != TYPE_INT:
+	if not _is_whole_number(record.get("tick_count")):
 		return {"ok": false, "error": "Invalid replay record: tick_count must be an integer"}
 	var tick_count: int = int(record["tick_count"])
 	if tick_count < 0:
@@ -230,6 +231,16 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			var aim_y: int = int(aim["y"])
 			if absi(aim_x) > 1 or absi(aim_y) > 1:
 				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be in range -1..1" % tick}
+		if entry.has("auto_aim") and typeof(entry.get("auto_aim")) != TYPE_BOOL:
+			return {"ok": false, "error": "Invalid replay record: auto_aim at tick %d must be a boolean" % tick}
+		if entry.has("aim_vec"):
+			var aim_vec: Variant = entry.get("aim_vec")
+			if not _is_valid_aim_vec(aim_vec):
+				return {"ok": false, "error": "Invalid replay record: aim_vec at tick %d must be a 2-element numeric array" % tick}
+		if entry.has("aim_dir"):
+			var aim_dir: Variant = entry.get("aim_dir")
+			if not _is_valid_aim_dir(aim_dir):
+				return {"ok": false, "error": "Invalid replay record: aim_dir at tick %d must be a valid 8-dir vector" % tick}
 
 	# An absent action list represents a run with no actions.
 	var actions: Variant = record.get("actions", [])
@@ -312,6 +323,64 @@ static func _is_whole_number(value: Variant) -> bool:
 	return typeof(value) == TYPE_FLOAT and absf(value) <= 9_007_199_254_740_991.0 and value == floorf(value)
 
 
+## Quantizes a normalized aim vector into a clean JSON-serializable [x, y] pair.
+static func quantize_aim_vector(vec: Vector2) -> Array:
+	if vec.is_zero_approx():
+		return [0.0, 0.0]
+	var norm := vec.normalized()
+	return [
+		roundf(norm.x * AIM_VECTOR_QUANTIZE_SCALE) / AIM_VECTOR_QUANTIZE_SCALE,
+		roundf(norm.y * AIM_VECTOR_QUANTIZE_SCALE) / AIM_VECTOR_QUANTIZE_SCALE,
+	]
+
+
+static func _normalize_aim_vec_input(aim_value: Variant) -> Array:
+	if aim_value is Array and (aim_value as Array).size() == 2:
+		var arr := aim_value as Array
+		if _is_finite_number(arr[0]) and _is_finite_number(arr[1]):
+			return quantize_aim_vector(Vector2(float(arr[0]), float(arr[1])))
+	elif aim_value is Vector2:
+		return quantize_aim_vector(aim_value as Vector2)
+	elif aim_value is Vector2i:
+		var dir := aim_value as Vector2i
+		return quantize_aim_vector(Vector2(dir))
+	elif aim_value is Dictionary:
+		var dict := aim_value as Dictionary
+		if _is_finite_number(dict.get("x")) and _is_finite_number(dict.get("y")):
+			return quantize_aim_vector(Vector2(float(dict["x"]), float(dict["y"])))
+	return [0.0, 0.0]
+
+
+static func _is_finite_number(value: Variant) -> bool:
+	var t := typeof(value)
+	if t == TYPE_INT:
+		return true
+	if t == TYPE_FLOAT:
+		return is_finite(float(value))
+	return false
+
+
+static func _is_valid_aim_vec(value: Variant) -> bool:
+	if not (value is Array):
+		return false
+	var arr := value as Array
+	if arr.size() != 2:
+		return false
+	return _is_finite_number(arr[0]) and _is_finite_number(arr[1])
+
+
+static func _is_valid_aim_dir(value: Variant) -> bool:
+	if value is Vector2i:
+		var v := value as Vector2i
+		return absi(v.x) <= 1 and absi(v.y) <= 1
+	if value is Dictionary:
+		var d := value as Dictionary
+		if not _is_whole_number(d.get("x")) or not _is_whole_number(d.get("y")):
+			return false
+		return absi(int(d["x"])) <= 1 and absi(int(d["y"])) <= 1
+	return false
+
+
 ## Records one normalized live/replay input snapshot at a fixed tick.
 ## Returns false and leaves the run unchanged when no run is in progress or the
 ## tick/input shape is invalid.
@@ -373,12 +442,23 @@ func record_input(tick: int, input: Dictionary) -> bool:
 		else:
 			return false
 
+	var aim_source: Variant = input.get("aim_vec", null)
+	if aim_source == null and input.has("aim_dir"):
+		aim_source = input.get("aim_dir")
+	var normalized_aim_vec: Array = _normalize_aim_vec_input(aim_source)
+
 	var normalized := {
 		"move": normalized_move,
 		"attack": bool(input.get("attack", false)),
 		"dash": dash_pressed,
 		"aim": normalized_aim,
 	}
+	# Free-aim fields are only stored when used, so idle ticks keep the compact format.
+	if not (is_zero_approx(float(normalized_aim_vec[0])) and is_zero_approx(float(normalized_aim_vec[1]))):
+		normalized["aim_vec"] = normalized_aim_vec
+	if bool(input.get("auto_aim", false)):
+		normalized["auto_aim"] = true
+	# The run owns this array. Replay and saved records take their own copies.
 	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
 		var previous_size: int = inputs.size()
@@ -408,7 +488,9 @@ func record_tick_input(
 	movement: Vector2i,
 	attack_pressed: bool = false,
 	dash_pressed: bool = false,
-	aim_dir: Vector2i = Vector2i.ZERO
+	aim_dir: Vector2i = Vector2i.ZERO,
+	aim_input: Variant = Vector2.ZERO,
+	auto_aim: bool = false
 ) -> bool:
 	return record_input(
 		tick,
@@ -417,6 +499,8 @@ func record_tick_input(
 			"attack": attack_pressed,
 			"dash": dash_pressed,
 			"aim": {"x": aim_dir.x, "y": aim_dir.y},
+			"aim_vec": aim_input,
+			"auto_aim": auto_aim,
 		}
 	)
 
@@ -572,7 +656,11 @@ func _new_record(run_seed: int, run_config: Dictionary, now: int) -> Dictionary:
 		record["replay_source_run_id"] = str(_replay_source_override.get("run_id", ""))
 	var base_id: String = record["run_id"]
 	var suffix := 1
-	while FileAccess.file_exists(records_dir.path_join(record["run_id"] + ".json")):
+	while (
+		FileAccess.file_exists(records_dir.path_join(record["run_id"] + ".json"))
+		or record["run_id"] == str(current_run.get("run_id", ""))
+		or record["run_id"] == str(last_run.get("run_id", ""))
+	):
 		record["run_id"] = "%s_%d" % [base_id, suffix]
 		suffix += 1
 	return record

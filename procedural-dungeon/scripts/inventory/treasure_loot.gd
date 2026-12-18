@@ -5,6 +5,7 @@ extends RefCounted
 const ItemDataScript := preload("res://scripts/inventory/item_data.gd")
 
 const CHEST_RNG_SALT := 5_432_109
+const HEALING_POTION_ID := "healing_potion"
 
 const EQUIPMENT_LOOT_IDS: Array[String] = [
 	"vital_charm",
@@ -26,7 +27,7 @@ static func build_default_definitions() -> Array[ItemData]:
 	var items: Array[ItemData] = []
 
 	var potion := ItemDataScript.new()
-	potion.id = "healing_potion"
+	potion.id = HEALING_POTION_ID
 	potion.name = "Healing Potion"
 	potion.description = "Restores 35 HP when consumed."
 	potion.icon = null
@@ -120,7 +121,7 @@ static func roll_loot(rng: RandomNumberGenerator) -> Array[Dictionary]:
 	})
 	var potion_count: int = rng.randi_range(1, 2)
 	loot.append({
-		"item_id": "healing_potion",
+		"item_id": HEALING_POTION_ID,
 		"amount": potion_count,
 	})
 	return loot

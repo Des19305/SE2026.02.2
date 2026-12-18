@@ -1,22 +1,21 @@
 extends Node2D
-## Drops rewards in a combat room once it is cleared, and lets the player pick
-## them up by walking over them (Issue #69, group 2).
+## Manages floor rewards from cleared rooms, defeated enemies and broken crates.
 ##
 ## Add it as a child of the DungeonRenderer (same local space as the Player).
 ## Everything happens inside the fixed tick: a room is cleared when its last
 ## enemy dies in Enemy.step_tick, and pickups happen on Player.moved, so the
 ## same seed and the same inputs give the same coins and HP in a replay.
 ##
-## Only rooms that actually locked their doors give rewards; START, TREASURE,
-## empty rooms and rooms opened by the boss's death give nothing.
+## Only combat rooms that locked their doors give room-clear rewards.
 
 const RoomReward := preload("res://scripts/loot/room_reward.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 signal rewards_dropped(room_index: int, drops: Array)
-## kind is RoomReward.Kind; amount is coins gained or HP healed.
+## kind is RoomReward.Kind; amount is coins, HP healed or item count.
 signal pickup_collected(kind: int, amount: int)
+signal potion_pickup_blocked()
 signal coins_changed(coins: int)
 ## A helmet or armour piece went into the Inventory.
 signal equipment_collected(item_id: String)
@@ -24,10 +23,13 @@ signal equipment_collected(item_id: String)
 const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
 
 var coins: int = 0
-## Where equipment pickups go. Without it, equipment stays on the floor.
+## Where item pickups go. Without it, items stay on the floor.
 var inventory_manager: InventoryManager = null
+var is_cell_visible: Callable
 
 var _run_seed := 0
+var _potion_event_index := 0
+var _potion_bob_phase := 0.0
 var _room_controller: Object = null
 var _grid: DungeonGrid = null
 var _player: Node = null
@@ -46,6 +48,8 @@ func _ready() -> void:
 ## [param keep_coins]: next floor of the same run (coins carry over).
 func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false) -> void:
 	_run_seed = run_seed
+	_potion_event_index = 0
+	_potion_bob_phase = 0.0
 	_disconnect_room_controller()
 	_room_controller = room_controller
 	_grid = grid
@@ -61,8 +65,8 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 		if _player != null:
 			_player.moved.connect(_on_player_moved)
 	if room_controller != null:
-		_room_locked_callback = _on_room_locked.bind(room_controller)
-		_room_cleared_callback = _on_room_cleared.bind(room_controller)
+		_room_locked_callback = _on_room_locked.bind(room_controller.get_instance_id())
+		_room_cleared_callback = _on_room_cleared.bind(room_controller.get_instance_id())
 		room_controller.room_locked.connect(_room_locked_callback)
 		room_controller.room_cleared.connect(_room_cleared_callback)
 	queue_redraw()
@@ -98,20 +102,20 @@ func get_drops() -> Dictionary:
 	return _drops.duplicate(true)
 
 
-func _on_room_locked(room_index: int, room_controller: Object) -> void:
-	if room_controller == _room_controller:
+func _on_room_locked(room_index: int, controller_id: int) -> void:
+	if _room_controller != null and controller_id == _room_controller.get_instance_id():
 		_fought_rooms[room_index] = true
 
 
-func _on_room_cleared(room_index: int, room_controller: Object) -> void:
-	if room_controller != _room_controller or not _fought_rooms.has(room_index):
+func _on_room_cleared(room_index: int, controller_id: int) -> void:
+	if _room_controller == null or controller_id != _room_controller.get_instance_id() or not _fought_rooms.has(room_index):
 		return
 	_fought_rooms.erase(room_index)
-	if room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
+	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
 	var drops: Array = RoomReward.room_reward(_run_seed, room_index)
 	var cells := RoomReward.drop_cells(
-		room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
+		_room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
 	var placed: Array = []
 	for i in cells.size():
 		_drops[cells[i]] = drops[i]
@@ -122,13 +126,26 @@ func _on_room_cleared(room_index: int, room_controller: Object) -> void:
 	queue_redraw()
 
 
-## Puts one drop ({"kind", "amount"}) on [param cell], e.g. from a broken crate.
-## A drop already on that cell is kept. If the player stands there, it is
-## picked up on their next step onto it, like any other drop.
+## Each eligible death or crate break consumes one event index, even on a miss.
+func try_drop_potion(cell: Vector2i, chance: int) -> void:
+	var event_index := _potion_event_index
+	_potion_event_index += 1
+	if RoomReward.rolls_potion(_run_seed, event_index, chance):
+		drop_loot(cell, {"kind": RoomReward.Kind.POTION, "amount": 1})
+
+
+## Puts a drop on the event cell, or the nearest clear cell when blocked.
+## The player collects it on entry to the cell, like a room-clear reward.
 func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
-	if _drops.has(cell):
+	if _grid == null:
 		return
-	_drops[cell] = {"kind": drop["kind"], "amount": drop["amount"]}
+	if not _grid.is_walkable(cell) or _drops.has(cell):
+		var bounds := Rect2i(0, 0, _grid.width, _grid.height)
+		var cells := RoomReward.drop_cells(bounds, 1, _is_free_drop_cell, cell)
+		if cells.is_empty():
+			return
+		cell = cells[0]
+	_drops[cell] = drop.duplicate()
 	queue_redraw()
 
 
@@ -153,6 +170,10 @@ func _on_player_moved(cell: Vector2i) -> void:
 		if inventory_manager == null or not inventory_manager.add_item(item_id, 1):
 			return
 		equipment_collected.emit(item_id)
+	elif kind == RoomReward.Kind.POTION:
+		if inventory_manager == null or not inventory_manager.add_item(TreasureLoot.HEALING_POTION_ID, amount):
+			potion_pickup_blocked.emit()
+			return
 	else:
 		# Healing stays on the floor while HP is full, so it is not wasted.
 		if _player.get_current_hp() >= _player.get_max_hp():
@@ -163,6 +184,18 @@ func _on_player_moved(cell: Vector2i) -> void:
 	queue_redraw()
 
 
+func _process(delta: float) -> void:
+	for drop in _drops.values():
+		if drop["kind"] == RoomReward.Kind.POTION:
+			_potion_bob_phase = fposmod(_potion_bob_phase + delta * 6.0, TAU)
+			queue_redraw()
+			return
+
+
+func _is_drop_visible(cell: Vector2i, kind: int) -> bool:
+	return kind != RoomReward.Kind.POTION or not is_cell_visible.is_valid() or is_cell_visible.call(cell)
+
+
 func _draw() -> void:
 	if _drops.is_empty():
 		return
@@ -170,6 +203,8 @@ func _draw() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	for cell in _drops:
 		var kind: int = _drops[cell]["kind"]
+		if not _is_drop_visible(cell, kind):
+			continue
 		if kind == RoomReward.Kind.EQUIPMENT:
 			_draw_equipment(Vector2(cell) * cell_size + Vector2.ONE * cell_size * 0.5,
 				String(_drops[cell].get("item_id", "")))
@@ -177,6 +212,8 @@ func _draw() -> void:
 		var region := RoomReward.sprite_region(kind)
 		var size := region.size * 2.0
 		var top_left := Vector2(cell) * cell_size + (Vector2.ONE * cell_size - size) * 0.5
+		if kind == RoomReward.Kind.POTION:
+			top_left.y += roundf(-2.0 + 2.0 * sin(_potion_bob_phase))
 		if texture != null:
 			draw_texture_rect_region(texture, Rect2(top_left, size), region)
 		else:

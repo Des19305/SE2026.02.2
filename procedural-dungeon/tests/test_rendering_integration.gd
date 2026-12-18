@@ -319,7 +319,7 @@ func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> v
 	var new_run_button: Button = main.result_popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton")
 	check_eq(retry_button.text, "Retry Save", "the result offers a save retry")
 	check(not new_run_button.disabled, "the result offers an enabled discard action")
-	check_eq(new_run_button.text, "Discard & New Run", "starting a new run requires discarding the result")
+	check_eq(new_run_button.text, "Discard & Play Again", "starting Play Again requires discarding the result")
 	retry_button.pressed.emit()
 	check(ended_events.is_empty() and error_label.visible, "a failed retry preserves the result and error")
 	check(not main.start_run_with_seed(43)["ok"], "a seed change cannot discard the unsaved result")
@@ -337,7 +337,7 @@ func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> v
 	check(main.result_popup.visible and not error_label.visible, "saving clears the error and keeps the result")
 	check(not new_run_button.disabled, "new run is available again after saving")
 	check_eq(retry_button.text, "Watch Replay", "saving restores the replay action")
-	check_eq(new_run_button.text, "New Run", "saving clears the discard confirmation")
+	check_eq(new_run_button.text, "Play Again", "saving restores the Play Again action")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)

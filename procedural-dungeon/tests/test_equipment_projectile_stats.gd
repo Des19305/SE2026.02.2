@@ -188,6 +188,7 @@ func test_multishot_spreads_around_off_axis_lock_on_with_stats() -> void:
 	var grid := _open_grid(14, 9)
 	var player: Player = PlayerScript.new()
 	player.setup(grid)
+	player.set_auto_target_enabled(true)
 	player.cell = Vector2i(3, 4)
 	player.position = grid.cell_center(player.cell)
 	player.set_facing_direction(Vector2i.RIGHT)

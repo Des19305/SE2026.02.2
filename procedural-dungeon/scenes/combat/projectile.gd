@@ -8,10 +8,11 @@ signal bounced(wall_cell: Vector2i, new_velocity_dir: Vector2)
 signal expired()
 
 const GROUP_NAME: StringName = &"projectiles"
+const CORNER_EPSILON_PX: float = 0.001
+const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
-const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const ENEMY_BODY_COLOR := Color("#ff6b6b")
 const RADIUS: float = 5.0
@@ -27,6 +28,8 @@ var traveled_px: float = 0.0
 var damage: int = 10
 var pierce_count: int = 0
 var bounce_count: int = 0
+## Set by the shooter after setup (Poison Arrows boon).
+var poisonous: bool = false
 var cell: Vector2i = Vector2i.ZERO
 var grid: DungeonGrid = null
 
@@ -35,6 +38,7 @@ var _target_provider: Callable = Callable()
 var _cell_passable_checker: Callable = Callable()
 var _combat_boundary_checker: Callable = Callable()
 var _origin_cell: Vector2i = Vector2i.ZERO
+var _ray: Vector2 = Vector2.ZERO
 var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
@@ -57,7 +61,8 @@ func setup(
 	passable_checker: Callable = Callable(),
 	combat_boundary_checker: Callable = Callable(),
 	new_pierce_count: int = 0,
-	new_bounce_count: int = 0
+	new_bounce_count: int = 0,
+	aim_offset: Vector2i = Vector2i.ZERO
 ) -> Dictionary:
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
@@ -81,12 +86,15 @@ func setup(
 	else:
 		return {"ok": false, "error": "direction must be Vector2i or Vector2"}
 
+	_ray = Vector2(dir) if aim_offset == Vector2i.ZERO else Vector2(aim_offset)
+	velocity_dir = _ray.normalized()
 	owner_actor = new_owner
 	grid = new_grid
 	_combat_manager = combat_manager
 	damage = dmg
 	pierce_count = maxi(new_pierce_count, 0)
 	bounce_count = maxi(new_bounce_count, 0)
+	poisonous = false
 	max_range_cells = range_cells
 	max_range_px = range_cells * float(DungeonGrid.CELL_SIZE)
 	traveled_px = 0.0
@@ -166,8 +174,18 @@ func set_combat_boundary_checker(checker: Callable) -> void:
 	_combat_boundary_checker = checker
 
 
-## Advances the projectile using sub-steps <= 0.25 * CELL_SIZE so high speeds
-## or large delta values cannot tunnel through 1-tile walls, doors, or targets.
+## Finds the next grid crossing from the origin cell's center without dividing
+## by a zero component. Equal crossing distances enter a diagonal tile.
+static func next_ray_cell(origin: Vector2i, current: Vector2i, ray: Vector2) -> Vector2i:
+	var offset := current - origin
+	var x_crossing := (2 * absi(offset.x) + 1) * absf(ray.y)
+	var y_crossing := (2 * absi(offset.y) + 1) * absf(ray.x)
+	return current + Vector2i(
+		int(signf(ray.x)) if x_crossing <= y_crossing else 0,
+		int(signf(ray.y)) if y_crossing <= x_crossing else 0
+	)
+
+
 func advance(delta: float) -> void:
 	if not _active or delta <= 0.0 or grid == null:
 		return
@@ -212,40 +230,69 @@ func advance(delta: float) -> void:
 
 
 func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vector2) -> Dictionary:
+	if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
+		# Both boundaries were crossed in one sub-step. Unless the shot passes
+		# exactly through the corner, it enters one side tile first: only that
+		# tile can block it, the other side tile is never entered.
+		var edge_x := float(maxi(prev_cell.x, next_cell.x) * DungeonGrid.CELL_SIZE)
+		var edge_y := float(maxi(prev_cell.y, next_cell.y) * DungeonGrid.CELL_SIZE)
+		var t_x := absf(edge_x - position.x) / maxf(absf(velocity_dir.x), 0.000001)
+		var t_y := absf(edge_y - position.y) / maxf(absf(velocity_dir.y), 0.000001)
+		if absf(t_x - t_y) > CORNER_EPSILON_PX:
+			var side := Vector2i(next_cell.x, prev_cell.y) if t_x < t_y else Vector2i(prev_cell.x, next_cell.y)
+			var first := _straight_transition(prev_cell, side, next_pos)
+			if not bool(first.get("ok", false)) or bool(first.get("bounced", false)):
+				return first
+			return _straight_transition(side, next_cell, next_pos)
+		return _corner_transition(prev_cell, next_cell, next_pos)
+	return _straight_transition(prev_cell, next_cell, next_pos)
+
+
+## The shot passes exactly through a tile corner: both side tiles can block it.
+func _corner_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vector2) -> Dictionary:
 	var reflected_pos := next_pos
 	var boundary_passable := _is_combat_boundary_passable(_origin_cell, next_cell)
-	if next_cell.x != prev_cell.x and next_cell.y != prev_cell.y:
-		var side_x := Vector2i(next_cell.x, prev_cell.y)
-		var side_y := Vector2i(prev_cell.x, next_cell.y)
-		if (
-			not _is_combat_boundary_passable(_origin_cell, side_x)
-			or not _is_combat_boundary_passable(_origin_cell, side_y)
-		):
-			hit_obstacle.emit(next_cell)
-			_despawn()
-			return {"ok": false}
-		var block_x := _is_static_obstacle(side_x)
-		var block_y := _is_static_obstacle(side_y)
-		if block_x or block_y:
-			var can_bounce := (
-				bounce_count > 0
-				and boundary_passable
-				and (not block_x or _is_bounceable_wall(side_x))
-				and (not block_y or _is_bounceable_wall(side_y))
-			)
-			if can_bounce:
-				if block_x:
-					velocity_dir.x = -velocity_dir.x
-					reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
-				if block_y:
-					velocity_dir.y = -velocity_dir.y
-					reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
-				_commit_bounce(side_x if block_x else side_y)
-				return {"ok": true, "pos": reflected_pos}
-			hit_obstacle.emit(next_cell)
-			_despawn()
-			return {"ok": false}
+	var side_x := Vector2i(next_cell.x, prev_cell.y)
+	var side_y := Vector2i(prev_cell.x, next_cell.y)
+	var boundary_x := _is_combat_boundary_passable(_origin_cell, side_x)
+	var boundary_y := _is_combat_boundary_passable(_origin_cell, side_y)
+	if not boundary_x or not boundary_y:
+		# Report the side cell that actually blocked the diagonal step.
+		hit_obstacle.emit(side_x if not boundary_x else side_y)
+		_despawn()
+		return {"ok": false}
+	var block_x := _is_static_obstacle(side_x)
+	var block_y := _is_static_obstacle(side_y)
+	if block_x or block_y:
+		var can_bounce := (
+			bounce_count > 0
+			and boundary_passable
+			and (not block_x or _is_bounceable_wall(side_x))
+			and (not block_y or _is_bounceable_wall(side_y))
+		)
+		if can_bounce:
+			if block_x:
+				velocity_dir.x = -velocity_dir.x
+				reflected_pos.x = _reflect_coord_in_cell(next_pos.x, prev_cell.x, next_cell.x)
+			if block_y:
+				velocity_dir.y = -velocity_dir.y
+				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
+			# A corner reports a single impact. If both sides block, X wins the tie.
+			_commit_bounce(side_x if block_x else side_y)
+			return {"ok": true, "pos": reflected_pos, "bounced": true}
+		hit_obstacle.emit(side_x if block_x else side_y)
+		_despawn()
+		return {"ok": false}
+	return _straight_transition(prev_cell, next_cell, next_pos, false)
 
+
+## Moves into a neighbouring tile across one boundary (or a corner whose side
+## tiles were already checked).
+func _straight_transition(
+	prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vector2, _unused: bool = true
+) -> Dictionary:
+	var reflected_pos := next_pos
+	var boundary_passable := _is_combat_boundary_passable(_origin_cell, next_cell)
 	if not boundary_passable or _is_static_obstacle(next_cell):
 		if boundary_passable and bounce_count > 0 and _is_bounceable_wall(next_cell):
 			if next_cell.x != prev_cell.x:
@@ -255,18 +302,19 @@ func _handle_cell_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos:
 				velocity_dir.y = -velocity_dir.y
 				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
 			_commit_bounce(next_cell)
-			return {"ok": true, "pos": reflected_pos}
+			return {"ok": true, "pos": reflected_pos, "bounced": true}
 		position = next_pos
 		cell = next_cell
 		hit_obstacle.emit(next_cell)
 		_despawn()
 		return {"ok": false}
-
 	return {"ok": true, "pos": next_pos}
 
 
 func _commit_bounce(wall_cell: Vector2i) -> void:
 	bounce_count -= 1
+	# A ricochet still strikes the tile it bounces off (crates take the hit).
+	hit_obstacle.emit(wall_cell)
 	direction = _snap_vector_to_8dir(velocity_dir)
 	queue_redraw()
 	bounced.emit(wall_cell, velocity_dir)
@@ -330,6 +378,8 @@ func _is_combat_boundary_passable(origin_cell: Vector2i, target_cell: Vector2i) 
 
 
 func _is_static_obstacle(target_cell: Vector2i) -> bool:
+	if not grid.is_walkable(target_cell):
+		return true
 	if _is_cell_passable(target_cell):
 		return false
 	return _find_target_at_cell(target_cell, false) == null
