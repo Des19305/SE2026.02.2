@@ -83,14 +83,20 @@ func test_default_auto_aim_off_and_settings_toggle_persistence_and_focus() -> vo
 	# Point SettingsUI to temp cfg_path to test real persistence.
 	main.settings_ui.settings_path = cfg_path
 
-	# Esc toggles SettingsPanel open without pausing or stealing focus.
+	# Esc opens PauseMenu first; SettingsPanel opens from its button and Esc closes it.
 	var esc_event := InputEventKey.new()
 	esc_event.keycode = KEY_ESCAPE
 	esc_event.pressed = true
 	main._unhandled_input(esc_event)
-	check(main.settings_ui.is_panel_open(), "Pressing Esc should open SettingsPanel")
-	check(not main.get_tree().paused, "SettingsPanel must stay non-intrusive without pausing gameplay")
+	check(main.pause_menu.is_pause_open(), "Pressing Esc should open PauseMenu")
+	check(main.get_tree().paused, "PauseMenu should pause gameplay")
+	check(not main.settings_ui.is_panel_open(), "Esc pause should not open SettingsPanel")
 	check(main.get_viewport().gui_get_focus_owner() == null, "Opening Settings must not steal keyboard focus")
+
+	main._unhandled_input(esc_event)
+	check(not main.pause_menu.is_pause_open(), "Pressing Esc again should close PauseMenu")
+	main.settings_ui.open_panel()
+	check(main.settings_ui.is_panel_open(), "SettingsPanel should open from its UI control")
 
 	# Toggle Auto-Aim ON -> updates Player immediately & persists to cfg_path.
 	toggle_btn.button_pressed = true
