@@ -773,6 +773,11 @@ func _fire_ranged_spread(
 	return spawned
 
 
+## Boss HP is shown by the BossHealthBanner on the HUD, not above the sprite.
+func is_health_bar_visible() -> bool:
+	return false
+
+
 func _draw_ground_slam_telegraph() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	var center_offset := Vector2(_slam_target_cell - cell) * cell_size
@@ -862,7 +867,6 @@ func _draw() -> void:
 	if _is_telegraphing_charge:
 		_draw_charge_telegraph()
 	var side := DungeonGrid.CELL_SIZE * 0.85
-	var hp_y := -side * 0.65
 	var visual_offset := Vector2.ZERO
 	if _visual_sprite != null:
 		visual_offset = _get_visual_health_bar_offset()
@@ -876,9 +880,7 @@ func _draw() -> void:
 		var region: Rect2 = frames[_anim_frame % frames.size()]
 		var draw_size := region.size * (side / maxf(region.size.x, region.size.y))
 		if _visual_sprite == null:
-			hp_y = _draw_atlas_sprite(region, draw_size, _get_boss_tint()) - 3.0
-		else:
-			hp_y = float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y - 3.0
+			_draw_atlas_sprite(region, draw_size, _get_boss_tint())
 	else:
 		var rect := Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side)
 		var fill_color := BOSS_BODY_COLOR
@@ -896,18 +898,3 @@ func _draw() -> void:
 			fill_color = BOSS_AGGRO_COLOR
 		draw_rect(rect, fill_color)
 		draw_rect(rect, BOSS_BORDER_COLOR, false, 2.0)
-
-	var font := ThemeDB.fallback_font
-	if font != null:
-		draw_string(
-			font,
-			Vector2(
-				-side * 0.5 + visual_offset.x,
-				hp_y + visual_offset.y
-			),
-			"%d" % _current_hp,
-			HORIZONTAL_ALIGNMENT_CENTER,
-			side,
-			12,
-			TEXT_COLOR
-		)

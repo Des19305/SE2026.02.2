@@ -6,6 +6,7 @@ const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
+const HealthBarScript := preload("res://scripts/visuals/enemy_health_bar.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
@@ -50,6 +51,7 @@ const VISUAL_BOB_FREQUENCY: float = 10.0
 ## Hit feedback is visual only: the knockback moves the sprite, never the cell.
 const HIT_KNOCKBACK_PX: float = 4.0
 const HIT_KNOCKBACK_DURATION: float = 0.15
+const HEALTH_BAR_WIDTH_PX: float = 22.0
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
 const WARNING_COLOR := Color("#d8a6ff")
@@ -376,6 +378,11 @@ func is_initialized() -> bool:
 
 func is_alive() -> bool:
 	return _initialized and not _is_dead and _state != State.DEAD and _current_hp > 0
+
+
+## The health bar only appears once the enemy has lost HP.
+func is_health_bar_visible() -> bool:
+	return is_alive() and _max_hp > 0 and _current_hp < _max_hp
 
 
 ## Applies damage to the enemy, clamping HP at 0 and emitting died once on defeat.
@@ -1262,6 +1269,11 @@ func _draw_atlas_sprite(region: Rect2, draw_size: Vector2, tint: Color = Color.W
 	return draw_position.y
 
 
+func _draw_health_bar(bottom_center: Vector2, bar_width: float) -> void:
+	if is_health_bar_visible():
+		HealthBarScript.draw(self, bottom_center, float(_current_hp) / float(_max_hp), bar_width)
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -1310,18 +1322,4 @@ func _draw() -> void:
 		hp_y = -side * 0.65
 	if _state == State.STUNNED:
 		_draw_stun_effect(DungeonGrid.CELL_SIZE * 0.6)
-	var font := ThemeDB.fallback_font
-	if font != null:
-		var label_width := float(DungeonGrid.CELL_SIZE)
-		draw_string(
-			font,
-			Vector2(
-				-label_width * 0.5 + visual_offset.x,
-				hp_y + visual_offset.y
-			),
-			"%d" % _current_hp,
-			HORIZONTAL_ALIGNMENT_CENTER,
-			label_width,
-			12,
-			TEXT_COLOR
-		)
+	_draw_health_bar(Vector2(visual_offset.x, hp_y + visual_offset.y), HEALTH_BAR_WIDTH_PX)
