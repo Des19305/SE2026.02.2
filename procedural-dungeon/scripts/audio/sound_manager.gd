@@ -40,6 +40,9 @@ var _room_controller: Object = null
 var _room_locked_callback: Callable = Callable()
 var _room_cleared_callback: Callable = Callable()
 var _room_entered_callback: Callable = Callable()
+var _footstep_index := 0
+var _player_moved_callback: Callable = Callable()
+var _player_dash_callback: Callable = Callable()
 ## Background music; created in _ready.
 var music: Node = null
 
@@ -116,6 +119,32 @@ func watch_player(player: Node) -> void:
 		player.connect("projectile_fired", func(_p: Node, _d: Vector2i) -> void: play("shoot"))
 	if player.has_signal("health_changed"):
 		player.connect("health_changed", _on_player_health_changed)
+	if player.has_signal("moved"):
+		_player_moved_callback = _on_player_moved.bind(player)
+		player.connect("moved", _player_moved_callback)
+	if player.has_signal("dash_started"):
+		_player_dash_callback = _on_player_dash_started
+		player.connect("dash_started", _player_dash_callback)
+
+
+func reset_run_state() -> void:
+	_footstep_index = 0
+	_locked_rooms.clear()
+	_play_music("explore")
+	_player_last_hp = -1
+	if _player_node != null and _player_node.has_method("get_current_hp"):
+		_player_last_hp = int(_player_node.get_current_hp())
+
+
+func _on_player_moved(_cell: Vector2i, player: Node) -> void:
+	if player.has_method("is_dashing") and bool(player.is_dashing()):
+		return
+	play("footstep_%d" % (_footstep_index + 1))
+	_footstep_index = (_footstep_index + 1) % 3
+
+
+func _on_player_dash_started(_direction: Vector2i) -> void:
+	play("dash")
 
 
 ## Hits on enemies and the boss, and their deaths.
@@ -172,12 +201,6 @@ func watch_run(run_manager: Node) -> void:
 		run_manager.run_ended.connect(_on_run_ended)
 
 
-func reset_run_state() -> void:
-	_locked_rooms.clear()
-	_play_music("explore")
-	_player_last_hp = -1
-	if _player_node != null and _player_node.has_method("get_current_hp"):
-		_player_last_hp = int(_player_node.get_current_hp())
 
 
 func _on_player_health_changed(current_hp: int, _max_hp: int) -> void:

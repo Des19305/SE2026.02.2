@@ -20,6 +20,11 @@ const NAMES: Array[String] = [
 	"hit",
 	"enemy_death",
 	"player_hurt",
+	"footstep_1",
+	"footstep_2",
+	"footstep_3",
+	"dash",
+	"stairs",
 	"door_close",
 	"door_open",
 	"coin",
@@ -53,6 +58,16 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 	match sound_name:
 		"shoot":
 			segments = [[Wave.SQUARE, 880.0, 440.0, 0.08, 0.35]]
+		"footstep_1":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.055, 0.14], [Wave.TRIANGLE, 95.0, 55.0, 0.05, 0.12]]
+		"footstep_2":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.045, 0.12], [Wave.TRIANGLE, 110.0, 62.0, 0.055, 0.11]]
+		"footstep_3":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.06, 0.10], [Wave.SINE, 82.0, 48.0, 0.05, 0.10]]
+		"dash":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.11, 0.18], [Wave.SAW, 180.0, 70.0, 0.12, 0.14]]
+		"stairs":
+			segments = [[Wave.TRIANGLE, 130.0, 190.0, 0.10, 0.16], [Wave.NOISE, 0.0, 0.0, 0.08, 0.10]]
 		"hit":
 			segments = [[Wave.NOISE, 0.0, 0.0, 0.03, 0.5], [Wave.SQUARE, 220.0, 140.0, 0.05, 0.4]]
 		"enemy_death":
