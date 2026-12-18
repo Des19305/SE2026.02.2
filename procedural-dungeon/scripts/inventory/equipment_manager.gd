@@ -3,6 +3,7 @@ extends RefCounted
 
 signal equipment_changed
 signal equipment_slots_changed
+signal action_done(action: Dictionary)
 
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const _BOW_ITEM_ID := "bow"
@@ -75,6 +76,8 @@ func get_slot_type(slot_id: String) -> String:
 
 
 func equip_item(item_id: String, slot: String) -> Dictionary:
+	if not _inventory_manager.can_change_items():
+		return _failure("replay_active")
 	if _player.is_in_combat():
 		return _failure("in_combat")
 
@@ -135,11 +138,14 @@ func equip_item(item_id: String, slot: String) -> Dictionary:
 	return _commit_equipment_change(
 		{item_id: 1},
 		displaced_counts,
-		resulting_equipment
+		resulting_equipment,
+		{"type": "equip", "item": item_id, "slot": slot}
 	)
 
 
 func unequip_item(slot: String) -> Dictionary:
+	if not _inventory_manager.can_change_items():
+		return _failure("replay_active")
 	if _player.is_in_combat():
 		return _failure("in_combat")
 
@@ -160,7 +166,8 @@ func unequip_item(slot: String) -> Dictionary:
 	return _commit_equipment_change(
 		{},
 		{item_id: 1},
-		resulting_equipment
+		resulting_equipment,
+		{"type": "unequip", "slot": slot}
 	)
 
 
@@ -185,10 +192,37 @@ func _sync_player_visual() -> void:
 	_player.set_equipment_visual(skin_id, weapon_id)
 
 
+## Returns aggregated combat and projectile stats from all currently equipped items.
+func get_combat_stat_totals() -> Dictionary:
+	var totals: Dictionary = Player._empty_combat_stat_totals()
+	var processed_sources: Dictionary = {}
+	for slot_id in _equipped_item_ids_by_slot:
+		var item_id: String = _equipped_item_ids_by_slot[slot_id]
+		var item_source_id: String = _equipped_effect_source_ids_by_slot.get(slot_id, "")
+		if item_id.is_empty():
+			continue
+		if not item_source_id.is_empty():
+			if processed_sources.has(item_source_id):
+				continue
+			processed_sources[item_source_id] = true
+
+		var lookup: Dictionary = _item_database.get_item_definition(item_id)
+		if not lookup["ok"] or lookup["definition"] == null:
+			continue
+		var definition: ItemData = lookup["definition"]
+		if definition.stats is Dictionary and not definition.stats.is_empty():
+			Player._accumulate_combat_stat_dict(totals, definition.stats)
+		for effect in definition.effects:
+			if effect is Dictionary and Player.is_combat_stat_effect(effect):
+				Player._accumulate_combat_stat_dict(totals, effect)
+	return totals
+
+
 func _commit_equipment_change(
 	removals: Dictionary,
 	additions: Dictionary,
-	resulting_equipment: Dictionary
+	resulting_equipment: Dictionary,
+	action: Dictionary
 ) -> Dictionary:
 	if _player.is_in_combat():
 		return _failure("in_combat")
@@ -247,6 +281,7 @@ func _commit_equipment_change(
 			return _failure("effect_sync_failed")
 
 	if equipment_state_changed:
+		action_done.emit(action)
 		_inventory_manager._queue_inventory_post_callable(
 			Callable(self, "_publish_equipment_changed")
 		)
@@ -364,13 +399,16 @@ func _sync_player_effects() -> Dictionary:
 			return _failure("invalid_item")
 		var definition: ItemData = lookup["definition"]
 		for effect_index in range(definition.effects.size()):
-			effects_by_source["%s_effect_%d" % [item_source_id, effect_index]] = (
-				definition.effects[effect_index]
-			)
+			var effect: Variant = definition.effects[effect_index]
+			if Player.is_combat_stat_effect(effect):
+				continue
+			effects_by_source["%s_effect_%d" % [item_source_id, effect_index]] = effect
 
 	var result: Dictionary = _player.set_max_hp_effects(effects_by_source)
 	if not (result is Dictionary) or not result.get("ok", false):
 		return _failure("effect_sync_failed")
+	if _player.has_method("set_equipment_combat_stats"):
+		_player.set_equipment_combat_stats(get_combat_stat_totals())
 	return _success()
 
 
@@ -388,9 +426,10 @@ func _validate_resulting_effects(resulting_equipment: Dictionary) -> Dictionary:
 		assert(lookup["ok"], "Equipped item must have a definition")
 		var definition: ItemData = lookup["definition"]
 		for effect_index in range(definition.effects.size()):
-			effects_by_source["preflight_%s_%d" % [slot_id, effect_index]] = (
-				definition.effects[effect_index]
-			)
+			var effect: Variant = definition.effects[effect_index]
+			if Player.is_combat_stat_effect(effect):
+				continue
+			effects_by_source["preflight_%s_%d" % [slot_id, effect_index]] = effect
 	return _player.validate_max_hp_effects(effects_by_source)
 
 
@@ -403,6 +442,8 @@ func _on_run_started(_seed: int, _dungeon: Dictionary) -> void:
 	var slots_changed := _slot_types != _DEFAULT_SLOT_TYPES
 	if equipment_state_changed or slots_changed:
 		_reset_to_default_slots()
+		if is_instance_valid(_player) and _player.has_method("set_equipment_combat_stats"):
+			_player.set_equipment_combat_stats({})
 		call_deferred(
 			"_publish_run_reset_signals",
 			equipment_state_changed,

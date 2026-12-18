@@ -335,6 +335,22 @@ func test_can_projectile_cross_cell_blocks_unvisited_until_entered() -> void:
 		"shot into cleared room must be allowed")
 
 
+func test_projectile_boundary_stays_closed_to_unvisited_room_after_boss_unlock() -> void:
+	var room := _first_room_of(RoomTypes.Type.COMBAT)
+	check(room != -1, "fixture needs a combat room")
+	if room == -1:
+		return
+	var door_cell: Vector2i = controller.room_doors[room][0]
+	controller.unlock_all_rooms()
+	check_eq(controller.get_state(room), RoomController.State.CLEARED, "boss unlock clears the room")
+	check(not controller.has_visited_room(room), "clearing the floor leaves the room unvisited")
+	check(not controller.can_projectile_cross_cell(door_cell, _center(room)),
+		"shots from outside remain blocked until the player visits the room")
+	controller.on_player_moved(_center(room))
+	check(controller.can_projectile_cross_cell(door_cell, _center(room)),
+		"shots can enter after the player visits the room")
+
+
 func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_issue_104_seed42/%d" % Time.get_ticks_usec()
@@ -411,16 +427,19 @@ func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> v
 		main._on_player_moved(outside_cell)
 		main.player.auto_target_enabled = false
 		main.player.set_facing_direction(inward_dir)
+		main.player.set_equipment_combat_stats({"pierce_count": 1, "bounce_count": 1})
 
 		check_eq(main.room_controller.get_state(room_idx), RoomController.State.UNVISITED,
 			"Target room must remain UNVISITED while player stands outside doorway")
 
 		var blocked_cells: Array[Vector2i] = []
+		var bounced_cells: Array[Vector2i] = []
 		var fire_outside: Dictionary = main.player.fire_projectile()
 		check(fire_outside.get("ok", false), "Firing outside doorway should spawn a projectile")
 		var outside_proj: ProjectileScript = fire_outside.get("projectile", null)
 		if outside_proj != null:
 			outside_proj.hit_obstacle.connect(func(c: Vector2i) -> void: blocked_cells.append(c))
+			outside_proj.bounced.connect(func(c: Vector2i, _dir: Vector2) -> void: bounced_cells.append(c))
 
 		main.advance_fixed_ticks(10)
 
@@ -428,6 +447,7 @@ func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> v
 			"Projectile fired from outside unvisited room must despawn at boundary")
 		check_eq(blocked_cells, [inside_cell],
 			"Projectile must be blocked right at the unentered room boundary")
+		check_eq(bounced_cells, [], "An unentered room boundary does not reflect the shot")
 		check_eq(enemy.get_current_hp(), max_hp,
 			"Issue #104: Enemy inside unentered room must take 0 damage from doorway shot")
 		check_eq(main.room_controller.get_state(room_idx), RoomController.State.UNVISITED,

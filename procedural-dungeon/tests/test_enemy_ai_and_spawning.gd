@@ -267,6 +267,128 @@ func _active_projectiles(parent: Node) -> Array:
 	return active
 
 
+func test_spitter_shot_is_fixed_tick_from_spawn() -> void:
+	var main := _create_spitter_test_main()
+	main._process(Main.FIXED_TICK_SECONDS)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "Spitter should fire on the first tick")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var spawn_position := shot.position
+		shot._process(Main.FIXED_TICK_SECONDS)
+		check_eq(shot.position, spawn_position, "render processing on the spawn frame must leave the shot still")
+		main._process(Main.FIXED_TICK_SECONDS)
+		check(shot.position != spawn_position, "the next fixed tick should move the shot")
+	main.free()
+
+
+func test_spitter_shot_belongs_to_its_own_run() -> void:
+	var main := _create_spitter_test_main()
+	var other := _create_spitter_test_main()
+	main.advance_fixed_tick()
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "fixture should fire a projectile")
+	if shots.size() == 1:
+		var shot: Projectile = shots[0]
+		var start := shot.position
+		other.advance_fixed_tick()
+		check_eq(shot.position, start, "another run's tick should leave the shot still")
+		other._clear_projectiles()
+		other._clear_combat_targets()
+		check(not shot.is_queued_for_deletion(), "another run's cleanup should leave the shot active")
+		main.advance_fixed_tick()
+		check(shot.position != start, "the owning run's next tick should move the shot")
+	other.free()
+	main.free()
+
+
+func test_spitter_shot_hits_after_shooter_is_freed_at_same_tick_across_frames() -> void:
+	var single_ticks := await _run_spitter_shot([1])
+	for schedule in [[2], [3, 1, 4, 2]]:
+		var result := await _run_spitter_shot(schedule)
+		check_eq(result, single_ticks, "position and hit should match for frame schedule %s" % [schedule])
+
+
+func _create_spitter_test_main() -> Main:
+	var main := MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.process_mode = Node.PROCESS_MODE_DISABLED
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	main.dungeon_grid = _create_open_grid(12, Vector2i(7, 5))
+	main.player.setup(main.dungeon_grid)
+	main.set_tick_input(Vector2i.ZERO, false)
+	var spawn := main._spawn_enemy_for_archetype(Vector2i(5, 5), 20, EnemyScript.Archetype.SPITTER)
+	check(spawn.get("ok", false), "fixture should spawn a Spitter")
+	return main
+
+
+func _run_spitter_shot(schedule: Array) -> Dictionary:
+	var main := _create_spitter_test_main()
+	var enemy := main._get_attack_target_at_cell(Vector2i(5, 5)) as Enemy
+	var hits: Array = []
+	main.combat_manager.attack_resolved.connect(
+		func(attacker: Node, target: Node, damage: int) -> void:
+			if target == main.player:
+				check(attacker is Projectile, "the in-flight projectile should resolve its own hit")
+				hits.append([main.tick_counter, damage])
+	)
+	_advance_spitter_frames(main, 4, schedule)
+	var shots := _active_projectiles(main.dungeon_renderer)
+	check_eq(shots.size(), 1, "shot should still be in flight when the Spitter dies")
+	var position_at_death: Vector2 = shots[0].position if shots.size() == 1 else Vector2.ZERO
+	var initial_hp := main.player.get_current_hp()
+	var death := enemy.take_damage(enemy.get_current_hp(), main.player)
+	check(death.get("defeated", false), "fixture should kill the Spitter")
+	var tree := main.get_tree()
+	await tree.process_frame
+	await tree.process_frame
+	check(not is_instance_valid(enemy), "the Spitter must be freed before the shot lands")
+	check(hits.is_empty(), "the shot must land after the Spitter is freed")
+	_advance_spitter_frames(main, 30, schedule)
+	check_eq(main.player.get_current_hp(), initial_hp - 8, "the shot should still damage the player")
+	check_eq(hits.size(), 1, "CombatManager should resolve exactly one hit")
+	var result := {"position_at_death": position_at_death, "hits": hits, "hp": main.player.get_current_hp()}
+	main.free()
+	return result
+
+
+func _advance_spitter_frames(main: Main, end_tick: int, schedule: Array) -> void:
+	var frame_index := 0
+	while main.tick_counter < end_tick:
+		var ticks := mini(schedule[frame_index % schedule.size()], end_tick - main.tick_counter)
+		var delta := Main.FIXED_TICK_SECONDS * ticks
+		main._process(delta)
+		for shot in _active_projectiles(main.dungeon_renderer):
+			shot._process(delta)
+		frame_index += 1
+
+
+func test_spitter_shot_hits_with_freed_shooter_and_combat_manager() -> void:
+	var grid := _create_open_grid(12, Vector2i(7, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var combat := CombatManagerScript.new()
+	var parent := Node2D.new()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
+	enemy.setup_ai(player, combat)
+	parent.add_child(enemy)
+	enemy.step_tick(Main.FIXED_TICK_SECONDS)
+	enemy.free()
+	combat.free()
+
+	var shots := _active_projectiles(parent)
+	check_eq(shots.size(), 1, "the shot should outlive its shooter and combat manager")
+	if shots.size() == 1:
+		for tick in 30:
+			shots[0].step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(player.get_current_hp(), 92, "the shot should safely apply damage directly")
+	parent.free()
+	player.free()
+
+
 func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var player := PlayerScript.new()
@@ -791,6 +913,41 @@ func test_rusher_settles_on_free_cell_when_stopping_on_occupied_cell() -> void:
 	enemy.free()
 	player.free()
 	combat.free()
+
+
+func test_rusher_settles_beside_charge_when_reverse_path_is_blocked() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	grid.set_cell_locked(Vector2i(5, 5), true)
+	grid.set_cell_solid(Vector2i(7, 5), true)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(6, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy._rusher_charge_direction = Vector2i.LEFT
+	enemy._rusher_overlapping = true
+	enemy._end_rusher_charge(func(target_cell: Vector2i) -> bool: return target_cell == Vector2i(6, 5))
+	check_eq(enemy.get_cell(), Vector2i(6, 4), "Rusher settles on the first open tile beside the charge")
+	check_eq(enemy.get_state(), EnemyScript.State.STUNNED, "settling still starts the stun")
+	enemy.free()
+
+
+func test_room_rusher_cannot_charge_out_an_open_entrance() -> void:
+	var grid := _create_open_grid(30, Vector2i(3, 5))
+	var player := PlayerScript.new()
+	player.setup(grid)
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 20)
+	enemy._set_archetype(EnemyScript.Archetype.RUSHER)
+	enemy.room_bounds = Rect2i(5, 3, 5, 5)
+	enemy.setup_ai(player, null)
+	enemy.step_ai(0.1)
+	check_eq(enemy.get_rusher_charge_path(), [Vector2i(6, 5), Vector2i(5, 5)], "the room bounds the telegraph")
+	enemy.step_ai(0.6)
+	for _i in 4:
+		enemy.step_ai(0.1)
+	check_eq(enemy.get_cell(), Vector2i(5, 5), "the charge stops inside the room")
+	check_eq(enemy.get_state(), EnemyScript.State.STUNNED, "the charge ends at the entrance")
+	enemy.free()
+	player.free()
 
 
 func test_auto_target_candidates_combat_group_fallback_and_deduplication() -> void:
@@ -2486,6 +2643,52 @@ func test_player_blocked_from_stepping_onto_living_enemy_until_dead() -> void:
 	var unblocked_move: Dictionary = main.player.try_move(move_dir)
 	check(unblocked_move.get("ok", false), "player should step onto cell once enemy is dead")
 	check(main.player.cell == adj_cell, "player should move to formerly occupied enemy cell")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_rusher_keeps_ticking_while_overlapping_another_enemy() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_rusher_overlap_tick/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+
+	var rusher_cell := Vector2i(-1, -1)
+	var other_cell := Vector2i(-1, -1)
+	var p_cell: Vector2i = main.player.cell
+	for dy in range(-4, 5):
+		for dx in range(-4, 4):
+			var a := p_cell + Vector2i(dx, dy)
+			var b := a + Vector2i.RIGHT
+			if a == p_cell or b == p_cell:
+				continue
+			if main.dungeon_grid.is_walkable(a) and main.dungeon_grid.is_walkable(b) \
+					and main._get_attack_target_at_cell(a) == null \
+					and main._get_attack_target_at_cell(b) == null:
+				rusher_cell = a
+				other_cell = b
+				break
+		if rusher_cell != Vector2i(-1, -1):
+			break
+	check(rusher_cell != Vector2i(-1, -1), "should find two adjacent free cells near the Player")
+
+	var rusher: Enemy = main._spawn_enemy_for_archetype(
+		rusher_cell, 30, EnemyScript.Archetype.RUSHER
+	)["enemy"]
+	var other: Enemy = main.spawn_enemy(other_cell, 30)["enemy"]
+
+	# The Rusher charges onto the other enemy's cell and shares it.
+	rusher.cell = other_cell
+	rusher.position = main.dungeon_grid.cell_center(other_cell)
+	main._on_enemy_moved(rusher_cell, other_cell, rusher)
+	check(main._get_attack_target_at_cell(other_cell) == other,
+		"the enemy it passed through must stay registered at the shared cell")
+
+	var anim_before: float = rusher._anim_time
+	main.step_fixed_tick()
+	check(is_equal_approx(rusher._anim_time - anim_before, Main.FIXED_TICK_SECONDS),
+		"a Rusher overlapping another enemy should step exactly once per fixed tick")
 
 	main.queue_free()
 	await tree.process_frame

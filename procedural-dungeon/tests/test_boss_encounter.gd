@@ -155,6 +155,12 @@ func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	check(main._get_attack_target_at_cell(main.boss.get_cell()) == main.boss, "Boss must be targetable at its cell")
 	check(not main._combat_targets_by_cell.values().has(main.boss), "Boss must not be registered in regular enemy registry")
 
+	var boss_enemy := main.boss as Boss
+	var anim_before := boss_enemy._anim_time
+	main.advance_fixed_tick()
+	check(is_equal_approx(boss_enemy._anim_time - anim_before, Main.FIXED_TICK_SECONDS),
+		"a Boss registered with its room should step exactly once per fixed tick")
+
 	var dup_res: Dictionary = main.spawn_boss(main.boss.get_cell(), BossScript.BOSS_MAX_HP)
 	check(not dup_res.get("ok", true), "Second spawn_boss must fail while boss is alive")
 	check_eq(dup_res.get("error", ""), "boss_already_spawned", "Duplicate boss error")
@@ -190,6 +196,7 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 		fallback_aim = Vector2i.UP
 	main.player.set_facing_direction(fallback_aim)
 
+	main.player.set_auto_target_enabled(true)
 	var candidates: Array = main._get_auto_target_candidates()
 	check(candidates.has(main.boss), "Boss must be included in auto-target candidates")
 
@@ -227,6 +234,7 @@ func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
 	main.player.position = main.dungeon_grid.cell_center(adj)
 	main._on_player_moved(adj)
 	main.clear_tick_input()
+	main.player.set_auto_target_enabled(true)
 	main.get_viewport().warp_mouse(Vector2.ZERO)
 
 	for _i in range(3):
@@ -487,6 +495,10 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check(not main._boss_victory_recorded, "_boss_victory_recorded must stay false when end_run fails")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Run must stay in_progress when end_run fails")
 	check(ended_events.is_empty(), "run_ended must not emit when end_run fails")
+	check(main.result_popup.visible, "victory is visible while the save is pending")
+	check_eq(main.result_popup.get_display_state()["outcome"], "Victory", "pending result keeps the victory")
+	var error_label: Label = main.result_popup.get_node("PanelContainer/VBoxContainer/ErrorLabel")
+	check(error_label.visible and error_label.text.contains("Cannot save run record"), "pending victory reports the save error")
 
 	# Remove persistence blocker and let SceneTree frames drive Main._process(delta) naturally.
 	DirAccess.remove_absolute(record_path)
@@ -499,6 +511,7 @@ func test_boss_defeat_retries_automatically_via_process_when_end_run_fails() -> 
 	check_eq(ended_events, [[true, "boss defeated"]], "run_ended must emit once on automatic retry")
 	check_eq(main.run_manager.last_run.get("won", false), true, "last_run must record won = true")
 	check_eq(main.run_manager.last_run.get("reason", ""), "boss defeated", "last_run must record boss defeated")
+	check(not error_label.visible, "automatic retry clears the save error")
 
 	await tree.process_frame
 	check(not is_instance_valid(boss_ref), "Defeated boss must be freed once end_run succeeds")
@@ -767,23 +780,24 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 on initial aggro")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 color on aggro")
 
-	# At exactly 50% HP (50/100), Boss must remain in Phase 1.
+	# At exactly 50% HP, Boss must remain in Phase 1.
 	var phase_events: Array = []
 	boss_ref.phase_changed.connect(func(p: int) -> void: phase_events.append(p))
 	var exact_half_dmg: int = BossScript.BOSS_MAX_HP / 2
+	var half_hp: int = BossScript.BOSS_MAX_HP - exact_half_dmg
 	boss_ref.take_damage(exact_half_dmg, main.player)
-	check_eq(boss_ref.get_current_hp(), 50, "Boss HP should be 50 after 50 damage")
-	check(not boss_ref.is_phase_two(), "Boss must stay in Phase 1 at exactly 50% HP (50/100)")
-	check(phase_events.is_empty(), "phase_changed must not emit at 50/100 HP")
+	check_eq(boss_ref.get_current_hp(), half_hp, "Boss HP should be half after 50% damage")
+	check(not boss_ref.is_phase_two(), "Boss must stay in Phase 1 at exactly 50% HP")
+	check(phase_events.is_empty(), "phase_changed must not emit at exactly 50% HP")
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 at exactly 50% HP")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 at 50% HP")
 	check_eq(title_label.text, "BOSS", "BossTitleLabel stays Phase 1 at 50% HP")
 
-	# Drop Boss strictly below 50% HP (49/100) -> Phase 2 + HUD color & title update.
+	# Drop Boss strictly below 50% HP -> Phase 2 + HUD color & title update.
 	boss_ref.take_damage(1, main.player)
-	var expected_hp: int = 49
+	var expected_hp: int = half_hp - 1
 
-	check(boss_ref.is_phase_two(), "Boss must enter Phase 2 strictly below 50% HP (49/100)")
+	check(boss_ref.is_phase_two(), "Boss must enter Phase 2 strictly below 50% HP")
 	check_eq(phase_events, [2], "phase_changed(2) must emit once")
 	check(boss_ref.get_effective_move_interval() < p1_move * 0.8, "Phase 2 move interval must be reduced by ~25-30%")
 	check(boss_ref.get_effective_attack_interval() < p1_atk * 0.8, "Phase 2 attack interval must be reduced by ~25-30%")
@@ -846,7 +860,7 @@ func test_boss_bar_rebind_syncs_phase_and_disconnects_old_signals() -> void:
 	check_eq(hud.get_boss_bar_phase(), 1, "Initial bound boss starts in Phase 1")
 
 	# Damage old boss below 50% to enter Phase 2.
-	old_boss.take_damage(55)
+	old_boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 5)
 	check_eq(hud.get_boss_bar_phase(), 2, "Bound boss below 50% triggers Phase 2 on HUD")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Bar fill switches to Phase 2")
 
@@ -866,7 +880,7 @@ func test_boss_bar_rebind_syncs_phase_and_disconnects_old_signals() -> void:
 	# Binding a boss that is already in Phase 2 must sync immediately.
 	var enraged_boss := BossScript.new()
 	enraged_boss.setup(grid, Vector2i(6, 4), BossScript.BOSS_MAX_HP)
-	enraged_boss.take_damage(60)
+	enraged_boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 10)
 	check(enraged_boss.is_phase_two(), "Pre-damaged boss should already be in Phase 2")
 	hud.bind_boss(enraged_boss)
 	check_eq(hud.get_boss_bar_phase(), 2, "Binding an already Phase 2 boss must sync HUD to Phase 2")
@@ -935,3 +949,451 @@ func test_boss_diagonal_corner_walls_block_los_and_ranged_attack() -> void:
 	boss_actor.free()
 	player.free()
 	combat.free()
+
+
+func test_boss_ground_slam_telegraphs_42_ticks_and_respects_area_and_invulnerability() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 11, Vector2i(5, 5), Vector2i(7, 5))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(7, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+
+	var slam_telegraphs: Array = []
+	var slam_impacts: Array = []
+	boss_actor.ground_slam_telegraph_started.connect(func(c: Vector2i) -> void: slam_telegraphs.append(c))
+	boss_actor.ground_slam_impacted.connect(
+		func(c: Vector2i, hit: bool, dmg: int) -> void:
+			slam_impacts.append({"center": c, "hit": hit, "damage": dmg})
+	)
+
+	# Ready slam cooldown and step 1 fixed tick at distance 2 -> begins 42-tick (0.7s) Ground Slam telegraph.
+	boss_actor._slam_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_slam_telegraphing(), "Boss must start Ground Slam telegraph when within slam range")
+	check_eq(slam_telegraphs, [Vector2i(5, 5)], "Ground Slam must center on player cell at telegraph start")
+	check_eq(boss_actor.get_slam_telegraph_ticks_remaining(), BossScript.BOSS_SLAM_TELEGRAPH_TICKS, "42 telegraph ticks must remain when telegraph starts")
+
+	# Step 41 telegraph ticks -> 1 tick remaining, still telegraphing, 0 damage so far.
+	for _i in range(BossScript.BOSS_SLAM_TELEGRAPH_TICKS - 1):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_slam_telegraphing(), "Ground Slam must remain telegraphing through telegraph tick 41")
+	check_eq(boss_actor.get_slam_telegraph_ticks_remaining(), 1, "1 tick should remain after 41 telegraph ticks")
+	check(slam_impacts.is_empty(), "Ground Slam must not impact before 42 telegraph ticks")
+	check_eq(player.get_current_hp(), 100, "Player takes no damage during telegraph")
+
+	# Telegraph tick 42 (0.7s elapsed) -> slam impacts and hits player inside 3x3 zone.
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_slam_telegraphing(), "Ground Slam telegraph must end on telegraph tick 42")
+	check_eq(slam_impacts.size(), 1, "Ground Slam must emit ground_slam_impacted on telegraph tick 42")
+	check(slam_impacts[0]["hit"], "Player standing inside 3x3 zone must be hit")
+	check_eq(slam_impacts[0]["damage"], BossScript.BOSS_SLAM_DAMAGE, "Slam must deal BOSS_SLAM_DAMAGE")
+	check_eq(player.get_current_hp(), 100 - BossScript.BOSS_SLAM_DAMAGE, "Player HP must decrease by slam damage")
+
+	# Let player i-frames expire, then move outside the 3x3 zone before impact.
+	for _i in range(35):
+		player.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not player.is_invulnerable(), "Player i-frames should expire before second slam test")
+
+	var slam_center := Vector2i(5, 5)
+	player.cell = slam_center
+	player.position = grid.cell_center(slam_center)
+	boss_actor.start_ground_slam(slam_center)
+	player.cell = Vector2i(3, 5) # Outside 3x3 (|3 - 5| = 2)
+	player.position = grid.cell_center(player.cell)
+	var hp_outside_before: int = player.get_current_hp()
+	for _i in range(BossScript.BOSS_SLAM_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(slam_impacts.size(), 2, "Second Ground Slam must complete after 42 ticks")
+	check(not slam_impacts[1]["hit"], "Ground Slam must miss when player steps outside 3x3 zone")
+	check_eq(player.get_current_hp(), hp_outside_before, "Player outside 3x3 takes 0 damage")
+
+	# Invulnerable player inside 3x3 zone must take 0 damage.
+	player.cell = Vector2i(6, 6) # Inside 3x3 around (5, 5)
+	player.position = grid.cell_center(player.cell)
+	player._invulnerability_timer = 1.0
+	check(player.is_invulnerable(), "Player should be invulnerable during dash/i-frames")
+	var hp_invuln_before: int = player.get_current_hp()
+	boss_actor.start_ground_slam(slam_center)
+	for _i in range(BossScript.BOSS_SLAM_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(slam_impacts.size(), 3, "Third Ground Slam must complete after 42 ticks")
+	check(not slam_impacts[2]["hit"], "Ground Slam must deal 0 damage while player is invulnerable")
+	check_eq(player.get_current_hp(), hp_invuln_before, "Invulnerable player HP must stay unchanged")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_room_charge_telegraphs_traverses_to_wall_and_hits_player() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 9, Vector2i(6, 4), Vector2i(2, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(2, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+
+	var charge_telegraphs: Array = []
+	var charge_started_dirs: Array = []
+	var charge_stops: Array = []
+	boss_actor.charge_telegraph_started.connect(
+		func(dir: Vector2i, path: Array[Vector2i]) -> void:
+			charge_telegraphs.append({"dir": dir, "path": path})
+	)
+	boss_actor.charge_started.connect(func(dir: Vector2i) -> void: charge_started_dirs.append(dir))
+	boss_actor.charge_finished.connect(func(stop_cell: Vector2i) -> void: charge_stops.append(stop_cell))
+
+	# Ready charge cooldown while slam/ranged are on cooldown -> Boss initiates Across-Room Charge.
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 10.0
+	boss_actor._charge_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+
+	check(boss_actor.is_charge_telegraphing(), "Boss must telegraph Across-Room Charge when aligned")
+	check_eq(charge_telegraphs.size(), 1, "charge_telegraph_started must emit once")
+	check_eq(charge_telegraphs[0]["dir"], Vector2i.RIGHT, "Charge direction must aim toward aligned player")
+	var expected_path: Array[Vector2i] = []
+	for x in range(3, 14):
+		expected_path.append(Vector2i(x, 4))
+	check_eq(charge_telegraphs[0]["path"], expected_path, "Charge telegraph path must extend across room to wall")
+
+	# Step through charge telegraph (0.5s = 30 ticks) -> begins charging.
+	var telegraph_ticks: int = ceili(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION * 60.0)
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_charge_telegraphing(), "Charge telegraph must finish")
+	check(boss_actor.is_charging(), "Boss must enter charging phase after telegraph")
+	check_eq(charge_started_dirs, [Vector2i.RIGHT], "charge_started must emit with charge direction")
+
+	# Step until charge completes at the far wall (x = 13).
+	var hp_before: int = player.get_current_hp()
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Boss charge must stop upon hitting wall")
+	check_eq(boss_actor.get_cell(), Vector2i(13, 4), "Boss must traverse across room up to cell before wall")
+	check_eq(charge_stops, [Vector2i(13, 4)], "charge_finished must emit stop cell")
+	check_eq(player.get_current_hp(), hp_before - BossScript.BOSS_CHARGE_DAMAGE, "Charge must deal contact damage to player along path")
+
+	# Second charge past an invulnerable player must deal 0 damage and still stop at wall (x = 1).
+	player.cell = Vector2i(8, 4)
+	player.position = grid.cell_center(player.cell)
+	player._invulnerability_timer = 2.0
+	var hp_invuln_before: int = player.get_current_hp()
+	check(boss_actor.start_room_charge(Vector2i.LEFT), "Manual room charge left should start")
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	safety = 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check_eq(boss_actor.get_cell(), Vector2i(1, 4), "Return charge must traverse to opposite wall")
+	check_eq(player.get_current_hp(), hp_invuln_before, "Charge must deal 0 damage when player is invulnerable")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_summons_two_seeded_minions_deterministically() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_a := "user://test_boss_summon_a/%d" % Time.get_ticks_usec()
+	var main_a: Main = await _spawn_main_with_config(123, Main.DEFAULT_RUN_CONFIG, records_a)
+
+	var boss_a: Boss = main_a.boss as Boss
+	var boss_room_idx: int = main_a.room_controller.room_at(boss_a.get_cell())
+	var entry_a: Vector2i = _find_adjacent_walkable(main_a.dungeon_grid, boss_a.get_cell())
+	main_a.player.cell = entry_a
+	main_a.player.position = main_a.dungeon_grid.cell_center(entry_a)
+	main_a._on_player_moved(entry_a)
+
+	var summon_events: Array = []
+	boss_a.summon_minions_requested.connect(
+		func(cells: Array[Vector2i], seed_val: int) -> void:
+			summon_events.append({"cells": cells, "seed": seed_val})
+	)
+
+	var threshold_dmg: int = BossScript.BOSS_MAX_HP / 2 + 1
+	boss_a.take_damage(threshold_dmg, main_a.player)
+	check(boss_a.is_phase_two(), "Boss must enter Phase 2 below 50% HP")
+	check_eq(summon_events.size(), 1, "Phase 2 must emit summon_minions_requested once")
+
+	var minions_a: Array = main_a.get_boss_minions()
+	check_eq(minions_a.size(), 2, "Phase 2 must summon 2 minions")
+	var cells_a: Array[Vector2i] = []
+	var archetypes_a: Array[int] = []
+	var auto_targets: Array = main_a._get_auto_target_candidates()
+	for minion in minions_a:
+		var m_cell: Vector2i = minion.get_cell()
+		cells_a.append(m_cell)
+		archetypes_a.append(int(minion._archetype))
+		check_eq(main_a.room_controller.room_at(m_cell), boss_room_idx, "Summoned minion must spawn inside Boss room")
+		check(main_a.dungeon_grid.is_walkable(m_cell), "Summoned minion cell must be walkable")
+		check(m_cell != boss_a.get_cell() and m_cell != main_a.player.cell, "Minion must not overlap Boss or Player")
+		check(main_a._get_attack_target_at_cell(m_cell) == minion, "Minion must be registered in Main combat targets")
+		check(auto_targets.has(minion), "Minion must be registered as a valid Player target")
+	if cells_a.size() == 2:
+		check(cells_a[0] != cells_a[1], "Summoned minions must occupy distinct cells")
+	check_eq(main_a.room_controller.get_living_enemy_count(boss_room_idx), 3, "RoomController must track Boss + 2 minions")
+
+	# Defeating the Boss must still unlock/clear the Boss room without soft-locking.
+	var finish_res: Dictionary = main_a.combat_manager.resolve_attack(
+		main_a.player,
+		boss_a,
+		boss_a.get_current_hp()
+	)
+	check(finish_res.get("ok", false), "Defeating Boss while minions exist must succeed")
+	check_eq(main_a.room_controller.get_state(boss_room_idx), RoomControllerScript.State.CLEARED, "Boss defeat must clear Boss room")
+	check(main_a.room_controller.get_locked_cells().is_empty(), "Boss defeat must unlock Boss room doors")
+
+	main_a.queue_free()
+	await tree.process_frame
+	_remove_dir(records_a)
+
+	# Second run with the same seed must summon identical cells and minion archetypes.
+	var records_b := "user://test_boss_summon_b/%d" % Time.get_ticks_usec()
+	var main_b: Main = await _spawn_main_with_config(123, Main.DEFAULT_RUN_CONFIG, records_b)
+	var boss_b: Boss = main_b.boss as Boss
+	var entry_b: Vector2i = _find_adjacent_walkable(main_b.dungeon_grid, boss_b.get_cell())
+	main_b.player.cell = entry_b
+	main_b.player.position = main_b.dungeon_grid.cell_center(entry_b)
+	main_b._on_player_moved(entry_b)
+	boss_b.take_damage(threshold_dmg, main_b.player)
+
+	var minions_b: Array = main_b.get_boss_minions()
+	var cells_b: Array[Vector2i] = []
+	var archetypes_b: Array[int] = []
+	for minion in minions_b:
+		cells_b.append(minion.get_cell())
+		archetypes_b.append(int(minion._archetype))
+	check_eq(cells_b, cells_a, "Same seed must summon minions on identical cells")
+	check_eq(archetypes_b, archetypes_a, "Same seed must summon identical minion archetypes")
+
+	main_b.queue_free()
+	await tree.process_frame
+	_remove_dir(records_b)
+
+
+func test_boss_phase_two_summons_only_in_its_room_when_space_is_limited() -> void:
+	var boss_cell := Vector2i(3, 3)
+	var free_cell := Vector2i(4, 3)
+	var corridor_cell := Vector2i(5, 3)
+	var other_room_cell := Vector2i(6, 3)
+	var grid := _create_open_boss_test_grid(10, 7, Vector2i(2, 1), boss_cell)
+	var main := Main.new()
+	main.dungeon_grid = grid
+	main.dungeon_renderer = DungeonRenderer.new()
+	main.add_child(main.dungeon_renderer)
+	main.room_controller = RoomControllerScript.new()
+	var rooms := [
+		{"position": boss_cell, "size": Vector2i(2, 1)},
+		{"position": other_room_cell, "size": Vector2i(2, 1)},
+	]
+	main.room_controller.setup({"rooms": rooms, "doors": []}, grid, [0, 0])
+	var boss_actor: Boss = main.spawn_boss(boss_cell, BossScript.BOSS_MAX_HP, 123)["boss"]
+	var requested_cells: Array[Vector2i] = []
+	boss_actor.summon_minions_requested.connect(
+		func(cells: Array[Vector2i], _seed_value: int) -> void: requested_cells.append_array(cells)
+	)
+
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1)
+	check_eq(requested_cells, [free_cell], "Boss must request only the free cell inside its room")
+	var minions: Array = main.get_boss_minions()
+	check_eq(minions.size(), 1, "Phase 2 must summon fewer minions when space runs out")
+	check(minions.has(main._get_attack_target_at_cell(free_cell)), "Minion must occupy the free cell")
+
+	var outside_cells: Array[Vector2i] = [corridor_cell, other_room_cell]
+	boss_actor.summon_minions_requested.emit(outside_cells, 123)
+	check_eq(main.get_boss_minions().size(), 1, "Main must reject spawn requests outside the Boss room")
+	check_eq(main._get_attack_target_at_cell(corridor_cell), null, "Corridor must remain empty")
+	check_eq(main._get_attack_target_at_cell(other_room_cell), null, "Other room must remain empty")
+	check_eq(main.room_controller.get_living_enemy_count(0), 2, "Boss room must track only Boss and its in-room minion")
+
+	boss_actor.cell = other_room_cell + Vector2i.RIGHT
+	boss_actor.summon_minions_requested.emit(outside_cells, 123)
+	check_eq(main.get_boss_minions().size(), 1, "Leaving the room must not change the Boss's summon room")
+
+	main.free()
+
+
+func test_boss_hp_tuned_for_45_to_90s_encounter() -> void:
+	const PlayerScript := preload("res://scenes/player/player.gd")
+	var baseline_dps: float = float(PlayerScript.BASE_ATTACK_DAMAGE) / PlayerScript.ATTACK_INTERVAL
+	var baseline_ttk: float = float(BossScript.BOSS_MAX_HP) / baseline_dps
+	check(
+		baseline_ttk >= 45.0 and baseline_ttk <= 90.0,
+		"Boss Max HP (%d) at baseline DPS (%.2f) should yield 45-90s TTK, got %.2fs" % [
+			BossScript.BOSS_MAX_HP,
+			baseline_dps,
+			baseline_ttk,
+		]
+	)
+
+
+func test_boss_room_charge_stops_before_a_cell_occupied_during_telegraph() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(10, 7, Vector2i(2, 1), Vector2i(2, 3))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var occupied: Dictionary = {}
+	var occ_checker := func(c: Vector2i) -> bool: return occupied.has(c)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(2, 3), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat, occ_checker)
+	boss_actor.set_fixed_tick_managed(true)
+
+	var moved_cells: Array[Vector2i] = []
+	var charge_stops: Array[Vector2i] = []
+	boss_actor.moved.connect(func(_from: Vector2i, to: Vector2i) -> void: moved_cells.append(to))
+	boss_actor.charge_finished.connect(func(stop_cell: Vector2i) -> void: charge_stops.append(stop_cell))
+
+	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right should start")
+	occupied[Vector2i(5, 3)] = true
+	var telegraph_ticks: int = ceili(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION * 60.0)
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Charge must finish on contact with the occupant")
+	check_eq(boss_actor.get_cell(), Vector2i(4, 3), "Boss must stop on the cell before the occupant")
+	check_eq(moved_cells, [Vector2i(3, 3), Vector2i(4, 3)], "Charge must never enter or pass the occupied cell")
+	check_eq(charge_stops, [Vector2i(4, 3)], "Charge must emit its stop cell once")
+
+	# An occupant entering the Boss's current cell before a wall collision still triggers settling.
+	occupied.clear()
+	check(boss_actor.start_room_charge(Vector2i.LEFT), "Charge left should start")
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	safety = 0
+	while boss_actor.is_charging() and boss_actor.get_cell() != Vector2i(1, 3) and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	occupied[Vector2i(1, 3)] = true
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Return charge must finish at wall")
+	check_eq(boss_actor.get_cell(), Vector2i(2, 3), "Boss must settle back to nearest free cell (2, 3)")
+	check_eq(boss_actor.position, grid.cell_center(Vector2i(2, 3)), "Boss position must match settled cell center")
+	check_eq(boss_actor._visual_world_position, boss_actor.position, "Visual world position must sync immediately on settle")
+	check(not boss_actor._visual_move_active, "Visual move interpolation must deactivate on settle")
+
+	# Pre-existing occupied cell caps telegraph path and refuses an adjacent 0-cell charge.
+	occupied.clear()
+	occupied[Vector2i(5, 3)] = true
+	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right with space ahead should start")
+	check_eq(
+		boss_actor.get_charge_telegraph_path(),
+		[Vector2i(3, 3), Vector2i(4, 3)],
+		"Charge telegraph path must stop before an already-occupied cell"
+	)
+	occupied[Vector2i(3, 3)] = true
+	check(not boss_actor.start_room_charge(Vector2i.RIGHT), "Charge right must not start when adjacent cell is occupied")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_room_charge_stays_bounded_within_room_bounds() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 9, Vector2i(6, 4), Vector2i(3, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(3, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	var room_bounds := Rect2i(2, 2, 6, 5) # x: 2..7, y: 2..6
+	boss_actor.set_room_bounds(room_bounds)
+
+	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Bounded room charge should start")
+	check_eq(
+		boss_actor.get_charge_telegraph_path(),
+		[Vector2i(4, 4), Vector2i(5, 4), Vector2i(6, 4), Vector2i(7, 4)],
+		"Charge telegraph path must stop at _room_bounds edge"
+	)
+	var telegraph_ticks: int = ceili(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION * 60.0)
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Bounded charge must finish at room boundary")
+	check_eq(boss_actor.get_cell(), Vector2i(7, 4), "Boss must not charge outside _room_bounds")
+	check(room_bounds.has_point(boss_actor.get_cell()), "Boss cell must remain inside _room_bounds")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_replay_cleans_up_overlapping_unregistered_minions() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_replay_minion_cleanup/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(123, Main.DEFAULT_RUN_CONFIG, records_dir)
+
+	var boss_ref: Boss = main.boss as Boss
+	var entry: Vector2i = _find_adjacent_walkable(main.dungeon_grid, boss_ref.get_cell())
+	main.player.cell = entry
+	main.player.position = main.dungeon_grid.cell_center(entry)
+	main._on_player_moved(entry)
+
+	boss_ref.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, main.player)
+	var minions: Array = main.get_boss_minions()
+	check_eq(minions.size(), 2, "Phase 2 must summon 2 minions before replay")
+
+	# Simulate one minion temporarily missing from _combat_targets_by_cell (e.g., overlapping cell).
+	if minions.size() >= 1:
+		main._combat_targets_by_cell.erase(minions[0].get_cell())
+
+	main.run_manager.end_run(false, "prepare replay")
+	await tree.process_frame
+
+	for m in minions:
+		check(not is_instance_valid(m), "All Phase 2 minions must be freed on combat reset even if absent from _combat_targets_by_cell")
+	check(main.get_boss_minions().is_empty(), "get_boss_minions must be empty after combat reset")
+
+	var replay_res: Dictionary = main.replay_last_run()
+	check(replay_res.get("ok", false), "replay_last_run should succeed")
+	await tree.process_frame
+
+	check(main.boss != null and is_instance_valid(main.boss), "Replayed run must spawn a fresh Boss")
+	check_eq(main.boss.get_current_hp(), BossScript.BOSS_MAX_HP, "Replayed Boss must have full HP")
+	check(not main.boss.is_phase_two(), "Replayed Boss must start in Phase 1")
+	check(main.get_boss_minions().is_empty(), "Replayed run must start with no leftover minions")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)

@@ -65,7 +65,8 @@ func setup(
 	p_room_index: int,
 	p_cell: Vector2i,
 	run_seed: int,
-	tileset: Texture2D = null
+	tileset: Texture2D = null,
+	include_combat_boons: bool = true
 ) -> void:
 	room_index = p_room_index
 	cell = p_cell
@@ -74,7 +75,7 @@ func setup(
 	_tileset_override = tileset
 	position = Vector2(cell * DungeonGrid.CELL_SIZE) + Vector2.ONE * (DungeonGrid.CELL_SIZE * 0.5)
 	var rng := TreasureLootScript.chest_rng(run_seed, room_index, cell)
-	loot_items = TreasureChoiceScript.roll_offers(rng)
+	loot_items = TreasureChoiceScript.roll_offers(rng, include_combat_boons)
 	queue_redraw()
 
 

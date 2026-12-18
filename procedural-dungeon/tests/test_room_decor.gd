@@ -4,6 +4,7 @@ extends "res://tests/test_case.gd"
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomDecor := preload("res://scripts/rooms/room_decor.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
 
 func _decor_for(seed_value: int) -> Dictionary:
@@ -39,6 +40,7 @@ func test_property_decor_placement() -> void:
 			var center := rect.position + rect.size / 2
 			var ok: bool = rect.has_point(cell) and not seen.has(cell) and cell != center \
 				and cell != dungeon["start_cell"]
+			ok = ok and item["sprite"] in [Atlas.SKULL, Atlas.BOMB]
 			for door in dungeon["doors"]:
 				if absi(door["cell"].x - cell.x) + absi(door["cell"].y - cell.y) <= 2:
 					ok = false

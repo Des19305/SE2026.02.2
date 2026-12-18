@@ -2,6 +2,7 @@ extends RefCounted
 ## Argument parsing, sample summaries and JSON reporting for the dungeon generation benchmark.
 
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
+const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const SIZES := ["small", "medium", "large"]
 const EMPTY_COUNTS := {
@@ -18,7 +19,7 @@ static func parse_args(args: PackedStringArray) -> Dictionary:
 	var seed_count := 1000
 	var start_seed := 1
 	var size := "all"
-	var generator_name := "bsp"
+	var generator_name := "room_grid"
 	var output_path := ""
 	for arg: String in args:
 		var parts := arg.split("=", true, 1)
@@ -136,10 +137,7 @@ static func build_size_report(config: Dictionary, options: Dictionary, godot_ver
 static func grid_dimensions(config: Dictionary) -> Vector2i:
 	if config.has("width") and config.has("height"):
 		return Vector2i(config["width"], config["height"])
-	var cols: int = config["grid_cols"]
-	var rows: int = config["grid_rows"]
-	return Vector2i(cols * (int(config["room_width"]) + 1) + 1,
-		rows * (int(config["room_height"]) + 1) + 1)
+	return RoomGridGenerator.grid_dimensions(config)
 
 
 ## Returns an empty string on success or a message describing the file error.
