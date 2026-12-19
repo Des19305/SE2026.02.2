@@ -565,6 +565,8 @@ func advance_fixed_tick() -> void:
 					aim_dir = aim_value as Vector2i
 				if player != null and is_instance_valid(player):
 					player.set_auto_target_enabled(bool(recorded.get("auto_aim", false)))
+					if recorded.has("aim_assist"):
+						player.set_aim_assist_mode(str(recorded.get("aim_assist", PlayerScript.DEFAULT_AIM_ASSIST_MODE)))
 				tick_aim_input = _extract_recorded_aim_input(recorded)
 		if tick_aim_input == null and player != null and is_instance_valid(player):
 			player.clear_explicit_aim_vector()
@@ -615,6 +617,7 @@ func advance_fixed_tick() -> void:
 		elif tick_aim_input is Vector2i:
 			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
 		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
+		var recorded_aim_assist := player.get_aim_assist_mode() if (player != null and is_instance_valid(player)) else PlayerScript.DEFAULT_AIM_ASSIST_MODE
 		run_manager.record_input(
 			current_tick,
 			{
@@ -624,6 +627,7 @@ func advance_fixed_tick() -> void:
 				"aim": {"x": aim_dir.x, "y": aim_dir.y},
 				"aim_vec": recorded_aim_vec,
 				"auto_aim": recorded_auto_aim,
+				"aim_assist": recorded_aim_assist,
 			}
 		)
 
@@ -825,6 +829,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 		player.set_replay_aim_locked(_replay_mode)
 		if not _replay_mode and is_instance_valid(settings_ui):
 			player.set_auto_target_enabled(settings_ui.is_auto_aim_enabled())
+			player.set_aim_assist_mode(settings_ui.get_aim_assist_mode())
 	if _replay_mode:
 		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
 	else:

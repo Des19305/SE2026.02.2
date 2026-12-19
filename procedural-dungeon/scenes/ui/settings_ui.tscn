@@ -46,7 +46,7 @@ anchor_right = 1.0
 offset_left = -280.0
 offset_top = 244.0
 offset_right = -12.0
-offset_bottom = 392.0
+offset_bottom = 436.0
 grow_horizontal = 0
 mouse_filter = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_settings_panel")
@@ -74,10 +74,15 @@ focus_mode = 0
 toggle_mode = true
 text = "Auto-Aim: OFF"
 
+[node name="AimAssistButton" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+focus_mode = 0
+text = "Aim Assist: Light"
+
 [node name="AimHintLabel" type="Label" parent="SettingsPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "OFF: 360° mouse aim | ON: auto-lock target"
+text = "OFF: 360° mouse + Aim Assist | ON: auto-lock"
 
 [node name="CloseButton" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
