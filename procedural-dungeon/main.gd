@@ -1130,6 +1130,7 @@ func damage_obstacle(cell: Vector2i) -> bool:
 			if not entry["loot"].is_empty():
 				room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	return true
 
@@ -1212,6 +1213,7 @@ func _on_room_entered(room_index: int) -> void:
 		if hud != null and hud.has_method("show_boss_health_bar"):
 			hud.show_boss_health_bar()
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
@@ -1221,6 +1223,7 @@ func _on_room_entered(room_index: int) -> void:
 func _on_room_cleared(_room_index: int) -> void:
 	_set_room_lock_aggro(_room_index, false, false)
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()

@@ -36,12 +36,52 @@ var _player: Node = null
 var _fought_rooms: Dictionary = {}
 ## cell -> {"kind": RoomReward.Kind, "amount": int}
 var _drops: Dictionary = {}
+var _drop_nodes: Dictionary = {}
 var _room_locked_callback: Callable = Callable()
 var _room_cleared_callback: Callable = Callable()
 
 
+class DropVisual:
+	extends Node2D
+
+	var cell: Vector2i = Vector2i.ZERO
+	var kind: int = 0
+	var item_id: String = ""
+	var bob_offset_y: float = 0.0
+	var owner_manager: Node = null
+
+	func configure(p_cell: Vector2i, p_kind: int, p_item_id: String, p_manager: Node) -> void:
+		cell = p_cell
+		kind = p_kind
+		item_id = p_item_id
+		owner_manager = p_manager
+		var cell_size := float(DungeonGrid.CELL_SIZE)
+		# Keep drops 1px behind an actor on the exact same tile while preserving visual position.
+		position = Vector2(cell) * cell_size + Vector2(cell_size * 0.5, cell_size * 0.5 - 1.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var center := Vector2(0.0, 1.0)
+		if kind == RoomReward.Kind.EQUIPMENT:
+			if owner_manager != null:
+				owner_manager.call("_draw_equipment_on", self, center, item_id)
+			return
+		var texture := Atlas.get_texture()
+		var region := RoomReward.sprite_region(kind)
+		var size := region.size * 2.0
+		var top_left := center - size * 0.5
+		if kind == RoomReward.Kind.POTION:
+			top_left.y += bob_offset_y
+		if texture != null:
+			draw_texture_rect_region(texture, Rect2(top_left, size), region)
+		else:
+			var colour := Color.GOLD if kind == RoomReward.Kind.COIN else Color.CRIMSON
+			draw_circle(top_left + size * 0.5, size.x * 0.4, colour)
+
+
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	y_sort_enabled = true
 
 
 ## Starts a new run. Call after Main builds the run's RoomController.
@@ -69,6 +109,7 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 		_room_cleared_callback = _on_room_cleared.bind(room_controller.get_instance_id())
 		room_controller.room_locked.connect(_room_locked_callback)
 		room_controller.room_cleared.connect(_room_cleared_callback)
+	_sync_drop_nodes()
 	queue_redraw()
 
 
@@ -123,6 +164,7 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 		entry["cell"] = cells[i]
 		placed.append(entry)
 	rewards_dropped.emit(room_index, placed)
+	_sync_drop_nodes()
 	queue_redraw()
 
 
@@ -146,6 +188,7 @@ func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
 			return
 		cell = cells[0]
 	_drops[cell] = drop.duplicate()
+	_sync_drop_nodes()
 	queue_redraw()
 
 
@@ -181,15 +224,66 @@ func _on_player_moved(cell: Vector2i) -> void:
 		_player.heal(amount)
 	_drops.erase(cell)
 	pickup_collected.emit(kind, amount)
+	_sync_drop_nodes()
 	queue_redraw()
 
 
 func _process(delta: float) -> void:
+	var has_potion := false
 	for drop in _drops.values():
 		if drop["kind"] == RoomReward.Kind.POTION:
-			_potion_bob_phase = fposmod(_potion_bob_phase + delta * 6.0, TAU)
-			queue_redraw()
-			return
+			has_potion = true
+			break
+	if has_potion:
+		_potion_bob_phase = fposmod(_potion_bob_phase + delta * 6.0, TAU)
+	_sync_drop_nodes()
+	if has_potion:
+		queue_redraw()
+
+
+func is_drop_visible(cell: Vector2i, kind: int) -> bool:
+	return _is_drop_visible(cell, kind)
+
+
+func get_drop_nodes() -> Array[Node2D]:
+	_sync_drop_nodes()
+	var nodes: Array[Node2D] = []
+	for cell in _drop_nodes:
+		var node: Variant = _drop_nodes[cell]
+		if node != null and is_instance_valid(node) and (node as Node2D).visible:
+			nodes.append(node as Node2D)
+	nodes.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+		return a.position.y < b.position.y or (is_equal_approx(a.position.y, b.position.y) and a.position.x < b.position.x))
+	return nodes
+
+
+func _sync_drop_nodes() -> void:
+	for existing_cell in _drop_nodes.keys():
+		if not _drops.has(existing_cell):
+			var old_node: Node2D = _drop_nodes[existing_cell]
+			_drop_nodes.erase(existing_cell)
+			if is_instance_valid(old_node):
+				if old_node.get_parent() == self:
+					remove_child(old_node)
+				old_node.queue_free()
+	var bob_y := roundf(-2.0 + 2.0 * sin(_potion_bob_phase))
+	for cell in _drops:
+		var drop: Dictionary = _drops[cell]
+		var kind: int = int(drop.get("kind", 0))
+		var item_id := String(drop.get("item_id", ""))
+		var node: DropVisual = _drop_nodes.get(cell, null)
+		if node == null or not is_instance_valid(node):
+			node = DropVisual.new()
+			node.name = "Drop_%d_%d" % [cell.x, cell.y]
+			add_child(node)
+			_drop_nodes[cell] = node
+			node.configure(cell, kind, item_id, self)
+		elif node.kind != kind or node.item_id != item_id:
+			node.configure(cell, kind, item_id, self)
+		node.visible = _is_drop_visible(cell, kind)
+		if kind == RoomReward.Kind.POTION and not is_equal_approx(node.bob_offset_y, bob_y):
+			node.bob_offset_y = bob_y
+			node.queue_redraw()
 
 
 func _is_drop_visible(cell: Vector2i, kind: int) -> bool:
@@ -197,45 +291,28 @@ func _is_drop_visible(cell: Vector2i, kind: int) -> bool:
 
 
 func _draw() -> void:
-	if _drops.is_empty():
-		return
-	var texture := Atlas.get_texture()
-	var cell_size := float(DungeonGrid.CELL_SIZE)
-	for cell in _drops:
-		var kind: int = _drops[cell]["kind"]
-		if not _is_drop_visible(cell, kind):
-			continue
-		if kind == RoomReward.Kind.EQUIPMENT:
-			_draw_equipment(Vector2(cell) * cell_size + Vector2.ONE * cell_size * 0.5,
-				String(_drops[cell].get("item_id", "")))
-			continue
-		var region := RoomReward.sprite_region(kind)
-		var size := region.size * 2.0
-		var top_left := Vector2(cell) * cell_size + (Vector2.ONE * cell_size - size) * 0.5
-		if kind == RoomReward.Kind.POTION:
-			top_left.y += roundf(-2.0 + 2.0 * sin(_potion_bob_phase))
-		if texture != null:
-			draw_texture_rect_region(texture, Rect2(top_left, size), region)
-		else:
-			var colour := Color.GOLD if kind == RoomReward.Kind.COIN else Color.CRIMSON
-			draw_circle(top_left + size * 0.5, size.x * 0.4, colour)
+	pass
 
 
 ## No helmet or armour sprite exists in DungeonTileset II, so draw a simple one.
 func _draw_equipment(center: Vector2, item_id: String) -> void:
+	_draw_equipment_on(self, center, item_id)
+
+
+func _draw_equipment_on(canvas: CanvasItem, center: Vector2, item_id: String) -> void:
 	var item := EquipmentRewards.find(item_id)
 	var metal := item_id.begins_with("iron") or item_id.begins_with("chain")
 	var colour := Color(0.75, 0.78, 0.85) if metal else Color(0.62, 0.40, 0.22)
 	var outline := Color(0.1, 0.08, 0.08)
 	if item.get("slot", "") == "helmet":
-		draw_circle(center + Vector2(0, 2), 9.0, outline)
-		draw_circle(center + Vector2(0, 2), 7.5, colour)
-		draw_rect(Rect2(center + Vector2(-10, 3), Vector2(20, 7)), outline)
-		draw_rect(Rect2(center + Vector2(-8.5, 4), Vector2(17, 5)), colour)
+		canvas.draw_circle(center + Vector2(0, 2), 9.0, outline)
+		canvas.draw_circle(center + Vector2(0, 2), 7.5, colour)
+		canvas.draw_rect(Rect2(center + Vector2(-10, 3), Vector2(20, 7)), outline)
+		canvas.draw_rect(Rect2(center + Vector2(-8.5, 4), Vector2(17, 5)), colour)
 	else:
 		var body := PackedVector2Array([
 			center + Vector2(-10, -8), center + Vector2(-4, -10), center + Vector2(0, -6),
 			center + Vector2(4, -10), center + Vector2(10, -8), center + Vector2(8, 10),
 			center + Vector2(-8, 10)])
-		draw_colored_polygon(body, colour)
-		draw_polyline(body + PackedVector2Array([body[0]]), outline, 1.5)
+		canvas.draw_colored_polygon(body, colour)
+		canvas.draw_polyline(body + PackedVector2Array([body[0]]), outline, 1.5)
