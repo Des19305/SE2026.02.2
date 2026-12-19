@@ -46,6 +46,7 @@ const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
 signal floor_changed(floor_number: int, floor_count: int)
@@ -85,6 +86,8 @@ var room_reward_manager
 var hit_effects
 ## Camera shake; its offset goes on the camera each frame (visual only).
 var screen_shake
+## Deterministic fixed-tick hitstop and input buffer.
+var hitstop_controller: HitstopController
 var boss: Node = null
 var _boss_minions: Array = []
 var _pending_defeated_boss: Node = null
@@ -162,6 +165,8 @@ var _next_replay_action := 0
 var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
 var _arrow_poison_by_target: Dictionary = {}
+var _applying_poison_damage: bool = false
+var _in_fixed_tick: bool = false
 var _dash_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -265,6 +270,7 @@ func _ready() -> void:
 	hit_effects.name = "HitEffects"
 	dungeon_renderer.add_child(hit_effects)
 	screen_shake = ScreenShakeScript.new()
+	hitstop_controller = HitstopControllerScript.new()
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	inventory_manager.can_change_items_checker = func() -> bool:
@@ -627,6 +633,31 @@ func advance_fixed_tick() -> void:
 			}
 		)
 
+	if hitstop_controller != null:
+		if hitstop_controller.is_active():
+			hitstop_controller.buffer_input(
+				movement,
+				attack_pressed,
+				dash_pressed,
+				aim_dir,
+				tick_aim_input
+			)
+			hitstop_controller.step_tick()
+			tick_counter += 1
+			current_tick = tick_counter
+			return
+		if hitstop_controller.has_buffered_input():
+			var buffered: Dictionary = hitstop_controller.consume_buffered_input()
+			if movement == Vector2i.ZERO and buffered["movement"] != Vector2i.ZERO:
+				movement = buffered["movement"]
+			attack_pressed = attack_pressed or bool(buffered["attack"])
+			dash_pressed = dash_pressed or bool(buffered["dash"])
+			if aim_dir == Vector2i.ZERO and buffered["aim_dir"] != Vector2i.ZERO:
+				aim_dir = buffered["aim_dir"]
+			if tick_aim_input == null and bool(buffered["has_aim_input"]):
+				tick_aim_input = buffered["aim_input"]
+
+	_in_fixed_tick = true
 	if player != null and is_instance_valid(player):
 		player.step_tick(
 			FIXED_TICK_SECONDS,
@@ -691,6 +722,7 @@ func advance_fixed_tick() -> void:
 				enemy_target.step_tick(FIXED_TICK_SECONDS)
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
+	_in_fixed_tick = false
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
 	if _descend_pending:
@@ -719,12 +751,21 @@ func get_fixed_tick_count() -> int:
 	return tick_counter
 
 
+func is_hitstop_active() -> bool:
+	return hitstop_controller != null and hitstop_controller.is_active()
+
+
+func get_hitstop_ticks_remaining() -> int:
+	return hitstop_controller.get_remaining_ticks() if hitstop_controller != null else 0
+
+
 func get_fixed_tick_state() -> Dictionary:
 	return {
 		"tick": tick_counter,
 		"accumulator": _tick_accumulator,
 		"lagging": _tick_lagging,
 		"replay": _replay_mode,
+		"hitstop_ticks": get_hitstop_ticks_remaining(),
 	}
 
 
@@ -1102,7 +1143,9 @@ func _step_arrow_poison() -> void:
 		poison["ticks_left"] -= 1
 		if poison["ticks_left"] == 0:
 			_arrow_poison_by_target.erase(target)
+		_applying_poison_damage = true
 		target.take_damage(ARROW_POISON_DAMAGE, player)
+		_applying_poison_damage = false
 
 
 ## A projectile reports the actual obstacle tile it crossed on this tick.
@@ -1418,6 +1461,7 @@ func _on_player_died(_source: Node) -> void:
 func _on_boss_died(_source: Node) -> void:
 	if _boss_victory_recorded or _player_defeat_handled or not _pending_run_result.is_empty():
 		return
+	_trigger_heavy_hitstop_in_tick()
 	if not _boss_defeat_handled:
 		_boss_defeat_handled = true
 		enemies_defeated += 1
@@ -2638,6 +2682,7 @@ func _on_enemy_exploded(world_position: Vector2) -> void:
 		hit_effects.spawn_dust(world_position, HitEffectsScript.EXPLOSION_DUST_COUNT)
 	if screen_shake != null:
 		screen_shake.add_trauma(ScreenShakeScript.EXPLOSION_TRAUMA)
+	_trigger_heavy_hitstop_in_tick()
 
 
 ## Moves the camera by this frame's shake offset. The offset is in screen pixels,
@@ -2652,6 +2697,7 @@ func _update_screen_shake(delta: float) -> void:
 
 
 func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
+	_trigger_heavy_hitstop_in_tick()
 	_overlapping_enemies.erase(target)
 	var current_cell: Vector2i = target_cell
 	if is_instance_valid(target) and target.has_method("get_cell"):
@@ -2730,6 +2776,8 @@ func _on_room_enemy_removed(enemy_id: int, controller_id: int, room_index: int) 
 
 
 func _reset_combat_state() -> void:
+	if hitstop_controller != null:
+		hitstop_controller.reset()
 	_clear_combat_targets()
 	_combat_group.clear()
 	_arrow_poison_by_target.clear()
@@ -2844,18 +2892,33 @@ func _clear_damage_numbers() -> void:
 	_damage_numbers.clear()
 
 
+func _trigger_heavy_hitstop_in_tick() -> void:
+	if _in_fixed_tick and hitstop_controller != null:
+		hitstop_controller.trigger_hit(true)
+
+
+func _trigger_hitstop_from_damage_in_tick(amount: int, is_kill: bool) -> void:
+	if _in_fixed_tick and hitstop_controller != null:
+		hitstop_controller.trigger_hit_from_damage(amount, is_kill)
+
+
 func _on_player_damaged(amount: int, _source: Node) -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
 	if screen_shake != null:
 		screen_shake.add_trauma(ScreenShakeScript.PLAYER_HIT_TRAUMA)
+	if amount >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD or not player.is_alive():
+		_trigger_heavy_hitstop_in_tick()
 
 
 func _on_target_damaged(amount: int, _source: Node, target: Node) -> void:
 	if target == null or not is_instance_valid(target):
 		return
 	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
+	if not _applying_poison_damage:
+		var is_kill: bool = target.has_method("is_alive") and not bool(target.is_alive())
+		_trigger_hitstop_from_damage_in_tick(amount, is_kill)
 
 
 func _ensure_interact_input_action() -> void:
