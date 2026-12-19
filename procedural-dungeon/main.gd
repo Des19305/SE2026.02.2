@@ -41,7 +41,6 @@ const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
-const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
 const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
@@ -359,6 +358,7 @@ func _ready() -> void:
 	sound_manager.watch_player(player)
 	sound_manager.watch_combat(combat_manager)
 	sound_manager.watch_run(run_manager)
+	settings_ui.bind_sound_manager(sound_manager)
 	room_reward_manager = RoomRewardManagerScript.new()
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
@@ -370,12 +370,6 @@ func _ready() -> void:
 	room_reward_manager.inventory_manager = inventory_manager
 	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
 		hud.bind_reward_manager(room_reward_manager)
-	var reward_layer := CanvasLayer.new()
-	reward_layer.name = "RewardStatusUI"
-	add_child(reward_layer)
-	var reward_label := RewardStatusLabelScript.new()
-	reward_layer.add_child(reward_label)
-	reward_label.setup(room_reward_manager, sound_manager)
 
 	var chest_ui_layer := CanvasLayer.new()
 	chest_ui_layer.name = "ChestLootUILayer"
