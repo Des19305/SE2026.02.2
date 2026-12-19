@@ -32,6 +32,7 @@ const NAMES: Array[String] = [
 	"boss_death",
 	"victory",
 	"defeat",
+	"ui_click",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -100,6 +101,11 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 				[Wave.TRIANGLE, 392.0, 392.0, 0.2, 0.6],
 				[Wave.TRIANGLE, 330.0, 330.0, 0.2, 0.6],
 				[Wave.TRIANGLE, 262.0, 196.0, 0.45, 0.6],
+			]
+		"ui_click":
+			segments = [
+				[Wave.TRIANGLE, 660.0, 880.0, 0.025, 0.28],
+				[Wave.SQUARE, 1047.0, 784.0, 0.03, 0.22],
 			]
 		_:
 			return null

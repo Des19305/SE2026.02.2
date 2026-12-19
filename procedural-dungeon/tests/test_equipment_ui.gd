@@ -192,13 +192,13 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	var buttons := _get_slot_buttons()
 	check_eq(buttons.size(), 7, "all 7 default equipment slots are rendered")
 	var expected_order := [
-		"weapon_1 (weapon): Empty",
-		"weapon_2 (weapon): Empty",
-		"helmet (helmet): Empty",
-		"armor (armor): Empty",
-		"boots (boots): Empty",
-		"accessory_1 (accessory): Empty",
-		"accessory_2 (accessory): Empty",
+		"Weapon 1: Empty",
+		"Weapon 2: Empty",
+		"Helmet: Empty",
+		"Armor: Empty",
+		"Boots: Empty",
+		"Accessory 1: Empty",
+		"Accessory 2: Empty",
 	]
 	for i in range(expected_order.size()):
 		check_eq(buttons[i].text, expected_order[i], "slot %d renders in logical order" % i)
@@ -210,7 +210,7 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	check_eq(buttons.size(), 8, "equipment_slots_changed refreshes dynamic slot in UI")
 	check_eq(
 		buttons[7].text,
-		"charm_1 (accessory): Empty",
+		"Charm 1: Empty",
 		"dynamic slot appears after default slots"
 	)
 
@@ -365,16 +365,16 @@ func test_two_handed_bow_occupies_both_weapon_slots_and_unequips() -> void:
 	check_eq(res["ok"], true, "equipping two-handed bow succeeds")
 
 	var buttons := _get_slot_buttons()
-	check_eq(buttons[0].text, "weapon_1 (weapon): Hunter Bow", "weapon_1 shows Hunter Bow")
-	check_eq(buttons[1].text, "weapon_2 (weapon): Hunter Bow", "weapon_2 shows Hunter Bow")
+	check_eq(buttons[0].text, "Weapon 1: Hunter Bow", "weapon_1 shows Hunter Bow")
+	check_eq(buttons[1].text, "Weapon 2: Hunter Bow", "weapon_2 shows Hunter Bow")
 
 	check(inventory_ui.select_slot("weapon_2"), "select weapon_2 to unequip bow")
 	var unequip_res: Dictionary = inventory_ui.unequip_selected_slot()
 	check_eq(unequip_res["ok"], true, "unequipping bow from weapon_2 succeeds")
 	check_eq(inventory_manager.get_item_count("bow"), 1, "bow returns to inventory")
 	buttons = _get_slot_buttons()
-	check_eq(buttons[0].text, "weapon_1 (weapon): Empty", "weapon_1 cleared")
-	check_eq(buttons[1].text, "weapon_2 (weapon): Empty", "weapon_2 cleared")
+	check_eq(buttons[0].text, "Weapon 1: Empty", "weapon_1 cleared")
+	check_eq(buttons[1].text, "Weapon 2: Empty", "weapon_2 cleared")
 
 
 func test_failure_feedback_for_missing_selection_incompatible_slot_and_full_inventory() -> void:
@@ -472,3 +472,94 @@ func test_combat_lock_disables_buttons_and_enforces_equipment_manager_rejection(
 	check_eq(unequip_button.disabled, false, "UnequipButton re-enabled after combat")
 	check_eq(combat_label.visible, false, "CombatLockLabel hidden after combat")
 	check_eq(inventory_ui.equip_selected_item()["ok"], true, "equip succeeds after combat ends")
+
+
+func test_all_seven_equipment_slots_display_clean_labels_empty_and_occupied() -> void:
+	_register_item(
+		"iron_armor",
+		"Iron Armor",
+		"Sturdy chestplate.",
+		"Equipment",
+		"equipment",
+		["armor"],
+		1,
+		[],
+		false,
+		1
+	)
+	_register_item(
+		"leather_boots",
+		"Leather Boots",
+		"Light boots.",
+		"Equipment",
+		"equipment",
+		["boots"],
+		1,
+		[],
+		false,
+		1
+	)
+	_register_item(
+		"gold_ring",
+		"Gold Ring",
+		"A shiny accessory.",
+		"Equipment",
+		"equipment",
+		["accessory"],
+		1,
+		[],
+		false,
+		1
+	)
+
+	var empty_buttons := _get_slot_buttons()
+	var expected_empty := [
+		"Weapon 1: Empty",
+		"Weapon 2: Empty",
+		"Helmet: Empty",
+		"Armor: Empty",
+		"Boots: Empty",
+		"Accessory 1: Empty",
+		"Accessory 2: Empty",
+	]
+	check_eq(empty_buttons.size(), 7, "seven default slots rendered")
+	for i in range(expected_empty.size()):
+		check_eq(empty_buttons[i].text, expected_empty[i], "empty slot %d shows clean label" % i)
+		check(not empty_buttons[i].text.contains("("), "empty slot %d has no parenthesized category" % i)
+
+	var equips := [
+		["sword", "weapon_1"],
+		["dagger", "weapon_2"],
+		["vitality_helm", "helmet"],
+		["iron_armor", "armor"],
+		["leather_boots", "boots"],
+		["ring", "accessory_1"],
+		["gold_ring", "accessory_2"],
+	]
+	for pair in equips:
+		var item_id: String = pair[0]
+		var slot_id: String = pair[1]
+		check(inventory_manager.add_item(item_id, 1), "add %s" % item_id)
+		check(inventory_ui.select_item(item_id), "select %s" % item_id)
+		check(inventory_ui.select_slot(slot_id), "select %s" % slot_id)
+		check_eq(inventory_ui.equip_selected_item()["ok"], true, "equip %s into %s" % [item_id, slot_id])
+
+	var occupied_buttons := _get_slot_buttons()
+	var expected_occupied := [
+		"Weapon 1: Iron Sword",
+		"Weapon 2: Steel Dagger",
+		"Helmet: Vitality Helm",
+		"Armor: Iron Armor",
+		"Boots: Leather Boots",
+		"Accessory 1: Silver Ring",
+		"Accessory 2: Gold Ring",
+	]
+	for i in range(expected_occupied.size()):
+		check_eq(occupied_buttons[i].text, expected_occupied[i], "occupied slot %d shows clean label" % i)
+		check(not occupied_buttons[i].text.contains("("), "occupied slot %d has no parenthesized category" % i)
+		check_eq(
+			occupied_buttons[i].name,
+			"Slot_%s" % InventoryUI.DEFAULT_SLOT_ORDER[i],
+			"slot %d preserves internal node name" % i
+		)
+

@@ -3,6 +3,7 @@ extends Control
 
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 
 const PANEL_SIZE := Vector2(160.0, 120.0)
 ## Top margin leaves room for the "Coins / Sound" lines (RewardStatusLabel),
@@ -25,8 +26,14 @@ var _background := StyleBoxFlat.new()
 func _init() -> void:
 	hide()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_background.bg_color = Color(0.06, 0.07, 0.09, 0.72)
-	_background.set_corner_radius_all(6)
+	_background.bg_color = PixelUIThemeScript.COLOR_PANEL_HUD_BG
+	_background.border_width_left = 2
+	_background.border_width_top = 2
+	_background.border_width_right = 2
+	_background.border_width_bottom = 2
+	_background.border_color = PixelUIThemeScript.COLOR_BORDER_BRONZE
+	_background.set_corner_radius_all(0)
+	_background.anti_aliasing = false
 
 
 func _ready() -> void:

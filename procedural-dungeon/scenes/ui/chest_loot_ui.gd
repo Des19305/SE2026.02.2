@@ -251,6 +251,7 @@ func _refresh() -> void:
 				var item_id: String = str(entry.get("item_id", ""))
 				var amount: int = int(entry.get("amount", 0))
 				var bag_btn := Button.new()
+				bag_btn.theme_type_variation = &"PixelItemSlotButton"
 				bag_btn.text = "%s x%d" % [_display_name(item_id), amount]
 				bag_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				bag_btn.tooltip_text = _format_tooltip_text(item_id)
@@ -269,6 +270,7 @@ func _refresh() -> void:
 				var offer_id: String = str(chest_items[i].get("offer_id", ""))
 				var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
 				var card := Button.new()
+				card.theme_type_variation = &"PixelItemSlotButton"
 				card.text = "%s  [Choose]\n%s" % [_offer_name(offer_id), str(offer.get("description", ""))]
 				card.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -288,6 +290,7 @@ func _refresh() -> void:
 				var item_id: String = str(entry.get("item_id", ""))
 				var amount: int = int(entry.get("amount", 0))
 				var btn := Button.new()
+				btn.theme_type_variation = &"PixelItemSlotButton"
 				btn.text = "%s x%d  [Take]" % [_display_name(item_id), amount]
 				btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				btn.tooltip_text = _format_tooltip_text(item_id)

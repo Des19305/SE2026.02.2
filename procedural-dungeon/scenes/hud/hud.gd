@@ -2,6 +2,7 @@ class_name HUD
 extends CanvasLayer
 
 const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
+const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 const ATTACK_STATUS_DURATION := 1.5
 const LOOT_STATUS_DURATION := 3.0
 const BOSS_PHASE1_FILL_COLOR := Color(0.75, 0.24, 0.29, 1.0)
@@ -500,12 +501,10 @@ func _ensure_boss_bar_fill_style(boss_hp_bar: ProgressBar) -> StyleBoxFlat:
 		var existing := boss_hp_bar.get_theme_stylebox("fill")
 		if existing is StyleBoxFlat:
 			_boss_bar_fill_style = (existing as StyleBoxFlat).duplicate() as StyleBoxFlat
+			_boss_bar_fill_style.set_corner_radius_all(0)
+			_boss_bar_fill_style.anti_aliasing = false
 		else:
-			_boss_bar_fill_style = StyleBoxFlat.new()
-			_boss_bar_fill_style.corner_radius_top_left = 4
-			_boss_bar_fill_style.corner_radius_top_right = 4
-			_boss_bar_fill_style.corner_radius_bottom_right = 4
-			_boss_bar_fill_style.corner_radius_bottom_left = 4
+			_boss_bar_fill_style = PixelUIThemeScript.make_pixel_bar_fill(get_boss_bar_fill_color())
 		boss_hp_bar.add_theme_stylebox_override("fill", _boss_bar_fill_style)
 	return _boss_bar_fill_style
 
@@ -682,9 +681,10 @@ func _update_hp_bar_color(hp_bar: ProgressBar) -> void:
 		var existing_style := hp_bar.get_theme_stylebox("fill")
 		if existing_style is StyleBoxFlat:
 			_hp_bar_fill_style = existing_style.duplicate() as StyleBoxFlat
+			_hp_bar_fill_style.set_corner_radius_all(0)
+			_hp_bar_fill_style.anti_aliasing = false
 		else:
-			_hp_bar_fill_style = StyleBoxFlat.new()
-			_hp_bar_fill_style.set_corner_radius_all(4)
+			_hp_bar_fill_style = PixelUIThemeScript.make_pixel_bar_fill(HP_COLOR_HIGH)
 		hp_bar.add_theme_stylebox_override("fill", _hp_bar_fill_style)
 	var ratio := float(_current_hp) / maxf(float(_max_hp), 1.0)
 	if ratio > 0.6:
