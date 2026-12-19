@@ -167,3 +167,62 @@ func test_settings_ui_volume_slider_mute_persistence_and_keyboard_shortcuts_sync
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(temp_dir)
+
+
+func test_opening_settings_button_freezes_gameplay_until_closed() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var temp_dir := "user://test_settings_freeze_%d" % Time.get_ticks_usec()
+	var main := await _spawn_main(temp_dir)
+
+	var settings_btn := main.settings_ui.get_node("SettingsButton") as Button
+	var close_btn := main.settings_ui.get_node(
+		"SettingsPanel/MarginContainer/VBoxContainer/CloseButton"
+	) as Button
+	var slider := main.settings_ui.get_node(
+		"SettingsPanel/MarginContainer/VBoxContainer/VolumeRow/VolumeSlider"
+	) as HSlider
+
+	check(not main.get_tree().paused, "Gameplay starts unpaused")
+	var start_ticks: int = main.tick_counter
+	main._process(Main.FIXED_TICK_SECONDS * 3.0)
+	check_eq(main.tick_counter, start_ticks + 3, "Before opening Settings, fixed ticks advance normally")
+
+	# Clicking SettingsButton opens panel and pauses SceneTree (freezes gameplay).
+	settings_btn.pressed.emit()
+	check(main.settings_ui.is_panel_open(), "Clicking SettingsButton opens SettingsPanel")
+	check(main.get_tree().paused, "Opening SettingsPanel must freeze SceneTree just like Esc pause")
+	check_eq(main.settings_ui.process_mode, Node.PROCESS_MODE_ALWAYS,
+		"SettingsUI must stay interactive while SceneTree is paused")
+
+	var frozen_ticks: int = main.tick_counter
+	var frozen_play_time: float = main.play_time_seconds
+	main._process(Main.FIXED_TICK_SECONDS * 5.0)
+	check_eq(main.tick_counter, frozen_ticks, "Main._process must not advance fixed ticks while Settings is open")
+	check_eq(main.play_time_seconds, frozen_play_time, "Play time must stay frozen while Settings is open")
+
+	# Controls inside SettingsPanel remain interactive while paused.
+	slider.value = 60.0
+	check(is_equal_approx(main.sound_manager.volume, 0.60),
+		"VolumeSlider continues to update SoundManager while paused")
+
+	# Closing via CloseButton unfreezes gameplay.
+	close_btn.pressed.emit()
+	check(not main.settings_ui.is_panel_open(), "Clicking CloseButton closes SettingsPanel")
+	check(not main.get_tree().paused, "Closing SettingsPanel unfreezes SceneTree")
+
+	main._process(Main.FIXED_TICK_SECONDS * 2.0)
+	check_eq(main.tick_counter, frozen_ticks + 2, "Fixed ticks resume after closing SettingsPanel")
+
+	# Opening via SettingsButton and closing via SettingsUI._unhandled_input(Esc) while paused also unfreezes.
+	settings_btn.pressed.emit()
+	check(main.get_tree().paused, "SettingsButton re-freezes SceneTree")
+	var esc_event := InputEventKey.new()
+	esc_event.keycode = KEY_ESCAPE
+	esc_event.pressed = true
+	main.settings_ui._unhandled_input(esc_event)
+	check(not main.settings_ui.is_panel_open(), "Esc closes SettingsPanel even while SceneTree is paused")
+	check(not main.get_tree().paused, "Esc closing SettingsPanel unfreezes SceneTree")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(temp_dir)

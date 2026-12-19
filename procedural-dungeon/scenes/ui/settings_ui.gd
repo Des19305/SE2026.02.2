@@ -33,9 +33,11 @@ var _muted: bool = DEFAULT_MUTED
 var _syncing_sound: bool = false
 var _updating_ui: bool = false
 var _panel_open: bool = false
+var _paused_before_open: bool = false
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	var settings_button := get_node_or_null("SettingsButton") as Button
 	if settings_button != null:
 		settings_button.focus_mode = Control.FOCUS_NONE
@@ -238,6 +240,11 @@ func is_panel_open() -> bool:
 func open_panel() -> void:
 	if _panel_open:
 		return
+	if is_inside_tree() and get_tree() != null:
+		_paused_before_open = get_tree().paused
+		get_tree().paused = true
+	else:
+		_paused_before_open = false
 	_panel_open = true
 	_refresh_ui()
 	panel_toggled.emit(true)
@@ -248,7 +255,27 @@ func close_panel() -> void:
 		return
 	_panel_open = false
 	_refresh_ui()
+	if is_inside_tree() and get_tree() != null:
+		get_tree().paused = _paused_before_open
 	panel_toggled.emit(false)
+
+
+func _exit_tree() -> void:
+	if _panel_open and is_inside_tree() and get_tree() != null:
+		get_tree().paused = _paused_before_open
+	_panel_open = false
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _panel_open:
+		return
+	if not (event is InputEventKey):
+		return
+	var key_event := event as InputEventKey
+	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+		close_panel()
 
 
 func toggle_panel() -> void:
