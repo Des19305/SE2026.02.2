@@ -4,7 +4,7 @@
 **Loại tài liệu:** Gameplay Proposal  
 **Phạm vi:** Content Expansion trên cấu trúc 3 Floor hiện có. Không bổ sung Player Skills; bảo toàn Replay hiện có.
 
-> Đề xuất mở rộng enemy, boss, weapon, equipment, chest reward và Trading Room. Các chỉ số, giá và tỷ lệ trong tài liệu là đề xuất để thảo luận/playtest, không phải quyết định đã được phê duyệt hoặc balance cuối cùng.
+> Đề xuất Core hiện tại tập trung vào reward rebalance và một nhóm equipment nhỏ; enemy/boss mới cho Floor 2–3 và Trading Room được tách thành task/giai đoạn riêng. Các chỉ số, giá và tỷ lệ trong tài liệu là đề xuất để thảo luận/playtest, không phải quyết định đã được phê duyệt hoặc balance cuối cùng.
 
 ---
 
@@ -18,8 +18,8 @@ Tài liệu đề xuất một gói mở rộng gameplay nhằm tăng độ đa 
 - Tên và chủ đề của Floor hiện tại chưa được nhóm thống nhất; tạm thời giữ nguyên content và để việc đặt tên/chốt chủ đề ở trạng thái cần thảo luận.
 - Chuẩn hóa Bow thành weapon tương ứng với arrow attack hiện tại. Starter Sword là đề xuất có điều kiện, chỉ đưa vào Core sau khi combat owner xác nhận behavior và slot compatibility.
 - Mở rộng equipment thuộc bốn slot: **Helmet, Armor, Boots và Accessories**. Mỗi item cần có chỉ số và/hoặc hiệu ứng riêng.
-- Điều chỉnh chest reward khi clear room: giảm Health Potion, tăng Equipment.
-- Đánh giá Trading Room MVP (ưu tiên Buy-only); Sell và buff potion chỉ triển khai sau khi xác nhận economy, Inventory và Replay dependencies.
+- Điều chỉnh reward roll bổ sung từ Chest/Room theo bảng tỷ lệ đề xuất; giữ nguyên Coin reward cơ bản 1–3 Coin khi clear Enemy Room.
+- Trading Room được giữ làm task/giai đoạn riêng, không nằm trong Core hiện tại; Sell và buff potion chỉ triển khai sau khi xác nhận economy, Inventory và Replay dependencies.
 - Không bổ sung Player Skills. Không xây dựng lại Replay; mọi thay đổi gameplay phải tương thích với Replay đang hoạt động.
 
 ### 1.2. Ngoài phạm vi
@@ -33,9 +33,11 @@ Tài liệu đề xuất một gói mở rộng gameplay nhằm tăng độ đa 
 
 Để tránh mặc định rằng mọi ý tưởng trong proposal đều có thể triển khai ngay, các hạng mục được chia thành ba nhóm:
 
-- **Core Scope:** Nội dung riêng cho Floor 2 và Floor 3 (enemy/boss); equipment chỉ dùng các stat mà Core hiện hỗ trợ; điều chỉnh reward sau khi xác định đầy đủ các nguồn drop. Trading Room bản đầu ưu tiên mô hình đơn giản, không làm ảnh hưởng Replay.
-- **Extension Scope:** Các thay đổi cần mở rộng hệ thống, phải được owner liên quan xác nhận trước khi giao implementation. Ví dụ Defense, Movement Speed nếu chưa được Core hỗ trợ; buff modifier/duration; các thay đổi combat/stat khác.
+- **Core:** Điều chỉnh drop rate theo từng nguồn và bổ sung một nhóm equipment nhỏ, ưu tiên item sử dụng stat đã được hệ thống hiện tại hỗ trợ (Max HP và attack-related stats). Giữ nguyên hành vi combat và economy cơ bản đang hoạt động.
+- **Extension Scope / task triển khai riêng:** Enemy/boss mới cho Floor 2 và Floor 3; Trading Room; các thay đổi cần mở rộng hệ thống hoặc có dependency lớn. Các hạng mục này cần được estimate, review và giao thành task riêng, không mặc định nằm trong Core của đợt này.
 - **Future Consideration:** Dual-wield thực sự, Critical, Elemental Damage, Knockback, Stagger, Revive và Dodge Trigger. Chưa cam kết triển khai trong đợt này.
+
+Trong tài liệu này, thuật ngữ chính thức cho phạm vi cốt lõi của đợt mở rộng hiện tại là **Core**.
 
 Việc phân loại cụ thể từng special effect cần được xác nhận cùng owner của combat, stat, equipment và các module liên quan trước khi tách implementation task.
 
@@ -119,7 +121,7 @@ Player hiện có hai weapon equipment slots nhưng hai slot này chỉ đóng g
 | Sword | Có thể được bổ sung như item/equipment chỉ khi combat owner xác nhận được hành vi tấn công tương ứng và cách tích hợp không giả định dual-wield. |
 | Hai weapon slots | Tiếp tục là hai slot theo contract hiện tại; không đồng nghĩa Player thực hiện hai đòn đánh hoặc dùng hai weapon cùng lúc. |
 | Bow + Sword / hai Bow | Không hỗ trợ trong thiết kế Core hiện tại vì Bow reserve cả hai slot. |
-| Không có Bow | Không được mặc định rằng Player sẽ bắn arrow; hành vi fallback/unarmed chỉ được đưa vào implementation sau khi combat owner xác nhận và định nghĩa rõ. |
+| Không equip Bow | Player vẫn giữ hành vi bắn arrow mặc định hiện tại; không yêu cầu Starter Bow mới có thể tấn công. Không bổ sung cơ chế Unarmed Attack mới. |
 
 **Nguyên tắc:** Không thay đổi cách combat đang chọn và thực hiện attack chỉ để khớp với ý tưởng dual-wield. Nếu nhóm muốn dual-wield thực sự hoặc cho phép Bow + Sword, đó là một thay đổi thiết kế/kiến trúc riêng, cần đánh giá API, input, combat flow và Replay trước khi đưa vào scope.
 
@@ -127,7 +129,7 @@ Player hiện có hai weapon equipment slots nhưng hai slot này chỉ đóng g
 
 | Weapon | Trạng thái / phong cách | Chỉ số cần cân nhắc | Ghi chú |
 |---|---|---|---|
-| Starter Bow | Weapon khởi đầu tương ứng với arrow attack | Các attack stats đã được Core hỗ trợ | Cần xác nhận item này có trong starter inventory/loadout và dữ liệu weapon hiện tại. |
+| Starter Bow | Item Bow khởi đầu (nếu được cấp trong loadout) | Các attack stats đã được Core hỗ trợ | Không phải điều kiện để Player có thể tấn công; hành vi bắn arrow mặc định vẫn hoạt động khi chưa equip Bow. |
 | Hunter Bow | Ranged nhanh | Damage/attack stats được hỗ trợ | Chỉ là biến thể Bow; không giả định có nhiều loại arrow cùng lúc. |
 | Longbow | Ranged mạnh | Damage/attack stats được hỗ trợ | Không thêm xuyên mục tiêu nếu combat chưa hỗ trợ. |
 | Starter Sword | Melee khởi đầu đề xuất | Chỉ số attack được Core hỗ trợ | Chưa có trong weapon table hiện tại; cần chốt behavior attack trước khi xem là Core. |
@@ -143,7 +145,7 @@ Player hiện có hai weapon equipment slots nhưng hai slot này chỉ đóng g
 
 ## 5. Equipment Expansion
 
-Mục tiêu là mở rộng lựa chọn equipment nhưng phải bám theo stat contract thực tế. Core equipment hiện hỗ trợ Max Health và attack-related stats; Defense và Movement Speed chưa được Core equipment hỗ trợ. Vì vậy, item dùng Defense/Movement Speed không được xếp vào Core cho tới khi stat owner xác nhận và mở rộng contract.
+Mục tiêu là mở rộng lựa chọn equipment nhưng phải bám theo stat contract thực tế. Core equipment hiện hỗ trợ Max Health và attack-related stats; Defense và Movement Speed chưa được Core equipment hỗ trợ. Boots trong Core chỉ dùng Max HP theo các giá trị đề xuất cần playtest. Vì vậy, item dùng Defense/Movement Speed không được xếp vào Core cho tới khi stat owner xác nhận và mở rộng contract.
 
 ### 5.1. Helmet
 
@@ -151,7 +153,7 @@ Mục tiêu là mở rộng lựa chọn equipment nhưng phải bám theo stat 
 |---|---|---|
 | Iron Helm | +20 Max HP (item hiện có) | Đã tồn tại; không tạo item trùng tên với stat khác |
 | Scout Hood | +Max HP hoặc attack stat được hỗ trợ | Phương án Core; không dùng Movement Speed khi stat chưa hỗ trợ |
-| Vampire Mask | +Max HP nhỏ | Hồi một lượng HP nhỏ khi tiêu diệt enemy; cần giới hạn để tránh snowball |
+| Vampire Mask | Extension Scope | Heal-on-kill cần cơ chế combat/recovery chưa được xác nhận trong Core; hoãn triển khai |
 | Warden Visor | +Max HP hoặc attack stat được hỗ trợ | Giảm damage projectile cần Defense/damage-type support; để Extension |
 
 ### 5.2. Armor
@@ -167,17 +169,17 @@ Mục tiêu là mở rộng lựa chọn equipment nhưng phải bám theo stat 
 
 | Equipment | Chỉ số đề xuất | Hiệu ứng đặc biệt |
 |---|---|---|
-| Traveler Boots | Chưa có stat Core phù hợp được xác nhận | Movement Speed cần mở rộng stat system trước |
-| Iron Boots | Chưa có stat Core phù hợp được xác nhận | Defense/Knockback cần được owner xác nhận; không thuộc Core mặc định |
-| Frost Boots | Chưa có stat Core phù hợp được xác nhận | Movement Speed và slow-on-contact cần mở rộng stat/combat |
-| Swiftstep Boots | Chưa có stat Core phù hợp được xác nhận | Movement Speed/Dodge Trigger là Extension hoặc Future |
+| Traveler Boots | +10 Max HP (đề xuất ban đầu) | Dùng stat hiện có; giá trị cần playtest |
+| Iron Boots | +15 Max HP (đề xuất ban đầu) | Dùng stat hiện có; giá trị cần playtest |
+| Frost Boots | +20 Max HP (đề xuất ban đầu) | Dùng stat hiện có; giá trị cần playtest |
+| Swiftstep Boots | Chưa đưa vào Core | Movement Speed/Dodge Trigger cần mở rộng stat/combat; để Extension hoặc Future |
 
 ### 5.4. Accessories
 
 | Equipment | Chỉ số đề xuất | Hiệu ứng đặc biệt |
 |---|---|---|
 | Power Ring | +Attack Damage | Không có; lựa chọn tăng damage đơn giản |
-| Lucky Charm | +Coin Gain nhỏ | Tăng nhẹ Coin nhận được; không tự động tăng tỷ lệ item hiếm |
+| Lucky Charm | Extension Scope | Coin Gain cần modifier riêng chưa được xác nhận trong Core; hoãn triển khai |
 | Warrior Pendant | +Max HP | Defense tạm thời/cooldown cần hệ thống modifier và trigger; để Extension |
 | Hunter's Mark | Chưa có stat Core phù hợp được xác nhận | Critical là Future Consideration/Extension |
 | Phoenix Charm | Không tăng chỉ số lớn | Revive là Future Consideration; không đưa vào Core |
@@ -197,23 +199,23 @@ Mục tiêu là mở rộng lựa chọn equipment nhưng phải bám theo stat 
 
 ## 6. Reward & Drop Distribution
 
-Reward cần tạo cảm giác clear room có giá trị nhưng không khiến Player nhận quá nhiều item đến mức Inventory đầy liên tục. Hùng lưu ý Health Potion hiện thường rơi từ enemy (xác suất drop được ghi nhận trong review là khoảng 20% mỗi enemy); vì vậy, chỉ chỉnh chest reward sẽ không giải quyết được tần suất potion tổng thể.
+Reward cần tạo cảm giác clear room có giá trị nhưng không khiến Player nhận quá nhiều item đến mức Inventory đầy liên tục. Giữ nguyên khoản thưởng cơ bản **1–3 Coin khi clear Enemy Room**; việc điều chỉnh bảng dưới đây không được làm giảm khoản Coin này.
 
-Trước khi chốt xác suất, cần audit và ghi rõ từng nguồn: enemy drop, chest/room reward và boss reward. Bảng dưới đây chỉ là **đề xuất cho một reward roll của chest/room**, không áp dụng cho enemy drop hoặc mọi item roll.
+Bảng tỷ lệ dưới đây chỉ áp dụng cho **một reward roll bổ sung từ Chest/Room**, không thay thế Coin reward cơ bản và không áp dụng cho enemy drop hoặc boss reward. Enemy drop, chest/room reward và boss reward phải được theo dõi như các nguồn riêng biệt.
 
-### 6.1. Phân bổ reward đề xuất ban đầu
+### 6.1. Phân bổ reward roll bổ sung đề xuất
 
-Bảng dưới đây dùng **một reward roll có kết quả thuộc đúng một nhóm** làm đơn vị tính. Các tỷ lệ được chọn để tổng bằng 100%.
+Bảng dưới đây dùng **một reward roll bổ sung từ Chest/Room**, với kết quả thuộc đúng một nhóm, làm đơn vị tính. Các tỷ lệ tổng bằng 100%. Bảng này không thay thế Coin reward cơ bản 1–3 Coin từ Enemy Room.
 
 | Nhóm reward | Tỷ lệ khởi điểm | Ghi chú |
 |---|---:|---|
-| Equipment | 50% | Nhóm ưu tiên; cần chia trọng số giữa weapon và các equipment slot |
-| Coin | 25% | Duy trì nguồn Coin để sử dụng tại Trading Room |
-| Buff / Consumable khác | 20% | Bao gồm buff potion và utility item nếu hệ thống có |
-| Health Potion | 5% | Giảm đáng kể nhưng không loại bỏ hoàn toàn nguồn hồi phục |
+| Coin | 50% | Coin bổ sung từ reward roll; cộng thêm, không thay thế Coin clear-room cơ bản |
+| Equipment | 25% | Chia trọng số giữa weapon và các equipment slot |
+| Buff / Consumable | 20% | Chỉ dùng buff/consumable đã có hoặc được xác nhận hỗ trợ; không tự tạo hệ thống buff mới |
+| Health Potion | 5% | Giữ nguồn hồi phục ở tỷ lệ thấp |
 | **Tổng** | **100%** | Baseline để playtest, không phải balance cuối |
 
-Nếu chest hiện tại có nhiều reward slot hoặc dùng nhiều bước random độc lập, cần quy đổi bảng theo logic hiện tại. Tỷ lệ enemy drop phải được điều chỉnh/đánh giá riêng; không được hiểu bảng này là drop table dùng chung cho enemy, chest và boss.
+Nếu Chest/Room hiện tại có nhiều reward slot hoặc dùng nhiều bước random độc lập, cần quy đổi bảng theo logic hiện tại. Tỷ lệ enemy drop và boss reward phải được điều chỉnh/đánh giá riêng; không được hiểu bảng này là drop table dùng chung cho enemy, chest và boss.
 
 ### 6.2. Quy tắc reward
 
@@ -221,7 +223,7 @@ Nếu chest hiện tại có nhiều reward slot hoặc dùng nhiều bước ra
 - Tăng cơ hội nhận Equipment nhưng tránh rơi liên tục item cùng slot hoặc item yếu hơn rõ rệt so với trang bị đang dùng.
 - Có thể ưu tiên slot Player chưa có item hoặc item có chỉ số thấp, nhưng không đảm bảo Player luôn nhận được nâng cấp.
 - Boss reward cần có giá trị kỳ vọng cao hơn chest của room thường.
-- Có thể kết hợp một phần reward chắc chắn (ví dụ Coin) với một phần reward ngẫu nhiên (Equipment/Consumable).
+- Coin reward cơ bản 1–3 Coin khi clear Enemy Room phải được giữ nguyên; reward roll bổ sung từ Chest/Room được cộng thêm theo bảng tỷ lệ ở mục 6.1.
 - Theo dõi riêng số lần roll và kết quả theo từng nguồn (enemy, chest/room, boss), số item nhận/bỏ, lượng potion tiêu thụ và Coin tích lũy qua nhiều run.
 
 ## 7. Trading Room
@@ -280,7 +282,7 @@ Giá bán thực tế cần được làm tròn theo đơn vị Coin mà game đ
 | 1. Clear room | Đánh bại đội hình enemy có vai trò phối hợp | Enemy roster, AI, combat |
 | 2. Receive reward | Nhận Coin và có cơ hội nhận Equipment | Chest reward, drop distribution |
 | 3. Improve build | So sánh item mới với equipment đang dùng; giữ, trang bị hoặc để dành bán | Weapon, Equipment, Inventory |
-| 4. Visit Trading Room | Nếu map có Trading Room, dùng Coin mua món phù hợp; Sell chỉ có nếu được triển khai trong MVP mở rộng | Trading Room, Economy |
+| 4. Visit Trading Room | Nếu map có Trading Room, dùng Coin mua món phù hợp; Sell chỉ có nếu được triển khai trong task riêng | Trading Room, Economy |
 | 5. Face floor boss | Đối đầu boss có hai phase và pattern riêng | Boss design, boss reward |
 | 6. Continue | Bước sang floor có roster và theme khác | Floor content progression |
 
@@ -300,12 +302,11 @@ Replay hiện là tính năng đang hoạt động và phải tiếp tục hoạ
 
 | Giai đoạn | Công việc | Lý do / đầu ra |
 |---|---|---|
-| 1. Audit current systems | Xác nhận stat/equipment, enemy drop, chest reward, economy, Trading Room placement và Replay contract | Không xây dựng trên giả định sai về implementation |
-| 2. Floor content | Thiết kế/triển khai roster và boss riêng cho Floor 2 và Floor 3; giữ nguyên tổng 3 Floor | Giải quyết việc các Floor đang dùng chung content |
-| 3. Core equipment | Bổ sung item dùng Max HP/attack stats đã hỗ trợ; ghi rõ item/stat cần Extension | Mở rộng build mà không tự ý thay stat contract |
-| 4. Reward rebalance | Điều chỉnh riêng enemy drop, chest/room reward và boss reward; đo qua nhiều run | Giảm potion đúng nguồn và cân bằng Equipment/Coin |
-| 5. Trading Room MVP | Nếu đủ thời gian, làm Buy-only hoặc shop tối giản với stock seed-based; Sell/buff duration chỉ sau khi Replay và module owners xác nhận | Tạo Coin sink mà không phá seed/replay |
-| 6. Verification & balance | Chạy nhiều seed/run; kiểm tra Replay cùng action sequence, Coin, Inventory, drop và combat | Chỉ chốt giá/tỷ lệ sau dữ liệu thực tế |
+| 1. Audit current systems | Xác nhận stat/equipment, enemy drop, chest/room reward, Coin reward cơ bản và Replay contract | Không xây dựng trên giả định sai về implementation |
+| 2. Core — Reward | Điều chỉnh reward roll bổ sung từ Chest/Room theo tỷ lệ 50/25/20/5; giữ nguyên 1–3 Coin khi clear Enemy Room | Cải thiện phân phối reward mà không làm giảm Coin cơ bản |
+| 3. Core — Equipment | Bổ sung một nhóm equipment nhỏ dùng Max HP/attack stats đã hỗ trợ; Lucky Charm và Vampire Mask để Extension | Mở rộng lựa chọn build mà không tự ý thay stat contract |
+| 4. Verification & balance | Chạy nhiều seed/run; kiểm tra drop theo từng nguồn, Coin, Inventory và Replay | Xác nhận tỷ lệ và chỉ số bằng dữ liệu thực tế |
+| 5. Separate follow-up tasks | Enemy/boss mới cho Floor 2–3, Trading Room và các cơ chế cần mở rộng hệ thống | Estimate/review riêng, tránh mặc định nằm trong Core hiện tại |
 
 Thứ tự trên là đề xuất phụ thuộc. Trước khi chia task implementation, cần đối chiếu API/module contract và owner hiện tại để xác định dependency, tránh tự giả định thay đổi kiến trúc.
 
@@ -314,11 +315,11 @@ Thứ tự trên là đề xuất phụ thuộc. Trước khi chia task implemen
 - Game vẫn có đúng 3 Floor; Floor 2 và Floor 3 có enemy roster riêng và boss riêng gồm đúng hai phase, không dùng chung toàn bộ roster/boss với Floor 1 hoặc với nhau.
 - Mỗi đòn tấn công nguy hiểm của enemy/boss có tín hiệu báo trước và cửa sổ phản công hợp lý.
 - Bow/weapon data không làm thay đổi quy tắc hiện tại: Bow reserve cả hai weapon slots và combat không được giả định dual-wield.
-- Không mô tả Bow + Sword hoặc hai Bow là tình huống được hỗ trợ. Starter Sword chỉ được đưa vào Core sau khi combat owner xác nhận behavior và acceptance criteria riêng.
-- Không tự thêm Unarmed Attack fallback nếu chưa có quyết định và contract từ combat owner.
+- Không mô tả Bow + Sword hoặc hai Bow là tình huống được hỗ trợ. Starter Sword chỉ được xem xét trong task riêng sau khi combat owner xác nhận behavior và acceptance criteria riêng.
+- Khi chưa equip Bow, Player vẫn tấn công bằng hành vi bắn arrow mặc định hiện tại; Starter Bow không phải điều kiện bắt buộc để tấn công.
 - Equipment Core chỉ sử dụng stat hiện được hỗ trợ (Max HP và attack-related stats); Defense/Movement Speed và special effects phụ thuộc hệ thống phải được tách thành Extension và có owner xác nhận.
-- Chest reward có tỷ trọng Equipment cao hơn và Health Potion thấp hơn baseline hiện tại; đánh giá qua nhiều run.
-- Nếu Trading Room MVP được triển khai, shop stock deterministic theo seed; Buy/Sell (nếu có) cập nhật Coin và Inventory nguyên tử, xử lý đúng cả thành công và thất bại. Không bắt buộc đúng một Trading Room mỗi Floor trước khi dungeon generation owner xác nhận placement.
+- Reward roll bổ sung từ Chest/Room dùng tỷ lệ đề xuất 50% Coin / 25% Equipment / 20% Buff hoặc Consumable / 5% Health Potion; khoản Coin cơ bản 1–3 Coin khi clear Enemy Room được giữ nguyên. Đánh giá kết quả qua nhiều run.
+- Nếu Trading Room được triển khai trong task riêng, shop stock phải deterministic theo seed; Buy/Sell (nếu có) cập nhật Coin và Inventory nguyên tử, xử lý đúng cả thành công và thất bại. Không bắt buộc đúng một Trading Room mỗi Floor trước khi dungeon generation owner xác nhận placement.
 - Nếu buff duration được triển khai, thời gian phải tương thích Replay/tick model và UI hiển thị trạng thái hiệu lực; không dùng timer không deterministic.
 - Nếu Sell được triển khai, giá bán thấp hơn giá mua tương ứng và không thể kiếm Coin bằng vòng lặp mua-bán.
 - Replay hiện có tái tạo đúng shop stock, giao dịch, Coin, Inventory, reward và buff state cho cùng seed/action sequence; tăng `GAMEPLAY_VERSION` khi thay đổi semantics/data cần thiết.
@@ -336,12 +337,12 @@ Bảng này phân biệt trạng thái implementation với đề xuất thiết
 | 4 | Equipment stats | **Hiện trạng:** Core hỗ trợ Max HP và attack stats; Defense/Movement Speed chưa được Core equipment hỗ trợ. | Owner stat/equipment xác nhận extension contract và effort nếu muốn các stat này. |
 | 5 | Iron Helm | **Hiện trạng:** item đã tồn tại với +20 Max HP. | Không tạo item trùng tên với stat/behavior khác; nếu đổi phải ghi migration/compatibility. |
 | 6 | Economy | **Hiện trạng theo review:** enemy room cho khoảng 1–3 Coin; ước tính khoảng 36 Coin qua ba Floor nếu clear hết, chưa tính barrel/chest. Giá Common Equipment 50+ Coin chưa phù hợp làm baseline. | Đo tổng Coin thực tế từ mọi nguồn rồi mới chốt giá. |
-| 7 | Drop distribution | **Chưa đủ rõ:** tỷ lệ phải gắn với nguồn cụ thể. Enemy drop potion không được điều chỉnh chỉ bằng chest table. | Tách enemy, chest/room và boss drop; xác nhận sample size và cách roll trước khi chốt tỷ lệ. |
+| 7 | Drop distribution | **Đề xuất:** reward roll bổ sung từ Chest/Room là 50% Coin / 25% Equipment / 20% Buff hoặc Consumable / 5% Health Potion. Giữ nguyên 1–3 Coin khi clear Enemy Room. | Tách enemy, chest/room và boss drop; xác nhận sample size và cách roll trước khi chốt tỷ lệ. |
 | 8 | Revenant / Revive | **Future Consideration:** revive chưa thuộc Core. | Chỉ triển khai sau khi nhóm đồng ý mở rộng hệ thống revive. |
 | 9 | Buff duration | **Extension nếu chưa có tick/modifier system phù hợp.** | Owner xác nhận mô hình tick/time và cách ghi nhận trong Replay. |
 | 10 | Epic price | **Chưa được định nghĩa trong bảng giá cũ.** | Chỉ chốt sau khi economy và shop scope được xác nhận. |
 | 11 | Replay | **Hiện trạng:** Replay đang hoạt động và là yêu cầu phải bảo toàn, không phải feature mới trong proposal. | Giao dịch phải được log; shop stock seed-based; buff tick-based; tăng `GAMEPLAY_VERSION` khi cần. |
-| 12 | Trading Room | **Đề xuất, chưa phải quyết định đã chốt:** có thể đổi type của room hiện có để giữ seed map. MVP có thể Buy-only. | Dungeon generation owner xác nhận placement; Run Management owner xác nhận replay behavior. |
+| 12 | Trading Room | **Đề xuất, chưa phải quyết định đã chốt:** có thể đổi type của room hiện có để giữ seed map. Phiên bản đầu có thể Buy-only. | Dungeon generation owner xác nhận placement; Run Management owner xác nhận replay behavior. |
 
 ### 12.1. Phân loại các Special Effects
 
@@ -355,7 +356,9 @@ Việc phân loại trên là định hướng ban đầu, không khẳng địn
 
 ## 13. Kết luận
 
-Gói mở rộng nên được xem là một deliverable liên kết gồm ba trụ cột, được triển khai trên cấu trúc 3 Floor hiện có:
+Core của đợt mở rộng hiện tại tập trung vào hai phần: reward rebalance và một nhóm equipment nhỏ sử dụng stat sẵn có. Các hạng mục enemy/boss mới cho Floor 2–3, Trading Room và cơ chế cần mở rộng hệ thống được tách thành task/giai đoạn riêng. Không gọi phạm vi này là “Core MVP”; thuật ngữ sử dụng là **Core**.
+
+Các hạng mục mở rộng dài hạn vẫn có thể được xem xét trên cấu trúc 3 Floor hiện có:
 
 1. **Enemy/Boss content riêng theo floor:** tạo encounter có vai trò và pattern khác nhau, đồng thời bảo đảm telegraph và recovery công bằng.
 2. **Weapon và Equipment:** tạo lựa chọn build thông qua Bow, Sword và equipment theo từng slot.
