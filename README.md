@@ -104,9 +104,9 @@ Kết quả room-grid trên Godot 4.7.2 headless, Windows, Intel Core i5-11400H.
 
 | Kích thước | Ô mỗi tầng | TB (ms) | P95 (ms) | Mức tăng bộ nhớ TB (KB) |
 | --- | --- | ---: | ---: | ---: |
-| Nhỏ (mặc định) | 83×63 | 8,859 | 11,534 | 193,373 |
-| Vừa | 117×89 | 12,327 | 17,330 | 333,337 |
-| Lớn | 168×128 | 27,616 | 37,771 | 706,237 |
+| Nhỏ (mặc định) | 67–75 × 55–63 | 6,037 | 6,954 | 169,482 |
+| Vừa | 93–105 × 77–89 | 8,130 | 9,508 | 283,794 |
+| Lớn | 132–150 × 110–128 | 18,093 | 20,790 | 598,196 |
 
 CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeon-generation-benchmark`. Xem bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh trong tài liệu benchmark. [`docs/benchmark.md`](docs/benchmark.md)
 
