@@ -206,7 +206,7 @@ The generator should be implemented independently of Godot's visual scene system
 
 ### 5.2. Generation Configuration
 
-`Main.DEFAULT_RUN_CONFIG` uses a 5 × 5 slot grid with 13 × 9 tile room interiors and walled corridors 4 tiles long and 3 tiles wide. It sets `min_boss_distance` to 3 and `floors` to 3. Floor 1 has 7–9 rooms. `RunManager.floor_config()` adds one to both room-count limits per successive floor, capped by the number of slots.
+`Main.DEFAULT_RUN_CONFIG` uses a 5 × 5 slot grid with 13 × 9 tile room interiors and walled corridors 2 tiles long and 3 tiles wide. It sets `min_boss_distance` to 3 and `floors` to 3. Floor 1 has 7–9 rooms. `RunManager.floor_config()` adds one to both room-count limits per successive floor, capped by the number of slots.
 
 | BSP configuration key | Medium benchmark preset |
 |---|---|

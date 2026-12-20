@@ -130,7 +130,7 @@ func test_write_report_returns_error_for_invalid_path() -> void:
 
 
 func test_grid_dimensions_for_bsp_and_room_grid_configs() -> void:
-	check_eq(BenchmarkStats.grid_dimensions(Main.DEFAULT_RUN_CONFIG), Vector2i(91, 71),
+	check_eq(BenchmarkStats.grid_dimensions(Main.DEFAULT_RUN_CONFIG), Vector2i(83, 63),
 		"default room-grid dimensions include the walled corridors")
 	check_eq(BenchmarkStats.grid_dimensions({"width": 50, "height": 40}), Vector2i(50, 40),
 		"BSP config uses width and height")

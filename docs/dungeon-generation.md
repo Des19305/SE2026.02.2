@@ -219,14 +219,14 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `room_width`, `room_height` | 13, 9 | >= 3 (run validator: 5..25) |
 | `min_rooms`, `max_rooms` | 7, 9 | `3 <= min <= max <= grid_cols * grid_rows` |
 | `min_boss_distance` | 3 | optional, `0..min_rooms - 1`, missing = 0 |
-| `corridor_length` | 4 | optional, 0..12; 0 / missing = shared walls |
+| `corridor_length` | 2 | optional, 0..12; 0 / missing = shared walls |
 | `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
 | `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
 
-The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively, on the same 91 × 71 tile grid. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
+The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively, on the same 83 × 63 tile grid. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid stays at version `1`. The new room counts are part of the saved config. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively. Corridor carving uses the same room graph and draws zero additional random numbers.
+Room-grid stays at version `1`. The saved config includes the room counts and corridor length. Records with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively. Corridor carving uses the same room graph and draws zero additional random numbers.
 
 ### Result
 
@@ -263,7 +263,7 @@ boss room at least `min_boss_distance` steps from the start.
   coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
   next to a door or on the room centre; does not block movement.
 
-The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held.
+The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held. A translucent, slowly drifting mist softly surrounds the player's room and passage in both views. Visited rooms remain a little clearer; unvisited room contents and inactive enemies stay hidden. The mist is a visual-only shader overlay, and Reduce Shake freezes its drift.
 
 ### Tests
 

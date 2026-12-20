@@ -56,7 +56,7 @@ const DEFAULT_CONFIG := {
 	"min_rooms": 7,
 	"max_rooms": 9,
 	"min_boss_distance": 3,
-	"corridor_length": 4,
+	"corridor_length": 2,
 	"corridor_width": 3,
 }
 

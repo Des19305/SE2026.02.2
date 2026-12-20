@@ -192,7 +192,10 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 
 
 func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
-	await _start_main(1)
+	# Reproduce the original encounter at its recorded coordinates.
+	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	config["corridor_length"] = 4
+	await _start_main(1, config)
 	main.set_process(false)
 	_kill_boss()
 	_take_stairs()

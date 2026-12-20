@@ -307,6 +307,53 @@ func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
 	_remove_dir(records_dir)
 
 
+func test_mist_reveals_only_visited_content_and_respects_reduce_shake() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_mist/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+	main.set_process(false)
+	var renderer := main.dungeon_renderer
+	renderer.set_process(false)
+	var rc = main.room_controller
+	var start_rect: Rect2i = rc.get_room_rect(0).grow(1)
+	renderer.set_view(start_rect, false)
+	renderer._process(0.3)
+	var initial_focus: Rect2 = renderer._fog_focus
+	check_eq(initial_focus, renderer._tiles_rect(start_rect), "start room has a clear interior")
+	check(not main.boss.is_visible_in_tree(), "unvisited boss and its bar stay hidden")
+	check(not main.hud.get_boss_bar_state()["visible"], "unvisited boss health bar stays hidden")
+	for chest in main.treasure_chests:
+		check(not chest.is_visible_in_tree(), "unvisited chest stays hidden")
+		var rewards = main.room_reward_manager
+		var kind: int = rewards.RoomReward.Kind.EQUIPMENT
+		check(not rewards.is_drop_visible(chest.cell, kind), "unvisited equipment stays hidden")
+		renderer.set_view(Rect2i(Vector2i.ZERO, Vector2i(main.dungeon_grid.width, main.dungeon_grid.height)), true)
+		check(not chest.is_visible_in_tree(), "overview must not reveal unvisited chest")
+		rc.on_player_moved(chest.cell)
+		check(chest.is_visible_in_tree(), "entry reveals the chest")
+		check(rewards.is_drop_visible(chest.cell, kind), "entry reveals equipment")
+		renderer._process(0.15)
+		check(renderer._fog_focus != initial_focus and renderer._fog_focus != renderer._fog_target,
+			"clearing moves smoothly toward the new room")
+		renderer._process(0.15)
+		check_eq(renderer._fog_focus, renderer._fog_target, "clearing completes in 0.3 seconds")
+		break
+	check(not main.treasure_chests.is_empty(), "seed 42 includes a treasure room")
+	var prior_time: float = renderer._fog_time
+	renderer._process(0.1)
+	check(renderer._fog_time > prior_time, "mist drifts in normal motion mode")
+	main.settings_ui.set_reduced_motion_enabled(true, false)
+	prior_time = renderer._fog_time
+	renderer._process(0.1)
+	check_eq(renderer._fog_time, prior_time, "Reduce Shake stops mist drift")
+	main.settings_ui.set_reduced_motion_enabled(false, false)
+	renderer._process(0.1)
+	check(renderer._fog_time > prior_time, "mist resumes without a time jump")
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func _setup_visited_target_outside_camera(main: Main) -> Node:
 	var lane := _find_unvisited_room_threshold(main)
 	check(not lane.is_empty(), "seed 42 has a target in range across a doorway")

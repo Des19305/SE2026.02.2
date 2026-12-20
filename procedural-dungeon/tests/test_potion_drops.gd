@@ -9,12 +9,13 @@ const START_CRATE := Vector2i(42, 35)
 var main: Main
 
 
-func _start_main(run_seed: int) -> void:
-	Main.queue_start_seed(run_seed)
+func _start_main(run_seed: int, config: Dictionary = Main.DEFAULT_RUN_CONFIG) -> void:
 	main = MainScene.instantiate() as Main
 	main.records_dir = "user://test_potion_drops/%d" % Time.get_ticks_usec()
+	main.auto_start_run = false
 	(Engine.get_main_loop() as SceneTree).root.add_child(main)
 	main.set_process(false)
+	check(main.start_run(run_seed, config).get("ok", false), "seeded run starts")
 
 
 func after_each() -> void:
@@ -139,7 +140,10 @@ func _fire_at_crate(ticks: int) -> void:
 
 
 func test_crate_drop_pickup_and_hotbar_use_match_on_replay() -> void:
-	_start_main(CRATE_SEED)
+	# Preserve the legacy crate coordinates and seeded loot in this replay.
+	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	config["corridor_length"] = 4
+	_start_main(CRATE_SEED, config)
 	main.player.take_damage(50, null)
 	check(main.dungeon_grid.is_cell_solid(START_CRATE), "seed 7 has a crate left of spawn")
 	_fire_at_crate(20)

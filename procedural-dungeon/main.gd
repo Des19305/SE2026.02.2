@@ -189,7 +189,7 @@ const DEFAULT_RUN_CONFIG := {
 	"min_rooms": 7,
 	"max_rooms": 9,
 	"min_boss_distance": 3,
-	"corridor_length": 4,
+	"corridor_length": 2,
 	"corridor_width": 3,
 	"floors": 3,
 }
@@ -363,6 +363,8 @@ func _ready() -> void:
 	settings_ui.setup(player, load_user_settings_on_ready)
 	camera_director.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
 	settings_ui.reduced_motion_changed.connect(camera_director.set_reduced_motion)
+	dungeon_renderer.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	settings_ui.reduced_motion_changed.connect(dungeon_renderer.set_reduced_motion)
 	if not is_headless:
 		player.set_live_mouse_aim_enabled(true)
 
@@ -1174,6 +1176,7 @@ func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not trap_cells.has(item["cell"]))
 	if spike_traps != null:
 		spike_traps.setup(traps)
+		spike_traps.visual_room_controller = room_controller if is_room_grid_run() else null
 
 
 func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -> void:
@@ -1310,6 +1313,12 @@ func _on_room_entered(room_index: int) -> void:
 		if is_instance_valid(enemy) and enemy.is_alive():
 			enemy.show()
 			enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	for chest in treasure_chests:
+		if is_instance_valid(chest) and chest.room_index == room_index:
+			chest.show()
+	_update_chest_prompt()
+	if spike_traps != null:
+		spike_traps.queue_redraw()
 	if room_controller != null \
 			and room_controller.get_state(room_index) == RoomControllerScript.State.IN_COMBAT \
 			and player != null \
@@ -3147,6 +3156,8 @@ func _spawn_treasure_chests(
 		chest.name = "TreasureChest_%d" % room_index
 		dungeon_renderer.add_child(chest)
 		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset, include_combat_boons)
+		if is_room_grid_run() and not room_controller.has_visited_room(room_index):
+			chest.hide()
 		dungeon_renderer.managed_chest_cells[chest_cell] = true
 		treasure_chests.append(chest)
 	dungeon_renderer.queue_redraw()
@@ -3282,7 +3293,7 @@ func _update_chest_prompt() -> void:
 	if hud == null or not hud.has_method("set_interaction_prompt"):
 		return
 	var chest := get_adjacent_chest()
-	if chest != null:
+	if chest != null and chest.visible:
 		if not chest.is_opened() or not chest.is_empty():
 			hud.set_interaction_prompt("[F] Open Chest")
 		else:

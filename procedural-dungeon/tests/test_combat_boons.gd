@@ -140,7 +140,7 @@ func test_angled_shot_skips_the_side_tile_it_does_not_enter() -> void:
 	check_eq(collisions, [diagonal], "An angled shot crosses X first and misses the Y-side crate")
 
 
-func _start_main(floors: int = 3) -> void:
+func _start_main(floors: int = 3, corridor_length: int = Main.DEFAULT_RUN_CONFIG["corridor_length"]) -> void:
 	main = MainScene.instantiate() as Main
 	main.records_dir = "user://test_combat_boons/%d" % Time.get_ticks_usec()
 	main.auto_start_run = false
@@ -149,6 +149,7 @@ func _start_main(floors: int = 3) -> void:
 	player = main.player
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["floors"] = floors
+	config["corridor_length"] = corridor_length
 	check(main.start_run(42, config).get("ok", false), "Start seeded run")
 
 
@@ -415,7 +416,8 @@ func test_enemy_arrows_do_not_inherit_player_boons() -> void:
 
 
 func test_recorded_boon_choice_replays_the_same_seeded_offer_and_shot() -> void:
-	_start_main()
+	# Preserve the original seed and chest location of this replay fixture.
+	_start_main(3, 4)
 	var chest: TreasureChest = main.get_treasure_chests()[0]
 	var offers := chest.get_loot_items()
 	var poison_slot := -1

@@ -6,9 +6,9 @@
 Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố cục dungeon.
 
 - Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
-- Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng. Quái và thanh máu ở phòng chưa kích hoạt bị ẩn cho tới khi người chơi bước vào.
+- Game mặc định dùng bố cục room-grid. Sương mù xám xanh trong mờ bao quanh phòng đang đứng, mép chuyển mềm và trôi chậm. Các phòng đã ghé sáng hơn một chút, kể cả khi xem toàn tầng. Quái, thanh máu, rương và vật phẩm ở phòng chưa khám phá bị ẩn cho tới khi người chơi bước vào.
 - Camera bám giữa nhân vật, nhìn chếch mượt về phía chuột tối đa một ô khi ngắm tự do và tự điều chỉnh zoom theo kích thước phòng (phòng 13×9 giữ mức zoom chuẩn). Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát. Các đòn đánh có rung/giật theo hướng; lần đầu vào phòng boss mỗi tầng camera lia tới boss trong 1,8 giây (bấm phím hoặc chuột để bỏ qua), còn khi hạ boss có hiệu ứng zoom gần và chậm 0,7 giây. Các hiệu ứng không thay đổi nội dung fixed tick hoặc replay.
-- Trong Settings, tùy chọn **Reduce Shake** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
+- Trong Settings, tùy chọn **Reduce Shake** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss, đồng thời giữ sương mù đứng yên. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
@@ -66,11 +66,11 @@ Khi tự khởi động lượt chơi, `main.gd` dùng seed `42` và `Main.DEFAU
 | `room_width`, `room_height` | `13`, `9` ô |
 | `min_rooms`, `max_rooms` | `7`, `9` ở tầng 1, `8`, `10` ở tầng 2, `9`, `11` ở tầng 3 |
 | `min_boss_distance` | `3` bước trên đồ thị phòng |
-| `corridor_length`, `corridor_width` | `4`, `3` ô |
+| `corridor_length`, `corridor_width` | `2`, `3` ô |
 | `floors` | `3` |
 
 Khi hạ Boss tầng cuối hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
+**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
 **New Run** tạo seed mới tự động.
 
 ## 4. Cách chạy test
@@ -103,9 +103,9 @@ Kết quả room-grid trên Godot 4.7.2 headless, Windows, Intel Core i5-11400H.
 
 | Kích thước | Ô mỗi tầng | TB (ms) | P95 (ms) | Mức tăng bộ nhớ TB (KB) |
 | --- | --- | ---: | ---: | ---: |
-| Nhỏ (mặc định) | 91×71 | 7,795 | 8,424 | 222,998 |
-| Vừa | 129×101 | 10,892 | 12,271 | 396,876 |
-| Lớn | 186×146 | 24,094 | 26,347 | 842,034 |
+| Nhỏ (mặc định) | 83×63 | 8,859 | 11,534 | 193,373 |
+| Vừa | 117×89 | 12,327 | 17,330 | 333,337 |
+| Lớn | 168×128 | 27,616 | 37,771 | 706,237 |
 
 CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeon-generation-benchmark`. Xem bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh trong tài liệu benchmark. [`docs/benchmark.md`](docs/benchmark.md)
 
