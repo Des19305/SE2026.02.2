@@ -4,6 +4,7 @@ extends Control
 signal auto_aim_changed(enabled: bool)
 signal aim_assist_changed(mode: String)
 signal volume_changed(volume: float, muted: bool)
+signal reduced_motion_changed(enabled: bool)
 signal panel_toggled(is_open: bool)
 
 const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
@@ -21,6 +22,7 @@ const DEFAULT_AIM_ASSIST := AIM_ASSIST_LIGHT
 const AIM_ASSIST_MODES := [AIM_ASSIST_OFF, AIM_ASSIST_LIGHT, AIM_ASSIST_STRONG]
 const DEFAULT_VOLUME := 0.8
 const DEFAULT_MUTED := false
+const KEY_REDUCED_MOTION := "reduced_motion"
 
 var settings_path: String = DEFAULT_SETTINGS_PATH
 
@@ -32,6 +34,7 @@ var _volume: float = DEFAULT_VOLUME
 var _muted: bool = DEFAULT_MUTED
 var _syncing_sound: bool = false
 var _updating_ui: bool = false
+var _reduced_motion_enabled: bool = false
 var _panel_open: bool = false
 var _paused_before_open: bool = false
 
@@ -80,6 +83,12 @@ func _ready() -> void:
 		if not volume_slider.value_changed.is_connected(_on_volume_slider_changed):
 			volume_slider.value_changed.connect(_on_volume_slider_changed)
 
+	var motion_toggle := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/ReducedMotionToggle"
+	) as Button
+	if motion_toggle != null:
+		motion_toggle.toggled.connect(set_reduced_motion_enabled)
+
 	var close_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/CloseButton"
 	) as Button
@@ -120,6 +129,7 @@ func _reset_defaults() -> void:
 	_aim_assist_mode = DEFAULT_AIM_ASSIST
 	_volume = DEFAULT_VOLUME
 	_muted = DEFAULT_MUTED
+	set_reduced_motion_enabled(false, false)
 
 
 func _connect_sound_manager(sound_manager_instance: Node) -> void:
@@ -233,6 +243,20 @@ func toggle_mute(persist: bool = true) -> bool:
 	return _muted
 
 
+func is_reduced_motion_enabled() -> bool:
+	return _reduced_motion_enabled
+
+
+func set_reduced_motion_enabled(enabled: bool, persist: bool = true) -> void:
+	var changed := _reduced_motion_enabled != enabled
+	_reduced_motion_enabled = enabled
+	_refresh_ui()
+	if persist:
+		save_settings()
+	if changed:
+		reduced_motion_changed.emit(enabled)
+
+
 func is_panel_open() -> bool:
 	return _panel_open
 
@@ -308,6 +332,7 @@ func load_settings() -> Dictionary:
 			"loaded": false,
 			"auto_aim": _auto_aim_enabled,
 			"aim_assist": _aim_assist_mode,
+			"reduced_motion": _reduced_motion_enabled,
 			"volume": _volume,
 			"muted": _muted,
 		}
@@ -324,6 +349,7 @@ func load_settings() -> Dictionary:
 			"loaded": false,
 			"auto_aim": _auto_aim_enabled,
 			"aim_assist": _aim_assist_mode,
+			"reduced_motion": _reduced_motion_enabled,
 			"volume": _volume,
 			"muted": _muted,
 			"error": error_string(err),
@@ -339,6 +365,7 @@ func load_settings() -> Dictionary:
 		1.0
 	)
 	_muted = bool(config.get_value(SECTION_AUDIO, KEY_MUTED, DEFAULT_MUTED))
+	set_reduced_motion_enabled(bool(config.get_value(SECTION_GAMEPLAY, KEY_REDUCED_MOTION, false)), false)
 	_apply_to_player()
 	_apply_to_sound_manager()
 	_refresh_ui()
@@ -347,6 +374,7 @@ func load_settings() -> Dictionary:
 		"loaded": true,
 		"auto_aim": _auto_aim_enabled,
 		"aim_assist": _aim_assist_mode,
+		"reduced_motion": _reduced_motion_enabled,
 		"volume": _volume,
 		"muted": _muted,
 	}
@@ -367,6 +395,7 @@ func save_settings() -> Dictionary:
 	config.set_value(SECTION_GAMEPLAY, KEY_AIM_ASSIST, _aim_assist_mode)
 	config.set_value(SECTION_AUDIO, KEY_VOLUME, _volume)
 	config.set_value(SECTION_AUDIO, KEY_MUTED, _muted)
+	config.set_value(SECTION_GAMEPLAY, KEY_REDUCED_MOTION, _reduced_motion_enabled)
 	var err := config.save(settings_path)
 	if err != OK:
 		return {"ok": false, "error": error_string(err)}
@@ -381,6 +410,7 @@ func get_display_state() -> Dictionary:
 		"volume": _volume,
 		"volume_percent": get_volume_percent(),
 		"muted": _muted,
+		"reduced_motion": _reduced_motion_enabled,
 		"settings_path": settings_path,
 	}
 
@@ -462,6 +492,13 @@ func _refresh_ui() -> void:
 	if toggle_button != null:
 		toggle_button.set_pressed_no_signal(_auto_aim_enabled)
 		toggle_button.text = "Auto-Aim: ON" if _auto_aim_enabled else "Auto-Aim: OFF"
+
+	var motion_toggle := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/ReducedMotionToggle"
+	) as Button
+	if motion_toggle != null:
+		motion_toggle.set_pressed_no_signal(_reduced_motion_enabled)
+		motion_toggle.text = "Reduce Shake: ON" if _reduced_motion_enabled else "Reduce Shake: OFF"
 
 	var aim_assist_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/AimAssistButton"
