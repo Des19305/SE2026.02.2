@@ -263,7 +263,7 @@ boss room at least `min_boss_distance` steps from the start.
   coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
   next to a door or on the room centre; does not block movement.
 
-The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held. A translucent, slowly drifting mist softly surrounds the player's room and passage in both views. Visited rooms remain a little clearer; unvisited room contents and inactive enemies stay hidden. The mist is a visual-only shader overlay, and Reduce Shake freezes its drift.
+The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held. Translucent, slowly drifting mist fades over 0.3 seconds when entering a new room. Visited rooms and their walls stay entirely clear in both views, as do passages the player has entered or that connect two visited rooms. Unvisited room contents and inactive enemies stay hidden. Exploration resets on a new floor, new run or replay. The mist is a visual-only shader overlay, and Reduce Shake freezes its drift.
 
 ### Tests
 

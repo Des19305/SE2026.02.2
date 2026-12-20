@@ -14,6 +14,7 @@ extends RefCounted
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 signal room_entered(room_index: int)
+signal player_cell_changed(cell: Vector2i)
 signal room_locked(room_index: int)
 signal room_cleared(room_index: int)
 signal combat_room_cleared(room_index: int)
@@ -269,6 +270,7 @@ func is_room_clear_held(room_index: int) -> bool:
 
 func on_player_moved(cell: Vector2i) -> void:
 	_player_cell = cell
+	player_cell_changed.emit(cell)
 	var room_index := room_at(cell)
 	if room_index == -1 or room_index == _current_room:
 		return

@@ -100,8 +100,10 @@ func test_potion_visibility_follows_room_fog() -> void:
 	check(not manager._is_drop_visible(cell, RoomReward.Kind.POTION), "hidden even in floor overview")
 	main.room_controller.on_player_moved(cell)
 	check(manager._is_drop_visible(cell, RoomReward.Kind.POTION), "revealed after entering the room")
+	main.room_controller.on_player_moved(main.player.cell)
 	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
-	check(not manager._is_drop_visible(cell, RoomReward.Kind.POTION), "hidden again outside the view")
+	check(manager._is_drop_visible(cell, RoomReward.Kind.POTION), "visited room potion stays visible outside the view")
+	check(not manager.get_drop_nodes().is_empty(), "the potion sprite stays visible")
 
 
 func test_full_bag_leaves_potion_until_there_is_room() -> void:

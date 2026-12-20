@@ -796,11 +796,11 @@ Connection points (wired in `main.gd`):
 | Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each, using `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
-Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
+Signals: `room_entered(room_index)`, `player_cell_changed(cell)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
 
 `RoomController.hold_room_clear()` and `release_room_clear()` control whether an empty combat room can clear. `setup()` and `unlock_all_rooms()` drop these holds.
 
-Treasure rooms get no enemies. In room-grid runs the camera follows the player. The renderer uses the current room or passage to determine what the fog covers.
+Treasure rooms get no enemies. In room-grid runs the camera follows the player. The renderer keeps visited rooms, their walls and explored passages free of mist for the rest of the floor, independently of the camera's view bounds.
 
 ## 8. Dungeon Validity and Testing Strategy
 
