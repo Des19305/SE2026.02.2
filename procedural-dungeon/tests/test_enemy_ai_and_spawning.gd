@@ -1424,6 +1424,74 @@ func test_run_reset_clears_poison_pool_and_slow() -> void:
 	_remove_dir(records_dir)
 
 
+func test_expired_poison_pool_does_not_deal_damage_across_many_ticks_in_one_frame() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_poison_expired_same_frame/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, TEST_CONFIG_30X30, records_dir)
+	main.set_process(false)
+	main.clear_tick_input()
+
+	var p_cell: Vector2i = main.player.cell
+	var spawn_cell := Vector2i(-1, -1)
+	for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		var candidate: Vector2i = p_cell + dir
+		if main.dungeon_grid.is_walkable(candidate) \
+				and main._get_attack_target_at_cell(candidate) == null:
+			spawn_cell = candidate
+			break
+	check(spawn_cell != Vector2i(-1, -1),
+		"expired-pool regression test should find an adjacent spawn cell")
+
+	var spawn_result: Dictionary = main.spawn_enemy(spawn_cell, 30)
+	check(spawn_result.get("ok", false),
+		"Poison Slime should spawn successfully")
+	var enemy: Enemy = spawn_result["enemy"]
+	enemy._set_archetype(EnemyScript.Archetype.POISON_SLIME)
+	enemy.take_damage(30, main.player)
+
+	var pool: Node = null
+	for child in main.dungeon_renderer.get_children():
+		if child is PoisonPoolScript:
+			pool = child
+			break
+	check(pool != null,
+		"Poison Slime death should create a pool under the dungeon renderer")
+
+	if pool != null:
+		var start_tick: int = main.tick_counter
+		var start_hp: int = main.player.get_current_hp()
+		var ticks_to_expire: int = 0
+		# Step within a single frame until the pool expires and queues itself for deletion.
+		for _i in 320:
+			main.advance_fixed_tick()
+			ticks_to_expire += 1
+			if pool.is_queued_for_deletion():
+				break
+		check(main.tick_counter - start_tick == ticks_to_expire,
+			"fixed ticks should advance during single-frame stepping")
+		check(pool.is_queued_for_deletion(),
+			"poison pool should expire and queue for deletion within 320 ticks")
+
+		var hp_at_expiry: int = main.player.get_current_hp()
+		check(hp_at_expiry < start_hp,
+			"poison pool should deal damage while active before expiring")
+		check(main.player.get_movement_speed_multiplier() == 1.0,
+			"expired poison pool should clear movement slow immediately")
+
+		# Step 240 more ticks in the exact same frame before queue_free() flushes.
+		main.advance_fixed_ticks(240)
+		check(is_instance_valid(pool) and pool.is_queued_for_deletion(),
+			"expired pool stays queued for deletion until the frame ends")
+		check(main.player.get_current_hp() == hp_at_expiry,
+			"expired poison pool queued for deletion must not deal extra damage in the same frame")
+		check(main.player.get_movement_speed_multiplier() == 1.0,
+			"expired poison pool must not re-apply movement slow in the same frame")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func test_main_spawn_registers_enemy_with_room_and_dormant_activation() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_enemy_room_integration/%d" % Time.get_ticks_usec()
