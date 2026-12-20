@@ -421,7 +421,7 @@ func test_confirmed_discard_starts_new_run_while_storage_is_unavailable() -> voi
 func test_camera_zooms_in_and_follows_the_player() -> void:
 	# The default run uses the room-grid layout: after the floor intro the
 	# camera zooms in on the player and follows them.
-	var fixture := await _create_fixture()
+	var fixture := await _create_fixture(false)
 	var main: Main = fixture["main"]
 	if main == null:
 		await _remove_fixture(fixture)
@@ -854,7 +854,7 @@ func test_main_inventory_e_input_opens_once() -> void:
 	await _remove_fixture(fixture)
 
 
-func _create_fixture() -> Dictionary:
+func _create_fixture(variable_shapes: bool = true) -> Dictionary:
 	var tree := Engine.get_main_loop() as SceneTree
 	var main_node: Node = MainScene.instantiate()
 	check(main_node is Main, "main.tscn should attach the Main script")
@@ -871,7 +871,11 @@ func _create_fixture() -> Dictionary:
 	# and its record live in the same folder (and no file goes to user://runs).
 	var records_dir := "user://test_phase75_rendering/%d" % Time.get_ticks_usec()
 	main.records_dir = records_dir
+	main.auto_start_run = variable_shapes
 	tree.root.add_child(main)
+	if not variable_shapes:
+		var config := Main.DEFAULT_RUN_CONFIG.merged({"variable_room_shapes": false}, true)
+		check(main.start_run(Main.DEFAULT_START_SEED, config)["ok"], "legacy camera fixture starts")
 	await tree.process_frame
 	await tree.process_frame
 	return {

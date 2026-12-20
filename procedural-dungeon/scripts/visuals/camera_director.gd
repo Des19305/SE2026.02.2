@@ -21,6 +21,7 @@ var shake: ScreenShake = ScreenShakeScript.new()
 var reduced_motion := false
 var look_offset := Vector2.ZERO
 var room_size := Vector2i(13, 9)
+var frame_shaped_rooms := false
 var boss_intro_seen := false
 var intro_active := false
 var defeat_remaining := 0.0
@@ -76,6 +77,10 @@ func set_reduced_motion(enabled: bool) -> void:
 
 func follow_zoom(viewport_size: Vector2) -> float:
 	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
+	if frame_shaped_rooms:
+		# Keep the room silhouette and nearby enemies visible at its centre.
+		var fit := Vector2(room_size + Vector2i(2, 2)) * DungeonGrid.CELL_SIZE
+		return maxf(minf(viewport_size.x / fit.x, usable_height / fit.y), 0.01)
 	var base_zoom := usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE)
 	var size_ratio := maxf(room_size.x / ROOM_REFERENCE_SIZE.x, room_size.y / ROOM_REFERENCE_SIZE.y)
 	return maxf(base_zoom * clampf(1.0 / maxf(size_ratio, 0.01), 0.7, 1.3), 0.01)
@@ -120,7 +125,10 @@ func rect_frame(rect: Rect2i, viewport_size: Vector2) -> Vector3:
 	_last_zoom_multiplier = 1.0
 	var world_size := Vector2(rect.size) * DungeonGrid.CELL_SIZE
 	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
-	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
+	# Keep wide floor overviews clear of the HUD and minimap.
+	var usable_width := viewport_size.x * 0.7 if frame_shaped_rooms else viewport_size.x
+	var padding := 1.08 if frame_shaped_rooms else 1.0
+	var zoom_scale := maxf(minf(usable_width / (world_size.x * padding), usable_height / (world_size.y * padding)), 0.01)
 	var center := Vector2(rect.position) * DungeonGrid.CELL_SIZE + world_size * 0.5
 	var target := centered_target(center, zoom_scale)
 	return Vector3(target.x, target.y, zoom_scale)

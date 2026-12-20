@@ -191,6 +191,7 @@ const DEFAULT_RUN_CONFIG := {
 	"min_boss_distance": 3,
 	"corridor_length": 2,
 	"corridor_width": 3,
+	"variable_room_shapes": true,
 	"floors": 3,
 }
 ## Difficulty added per floor after the first (floor 1 is unchanged).
@@ -1132,6 +1133,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
 	room_controller = RoomControllerScript.new()
 	room_controller.setup(dungeon, grid, room_types)
+	camera_director.frame_shaped_rooms = room_controller.has_variable_shapes
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
@@ -2181,7 +2183,7 @@ func _on_boss_summon_minions_requested(
 		if not candidate_cells.has(c):
 			candidate_cells.append(c)
 
-	if candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
+	if room_controller.has_variable_shapes or candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
 		var fallback_rect: Rect2i = room_controller.get_room_rect(boss_room_idx)
 		var extra: Array[Vector2i] = []
 		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
@@ -2213,6 +2215,8 @@ func _on_boss_summon_minions_requested(
 		if not dungeon_grid.is_walkable(spawn_cell):
 			continue
 		if player != null and spawn_cell == player.cell:
+			continue
+		if room_controller.has_variable_shapes and not _is_safe_room_spawn(spawn_cell, boss_room_idx):
 			continue
 		if _get_attack_target_at_cell(spawn_cell) != null:
 			continue
@@ -2340,12 +2344,14 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	rng.seed = _wave_rng_seed(room_index, wave_number)
 	var count: int = rng.randi_range(2, 4)
 	var candidates: Array[Vector2i] = []
+	var usable_area := 0
 
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			var candidate := Vector2i(x, y)
 			if not dungeon_grid.is_walkable(candidate):
 				continue
+			usable_area += 1
 			if player != null and candidate == player.cell:
 				continue
 			if _floor_boss_cell != Vector2i(-1, -1) and candidate == _floor_boss_cell:
@@ -2353,6 +2359,10 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 			if boss != null and is_instance_valid(boss) and candidate == boss.get_cell():
 				continue
 			if _get_attack_target_at_cell(candidate) != null:
+				continue
+			if room_controller.has_variable_shapes:
+				if _is_safe_room_spawn(candidate, room_index):
+					candidates.append(candidate)
 				continue
 			var excluded_by_door := false
 			for door in room_controller.room_doors[room_index]:
@@ -2362,6 +2372,9 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 			if not excluded_by_door:
 				candidates.append(candidate)
 
+	if room_controller.has_variable_shapes:
+		# Preserve the legacy roll but scale its population by usable floor area.
+		count = clampi(roundi(count * usable_area / 117.0), 2, count)
 	if candidates.size() < 2:
 		return {"ok": false, "error": "not_enough_spawn_cells", "spawned": 0, "enemies": []}
 
@@ -2418,6 +2431,14 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		"spawned": spawned.size(),
 		"enemies": spawned,
 	}
+
+
+## Leave two clear tiles around the player and keep the immediate door
+## approach free. A pending wave retries when the player moves.
+func _is_safe_room_spawn(cell: Vector2i, room_index: int) -> bool:
+	var player_cell := player.cell if player != null else Vector2i(-999, -999)
+	return room_controller.has_spawn_clearance(cell, room_index, player_cell) \
+		and (spike_traps == null or not spike_traps.has_trap(cell))
 
 
 func _abort_partial_wave_spawn(spawned: Array, room_index: int) -> void:

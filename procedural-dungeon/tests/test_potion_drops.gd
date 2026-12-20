@@ -143,6 +143,7 @@ func test_crate_drop_pickup_and_hotbar_use_match_on_replay() -> void:
 	# Preserve the legacy crate coordinates and seeded loot in this replay.
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
+	config.erase("variable_room_shapes")
 	_start_main(CRATE_SEED, config)
 	main.player.take_damage(50, null)
 	check(main.dungeon_grid.is_cell_solid(START_CRATE), "seed 7 has a crate left of spawn")

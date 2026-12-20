@@ -71,7 +71,7 @@ static func check_config(config: Dictionary) -> String:
 ## Checks the dungeon against the validity rules of architecture.md §5.3.
 ## Room count and room size limits are only checked when [param config] is given.
 ## Malformed input produces errors instead of runtime failures.
-static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Dictionary:
+static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}, allow_room_walls: bool = false) -> Dictionary:
 	var errors: Array[String] = []
 	for key in RESULT_KEYS:
 		if not dungeon.has(key):
@@ -96,7 +96,7 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		return {"valid": false, "errors": errors}
 	var tiles: Array = dungeon["tiles"]
 
-	errors.append_array(_check_rooms(dungeon["rooms"], tiles, config))
+	errors.append_array(_check_rooms(dungeon["rooms"], tiles, config, allow_room_walls))
 
 	# Reachability needs usable start/boss cells; room errors do not block it.
 	var cell_errors: Array[String] = []
@@ -147,7 +147,7 @@ static func _check_tiles(tiles: Variant, width: int, height: int) -> Array[Strin
 
 ## Rooms must be well-formed, in bounds, walkable, non-overlapping and, when a
 ## config is given, within the configured count and size limits.
-static func _check_rooms(rooms: Variant, tiles: Array, config: Dictionary) -> Array[String]:
+static func _check_rooms(rooms: Variant, tiles: Array, config: Dictionary, allow_room_walls: bool = false) -> Array[String]:
 	if not (rooms is Array):
 		return ["rooms must be an Array"]
 	var errors: Array[String] = []
@@ -171,7 +171,7 @@ static func _check_rooms(rooms: Variant, tiles: Array, config: Dictionary) -> Ar
 		if not bounds.encloses(rect):
 			errors.append("room %d is out of bounds" % i)
 			continue
-		if not _is_all_floor(tiles, rect):
+		if not allow_room_walls and not _is_all_floor(tiles, rect):
 			errors.append("room %d contains wall tiles" % i)
 		for j in rects.size():
 			if rects[j].intersects(rect):

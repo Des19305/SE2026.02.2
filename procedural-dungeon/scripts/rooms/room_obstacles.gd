@@ -53,6 +53,14 @@ const BOSS_PILLARS: Array = [
 	Vector2i(-3, -2), Vector2i(3, -2), Vector2i(-3, 2), Vector2i(3, 2),
 	Vector2i(-5, -3), Vector2i(5, -3), Vector2i(-5, 3), Vector2i(5, 3),
 ]
+## Compact cover leaves the central lanes clear and gives combatants room
+## to circle each pillar. Some deeply cut rooms have no suitable corner.
+const COMPACT_PILLARS: Array = [
+	[Vector2i(-2, -2), Vector2i(2, 2), Vector2i(2, -2), Vector2i(-2, 2)],
+	[Vector2i(2, -2), Vector2i(-2, 2), Vector2i(-2, -2), Vector2i(2, 2)],
+	[Vector2i(-3, -2), Vector2i(3, 2), Vector2i(2, -2), Vector2i(-2, 2)],
+	[Vector2i(3, -2), Vector2i(-3, 2), Vector2i(-2, -2), Vector2i(2, 2)],
+]
 
 ## Crates per room type, inclusive [min, max]. Rooms not listed get none.
 const CRATE_COUNT := {
@@ -87,15 +95,22 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 		var type: int = types[i] if i < types.size() else RoomTypes.Type.COMBAT
 		var taken := {}
 		var pillars: Array = []
+		var shaped := dungeon.has("room_shapes")
 		if type == RoomTypes.Type.COMBAT:
-			pillars = PILLAR_LAYOUTS[rng.randi_range(0, PILLAR_LAYOUTS.size() - 1)]
+			var layouts := COMPACT_PILLARS if shaped else PILLAR_LAYOUTS
+			pillars = layouts[rng.randi_range(0, layouts.size() - 1)]
 		elif type == RoomTypes.Type.BOSS:
 			pillars = BOSS_PILLARS
 		var center := rect.position + rect.size / 2
+		var pillar_limit := 4 if type == RoomTypes.Type.BOSS else 2
+		var placed_pillars := 0
 		for offset in pillars:
 			var cell: Vector2i = center + offset
+			if shaped and (placed_pillars >= pillar_limit or not can_place_in_shape(dungeon, cell, rect)):
+				continue
 			if not reserved.has(cell) and can_place(cell, rect, door_cells, taken):
 				taken[cell] = true
+				placed_pillars += 1
 				obstacles.append({"cell": cell, "kind": Kind.PILLAR, "room": i, "hits": 0, "loot": {}})
 		if not CRATE_COUNT.has(type):
 			continue
@@ -104,6 +119,8 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 			for x in range(rect.position.x + 1, rect.end.x - 1):
 				candidates.append(Vector2i(x, y))
 		var count: int = rng.randi_range(CRATE_COUNT[type][0], CRATE_COUNT[type][1])
+		if shaped:
+			count = mini(count, 2)
 		var placed := 0
 		# Seeded Fisher-Yates over the candidates; first cells that fit win.
 		for k in candidates.size():
@@ -115,11 +132,27 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 			candidates[k] = picked
 			if reserved.has(picked) or not can_place(picked, rect, door_cells, taken):
 				continue
+			if shaped and not can_place_in_shape(dungeon, picked, rect):
+				continue
 			taken[picked] = true
 			placed += 1
 			obstacles.append({"cell": picked, "kind": Kind.CRATE, "room": i,
 				"hits": CRATE_HITS, "loot": _roll_crate_loot(rng)})
 	return obstacles
+
+
+## Keep both three-tile lanes open. A solid cell surrounded by eight floor
+## cells can always be bypassed; legacy spacing keeps these bypasses clear.
+static func can_place_in_shape(dungeon: Dictionary, cell: Vector2i, rect: Rect2i) -> bool:
+	var delta := (cell - rect.get_center()).abs()
+	if delta.x <= 1 or delta.y <= 1 or not rect.grow(-1).has_point(cell):
+		return false
+	var tiles: Array = dungeon["tiles"]
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if tiles[cell.y + dy][cell.x + dx] != 1:
+				return false
+	return true
 
 
 ## True when [param cell] may hold an obstacle (see the placement rules above).

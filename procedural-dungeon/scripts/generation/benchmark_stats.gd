@@ -132,8 +132,8 @@ static func build_size_report(config: Dictionary, options: Dictionary, godot_ver
 	return report
 
 
-## Tile size of the generated map: BSP configs give width/height directly,
-## room-grid configs derive it the same way RoomGridGenerator does.
+## Tile size of the generated map, or the conservative upper bound for
+## variable room dimensions. The benchmark also records measured dimensions.
 static func grid_dimensions(config: Dictionary) -> Vector2i:
 	if config.has("width") and config.has("height"):
 		return Vector2i(config["width"], config["height"])

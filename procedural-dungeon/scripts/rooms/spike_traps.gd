@@ -103,6 +103,9 @@ static func build(dungeon: Dictionary, types: Array, obstacles: Array,
 			for x in range(rect.position.x + 1, rect.end.x - 1):
 				candidates.append(Vector2i(x, y))
 		var count: int = rng.randi_range(TRAP_COUNT[type][0], TRAP_COUNT[type][1])
+		var shaped := dungeon.has("room_shapes")
+		if shaped:
+			count = mini(count, 3)
 		var pattern: int = rng.randi_range(0, Pattern.size() - 1)
 		var base: int = rng.randi_range(0, PERIOD_TICKS - 1)
 		var cells: Array[Vector2i] = []
@@ -115,6 +118,9 @@ static func build(dungeon: Dictionary, types: Array, obstacles: Array,
 			candidates[j] = candidates[k]
 			candidates[k] = picked
 			if reserved.has(picked) or not RoomObstacles.can_place(picked, rect, door_cells, taken):
+				continue
+			if shaped and (dungeon["tiles"][picked.y][picked.x] != 1 \
+					or picked.x == rect.get_center().x or picked.y == rect.get_center().y):
 				continue
 			taken[picked] = true
 			cells.append(picked)

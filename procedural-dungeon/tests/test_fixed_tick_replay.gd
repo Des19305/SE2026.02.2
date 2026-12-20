@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainScene := preload("res://main.tscn")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
+const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 var main: Main
 var records_dir: String
@@ -208,6 +209,88 @@ func test_replay_from_disk_restores_config_and_tick_inputs() -> void:
 	check_eq(replay_shots, original_shots, "disk replay fires at the same tick, position and HP")
 	check_eq(main.run_manager.current_run["inputs_by_tick"], source["inputs_by_tick"],
 		"replay records the same movement and attack input")
+
+
+func test_shaped_room_combat_replays_from_disk() -> void:
+	main.set_process(false)
+	check(main.start_run_with_seed(42)["ok"], "shaped replay starts a fresh run")
+	check(main.room_controller.has_variable_shapes, "default run enables room shapes")
+	main.player.set_auto_target_enabled(true)
+	var spawn_cells := []
+	main.dungeon_renderer.child_entered_tree.connect(func(node: Node) -> void:
+		if node is Enemy and not node is Boss:
+			spawn_cells.append([node.cell, main.player.cell, main.room_controller.room_at(node.cell)])
+	)
+	var path := _path_to_combat_room()
+	check(not path.is_empty(), "a combat room is reachable from the start")
+	if path.is_empty():
+		return
+	for cell in path:
+		var direction := cell - main.player.cell
+		for _tick in 60:
+			if main.player.cell == cell:
+				break
+			main.set_tick_input(direction)
+			main.advance_fixed_tick()
+		check_eq(main.player.cell, cell, "walk the recorded path into combat")
+		if main.player.cell != cell:
+			return
+	var room_index: int = main.room_controller.room_at(main.player.cell)
+	var wave: Array = main._enemies_by_room.get(room_index, [])
+	check(wave.size() >= 2 and wave.size() <= 4, "first wave spawns on entry")
+	for enemy in wave:
+		check(main.dungeon_grid.is_walkable(enemy.cell), "enemy spawns on walkable floor")
+	for spawn in spawn_cells:
+		check(main.room_controller.has_spawn_clearance(spawn[0], spawn[2], spawn[1]),
+			"enemy starts outside the player's dodge space")
+	for _tick in 420:
+		if main.enemies_defeated > 0 or main.run_manager.current_run["status"] != "in_progress":
+			break
+		main.set_tick_input(Vector2i.ZERO, true)
+		main.advance_fixed_tick()
+	check(main.enemies_defeated > 0, "the recorded fight defeats at least one enemy")
+	var expected := _combat_snapshot(room_index)
+	if main.run_manager.current_run["status"] == "in_progress":
+		check(main.run_manager.end_run(false, "combat replay test")["ok"], "record the completed fight")
+	var source: Dictionary = main.run_manager.last_run.duplicate(true)
+	await _reload_main(false)
+	check(main.replay_last_run()["ok"], "replay the fight from disk")
+	main.advance_fixed_ticks(source["tick_count"])
+	check_eq(_combat_snapshot(room_index), expected, "same cell, HP, enemies, loot and wave state after replay")
+
+
+func _path_to_combat_room() -> Array[Vector2i]:
+	var start := main.player.cell
+	var seen := {start: start}
+	var queue: Array[Vector2i] = [start]
+	var head := 0
+	while head < queue.size():
+		var cell := queue[head]
+		head += 1
+		var room_index: int = main.room_controller.room_at(cell)
+		if room_index >= 0 and main.room_types[room_index] == RoomTypes.Type.COMBAT:
+			var path: Array[Vector2i] = []
+			while cell != start:
+				path.push_front(cell)
+				cell = seen[cell]
+			return path
+		for step in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+			var next: Vector2i = cell + step
+			if not seen.has(next) and main.dungeon_grid.is_walkable(next):
+				seen[next] = cell
+				queue.append(next)
+	return []
+
+
+func _combat_snapshot(room_index: int) -> Array:
+	var enemies := []
+	for enemy in main._enemies_by_room.get(room_index, []):
+		if is_instance_valid(enemy) and enemy.is_alive():
+			enemies.append([enemy.cell, enemy.get_current_hp(), enemy._archetype])
+	var state: Dictionary = main._wave_states_by_room.get(room_index, {})
+	return [main.player.cell, main.player.get_current_hp(), main.enemies_defeated,
+		enemies, state.get("phase"), state.get("wave1_remaining"), state.get("wave2_remaining"),
+		main.room_reward_manager.get_drops(), main.room_controller.get_state(room_index)]
 
 
 func test_restart_auto_start_keeps_completed_run_available_for_replay() -> void:

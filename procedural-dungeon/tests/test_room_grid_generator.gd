@@ -5,6 +5,12 @@ const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
+const RoomDecor := preload("res://scripts/rooms/room_decor.gd")
+const SpikeTraps := preload("res://scripts/rooms/spike_traps.gd")
+const RoomController := preload("res://scripts/rooms/room_controller.gd")
+const TreasureChest := preload("res://scripts/rooms/treasure_chest.gd")
+const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
 
 ## Larger floor used for determinism / property tests (and the pinned snapshot).
 const CONFIG := {
@@ -94,6 +100,9 @@ func test_property_many_seeds_produce_valid_floors() -> void:
 
 func test_property_default_run_floors_are_valid() -> void:
 	var failures_found := 0
+	var shapes := {}
+	var rectangular := 0
+	var total_rooms := 0
 	for floor_number in range(1, RunManager.floor_count_of(Main.DEFAULT_RUN_CONFIG) + 1):
 		var config := RunManager.floor_config(Main.DEFAULT_RUN_CONFIG, floor_number)
 		for run_seed in range(1, PROPERTY_SEEDS + 1):
@@ -104,6 +113,12 @@ func test_property_default_run_floors_are_valid() -> void:
 				var types := RoomTypes.assign_room_types(dungeon, RoomTypes.room_rng(floor_seed))
 				if types.count(RoomTypes.Type.START) != 1 or types.count(RoomTypes.Type.BOSS) != 1:
 					problems.append("room types must include exactly one START and one BOSS")
+				if floor_number == 1:
+					problems.append_array(_shaped_placement_problems(dungeon, types, floor_seed))
+				for shape in dungeon["room_shapes"]:
+					shapes[shape] = true
+					rectangular += int(shape == "rectangle")
+					total_rooms += 1
 			if not problems.is_empty():
 				failures_found += 1
 				if failures_found <= 5:
@@ -111,6 +126,124 @@ func test_property_default_run_floors_are_valid() -> void:
 						run_seed, floor_number, floor_seed, config, "; ".join(problems),
 					])
 	check_eq(failures_found, 0, "default run floors violating room-grid invariants")
+	check_eq(shapes.size(), RoomGridGenerator.SHAPES.size(), "all six room shapes occur")
+	check(rectangular * 2 < total_rooms, "rectangles remain a minority")
+
+
+func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: int) -> Array:
+	var problems: Array = []
+	var grid: DungeonGrid = DungeonGrid.from_dungeon(dungeon)["grid"]
+	var controller := RoomController.new()
+	controller.setup(dungeon, grid, types)
+	var obstacles := RoomObstacles.build(dungeon, types, RoomObstacles.obstacle_rng(seed_value))
+	var traps := SpikeTraps.build(dungeon, types, obstacles, SpikeTraps.trap_rng(seed_value))
+	var decor := RoomDecor.build(dungeon, types, RoomDecor.decor_rng(seed_value))
+	var solid := {}
+	for obstacle in obstacles:
+		var cell: Vector2i = obstacle["cell"]
+		var rect := controller.get_room_rect(obstacle["room"])
+		var delta := (cell - rect.get_center()).abs()
+		if not grid.is_floor(cell) or solid.has(cell) or delta.x <= 1 or delta.y <= 1:
+			problems.append("invalid solid obstacle at %s" % cell)
+		solid[cell] = true
+		grid.set_cell_solid(cell, true)
+	var trap_cells := {}
+	for trap in traps:
+		var cell: Vector2i = trap["cell"]
+		if not grid.is_walkable(cell) or trap_cells.has(cell):
+			problems.append("invalid trap at %s" % cell)
+		trap_cells[cell] = true
+	for item in decor:
+		if not grid.is_floor(item["cell"]):
+			problems.append("decor is inside a wall")
+	var free_tiles: Array = dungeon["tiles"].duplicate(true)
+	for cell in solid:
+		free_tiles[cell.y][cell.x] = 0
+	var free_count := 0
+	for row in free_tiles:
+		free_count += row.count(1)
+	if DungeonGenerator._flood_fill(free_tiles, dungeon["start_cell"]).size() != free_count:
+		problems.append("solid obstacles disconnect floor cells")
+	for i in controller.rooms.size():
+		var rect := controller.get_room_rect(i)
+		var center := rect.get_center()
+		var shape: String = dungeon["room_shapes"][i]
+		var floor_cells: Array[Vector2i] = []
+		var candidates: Array[Vector2i] = []
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				var cell := Vector2i(x, y)
+				if grid.is_floor(cell):
+					floor_cells.append(cell)
+				if grid.is_walkable(cell) and not trap_cells.has(cell):
+					candidates.append(cell)
+		if (floor_cells.size() == rect.get_area()) != (shape == "rectangle"):
+			problems.append("shape label does not match carved tiles")
+		for neighbor in controller.get_neighbors(i):
+			if dungeon["room_shapes"][neighbor] == shape:
+				problems.append("neighboring rooms repeat a shape")
+		if not grid.is_walkable(center) or not grid.is_walkable(center + Vector2i(0, -2)):
+			problems.append("room centre or reserved prop cell is blocked")
+		if types[i] == RoomTypes.Type.TREASURE and not grid.is_walkable(TreasureChest.get_chest_cell_for_room(rect, grid)):
+			problems.append("treasure chest is blocked")
+		var entry_cells := [center]
+		for door in controller.room_doors[i]:
+			var entry: Vector2i = rect.get_center() - door
+			var step := Vector2i(signi(entry.x), 0) if door.x < rect.position.x or door.x >= rect.end.x \
+				else Vector2i(0, signi(entry.y))
+			if not grid.is_walkable(door) or not grid.is_walkable(door + step):
+				problems.append("door approach is blocked")
+			entry_cells.append(door + step)
+		if types[i] == RoomTypes.Type.COMBAT:
+			for entry in entry_cells:
+				var safe := 0
+				for cell in candidates:
+					if controller.has_spawn_clearance(cell, i, entry):
+						safe += 1
+				if safe < 2:
+					problems.append("room %d lacks two safe wave spawn cells from %s" % [i, entry])
+	for corridor in dungeon["corridors"]:
+		var rect: Rect2i = corridor["rect"]
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				if not grid.is_walkable(Vector2i(x, y)):
+					problems.append("corridor contains a blocked cell")
+	return problems
+
+
+func test_shapes_are_deterministic_and_preserve_legacy_graphs() -> void:
+	var legacy := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	legacy.erase("variable_room_shapes")
+	var hashes := {}
+	for seed_value in range(1, 21):
+		var first := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		var repeated := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)
+		var old := RoomGridGenerator.generate_dungeon(seed_value, legacy)
+		check_eq(first, repeated, "same seed reproduces shapes and sizes")
+		check_eq(first["room_neighbors"], old["room_neighbors"], "room graph stays identical")
+		check_eq(first["boss_room"], old["boss_room"], "boss slot stays identical")
+		check_eq(first["attempts"], old["attempts"], "attempt selection stays identical")
+		for i in first["rooms"].size():
+			check_eq(first["rooms"][i]["slot"], old["rooms"][i]["slot"], "room order stays identical")
+		hashes[hash(first["room_shapes"])] = true
+	check(hashes.size() >= 18, "different seeds produce varied shapes")
+	# Hashes captured from the original generator with seed 42 and the old config.
+	var old := RoomGridGenerator.generate_dungeon(42, legacy)
+	check_eq(hash(old["tiles"]), 1853395125, "legacy tiles")
+	check_eq(hash(old["rooms"]), 3187512715, "legacy room bounds")
+	check_eq(hash(old["doors"]), 3292020605, "legacy doors")
+	check(not old.has("room_shapes"), "legacy data retains its original schema")
+	legacy["variable_room_shapes"] = false
+	check_eq(RoomGridGenerator.generate_dungeon(42, legacy), old, "false and missing key are equivalent")
+
+
+func test_invalid_variable_shape_config_is_rejected() -> void:
+	var bad := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
+	bad["variable_room_shapes"] = 1
+	check(RoomGridGenerator.check_config(bad) != "", "shape option must be a boolean")
+	bad["variable_room_shapes"] = true
+	bad["room_width"] = 11
+	check(RoomGridGenerator.check_config(bad) != "", "boss width must remain 13")
 
 
 func _property_problems(dungeon: Dictionary, config: Dictionary) -> Array:
@@ -329,7 +462,8 @@ func test_corridors_keep_the_room_graph_of_the_seed() -> void:
 
 
 func test_corridor_floor_has_separate_rooms_and_door_owners() -> void:
-	var dungeon := RoomGridGenerator.generate_dungeon(42, RoomGridGenerator.DEFAULT_CONFIG)
+	var legacy := RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true)
+	var dungeon := RoomGridGenerator.generate_dungeon(42, legacy)
 	check(dungeon["ok"], "default floor generates")
 	var pitch: int = RoomGridGenerator.DEFAULT_CONFIG["room_width"] + RoomGridGenerator.DEFAULT_CONFIG["corridor_length"] + 2
 	check_eq(dungeon["width"], 4 * pitch + RoomGridGenerator.DEFAULT_CONFIG["room_width"] + 2, "width with corridors")

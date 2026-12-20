@@ -195,6 +195,7 @@ func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
 	# Reproduce the original encounter at its recorded coordinates.
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
+	config.erase("variable_room_shapes")
 	await _start_main(1, config)
 	main.set_process(false)
 	_kill_boss()

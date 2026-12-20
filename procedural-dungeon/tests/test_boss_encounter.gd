@@ -1148,6 +1148,8 @@ func test_boss_phase_two_summons_two_seeded_minions_deterministically() -> void:
 		archetypes_a.append(int(minion._archetype))
 		check_eq(main_a.room_controller.room_at(m_cell), boss_room_idx, "Summoned minion must spawn inside Boss room")
 		check(main_a.dungeon_grid.is_walkable(m_cell), "Summoned minion cell must be walkable")
+		check(main_a.room_controller.has_spawn_clearance(m_cell, boss_room_idx, main_a.player.cell),
+			"Shaped-room minions leave the player and door approach clear")
 		check(m_cell != boss_a.get_cell() and m_cell != main_a.player.cell, "Minion must not overlap Boss or Player")
 		check(main_a._get_attack_target_at_cell(m_cell) == minion, "Minion must be registered in Main combat targets")
 		check(auto_targets.has(minion), "Minion must be registered as a valid Player target")

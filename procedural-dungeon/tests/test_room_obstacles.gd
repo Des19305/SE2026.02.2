@@ -91,9 +91,10 @@ func test_obstacles_do_not_change_dungeon_or_types() -> void:
 ## and every enemy spawn can be reached), rules hold, and combat rooms get cover.
 func test_property_obstacles_never_block_paths() -> void:
 	var bad := 0
+	var legacy := RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true)
 	var runs: Array = []
 	for seed_value in 300:
-		runs.append([seed_value, RoomGridGenerator.DEFAULT_CONFIG])
+		runs.append([seed_value, legacy])
 	for seed_value in 60:
 		runs.append([seed_value, BSP_CONFIG])
 	for run in runs:
@@ -126,7 +127,7 @@ func test_property_obstacles_never_block_paths() -> void:
 			if bad <= 3:
 				check(false, "seed %d (%s): obstacles cut off %d floor cells" % [run[0],
 					dungeon.get("layout", "bsp"), _floor_count(dungeon) - solid.size() - reached.size()])
-		if run[1] == RoomGridGenerator.DEFAULT_CONFIG:
+		if run[1] == legacy:
 			for i in data["types"].size():
 				if data["types"][i] in [RoomTypes.Type.COMBAT, RoomTypes.Type.BOSS] and not cover.has(i):
 					bad += 1

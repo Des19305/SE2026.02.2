@@ -294,6 +294,8 @@ For the MVP, reproducibility is guaranteed only when the seed, generation config
 
 Generated layouts expose `generator_version`. A saved run stores the corresponding integer as `generation_version`. `validate_replay_record()` compares it to the current version of the generator selected by `record["config"]` and reports both versions when they differ. A version bump marks a change that can alter the layout for an existing seed and config. The room-grid defaults added new values to the saved config, so shared-wall records retain their geometry and version `1`.
 
+The optional boolean `variable_room_shapes` follows the same compatibility rule. New room-grid runs save it as true. Missing or false keeps the original room, placement and combat rules, so generator version 1 and gameplay version 11 remain valid for existing records. The dimension and shape RNG is separate from the room-graph RNG.
+
 ### 6.4. Random Number Generation and Retry Behavior
 
 **ACCEPTED.** The default retry budget is 10 total attempts, including the first.
@@ -346,6 +348,8 @@ Generates a dungeon using the supplied seed and configuration. BSP requires `wid
 On success, the result dictionary contains `ok: bool`, `error: String`, `seed: int`, `width: int`, `height: int`, `tiles: Array`, `rooms: Array`, `start_cell: Vector2i`, `boss_cell: Vector2i`, `generator_version: int`, and `attempts: int`. Each room entry contains `position: Vector2i` and `size: Vector2i`.
 
 The grid uses `0` for walls and `1` for walkable tiles. The origin `(0, 0)` is top-left; x increases right and y increases down. Access the grid as `tiles[y][x]`. Rooms must not overlap; corridors may connect to rooms.
+
+For variable-shape room-grid layouts, the room record describes a bounding rectangle, including any cut corners. The optional `room_shapes` array contains its shape name in room order. The tile grid is authoritative for actual floor, movement, placement, and the minimap silhouette. Column widths and row heights are shared and odd, and the boss has a 13 × 9 bounding rectangle.
 
 On failure, the generator returns `ok = false`, a human-readable `error_message`, and `INVALID_CONFIG` or `GENERATION_FAILED` in `error` (see §6.4). Callers must check `ok` before using the layout.
 
@@ -793,7 +797,7 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each, using `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
+| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each. Variable shapes scale the roll by usable floor area and exclude unsafe spawn cells near the player, traps or door approaches. Main uses `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
@@ -809,7 +813,7 @@ A generated dungeon is valid only when it satisfies the complete requirements in
 Initial validity requirements:
 
 - Configuration values are positive integers, with `min_rooms <= max_rooms` and `min_room_size <= max_room_size`; room dimensions do not exceed map dimensions.
-- The grid dimensions match configuration and contain only `0` for walls and `1` for walkable tiles.
+- The grid dimensions match configuration and contain only `0` for walls and `1` for walkable tiles. Variable room-grid dimensions follow the seed-derived column widths and row heights.
 - Room count is within the configured range; rooms are in bounds, within configured size limits, and non-overlapping.
 - `start_cell` and `boss_cell` are distinct, in bounds, and walkable.
 - The boss and every walkable tile are reachable from the start using four-direction movement.
@@ -821,7 +825,7 @@ Unit tests should verify individual generation functions, room creation, corrido
 
 ### 8.2 Property Testing
 
-The default room-grid property test covers 1,000 run seeds on all three floors. It checks connectivity, bounds, room overlap, floor-specific room counts, and exactly one start and boss room per floor.
+The default room-grid property test covers 1,000 run seeds on all three floors. It checks connectivity, bounds, room overlap, floor-specific room counts, shape diversity, door geometry, and exactly one start and boss room per floor. First-floor placement checks also verify that carved corners contain no objects, solid obstacles preserve connectivity, reserved prop cells stay free and safe wave spawn candidates exist.
 
 Failed test cases should record the seed and configuration so that the failure can be reproduced.
 
