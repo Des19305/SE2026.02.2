@@ -293,8 +293,8 @@ func _sync_drop_nodes() -> void:
 func _is_drop_visible(cell: Vector2i, kind: int) -> bool:
 	if is_cell_visible.is_valid() and _room_controller != null:
 		var room_index: int = _room_controller.room_at(cell)
-		if room_index != -1 and not _room_controller.has_visited_room(room_index):
-			return false
+		if room_index != -1:
+			return _room_controller.has_visited_room(room_index)
 	return kind != RoomReward.Kind.POTION or not is_cell_visible.is_valid() or is_cell_visible.call(cell)
 
 

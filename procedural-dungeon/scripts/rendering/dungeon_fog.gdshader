@@ -4,7 +4,7 @@ render_mode unshaded;
 uniform sampler2D cloud_noise : filter_linear, repeat_enable;
 uniform sampler2D room_shade : filter_linear, repeat_disable;
 uniform vec2 map_size;
-uniform vec4 clear_rect;
+uniform float reveal_weight = 1.0;
 uniform float drift_time = 0.0;
 varying vec2 world_pixel;
 
@@ -22,10 +22,14 @@ void fragment() {
 	float distant = smoothstep(1.0, 3.0, max(fwidth(world_pixel.x), fwidth(world_pixel.y)));
 	cloud = mix(cloud, 0.5, distant * 0.68);
 
-	// Distance to one rectangle gives rounded, continuous corners.
-	vec2 outside = max(max(clear_rect.xy - world_pixel, world_pixel - clear_rect.zw), vec2(0.0));
-	float edge = smoothstep(0.0, 64.0 + 44.0 * broad, length(outside));
-	float shade = texture(room_shade, world_pixel / map_size).r;
+	// The distance fields describe the union of all explored rooms and passages.
+	vec3 fields = texture(room_shade, world_pixel / map_size).rgb;
+	vec2 outside = max(max(-world_pixel, world_pixel - map_size), vec2(0.0));
+	vec2 distance = fields.rg * 128.0 + length(outside);
+	// Allow for bilinear filtering at tile corners so fog never enters a clear tile.
+	vec2 edges = smoothstep(vec2(14.0), vec2(64.0 + 44.0 * broad), distance);
+	float edge = mix(edges.x, edges.y, reveal_weight);
+	float shade = fields.b;
 	vec3 mist = mix(vec3(0.09, 0.13, 0.17), vec3(0.36, 0.43, 0.47), cloud);
 	mist *= mix(1.0, 0.87, smoothstep(0.82, 1.0, shade));
 	float density = mix(0.48, 0.82, cloud) * shade * mix(1.0, 0.82, distant);
