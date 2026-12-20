@@ -15,6 +15,7 @@ const ROOM_COLORS := {
 	RoomTypes.Type.COMBAT: Color(0.36, 0.49, 0.69),
 	RoomTypes.Type.TREASURE: Color(0.80, 0.62, 0.26),
 	RoomTypes.Type.BOSS: Color(0.75, 0.32, 0.35),
+	RoomTypes.Type.SHOP: Color(0.20, 0.65, 0.83),
 }
 
 var _room_controller: RoomController

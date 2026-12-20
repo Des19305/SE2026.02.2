@@ -4,6 +4,9 @@ extends Control
 signal selection_changed(item_id: String)
 signal slot_selection_changed(slot_id: String)
 
+const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
+const Icons := preload("res://scripts/ui/hud_icons.gd")
+
 const DEFAULT_SLOT_ORDER: Array[String] = [
 	"weapon_1",
 	"weapon_2",
@@ -14,23 +17,23 @@ const DEFAULT_SLOT_ORDER: Array[String] = [
 	"accessory_2",
 ]
 const SLOT_DISPLAY_NAMES := {
-	"weapon_1": "Weapon 1",
-	"weapon_2": "Weapon 2",
-	"helmet": "Helmet",
-	"armor": "Armor",
-	"boots": "Boots",
-	"accessory_1": "Accessory 1",
-	"accessory_2": "Accessory 2",
+	"weapon_1": "Vũ khí 1",
+	"weapon_2": "Vũ khí 2",
+	"helmet": "Mũ",
+	"armor": "Giáp",
+	"boots": "Giày",
+	"accessory_1": "Trang sức 1",
+	"accessory_2": "Trang sức 2",
 }
 const _EQUIPMENT_ERROR_MESSAGES := {
-	"in_combat": "Cannot change equipment while in combat.",
-	"incompatible_slot": "Item cannot be equipped in that slot.",
-	"not_equipment": "Selected item is not equipment.",
-	"inventory_full": "Inventory is full; cannot swap or unequip.",
-	"item_not_owned": "Item is not in inventory.",
-	"invalid_slot": "Invalid equipment slot.",
-	"invalid_item": "Invalid item.",
-	"slot_empty": "Selected equipment slot is already empty.",
+	"in_combat": "Đang đánh, không thể đổi trang bị.",
+	"incompatible_slot": "Trang bị không phù hợp với ô.",
+	"not_equipment": "Món đã chọn không phải trang bị.",
+	"inventory_full": "Túi đầy, không thể đổi hoặc tháo.",
+	"item_not_owned": "Món này không có trong túi.",
+	"invalid_slot": "Ô trang bị không hợp lệ.",
+	"invalid_item": "Vật phẩm không hợp lệ.",
+	"slot_empty": "Ô trang bị đang trống.",
 }
 
 var inventory_manager: InventoryManager
@@ -44,6 +47,7 @@ var _wired := false
 var _wired_equipment: EquipmentManager = null
 var _wired_player: Player = null
 var _inventory_open := false
+var _equipment_focused := false
 var _paused_before_open := false
 var _hotbar_ui
 var _can_open_checker: Callable = Callable()
@@ -167,6 +171,10 @@ func _input(event: InputEvent) -> void:
 	var key_event := event as InputEventKey
 	if not key_event.pressed or key_event.echo:
 		return
+	if _inventory_open and key_event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not (get_viewport().gui_get_focus_owner() in $MarginContainer/VBoxContainer/Actions.get_children()):
+		get_viewport().set_input_as_handled()
+		_activate_selection()
+		return
 	if key_event.keycode != KEY_E:
 		return
 
@@ -192,6 +200,7 @@ func open_inventory() -> bool:
 	_paused_before_open = get_tree().paused
 	_inventory_open = true
 	visible = true
+	_refresh_details()
 	if is_instance_valid(_hotbar_ui):
 		_hotbar_ui.set_inventory_pause_active(true)
 	get_tree().paused = true
@@ -262,6 +271,7 @@ func select_item(item_id: String) -> bool:
 		return false
 
 	_selected_item_id = item_id
+	_equipment_focused = false
 	_set_feedback("")
 	_refresh_details()
 	selection_changed.emit(item_id)
@@ -277,8 +287,10 @@ func select_slot(slot_id: String) -> bool:
 		return false
 
 	_selected_slot_id = slot_id
+	_equipment_focused = true
 	_set_feedback("")
 	_refresh_equipment_selection()
+	_refresh_details()
 	slot_selection_changed.emit(slot_id)
 	return true
 
@@ -361,19 +373,19 @@ func assign_selected_item_to_hotbar(slot_index: int) -> Dictionary:
 func equip_selected_item(slot_id: String = "") -> Dictionary:
 	var target_slot: String = slot_id if slot_id != "" else _selected_slot_id
 	if not is_instance_valid(equipment_manager):
-		_set_feedback("Equipment system unavailable.")
+		_set_feedback("Không có hệ thống trang bị.")
 		return {
 			"ok": false,
 			"error": "equipment_unavailable",
 		}
 	if _selected_item_id == "":
-		_set_feedback("Select an item to equip.")
+		_set_feedback("Chọn món để mặc.")
 		return {
 			"ok": false,
 			"error": "no_item_selected",
 		}
 	if target_slot == "":
-		_set_feedback("Select an equipment slot first.")
+		_set_feedback("Chọn ô trang bị trước.")
 		return {
 			"ok": false,
 			"error": "no_slot_selected",
@@ -390,13 +402,13 @@ func equip_selected_item(slot_id: String = "") -> Dictionary:
 func unequip_selected_slot(slot_id: String = "") -> Dictionary:
 	var target_slot: String = slot_id if slot_id != "" else _selected_slot_id
 	if not is_instance_valid(equipment_manager):
-		_set_feedback("Equipment system unavailable.")
+		_set_feedback("Không có hệ thống trang bị.")
 		return {
 			"ok": false,
 			"error": "equipment_unavailable",
 		}
 	if target_slot == "":
-		_set_feedback("Select an equipment slot first.")
+		_set_feedback("Chọn ô trang bị trước.")
 		return {
 			"ok": false,
 			"error": "no_slot_selected",
@@ -412,7 +424,9 @@ func unequip_selected_slot(slot_id: String = "") -> Dictionary:
 
 func _on_use_pressed() -> void:
 	if is_instance_valid(player):
-		use_selected_item(player)
+		var result := use_selected_item(player)
+		if not result["ok"]:
+			_set_feedback("Máu đang đầy." if result["error"] == "hp_full" else "Không thể dùng.")
 
 
 func _on_remove_pressed() -> void:
@@ -425,7 +439,9 @@ func _on_assign_hotbar_pressed() -> void:
 
 
 func _on_equip_pressed() -> void:
-	equip_selected_item()
+	var target := _equipment_target()
+	if not target.is_empty():
+		equip_selected_item(target)
 
 
 func _on_unequip_pressed() -> void:
@@ -436,6 +452,8 @@ func set_hotbar_ui(hotbar_ui) -> void:
 	_hotbar_ui = hotbar_ui
 	if is_instance_valid(_hotbar_ui):
 		_hotbar_ui.set_inventory_pause_active(_inventory_open)
+		_hotbar_ui.slot_selected.connect(func(_index: int): _refresh_details())
+		_refresh_details()
 
 
 func get_display_state() -> Dictionary:
@@ -481,94 +499,114 @@ func get_display_state() -> Dictionary:
 	}
 
 
-func _refresh_after_item_use(_item_id: String, _result: Dictionary) -> void:
+func _refresh_after_item_use(_item_id: String, result: Dictionary) -> void:
 	_refresh_details()
+	if _inventory_open and result["error"] == "close_inventory":
+		_set_feedback("Đóng túi để ném bình nổ.")
 
 
 func _refresh_inventory(items: Array) -> void:
 	if not is_instance_valid(inventory_manager):
 		return
-
-	var capacity_label := get_node_or_null("MarginContainer/VBoxContainer/CapacityLabel")
-	if capacity_label != null:
-		capacity_label.text = "Capacity: %d / %d" % [
-			inventory_manager.get_used_slots(),
-			inventory_manager.get_max_slots(),
-		]
-
-	var empty_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/EmptyLabel"
-	)
-	if empty_label != null:
-		empty_label.visible = items.is_empty()
-
-	var item_grid := get_node_or_null(
-		"MarginContainer/VBoxContainer/ScrollContainer/ItemGrid"
-	)
-	if item_grid != null:
-		for child in item_grid.get_children():
-			child.free()
-
-		for entry in items:
-			var item_id: String = entry["item_id"]
-			var amount: int = entry["amount"]
-			var display_name := _resolve_item_name(item_id)
-
-			var button := Button.new()
-			button.theme_type_variation = &"PixelItemSlotButton"
-			button.text = "%s x%d" % [display_name, amount]
-			button.custom_minimum_size = Vector2(120, 48)
-			button.pressed.connect(func() -> void: select_item(item_id))
-			item_grid.add_child(button)
-
+	$MarginContainer/VBoxContainer/CapacityLabel.text = "%d / %d" % [
+		inventory_manager.get_used_slots(), inventory_manager.get_max_slots()]
+	var grid := $MarginContainer/VBoxContainer/ScrollContainer/ItemGrid
+	for child in grid.get_children():
+		grid.remove_child(child)
+		child.queue_free()
+	for index in inventory_manager.get_max_slots():
+		var button := SlotButton.new()
+		button.custom_minimum_size = Vector2(64, 64)
+		grid.add_child(button)
+		if index >= items.size():
+			button.disabled = true
+			button.tooltip_text = "Ô túi trống"
+			continue
+		var entry: Dictionary = items[index]
+		var id: String = entry["item_id"]
+		var definition: ItemData = item_database.get_item_definition(id)["definition"]
+		button.set_meta("item_id", id)
+		button.display(id, definition, entry["amount"])
+		button.pressed.connect(func(): select_item(id))
+		button.focus_entered.connect(func(): select_item(id))
+		button.gui_input.connect(func(event: InputEvent):
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and event.double_click:
+				button.accept_event()
+				select_item(id)
+				_activate_selection()
+		)
 	if _selected_item_id != "" and inventory_manager.get_item_count(_selected_item_id) <= 0:
 		_selected_item_id = ""
-
 	_refresh_details()
 
 
+func _selected_definition() -> ItemData:
+	if item_database == null or _selected_item_id.is_empty():
+		return null
+	return item_database.get_item_definition(_selected_item_id).get("definition")
+
+
+func _equipment_target() -> String:
+	var definition := _selected_definition()
+	if definition == null or definition.item_type != "equipment" or not is_instance_valid(equipment_manager):
+		return ""
+	var equipment := equipment_manager.get_equipment()
+	if equipment_manager.has_slot(_selected_slot_id) and definition.allowed_slot_types.has(equipment_manager.get_slot_type(_selected_slot_id)):
+		return _selected_slot_id
+	var fallback := ""
+	for slot in _get_ordered_slot_ids(equipment):
+		if definition.allowed_slot_types.has(equipment_manager.get_slot_type(slot)):
+			if equipment[slot].is_empty():
+				return slot
+			if fallback.is_empty():
+				fallback = slot
+	return fallback
+
+
+func _activate_selection() -> void:
+	var actions := $MarginContainer/VBoxContainer/Actions
+	if actions.get_node("UseButton").visible:
+		_on_use_pressed()
+	elif actions.get_node("UnequipButton").visible:
+		_on_unequip_pressed()
+	elif actions.get_node("EquipButton").visible:
+		_on_equip_pressed()
+
+
 func _refresh_details() -> void:
-	var name_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/DetailsNameLabel"
-	)
-	var description_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/DetailsDescriptionLabel"
-	)
-	var quantity_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/DetailsQuantityLabel"
-	)
-
-	if _selected_item_id == "":
-		if name_label != null:
-			name_label.text = "No item selected"
-		if description_label != null:
-			description_label.text = ""
-		if quantity_label != null:
-			quantity_label.text = ""
+	if not is_node_ready():
 		return
-
-	if not is_instance_valid(item_database):
-		return
-
-	var lookup: Dictionary = item_database.get_item_definition(_selected_item_id)
-	if not lookup["ok"]:
-		if name_label != null:
-			name_label.text = _selected_item_id
-		if description_label != null:
-			description_label.text = ""
-		if quantity_label != null:
-			quantity_label.text = ""
-		return
-
-	var definition: ItemData = lookup["definition"]
-	if name_label != null:
-		name_label.text = definition.name if definition.name != "" else _selected_item_id
-	if description_label != null:
-		description_label.text = definition.description
-	if quantity_label != null:
-		quantity_label.text = "Quantity: %d" % inventory_manager.get_item_count(
-			_selected_item_id
-		)
+	var box := $MarginContainer/VBoxContainer
+	var definition := _selected_definition()
+	var equipment := equipment_manager.get_equipment() if is_instance_valid(equipment_manager) else {}
+	var equipped_id: String = equipment.get(_selected_slot_id, "")
+	var id := _selected_item_id
+	var shown_definition := definition
+	if _equipment_focused and is_instance_valid(equipment_manager):
+		id = equipped_id if not equipped_id.is_empty() else equipment_manager.get_slot_type(_selected_slot_id)
+		shown_definition = item_database.get_item_definition(equipped_id).get("definition")
+	var info := Icons.item_info(id, shown_definition) if not id.is_empty() else ["", "", ""]
+	box.get_node("DetailsNameLabel").text = info[0]
+	box.get_node("DetailsDescriptionLabel").text = info[1]
+	box.get_node("DetailsQuantityLabel").text = str(inventory_manager.get_item_count(_selected_item_id)) if definition != null else ""
+	for button in box.get_node("ScrollContainer/ItemGrid").get_children():
+		button.set_selected(not _equipment_focused and button.get_meta("item_id", "") == _selected_item_id and definition != null)
+	var actions := box.get_node("Actions")
+	var in_combat := is_instance_valid(player) and player.is_in_combat()
+	var effect := definition.consumable_effect() if definition != null else {"ok": false}
+	var consumable: bool = effect["ok"]
+	var usable := consumable and is_instance_valid(player)
+	if usable:
+		var kind: String = effect["effect"]["type"]
+		usable = not (_inventory_open and kind == "explosion") and not (kind == "heal" and player.get_current_hp() >= player.get_max_hp())
+	actions.get_node("UseButton").visible = usable and not _equipment_focused
+	actions.get_node("RemoveButton").visible = definition != null and not _equipment_focused
+	actions.get_node("AssignHotbarButton").visible = consumable and is_instance_valid(_hotbar_ui) and not _equipment_focused
+	if is_instance_valid(_hotbar_ui):
+		actions.get_node("AssignHotbarButton").text = "Gán %d" % (_hotbar_ui.get_selected_slot_index() + 1)
+		actions.get_node("AssignHotbarButton").tooltip_text = "Gán vào ô nhanh đang chọn."
+	actions.get_node("EquipButton").visible = not in_combat and not _equipment_target().is_empty()
+	actions.get_node("UnequipButton").visible = not in_combat and _equipment_focused and not equipped_id.is_empty() and inventory_manager.preflight_transfer_batch({}, {equipped_id: 1})["ok"]
 
 
 func _refresh_equipment() -> void:
@@ -597,22 +635,23 @@ func _refresh_equipment() -> void:
 		return
 
 	for child in slots_grid.get_children():
-		child.free()
+		slots_grid.remove_child(child)
+		child.queue_free()
 
 	for slot_id in _get_ordered_slot_ids(equipment):
-		var item_id: String = equipment[slot_id]
-		var item_label := "Empty" if item_id == "" else _resolve_item_name(item_id)
-		var slot_label := format_slot_display_name(slot_id)
-		var button := Button.new()
+		var id: String = equipment[slot_id]
+		var slot_type := equipment_manager.get_slot_type(slot_id)
+		var button := SlotButton.new()
 		button.name = "Slot_%s" % slot_id
-		button.theme_type_variation = &"PixelItemSlotButton"
-		button.text = "%s: %s" % [slot_label, item_label]
-		button.custom_minimum_size = Vector2(220, 36)
-		button.toggle_mode = true
-		button.button_pressed = (slot_id == _selected_slot_id)
 		button.set_meta("slot_id", slot_id)
-		button.pressed.connect(_on_equipment_slot_pressed.bind(slot_id))
+		button.set_meta("item_id", id)
 		slots_grid.add_child(button)
+		button.display(slot_type if id.is_empty() else id, item_database.get_item_definition(id).get("definition"), -1, id.is_empty())
+		button.tooltip_text = "%s\n%s" % [format_slot_display_name(slot_id), button.tooltip_text]
+		button.pressed.connect(_on_equipment_slot_pressed.bind(slot_id))
+		button.focus_entered.connect(_on_equipment_slot_pressed.bind(slot_id))
+	_refresh_equipment_selection()
+	_refresh_details()
 
 
 func _on_equipment_slot_pressed(slot_id: String) -> void:
@@ -628,10 +667,8 @@ func _refresh_equipment_selection() -> void:
 
 	for child in slots_grid.get_children():
 		if child is Button:
-			var button := child as Button
-			button.button_pressed = (
-				button.get_meta("slot_id", "") == _selected_slot_id
-			)
+			var button := child
+			button.set_selected(button.get_meta("slot_id", "") == _selected_slot_id)
 
 
 func _refresh_combat_state(_is_in_combat: bool = false) -> void:
@@ -641,7 +678,7 @@ func _refresh_combat_state(_is_in_combat: bool = false) -> void:
 	)
 	if combat_label != null:
 		combat_label.visible = in_combat
-		combat_label.text = "In Combat — Equipment Locked"
+		combat_label.text = "Đang đánh · Khóa trang bị"
 
 	var equip_button := get_node_or_null(
 		"MarginContainer/VBoxContainer/Actions/EquipButton"
@@ -654,6 +691,7 @@ func _refresh_combat_state(_is_in_combat: bool = false) -> void:
 	) as Button
 	if unequip_button != null:
 		unequip_button.disabled = in_combat
+	_refresh_details()
 
 
 func _set_feedback(message: String) -> void:
@@ -674,8 +712,8 @@ func _format_equipment_error(error_code: String) -> String:
 	if _EQUIPMENT_ERROR_MESSAGES.has(error_code):
 		return _EQUIPMENT_ERROR_MESSAGES[error_code]
 	if error_code.is_empty():
-		return "Equipment action failed."
-	return "Equipment action failed: %s" % error_code
+		return "Không thể đổi trang bị."
+	return "Không thể đổi trang bị (%s)." % error_code
 
 
 func _get_ordered_slot_ids(equipment_snapshot: Dictionary) -> Array[String]:
