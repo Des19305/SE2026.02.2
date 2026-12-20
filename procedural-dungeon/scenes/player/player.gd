@@ -54,6 +54,7 @@ const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -1631,6 +1632,8 @@ func _process(delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_update_visual_sprite()
+	if get_movement_speed_multiplier() < 1.0:
+		queue_redraw()
 	if _fixed_tick_managed:
 		return
 	var prev_target := _locked_target
@@ -1981,6 +1984,15 @@ func _draw_lock_on_reticle() -> void:
 
 
 func _draw() -> void:
+	CombatVfxScript.draw_shadow(
+		self,
+		_visual_world_position - position + Vector2(
+			0.0,
+			float(DungeonGrid.CELL_SIZE) * 0.34 + _get_visual_bob_offset()
+		),
+		DungeonGrid.CELL_SIZE * 0.5,
+		8.0
+	)
 	if _visual_sprite == null:
 		if _sprite_sheet != null:
 			var draw_size := _sprite_region.size * 1.45
@@ -1997,6 +2009,14 @@ func _draw() -> void:
 		else:
 			var side := DungeonGrid.CELL_SIZE * 0.6
 			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if get_movement_speed_multiplier() < 1.0:
+		var phase := _anim_time * 2.8
+		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
+		draw_arc(Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+		for i in 4:
+			var angle := phase + TAU * float(i) / 4.0
+			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
+			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
 	_draw_facing_indicator()
 	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:

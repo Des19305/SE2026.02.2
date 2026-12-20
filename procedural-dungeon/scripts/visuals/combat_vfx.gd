@@ -1,0 +1,301 @@
+class_name CombatVfx
+extends Node2D
+
+const IMPACT_LIFETIME: float = 0.34
+const BURST_LIFETIME: float = 0.8
+const PORTAL_LIFETIME: float = 0.7
+const EXPLOSION_LIFETIME: float = 1.8
+const VICTORY_LIFETIME: float = 2.4
+
+const ACID_COLOR := Color("#a5e65a")
+const ENERGY_COLOR := Color("#f0c674")
+const FIRE_COLOR := Color("#ff704d")
+const DUST_COLOR := Color("#b8aa91")
+const DARK_SCORCH_COLOR := Color(0.12, 0.08, 0.07, 0.42)
+
+var effect_kind: StringName = &"impact"
+var direction: Vector2 = Vector2.RIGHT
+var effect_scale: float = 1.0
+var age: float = 0.0
+var lifetime: float = IMPACT_LIFETIME
+
+
+func _init() -> void:
+	z_index = 5
+
+
+func _ready() -> void:
+	add_to_group(&"combat_vfx")
+
+
+static func spawn(
+	parent: Node,
+	kind: StringName,
+	world_position: Vector2,
+	flight_direction: Vector2 = Vector2.RIGHT,
+	new_scale: float = 1.0
+) -> CombatVfx:
+	if parent == null or not is_instance_valid(parent):
+		return null
+	var effect := CombatVfx.new()
+	effect.effect_kind = kind
+	effect.direction = flight_direction.normalized() if not flight_direction.is_zero_approx() else Vector2.RIGHT
+	effect.effect_scale = maxf(new_scale, 0.1)
+	effect.lifetime = _lifetime_for(kind)
+	if parent is Node2D:
+		effect.position = (parent as Node2D).to_local(world_position)
+	else:
+		effect.position = world_position
+	parent.add_child(effect)
+	return effect
+
+
+static func draw_shadow(canvas: CanvasItem, center: Vector2, width: float, height: float) -> void:
+	var points := PackedVector2Array()
+	for i in 16:
+		var angle := TAU * float(i) / 16.0
+		points.append(center + Vector2(cos(angle) * width * 0.5, sin(angle) * height * 0.5))
+	canvas.draw_colored_polygon(points, Color(0.015, 0.02, 0.025, 0.48))
+
+
+static func _lifetime_for(kind: StringName) -> float:
+	match kind:
+		&"phase_portal", &"enemy_spawn", &"phase_burst":
+			return PORTAL_LIFETIME
+		&"boss_victory":
+			return VICTORY_LIFETIME
+		&"explosion":
+			return EXPLOSION_LIFETIME
+		&"slam":
+			return BURST_LIFETIME
+		&"enemy_death":
+			return BURST_LIFETIME
+		&"acid_impact", &"boss_impact":
+			return IMPACT_LIFETIME
+		_:
+			return IMPACT_LIFETIME
+
+
+func _process(delta: float) -> void:
+	age += delta
+	if age >= lifetime:
+		queue_free()
+		return
+	queue_redraw()
+
+
+func _draw() -> void:
+	var progress := clampf(age / lifetime, 0.0, 1.0)
+	match effect_kind:
+		&"explosion":
+			_draw_explosion(progress)
+		&"slam":
+			_draw_slam(progress)
+		&"phase_portal":
+			_draw_portal(progress, ENERGY_COLOR)
+		&"enemy_spawn":
+			_draw_enemy_spawn(progress)
+		&"phase_burst":
+			_draw_phase_burst(progress)
+		&"boss_victory":
+			_draw_boss_victory(progress)
+		&"enemy_death":
+			_draw_enemy_death(progress)
+		&"acid_impact":
+			_draw_acid_impact(progress)
+		&"boss_impact":
+			_draw_impact(progress, ENERGY_COLOR)
+		&"charge_impact":
+			_draw_impact(progress, FIRE_COLOR)
+		&"charge_trail":
+			_draw_charge_trail(progress)
+		_:
+			_draw_impact(progress, DUST_COLOR)
+
+
+func _draw_explosion(progress: float) -> void:
+	var fade := 1.0 - progress
+	if progress > 0.72:
+		var scorch_alpha := fade * 0.75
+		draw_circle(Vector2.ZERO, 17.0 * effect_scale, Color(DARK_SCORCH_COLOR, scorch_alpha))
+		_draw_cracks(progress, Color(FIRE_COLOR, fade * 0.65))
+	if progress < 0.16:
+		draw_circle(Vector2.ZERO, (34.0 * progress + 2.0) * effect_scale, Color(1.0, 0.92, 0.72, 0.8 * (1.0 - progress / 0.16)))
+	_draw_ring(progress, 48.0 * effect_scale, Color(FIRE_COLOR, fade * 0.9), 4.0)
+	_draw_particles(progress, FIRE_COLOR, 18, 30.0)
+	for i in 7:
+		var angle := TAU * float(i) / 7.0 + 0.3
+		var radius := (9.0 + progress * 24.0) * effect_scale
+		var smoke_pos := Vector2.from_angle(angle) * radius
+		draw_circle(smoke_pos, (3.0 + progress * 4.0) * effect_scale, Color(DUST_COLOR, fade * 0.45))
+
+
+func _draw_slam(progress: float) -> void:
+	var fade := 1.0 - progress
+	_draw_cracks(progress, Color(DUST_COLOR, fade * 0.95))
+	_draw_ring(progress, 44.0 * effect_scale, Color(ENERGY_COLOR, fade * 0.8), 3.0)
+	_draw_particles(progress, DUST_COLOR, 14, 25.0)
+
+
+func _draw_portal(progress: float, color: Color) -> void:
+	var fade := 1.0 - progress
+	var radius := (10.0 + sin(progress * PI) * 13.0) * effect_scale
+	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 28, Color(color, fade * 0.95), 2.5)
+	draw_arc(Vector2.ZERO, radius * 0.62, progress * TAU, progress * TAU + TAU, 24, Color(1.0, 0.9, 0.6, fade * 0.75), 1.5)
+	for i in 8:
+		var angle := TAU * float(i) / 8.0 + progress * 1.2
+		var point := Vector2.from_angle(angle) * radius
+		draw_line(point * 0.72, point, Color(color, fade * 0.9), 1.8)
+	_draw_particles(progress, color, 8, 17.0)
+
+
+func _draw_enemy_spawn(progress: float) -> void:
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 4)
+	match kind_index:
+		1:
+			_draw_portal(progress, Color("#d8a6ff"))
+		2:
+			var fade := 1.0 - progress
+			for i in 6:
+				var angle := TAU * float(i) / 6.0
+				var slash_dir := Vector2.from_angle(angle)
+				draw_line(
+					slash_dir * (4.0 + progress * 5.0),
+					slash_dir * (13.0 + progress * 10.0),
+					Color(ENERGY_COLOR, fade),
+					2.0
+				)
+			_draw_particles(progress, ENERGY_COLOR, 8, 18.0)
+		3:
+			_draw_acid_impact(progress)
+			for i in 4:
+				var angle := TAU * float(i) / 4.0 + progress
+				var bubble := Vector2.from_angle(angle) * (4.0 + progress * 10.0)
+				draw_circle(bubble, 2.0 * (1.0 - progress * 0.4), Color(0.82, 1.0, 0.5, 1.0 - progress))
+		4:
+			_draw_ring(progress, 29.0, Color(FIRE_COLOR, 1.0 - progress), 3.0)
+			_draw_particles(progress, FIRE_COLOR, 10, 19.0)
+		_:
+			_draw_portal(progress, DUST_COLOR)
+
+
+func _draw_phase_burst(progress: float) -> void:
+	var fade := 1.0 - progress
+	_draw_ring(progress, 58.0 * effect_scale, Color(ENERGY_COLOR, fade), 4.0)
+	_draw_ring(progress, 35.0 * effect_scale, Color(FIRE_COLOR, fade * 0.8), 2.0)
+	_draw_particles(progress, ENERGY_COLOR, 20, 33.0)
+
+
+func _draw_boss_victory(progress: float) -> void:
+	var fade := 1.0 - progress
+	for ring in 3:
+		var stagger := fposmod(progress - float(ring) * 0.12, 1.0)
+		_draw_ring(stagger, (52.0 + float(ring) * 13.0) * effect_scale,
+			Color(ENERGY_COLOR if ring == 0 else FIRE_COLOR, fade * (1.0 - float(ring) * 0.16)), 3.2)
+	_draw_cracks(minf(progress * 1.8, 1.0), Color(ENERGY_COLOR, fade * 0.65))
+	_draw_particles(progress, ENERGY_COLOR, 24, 46.0)
+	for i in 10:
+		var angle := TAU * float(i) / 10.0 - progress * 0.35
+		var direction := Vector2.from_angle(angle)
+		var start := direction * (8.0 + progress * 16.0)
+		var end := direction * (22.0 + progress * 36.0)
+		draw_line(start, end, Color(1.0, 0.92, 0.58, fade * 0.8), 2.2 * effect_scale)
+	if progress < 0.12:
+		draw_circle(Vector2.ZERO, 42.0 * progress * effect_scale, Color(1.0, 0.96, 0.78, (1.0 - progress / 0.12) * 0.8))
+
+
+func _draw_enemy_death(progress: float) -> void:
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 4)
+	var fade := 1.0 - progress
+	match kind_index:
+		1:
+			_draw_particles(progress, Color("#d8a6ff"), 12, 21.0)
+			for i in 4:
+				var angle := TAU * float(i) / 4.0 + progress
+				var start := Vector2.from_angle(angle) * 4.0
+				draw_line(start, start + Vector2.from_angle(angle + 0.7) * (9.0 + progress * 12.0),
+					Color("#e9b9ff", fade), 2.0)
+		2:
+			for i in 5:
+				var direction := Vector2.from_angle(TAU * float(i) / 5.0)
+				draw_line(direction * 2.0, direction * (8.0 + progress * 16.0),
+					Color(ENERGY_COLOR, fade), 2.0)
+			_draw_particles(progress, ENERGY_COLOR, 8, 24.0)
+		3:
+			_draw_acid_impact(progress)
+		4:
+			_draw_explosion(progress)
+		_:
+			_draw_particles(progress, DUST_COLOR, 9, 18.0)
+
+
+func _draw_acid_impact(progress: float) -> void:
+	var fade := 1.0 - progress
+	var radius := (3.0 + progress * 14.0) * effect_scale
+	var perpendicular := Vector2(-direction.y, direction.x)
+	var points := PackedVector2Array()
+	for i in 12:
+		var angle := TAU * float(i) / 12.0
+		var wobble := 0.72 + 0.28 * sin(float(i) * 2.7 + 0.8)
+		points.append(Vector2.from_angle(angle) * radius * wobble)
+	draw_colored_polygon(points, Color(ACID_COLOR, fade * 0.8))
+	draw_line(-direction * radius * 0.45, direction * radius * 0.9,
+		Color(0.9, 1.0, 0.58, fade), 2.0 * effect_scale)
+	draw_line(direction * radius * 0.35 - perpendicular * 4.0,
+		direction * radius * 0.65 + perpendicular * 4.0,
+		Color(ACID_COLOR, fade * 0.9), 1.3 * effect_scale)
+	_draw_particles(progress, ACID_COLOR, 9, 20.0)
+
+
+func _draw_impact(progress: float, color: Color) -> void:
+	var fade := 1.0 - progress
+	var perpendicular := Vector2(-direction.y, direction.x)
+	_draw_ring(progress, 24.0 * effect_scale, Color(color, fade * 0.9), 2.5)
+	_draw_particles(progress, color, 8, 19.0)
+	draw_line(-direction * 4.0, direction * (13.0 + progress * 5.0) * effect_scale,
+		Color(1.0, 0.98, 0.78, fade), 2.8 * effect_scale)
+	for side in [-1.0, 1.0]:
+		draw_line(direction * 3.0, direction * 7.0 + perpendicular * side * 6.0,
+			Color(color, fade), 1.6 * effect_scale)
+	for i in 4:
+		var angle := TAU * float(i) / 4.0 + 0.4
+		var ray_dir := Vector2.from_angle(angle)
+		draw_line(ray_dir * (3.0 + progress * 5.0), ray_dir * (9.0 + progress * 10.0) * effect_scale, Color(1.0, 0.95, 0.76, fade), 2.0)
+
+
+func _draw_charge_trail(progress: float) -> void:
+	var fade := 1.0 - progress
+	var perpendicular := Vector2(-direction.y, direction.x)
+	for i in 4:
+		var offset := -direction * (float(i) * 5.0 + progress * 10.0) * effect_scale
+		var spread := perpendicular * (float(i) - 1.5) * 3.0 * effect_scale
+		draw_line(offset + spread, offset + spread - direction * 11.0 * effect_scale, Color(ENERGY_COLOR, fade * 0.62), 2.0)
+
+
+func _draw_cracks(progress: float, color: Color) -> void:
+	var max_length := 31.0 * progress * effect_scale
+	for i in 8:
+		var angle := TAU * float(i) / 8.0 + 0.17
+		var ray := Vector2.from_angle(angle)
+		var bend := Vector2(-ray.y, ray.x) * (4.0 if i % 2 == 0 else -4.0) * effect_scale
+		var start := ray * 3.0 * effect_scale
+		var joint := ray * max_length * 0.55 + bend
+		var end := ray * max_length
+		draw_line(start, joint, color, 2.0)
+		draw_line(joint, end, color, 1.5)
+		if i % 2 == 0:
+			draw_line(joint, joint + bend * 0.8 + ray * 4.0 * effect_scale, color, 1.0)
+
+
+func _draw_ring(progress: float, max_radius: float, color: Color, width: float) -> void:
+	draw_arc(Vector2.ZERO, max_radius * progress, 0.0, TAU, 36, color, width * effect_scale, true)
+
+
+func _draw_particles(progress: float, color: Color, count: int, speed: float) -> void:
+	var fade := 1.0 - progress
+	for i in count:
+		var angle := TAU * float(i) / float(count) + float(i % 3) * 0.19
+		var distance := (4.0 + speed * progress * (0.65 + float(i % 4) * 0.12)) * effect_scale
+		var point := Vector2.from_angle(angle) * distance
+		var size := (1.4 + float(i % 3) * 0.7) * effect_scale
+		draw_circle(point, size, Color(color, fade * 0.9))

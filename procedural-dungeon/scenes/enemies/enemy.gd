@@ -7,6 +7,7 @@ const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const HealthBarScript := preload("res://scripts/visuals/enemy_health_bar.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
@@ -51,6 +52,9 @@ const VISUAL_BOB_FREQUENCY: float = 10.0
 ## Hit feedback is visual only: the knockback moves the sprite, never the cell.
 const HIT_KNOCKBACK_PX: float = 4.0
 const HIT_KNOCKBACK_DURATION: float = 0.15
+const HIT_STUN_DURATION: float = 0.1
+const HIT_STUN_IMMUNITY_DURATION: float = 0.25
+const LOW_HEALTH_TINT_THRESHOLD: float = 0.25
 const HEALTH_BAR_WIDTH_PX: float = 22.0
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
@@ -60,6 +64,7 @@ const TELEGRAPH_COLOR := Color("#bf616a")
 const STUN_COLOR := Color("#ebcb8b")
 const STUNNED_BODY_COLOR := Color("#7b6a6d")
 const EXPLOSION_AREA_COLOR := Color("#d8a6ff")
+const DUST_COLOR := Color("#b8aa91")
 const TELEGRAPH_MAX_CELLS: int = 12
 const STUN_STAR_COUNT: int = 3
 const STUN_STAR_SPIN_SPEED: float = 6.0
@@ -129,6 +134,8 @@ var _hit_flash_timer: float = 0.0
 var _hit_flash_material: ShaderMaterial = null
 var _hit_knockback_timer: float = 0.0
 var _hit_knockback_dir: Vector2 = Vector2.ZERO
+var _hit_stun_timer: float = 0.0
+var _hit_stun_immunity_timer: float = 0.0
 var _exploded: bool = false
 
 
@@ -159,9 +166,15 @@ func _update_visual_sprite() -> void:
 	var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
 	var mod := Color.WHITE
 	if _state == State.WARNING and _exploder_warning_flash_visible:
-		mod = Color(1.6, 0.7, 1.6, 1.0)
+		mod = Color(2.0, 1.0, 0.55, 1.0)
 	elif _state == State.TELEGRAPH:
-		mod = Color(1.4, 0.75, 0.55, 1.0)
+		mod = Color(1.7, 0.9, 0.6, 1.0)
+	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
+		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
+		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
+	if _archetype == Archetype.EXPLODER and _state == State.WARNING:
+		var swelling := 1.0 + 0.16 * (1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION)
+		scale_factor *= swelling
 	_visual_sprite.region_enabled = true
 	_visual_sprite.region_rect = region
 	_visual_sprite.flip_h = _facing_left
@@ -215,6 +228,8 @@ func setup(
 	_pool_damage_multiplier = 1.0
 	_room_locked = false
 	_rusher_charge_blocked = false
+	_hit_stun_timer = 0.0
+	_hit_stun_immunity_timer = 0.0
 	_room_player_present = false
 	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
@@ -283,6 +298,10 @@ func get_cell() -> Vector2i:
 
 func get_state() -> State:
 	return _state
+
+
+func get_archetype() -> Archetype:
+	return _archetype
 
 
 func is_aggro() -> bool:
@@ -388,6 +407,14 @@ func is_health_bar_visible() -> bool:
 ## Applies damage to the enemy, clamping HP at 0 and emitting died once on defeat.
 ## Returns {"ok": bool, "hp": int, "defeated": bool, "error": String}.
 func take_damage(amount: int, source: Node = null) -> Dictionary:
+	return _apply_damage(amount, source, true)
+
+
+func take_damage_over_time(amount: int, source: Node = null) -> Dictionary:
+	return _apply_damage(amount, source, false)
+
+
+func _apply_damage(amount: int, source: Node, can_stun: bool) -> Dictionary:
 	if not _initialized:
 		return {
 			"ok": false,
@@ -423,6 +450,8 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		_enter_aggro()
 	if _current_hp > 0:
 		_start_hit_feedback(source)
+		if can_stun:
+			_start_hit_stun(source)
 	queue_redraw()
 
 	return {
@@ -456,7 +485,10 @@ func _start_hit_feedback(source: Node) -> void:
 		else:
 			away = position - source_2d.position
 	if away.length() < 0.5:
-		away = -Vector2(facing_direction)
+		if source != null and is_instance_valid(source) and source.has_method("get_flight_direction"):
+			away = Vector2(source.get_flight_direction())
+		else:
+			away = -Vector2(facing_direction)
 	_hit_knockback_dir = away.normalized()
 
 
@@ -473,6 +505,31 @@ func advance_hit_feedback(delta: float) -> void:
 
 func is_hit_flashing() -> bool:
 	return _hit_flash_timer > 0.0
+
+
+func is_hit_stunned() -> bool:
+	return _hit_stun_timer > 0.0
+
+
+func _can_be_hit_stunned() -> bool:
+	return true
+
+
+func _start_hit_stun(source: Node) -> void:
+	if not _can_be_hit_stunned() or _hit_stun_immunity_timer > 0.0:
+		return
+	if source != null and is_instance_valid(source) and source.is_in_group(PoisonPoolScript.GROUP_NAME):
+		return
+	_hit_stun_timer = HIT_STUN_DURATION
+	_hit_stun_immunity_timer = HIT_STUN_IMMUNITY_DURATION
+	if _state == State.TELEGRAPH or _state == State.CHARGING or _state == State.WARNING:
+		_state = State.AGGRO
+		_rusher_telegraph_timer = 0.0
+		_rusher_charge_direction = Vector2i.ZERO
+		_rusher_overlapping = false
+		_exploder_warning_timer = 0.0
+		_exploder_warning_flash_timer = 0.0
+	queue_redraw()
 
 
 ## Current knockback of the sprite in pixels (zero when not recently hit).
@@ -594,6 +651,13 @@ func step_ai(
 ) -> void:
 	if not is_alive():
 		return
+
+	_hit_stun_immunity_timer = maxf(_hit_stun_immunity_timer - delta, 0.0)
+	if _hit_stun_timer > 0.0:
+		_hit_stun_timer = maxf(_hit_stun_timer - delta, 0.0)
+		queue_redraw()
+		if _hit_stun_timer > 0.0:
+			return
 
 	_move_cooldown = maxf(_move_cooldown - delta, 0.0)
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
@@ -847,6 +911,7 @@ func _step_rusher(
 			var from_visual_world := _get_rendered_movement_world_position()
 			position = grid.cell_center(cell)
 			_start_visual_move(from_visual_world, position, 0.05)
+			CombatVfxScript.spawn(get_parent(), &"charge_trail", position, Vector2(_rusher_charge_direction), 0.8)
 			_move_cooldown = 0.05
 			queue_redraw()
 			moved.emit(old_cell, cell)
@@ -1139,6 +1204,8 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 ## settles back along its charge line onto the nearest free cell so that no two
 ## entities stay stacked.
 func _end_rusher_charge(occ_checker: Callable) -> void:
+	if _rusher_charge_blocked:
+		CombatVfxScript.spawn(get_parent(), &"charge_impact", global_position, Vector2(_rusher_charge_direction), 0.8)
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
@@ -1196,29 +1263,21 @@ func _draw_rusher_telegraph() -> void:
 	if path.is_empty():
 		return
 	var progress: float = 1.0 - _rusher_telegraph_timer / RUSHER_TELEGRAPH_DURATION
-	var alpha: float = lerpf(0.25, 0.7, progress)
+	var alpha: float = lerpf(0.35, 0.9, progress)
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	var direction := Vector2(_rusher_charge_direction)
 	var perpendicular := Vector2(-direction.y, direction.x)
-	var lane_color := Color(TELEGRAPH_COLOR, alpha * 0.4)
+	var line_color := Color(1.0, 0.82, 0.56, alpha)
+	var wind_phase := fposmod(_rusher_telegraph_timer * 22.0, cell_size)
 	for path_cell in path:
-		var center: Vector2 = Vector2(path_cell - cell) * cell_size
-		draw_rect(
-			Rect2(center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size),
-			lane_color
-		)
-	var line_color := Color(TELEGRAPH_COLOR, alpha)
-	var tip: Vector2 = Vector2(path[path.size() - 1] - cell) * cell_size
-	draw_line(direction * (cell_size * 0.5), tip, line_color, 3.0)
-	var head_size: float = cell_size * 0.35
-	draw_colored_polygon(
-		PackedVector2Array([
-			tip + direction * (head_size * 0.5),
-			tip - direction * head_size + perpendicular * head_size * 0.7,
-			tip - direction * head_size - perpendicular * head_size * 0.7,
-		]),
-		line_color
-	)
+		var center := Vector2(path_cell - cell) * cell_size
+		draw_arc(center, cell_size * 0.34, 0.0, TAU, 16, Color(line_color, alpha * 0.7), 1.5)
+		for streak in 2:
+			var start := center + direction * (wind_phase - cell_size * 0.5 + float(streak) * cell_size * 0.5)
+			draw_line(start - perpendicular * 4.0, start + perpendicular * 4.0, Color(line_color, alpha * 0.75), 1.2)
+	draw_arc(Vector2.ZERO, cell_size * 0.48, PI, TAU, 18, Color(line_color, alpha), 2.0)
+	draw_line(-direction * 4.0 - perpendicular * 4.0, -direction * 15.0 - perpendicular * 8.0, Color(DUST_COLOR, alpha * 0.8), 2.0)
+	draw_line(-direction * 3.0 + perpendicular * 4.0, -direction * 13.0 + perpendicular * 8.0, Color(DUST_COLOR, alpha * 0.65), 1.5)
 
 
 func _draw_stun_effect(side: float) -> void:
@@ -1233,14 +1292,19 @@ func _draw_stun_effect(side: float) -> void:
 
 func _draw_explosion_warning() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
-	var area := Rect2(Vector2.ONE * (-cell_size * 1.5), Vector2.ONE * (cell_size * 3.0))
 	var progress: float = 1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION
-	var fill_alpha: float = lerpf(0.12, 0.35, progress)
+	var color := Color(1.0, 0.35, 0.18, 0.9 if _exploder_warning_flash_visible else 0.55)
 	if _exploder_warning_flash_visible:
-		fill_alpha += 0.15
-	draw_rect(area, Color(EXPLOSION_AREA_COLOR, fill_alpha))
-	draw_rect(area, Color(EXPLOSION_AREA_COLOR, 0.9), false, 2.0)
-	draw_arc(Vector2.ZERO, cell_size * 1.5 * progress, 0.0, TAU, 32, Color(EXPLOSION_AREA_COLOR, 0.8), 2.0)
+		color = Color(1.0, 0.8, 0.35, 1.0)
+	draw_arc(Vector2.ZERO, cell_size * 1.5 * progress, 0.0, TAU, 32, Color(color, 0.75), 2.5)
+	draw_arc(Vector2.ZERO, cell_size * 0.5 + cell_size * progress, 0.0, TAU, 28,
+		Color(1.0, 0.42, 0.2, 0.8), 1.5)
+	for i in 8:
+		var angle := TAU * float(i) / 8.0 + progress * 0.35
+		var direction := Vector2.from_angle(angle)
+		var start := direction * cell_size * 0.65
+		var end := direction * cell_size * (0.82 + 0.12 * sin(progress * PI))
+		draw_line(start, end, Color(1.0, 0.55, 0.2, 0.7), 1.5)
 func _get_archetype_frames() -> Array[Rect2]:
 	var moving := _state == State.AGGRO or _state == State.CHARGING
 	match _archetype:
@@ -1277,6 +1341,11 @@ func _draw_health_bar(bottom_center: Vector2, bar_width: float) -> void:
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
+	var shadow_center := _visual_world_position - position + Vector2(
+		0.0,
+		float(DungeonGrid.CELL_SIZE) * 0.34 + _get_visual_bob_offset()
+	)
+	CombatVfxScript.draw_shadow(self, shadow_center, DungeonGrid.CELL_SIZE * 0.46, 7.0)
 	if _sprite_sheet == null:
 		_sprite_sheet = Atlas.get_texture()
 	if _state == State.TELEGRAPH:
