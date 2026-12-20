@@ -30,7 +30,7 @@ The JSON report groups results under `sizes` for a single generator. With `--gen
 
 ## Presets
 
-The small room-grid preset uses `Main.DEFAULT_RUN_CONFIG`. The other room-grid presets change the slot grid and room-count limits. All three use seeded room shapes inside 9 or 11 × 7 or 9 bounds (13 × 9 for the boss room; rooms in its column or row share its width or height), walled corridors 2 tiles long and 3 tiles wide, and a minimum boss distance of 3 room steps. Each sample generates three floors using `SeedUtils.floor_seed()` and `RunManager.floor_config()`.
+The small room-grid preset uses `Main.DEFAULT_RUN_CONFIG`. The other room-grid presets change the slot grid and room-count limits. All three use seeded room shapes inside 9 or 11 × 7 or 9 bounds (13 × 9 for the boss room, with rooms in its column or row sharing its width or height), walled corridors 2 tiles long and 3 tiles wide, a minimum boss distance of 3 room steps and `shop_rooms: true`. Each sample generates three floors using `SeedUtils.floor_seed()` and `RunManager.floor_config()`. Shop type assignment, stock generation and scene setup occur outside the timed generator calls.
 
 | Room-grid size | Slot grid | Tiles per floor | Floor 1 rooms | Floor 2 rooms | Floor 3 rooms |
 |---|---:|---:|---:|---:|---:|
@@ -63,7 +63,7 @@ Each preset uses `start + i` as the input seed for sample `i`. The retry budget 
 
 ## Results
 
-Measured on 2026-12-20 with Godot 4.7.2-stable (official, `ed1daf0bf`), headless with the Dummy audio driver, on Windows, Intel Core i5-11400H @ 2.70 GHz (12 logical cores). Each preset used seeds 1–1000. Both generators reported version `1`.
+Measured on 2026-12-21 with Godot 4.7.2-stable (official, `ed1daf0bf`), headless with the Dummy audio driver, on Windows, Intel Core i5-11400H @ 2.70 GHz (12 logical cores). Each preset used seeds 1–1000. Both generators reported version `1`.
 
 ```powershell
 godot --headless --audio-driver Dummy --path procedural-dungeon -s res://tests/benchmark_dungeon_generation.gd '--' '--generator=all' '--seeds=1000' '--out=user://benchmark.json'
@@ -73,21 +73,21 @@ godot --headless --audio-driver Dummy --path procedural-dungeon -s res://tests/b
 
 | Size | Map bounds (tiles/floor) | Floors/sample | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Max est. grid KB/floor |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Small | 67–75 × 55–63 | 3 | 6.037 | 6.954 | 11.587 | 3262 | 262 | 0 | 1000 | 1000 | 0 | 100.00% | 169.482 | 184.496 | 4.614 |
-| Medium | 93–105 × 77–89 | 3 | 8.130 | 9.508 | 15.592 | 3025 | 25 | 0 | 1000 | 1000 | 0 | 100.00% | 283.794 | 309.277 | 9.126 |
-| Large | 132–150 × 110–128 | 3 | 18.093 | 20.790 | 37.145 | 3000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 598.196 | 648.348 | 18.750 |
+| Small | 67–75 × 55–63 | 3 | 5.733 | 6.340 | 11.110 | 3262 | 262 | 0 | 1000 | 1000 | 0 | 100.00% | 169.545 | 184.559 | 4.614 |
+| Medium | 93–105 × 77–89 | 3 | 7.745 | 8.633 | 14.888 | 3025 | 25 | 0 | 1000 | 1000 | 0 | 100.00% | 283.856 | 309.340 | 9.126 |
+| Large | 132–150 × 110–128 | 3 | 17.309 | 19.679 | 25.423 | 3000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 598.259 | 648.410 | 18.750 |
 
 ### BSP generator
 
 | Size | Map bounds (tiles/floor) | Floors/sample | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Max est. grid KB/floor |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Small | 30×30 | 1 | 0.462 | 0.644 | 1.007 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 28.852 | 29.316 | 0.879 |
-| Medium | 50×50 | 1 | 1.282 | 1.601 | 2.175 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 71.001 | 72.395 | 2.441 |
-| Large | 100×100 | 1 | 4.454 | 5.109 | 7.784 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 264.722 | 264.848 | 9.766 |
+| Small | 30×30 | 1 | 0.431 | 0.517 | 0.794 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 28.852 | 29.316 | 0.879 |
+| Medium | 50×50 | 1 | 1.267 | 1.509 | 2.607 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 71.001 | 72.395 | 2.441 |
+| Large | 100×100 | 1 | 4.315 | 4.688 | 9.071 | 1000 | 0 | 0 | 1000 | 1000 | 0 | 100.00% | 264.722 | 264.848 | 9.766 |
 
 ### Observations
 
 - Every preset generated and validated all 1000 seeds. The room-grid presets generated 3,000 floors each.
-- The small room-grid preset used 262 retries across 3,000 floors. Its 6.037 ms mean and 6.954 ms P95 are totals for all three floors of a run.
+- The small room-grid preset used 262 retries across 3,000 floors. Its 5.733 ms mean and 6.340 ms P95 are totals for all three floors of a run.
 - The measured memory delta includes Godot's tile arrays, room dictionaries, and doors. The grid estimate assumes a single byte per tile.
 - CI runs 200 seeds per preset on `ubuntu-24.04` and uploads the `dungeon-generation-benchmark` artifact.

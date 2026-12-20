@@ -269,20 +269,20 @@ The same seed, equivalent generation configuration, and same generation algorith
 The run record keeps the effective config for the selected layout. Floor 1 uses the run seed, and later floors use `SeedUtils.floor_seed(run_seed, floor_number)`.
 
 ### 6.2. Replay
-Replay generates a fresh run from the original seed and effective generation configuration. It injects held movement and attack presses at 60 Hz. Recorded chest actions run before the input of their assigned tick.
+Replay generates a fresh run from the original seed and effective generation configuration. It injects held movement and attack presses at 60 Hz. Recorded chest, shop and inventory actions run before the input of their assigned tick.
 
 The replay process consists of:
 
 1. Retaining the seed used by the original run.
 2. Retaining the exact generation configuration and its `generation_version`.
-3. Retaining `tick_rate`, `tick_count`, `inputs_by_tick`, and any chest `actions` in the completed run record.
+3. Retaining `tick_rate`, `tick_count`, `inputs_by_tick`, and any recorded `actions` in the completed run record.
 4. Validating the record against the generator selected by its saved config.
 5. Generating and validating the dungeon before starting the new run.
-6. Applying the saved inputs and chest actions on their recorded ticks.
+6. Applying the saved inputs and actions on their recorded ticks.
 
 The project must make the current run's seed available for inspection and debugging. The seed and complete effective generation configuration must be retained for as long as they are needed to support replay.
 
-Player health, inventory and encounters start in their new-run state. Chest actions cover `take`, `offer` and `take_all`.
+Player health, inventory and encounters start in their new-run state. Chest actions cover `take`, `offer` and `take_all`. A successful shop purchase records `{"type":"buy","shop":room_index,"index":n}` on the next tick, with a stable index from 0 to 3. Replay uses the same purchase function after reconstructing stock and coins, without opening a modal. Failed purchases are never recorded.
 
 ### 6.3. Configuration and Compatibility
 
@@ -295,6 +295,8 @@ For the MVP, reproducibility is guaranteed only when the seed, generation config
 Generated layouts expose `generator_version`. A saved run stores the corresponding integer as `generation_version`. `validate_replay_record()` compares it to the current version of the generator selected by `record["config"]` and reports both versions when they differ. A version bump marks a change that can alter the layout for an existing seed and config. The room-grid defaults added new values to the saved config, so shared-wall records retain their geometry and version `1`.
 
 The optional boolean `variable_room_shapes` follows the same compatibility rule. New room-grid runs save it as true. Missing or false keeps the original room, placement and combat rules, so generator version 1 and gameplay version 11 remain valid for existing records. The dimension and shape RNG is separate from the room-graph RNG.
+
+The optional boolean `shop_rooms` defaults to true for new room-grid runs. Missing or false preserves the original room types, drop rolls, manual pickup rules and explicit hotbar assignments. Existing version 11 records without the flag retain the same gameplay, so `GAMEPLAY_VERSION` remains 11 and the room-grid generator stays at version 1. Shop assignment, stock and enemy drops use independent seed streams.
 
 ### 6.4. Random Number Generation and Retry Behavior
 
@@ -797,14 +799,33 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each. Variable shapes scale the roll by usable floor area and exclude unsafe spawn cells near the player, traps or door approaches. Main uses `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies; START/TREASURE/BOSS rooms stay peaceful or exclude waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
+| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each. Variable shapes scale the roll by usable floor area and exclude unsafe spawn cells near the player, traps or door approaches. Main uses `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies. START, TREASURE, BOSS and SHOP exclude normal waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `player_cell_changed(cell)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
 
 `RoomController.hold_room_clear()` and `release_room_clear()` control whether an empty combat room can clear. `setup()` and `unlock_all_rooms()` drop these holds.
 
-Treasure rooms get no enemies. In room-grid runs the camera follows the player. The renderer keeps visited rooms, their walls and explored passages free of mist for the rest of the floor, independently of the camera's view bounds.
+Treasure and shop rooms get no enemies or door locks. In room-grid runs the camera follows the player. The renderer keeps visited rooms, their walls and explored passages free of mist for the rest of the floor, independently of the camera's view bounds.
+
+### 7.10. Shop and coin economy (Issue #132)
+
+- `ShopCatalog.roll(floor_seed, room_index, floor_number)` returns four entries with ID, Vietnamese name, description, price, icon and stock. Equipment uses the existing `EquipmentRewards` definitions, and combat offers refer to `TreasureChoice` IDs. The four entries are a healing potion, a seeded choice of explosive or speed flask, equipment and one combat offer. Each potion entry has stock two and the equipment and combat offer have stock one. Each successive floor adds three coins to each price.
+- `ShopMerchant` holds the floor's stock and interaction cell, marked solid in `DungeonGrid`. The merchant is revealed on entry to the shop room. `Main.apply_shop_action()` checks the room and adjacency and invokes `ShopMerchant.buy()` for both live play and replay.
+- `RoomRewardManager.spend_coins(amount, grant)` checks available coins and calls an optional synchronous grant before debiting and emitting `coins_changed`. Reentrant spends are guarded. The grant uses atomic Inventory addition or `TreasureChoice.apply_offer()`. A refused grant leaves stock, inventory, HP and coins unchanged. Successful potion/equipment purchases increment `items_collected` in both play and replay.
+- `ShopUI` inherits the pixel theme and pauses the tree like the chest modal, with mouse buttons, keys 1–4 and Esc/F. Main blocks other modals, hotbar usage and mouse camera look while shopping. New floors rebuild stock from the floor seed and keep the coin balance via the reward manager.
+- Shop-enabled runs give eligible enemy deaths a separate floor-seeded event stream for a 60% coin roll and a mutually exclusive 8% heart / 6% potion roll. Self-detonating Exploders and summoned boss minions skip this stream. Crates retain the 15% healing potion roll and original coin/heart loot. On a healing potion miss, a separate floor-seeded crate stream gives a 6% marginal chance for each of the two new flasks, mutually exclusive. Room-clear rewards retain the original 1–3 coins and healing/equipment rolls. Intermediate bosses drop ten additional coins.
+- Room clears queue their room index in `RoomRewardManager`. At the end of a fixed tick, if the player is alive, the manager removes all coins in those rooms, updates the balance and emits a single pickup signal. A 0.3-second visual tween follows the player and cannot alter gameplay state. Healing and equipment still use cell-entry pickups. See the [measured economy](dungeon-generation.md#shop-economy-issue-132).
+
+### 7.11. Consumable flasks and hotbar
+
+- `HudIcons.item_icon()`, `item_info()` and `tooltip()` are the single source for item pictures, short names and effect text. Hotbar, inventory, chest and shop all use them; `ItemSlotButton` draws the shared square slot (picture, quantity, key and timer). New items need an entry there.
+- `ItemData.consumable_effect()` validates the single effect dictionary for both inventory use and hotbar assignment. The registered effects are `heal`, `explosion` (damage, range and radius) and `speed_boost` (multiplier and tick duration). All three items stack in groups of three.
+- The existing `use`, `hotbar_use`, `queue_use` and `flush_uses` actions carry consumable requests. Inventory-paused speed and healing uses consume a unit and enter the existing deferred queue. Explosive flasks require active play, so a deferred throw is refused before consumption.
+- An accepted explosive flask request is queued on Player until the next unfrozen fixed tick. Player creates a grid-aware Projectile using the aim resolved in that tick, including the recorded free-aim vector. The projectile travels at the usual 15 cells/sec, expires at six cells or detonates on contact with a target or solid. A blocking tile keeps the blast center on its near side.
+- Main snapshots damageable targets and crates in a 1.5-cell radius, checks grid line of sight (including diagonal corners and projectile room boundaries), then applies 30 damage through CombatManager in cell order (y, x, candidate order for overlaps). Visible crates break in the same explosion. The owner is excluded, and the visual explosion, impact sound and shake reuse the combat feedback system.
+- Speed boost multiplies the existing minimum slow factor by 1.4. The 480-tick countdown advances once per fixed tick, including hitstop, and a fresh use restarts it. The boost and pending throws clear on floor setup and run reset. Pause freezes the countdown.
+- With `shop_rooms` enabled, successful potion pickups, chest grants and shop purchases assign an unassigned consumable to the first empty hotbar slot. This deterministic assignment is reconstructed during replay without recording `hotbar_assign`. Manual assignments retain their recorded actions. During play, the mouse button over a hotbar slot uses the item and suppresses held attack until release. In Inventory, a click selects the slot for assignment.
 
 ## 8. Dungeon Validity and Testing Strategy
 

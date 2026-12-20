@@ -236,12 +236,13 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `corridor_length` | 2 | optional, 0..12; 0 / missing = shared walls |
 | `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
 | `variable_room_shapes` | true | optional boolean, missing = false. When true, requires `room_width: 13`, `room_height: 9` and effective corridor width at most 3 |
+| `shop_rooms` | true | optional boolean, missing = false. Enables shop assignment and coin economy. |
 | `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
 
 The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 67–75 tiles wide and 55–63 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid stays at `GENERATOR_VERSION = 1` and RunManager stays at `GAMEPLAY_VERSION = 11`. The new key is saved in new records, and missing or false retains the previous geometry, RNG sequences, object placement, spawn rules and reward drops. The existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
+Room-grid stays at `GENERATOR_VERSION = 1` and RunManager stays at `GAMEPLAY_VERSION = 11`. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement, spawn rules and reward drops. Existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
@@ -253,6 +254,7 @@ doors also have `room`, the room whose wall they are in), `corridors`
 (`[{rect, horizontal, rooms: [a, b], door_cells}]`, empty without corridors),
 `room_neighbors`, `room_distance`, `start_room`, `boss_room`. Variable-shape
 results also include `room_shapes` (an array of shape names in room order).
+Shop-enabled results include `shop_rooms: true` for room type assignment.
 The shape's precise orientation and cuts are represented by `tiles`.
 `rooms` retains each bounding rectangle for room lookup, doors, and camera.
 
@@ -266,19 +268,23 @@ open central lanes, shape metadata and the 13 × 9 boss rectangle.
 ### Room logic on top of the layout (`scripts/rooms/`)
 
 - `room_types.gd` — `assign_room_types(dungeon, rng)` returns START / COMBAT /
-  TREASURE / BOSS per room, for both layouts. Uses its own RNG stream
+  TREASURE / BOSS / SHOP per room, with SHOP appended to preserve enum values. Uses its own RNG stream
   `room_rng(seed)` = `seed + 7_919_000`, so it never changes layouts or spawns.
-  Treasure prefers dead ends off the start-to-boss path.
+  Treasure prefers dead ends off the start-to-boss path. After treasure selection,
+  the separate shop RNG chooses one remaining COMBAT room when at least three
+  combat candidates exist. It prefers rooms off the start-to-boss path, then
+  dead ends, leaving at least two combat rooms. With the default room counts
+  every floor has one shop. The original treasure pick stays the same.
 - `room_controller.gd` — runtime state UNVISITED -> IN_COMBAT -> CLEARED.
   Entering a combat or boss room with living enemies locks its doors through the
   `DungeonGrid` lock overlay (`set_cell_locked`); generator tiles never change.
-  The last enemy dying unlocks them. Start, treasure and empty rooms are cleared
+  The last enemy dying unlocks them. Start, treasure, shop and empty rooms are cleared
   on entry and never lock. BSP layouts get doors from `find_doors()`. A
   corridor door only locks with its own room (`door.room`), so a fight closes
   the near end of each corridor. `rooms_of_passage(cell)` names the two rooms of
   a door or corridor cell (camera doorway view); the minimap draws the corridors
   next to visited rooms.
-- `room_decor.gd` — visual-only skull and bomb decorations. Own RNG stream
+- `room_decor.gd` — visual-only skull and bomb decorations, and shop display flasks. Own RNG stream
   `seed + 3_571_000`. Variable shapes use floor cells, including the new wall
   edges, and avoid the centre props and door approaches.
 - `room_obstacles.gd` — variable shapes use compact pillar patterns (up to two
@@ -292,6 +298,8 @@ open central lanes, shape metadata and the 13 × 9 boss rectangle.
   117, rounding and clamping to 2–4. Both waves and boss minions exclude traps,
   immediate door approaches and cells within two tiles of the player
   (Chebyshev distance). Movement and charges continue using `DungeonGrid.is_walkable()`.
+  The shop has no crates, pillars or traps. The merchant uses a walkable cell
+  near the centre, marked solid at runtime, with surrounding decorative wares.
   Start, ladder, treasure chest and stairs use reserved floor cells. Loot
   placement uses walkable cells and a same-room fallback for shaped-room drops.
 
@@ -302,6 +310,81 @@ floor, follows the player in rooms and passages, and shows the whole floor
 while Tab is held. For shaped rooms its zoom fits the room dimensions plus a
 one-tile margin; the floor overview keeps wide maps clear of the HUD. Translucent, slowly drifting mist fades over 0.3 seconds when entering a new room. Visited rooms and their walls stay entirely clear in both views, as do passages the player has entered or that connect two visited rooms. Unvisited room contents and inactive enemies stay hidden. Exploration resets on a new floor, new run or replay. The mist is a visual-only shader overlay, and Reduce Shake freezes its drift.
 
+### Shop economy (Issue #132)
+
+With `shop_rooms: true`, each player-killed regular enemy has a 60% chance of
+dropping coins. Crawlers and Spitters drop one coin, while Rushers, Poison Slimes
+and Exploders drop one or two. Each eligible death also rolls a small heart
+(8%, 15 HP) or healing potion (6%), with at most one healing drop. Deaths use a
+separate floor-seeded RNG stream indexed by eligible death events.
+Self-detonating Exploders and boss-summoned minions skip enemy loot.
+
+Every cleared combat room drops 1–3 coins and retains the seeded healing and
+equipment rolls. Crates retain their 15% healing potion roll and 45%
+coin / 15% heart roll. On a healing potion miss, a separate crate-indexed RNG
+stream rolls from 0 to 84, giving each new flask a marginal 6% chance.
+At most one healing, explosive or speed flask can drop per crate. Every boss
+drops a healing potion, and nonfinal bosses drop ten
+coins. On the clear tick, all remaining coins in the cleared room are credited
+if the player is alive, including coins from the room reward and boss.
+The coins fly to the player over 0.3 seconds as a visual effect. Hearts, potions
+and equipment are collected by walking onto their cells. Missing or false
+`shop_rooms` retains the original 20% enemy and 35% crate potion rolls,
+room rewards and manual pickups.
+
+Coin balance carries to the next floor. A merchant offers two healing potions,
+two units of either explosive or speed flask, one equipment piece and one
+combat offer from the floor seed, room index and catalogue salt. Each price
+increases by three coins per floor.
+Coin pouches remain exclusive to treasure chests.
+Purchases check stock, adjacency, available money and whether the effect can be
+granted. The catalogue is in `scripts/loot/shop_catalog.gd`.
+
+Measured with Godot 4.7.2 over seeds 0–199 and all three default floors in
+`test_shop.gd::test_economy_200_seeds_three_floors`. The simulation enters
+each combat room at its centre and defeats both actual waves, including
+the area-scaled enemy count and seeded archetypes. All Exploders are
+killed before they detonate, and all crates are broken. Floored loot is counted
+whether picked up or still on the ground. The healing potion column includes the
+guaranteed boss potion. The pre-boss budget includes enemy, room and crate
+coins, and the purchase count buys the cheapest available units first,
+including both units of each flask type. The optional pouch column counts the 25-coin
+offer whenever available.
+
+| Floor | Mean enemies | Mean crates | Min combat coins | Min pre-boss coins | Mean pre-boss coins | Mean coins incl. boss | Mean healing potions | Mean explosive flasks | Mean speed flasks | Mean hearts | Mean optional pouch coins |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 17.56 | 6.09 | 10 | 11 | 24.70 | 34.70 | 3.57 | 0.42 | 0.40 | 3.46 | 5.38 |
+| 2 | 21.51 | 6.89 | 13 | 15 | 30.12 | 40.12 | 4.17 | 0.38 | 0.41 | 4.17 | 7.00 |
+| 3 | 25.98 | 7.54 | 20 | 24 | 35.44 | 35.44 | 4.67 | 0.47 | 0.50 | 5.17 | 4.38 |
+
+| Floor | Healing potion | Explosive flask | Speed flask | Equipment | Combat offer | Mean purchasable units before boss | Mean full stock cost |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10 | 11 | 10 | 15–26 | 20–35 | 1.99 | 85.87 |
+| 2 | 13 | 14 | 13 | 18–29 | 23–38 | 1.80 | 104.38 |
+| 3 | 16 | 17 | 16 | 21–32 | 26–41 | 1.74 | 121.79 |
+
+All 600 floors yielded enough combat coins to buy at least one offer before
+breaking crates or beating the boss. The maximum number of purchasable units
+averaged between one and two per floor. Across the run, mean income including
+crates and bosses was 110.26 coins, or 127.02 with every optional pouch. Mean
+full stock cost was 312.04 coins. None of the 200 runs could buy every distinct
+product across all three shops, even with all crates, bosses and optional pouches.
+The suggested 8/7 coin flask prices would allow 2.50, 2.26 and 2.09 purchases
+per floor on average. Prices of 10/9 also exceed two on floor 1 (2.125).
+The 11/10 prices are the lowest tested pair (keeping the one-coin difference)
+that meets all three economy targets.
+
 ### Tests
 
 `tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, corridor walls and doors, and occurrence of all six shapes. On the first floor of all 1,000 seeds it also checks obstacles, traps, decorations, reserved props, safe spawn space and full connectivity after solids are applied. The pinned legacy hashes use the original room-grid config without the shape key. `test_fixed_tick_replay.gd` records actual movement into combat, defeats an enemy and verifies the fight after loading the record from disk. Existing fixed-coordinate fixtures explicitly select legacy geometry.
+
+`tests/test_shop.gd` checks 1,000 seeds for shop selection, all six room shapes,
+stock determinism and connected walkable cells after placing the merchant.
+It also tests 200 seeds across three floors for economy constraints, enemy and
+crate drop rates, detonation and minion exclusions, coin sweep, same-tick death,
+purchases and failure paths, keyboard controls, Vietnamese font coverage,
+transitions and disk replays of combat loot and shop purchases. Flask tests
+verify area damage against enemies and the boss, walls and pillars, crate
+destruction, range expiry, eight-second speed duration and refresh, slow
+composition, floor/run reset, automatic assignments, mouse input and disk
+replay of all three flask uses.
