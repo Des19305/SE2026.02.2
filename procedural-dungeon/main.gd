@@ -40,6 +40,8 @@ const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
 const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
+const UISoundControllerScript := preload("res://scripts/ui/ui_sound_controller.gd")
+const ScreenTransitionScript := preload("res://scripts/ui/screen_transition.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
@@ -370,6 +372,12 @@ func _ready() -> void:
 	sound_manager.watch_combat(combat_manager)
 	sound_manager.watch_run(run_manager)
 	settings_ui.bind_sound_manager(sound_manager)
+	if is_instance_valid(settings_ui):
+		sound_manager.set_ui_sound_enabled(settings_ui.is_ui_sound_enabled())
+		if not settings_ui.ui_sound_changed.is_connected(sound_manager.set_ui_sound_enabled):
+			settings_ui.ui_sound_changed.connect(sound_manager.set_ui_sound_enabled)
+	for ui_root in [inventory_ui, hotbar_ui, result_popup, pause_menu, settings_ui]:
+		UISoundControllerScript.bind_root(ui_root, sound_manager)
 	room_reward_manager = RoomRewardManagerScript.new()
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
@@ -395,6 +403,7 @@ func _ready() -> void:
 	chest_loot_ui.reward_manager = room_reward_manager
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
 	chest_loot_ui.action_done.connect(_on_run_action_done)
+	UISoundControllerScript.bind_root(chest_loot_ui, sound_manager)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -1735,7 +1744,8 @@ func _leave_run_to_main_menu() -> Dictionary:
 	if not bool(abandon_result.get("ok", false)):
 		return abandon_result
 
-	var change_error: Error = get_tree().change_scene_to_file(
+	var change_error: Error = ScreenTransitionScript.change_scene_with_fade(
+		get_tree(),
 		"res://scenes/ui/main_menu.tscn"
 	)
 	if change_error != OK:

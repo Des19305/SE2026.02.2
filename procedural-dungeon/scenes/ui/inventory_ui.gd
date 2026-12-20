@@ -13,6 +13,15 @@ const DEFAULT_SLOT_ORDER: Array[String] = [
 	"accessory_1",
 	"accessory_2",
 ]
+const SLOT_DISPLAY_NAMES := {
+	"weapon_1": "Weapon 1",
+	"weapon_2": "Weapon 2",
+	"helmet": "Helmet",
+	"armor": "Armor",
+	"boots": "Boots",
+	"accessory_1": "Accessory 1",
+	"accessory_2": "Accessory 2",
+}
 const _EQUIPMENT_ERROR_MESSAGES := {
 	"in_combat": "Cannot change equipment while in combat.",
 	"incompatible_slot": "Item cannot be equipped in that slot.",
@@ -506,6 +515,7 @@ func _refresh_inventory(items: Array) -> void:
 			var display_name := _resolve_item_name(item_id)
 
 			var button := Button.new()
+			button.theme_type_variation = &"PixelItemSlotButton"
 			button.text = "%s x%d" % [display_name, amount]
 			button.custom_minimum_size = Vector2(120, 48)
 			button.pressed.connect(func() -> void: select_item(item_id))
@@ -591,11 +601,12 @@ func _refresh_equipment() -> void:
 
 	for slot_id in _get_ordered_slot_ids(equipment):
 		var item_id: String = equipment[slot_id]
-		var slot_type: String = equipment_manager.get_slot_type(slot_id)
 		var item_label := "Empty" if item_id == "" else _resolve_item_name(item_id)
+		var slot_label := format_slot_display_name(slot_id)
 		var button := Button.new()
 		button.name = "Slot_%s" % slot_id
-		button.text = "%s (%s): %s" % [slot_id, slot_type, item_label]
+		button.theme_type_variation = &"PixelItemSlotButton"
+		button.text = "%s: %s" % [slot_label, item_label]
 		button.custom_minimum_size = Vector2(220, 36)
 		button.toggle_mode = true
 		button.button_pressed = (slot_id == _selected_slot_id)
@@ -680,6 +691,12 @@ func _get_ordered_slot_ids(equipment_snapshot: Dictionary) -> Array[String]:
 	dynamic_slots.sort()
 	ordered.append_array(dynamic_slots)
 	return ordered
+
+
+static func format_slot_display_name(slot_id: String) -> String:
+	if SLOT_DISPLAY_NAMES.has(slot_id):
+		return SLOT_DISPLAY_NAMES[slot_id]
+	return slot_id.capitalize()
 
 
 func _resolve_item_name(item_id: String) -> String:

@@ -2,6 +2,7 @@ class_name SettingsUI
 extends Control
 
 signal auto_aim_changed(enabled: bool)
+signal ui_sound_changed(enabled: bool)
 signal aim_assist_changed(mode: String)
 signal volume_changed(volume: float, muted: bool)
 signal reduced_motion_changed(enabled: bool)
@@ -12,6 +13,7 @@ const DEFAULT_SETTINGS_PATH := "user://settings.cfg"
 const SECTION_GAMEPLAY := "gameplay"
 const SECTION_AUDIO := "audio"
 const KEY_AUTO_AIM := "auto_aim"
+const KEY_UI_SOUND := "ui_sound"
 const KEY_AIM_ASSIST := "aim_assist"
 const KEY_VOLUME := "volume"
 const KEY_MUTED := "muted"
@@ -29,6 +31,7 @@ var settings_path: String = DEFAULT_SETTINGS_PATH
 var _player: Player = null
 var _sound_manager: Node = null
 var _auto_aim_enabled: bool = false
+var _ui_sound_enabled: bool = true
 var _aim_assist_mode: String = DEFAULT_AIM_ASSIST
 var _volume: float = DEFAULT_VOLUME
 var _muted: bool = DEFAULT_MUTED
@@ -55,6 +58,15 @@ func _ready() -> void:
 		toggle_button.toggle_mode = true
 		if not toggle_button.toggled.is_connected(_on_auto_aim_toggled):
 			toggle_button.toggled.connect(_on_auto_aim_toggled)
+
+	var ui_sound_button := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/UISoundToggle"
+	) as Button
+	if ui_sound_button != null:
+		ui_sound_button.focus_mode = Control.FOCUS_NONE
+		ui_sound_button.toggle_mode = true
+		if not ui_sound_button.toggled.is_connected(_on_ui_sound_toggled):
+			ui_sound_button.toggled.connect(_on_ui_sound_toggled)
 
 	var aim_assist_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/AimAssistButton"
@@ -118,6 +130,15 @@ func setup(
 		_refresh_ui()
 
 
+static func read_persisted_ui_sound_enabled(path: String = DEFAULT_SETTINGS_PATH) -> bool:
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return true
+	var config := ConfigFile.new()
+	if config.load(path) != OK:
+		return true
+	return bool(config.get_value(SECTION_AUDIO, KEY_UI_SOUND, true))
+
+
 func bind_sound_manager(sound_manager_instance: Node) -> void:
 	_connect_sound_manager(sound_manager_instance)
 	_apply_to_sound_manager()
@@ -129,6 +150,7 @@ func _reset_defaults() -> void:
 	_aim_assist_mode = DEFAULT_AIM_ASSIST
 	_volume = DEFAULT_VOLUME
 	_muted = DEFAULT_MUTED
+	_ui_sound_enabled = true
 	set_reduced_motion_enabled(false, false)
 
 
@@ -257,6 +279,25 @@ func set_reduced_motion_enabled(enabled: bool, persist: bool = true) -> void:
 		reduced_motion_changed.emit(enabled)
 
 
+func is_ui_sound_enabled() -> bool:
+	return _ui_sound_enabled
+
+
+func set_ui_sound_enabled(enabled: bool, persist: bool = true) -> void:
+	var changed := _ui_sound_enabled != enabled
+	_ui_sound_enabled = enabled
+	_refresh_ui()
+	if persist:
+		save_settings()
+	if changed:
+		ui_sound_changed.emit(_ui_sound_enabled)
+
+
+func toggle_ui_sound(persist: bool = true) -> bool:
+	set_ui_sound_enabled(not _ui_sound_enabled, persist)
+	return _ui_sound_enabled
+
+
 func is_panel_open() -> bool:
 	return _panel_open
 
@@ -331,6 +372,7 @@ func load_settings() -> Dictionary:
 			"ok": true,
 			"loaded": false,
 			"auto_aim": _auto_aim_enabled,
+			"ui_sound": _ui_sound_enabled,
 			"aim_assist": _aim_assist_mode,
 			"reduced_motion": _reduced_motion_enabled,
 			"volume": _volume,
@@ -348,6 +390,7 @@ func load_settings() -> Dictionary:
 			"ok": false,
 			"loaded": false,
 			"auto_aim": _auto_aim_enabled,
+			"ui_sound": _ui_sound_enabled,
 			"aim_assist": _aim_assist_mode,
 			"reduced_motion": _reduced_motion_enabled,
 			"volume": _volume,
@@ -355,7 +398,9 @@ func load_settings() -> Dictionary:
 			"error": error_string(err),
 		}
 
+	var prev_ui_sound := _ui_sound_enabled
 	_auto_aim_enabled = bool(config.get_value(SECTION_GAMEPLAY, KEY_AUTO_AIM, false))
+	_ui_sound_enabled = bool(config.get_value(SECTION_AUDIO, KEY_UI_SOUND, true))
 	_aim_assist_mode = normalize_aim_assist_mode(
 		str(config.get_value(SECTION_GAMEPLAY, KEY_AIM_ASSIST, DEFAULT_AIM_ASSIST))
 	)
@@ -369,10 +414,13 @@ func load_settings() -> Dictionary:
 	_apply_to_player()
 	_apply_to_sound_manager()
 	_refresh_ui()
+	if prev_ui_sound != _ui_sound_enabled:
+		ui_sound_changed.emit(_ui_sound_enabled)
 	return {
 		"ok": true,
 		"loaded": true,
 		"auto_aim": _auto_aim_enabled,
+		"ui_sound": _ui_sound_enabled,
 		"aim_assist": _aim_assist_mode,
 		"reduced_motion": _reduced_motion_enabled,
 		"volume": _volume,
@@ -392,6 +440,7 @@ func save_settings() -> Dictionary:
 	if FileAccess.file_exists(settings_path):
 		config.load(settings_path)
 	config.set_value(SECTION_GAMEPLAY, KEY_AUTO_AIM, _auto_aim_enabled)
+	config.set_value(SECTION_AUDIO, KEY_UI_SOUND, _ui_sound_enabled)
 	config.set_value(SECTION_GAMEPLAY, KEY_AIM_ASSIST, _aim_assist_mode)
 	config.set_value(SECTION_AUDIO, KEY_VOLUME, _volume)
 	config.set_value(SECTION_AUDIO, KEY_MUTED, _muted)
@@ -406,6 +455,7 @@ func get_display_state() -> Dictionary:
 	return {
 		"panel_open": _panel_open,
 		"auto_aim": _auto_aim_enabled,
+		"ui_sound": _ui_sound_enabled,
 		"aim_assist": _aim_assist_mode,
 		"volume": _volume,
 		"volume_percent": get_volume_percent(),
@@ -456,6 +506,10 @@ func _on_auto_aim_toggled(pressed: bool) -> void:
 	set_auto_aim_enabled(pressed, true)
 
 
+func _on_ui_sound_toggled(pressed: bool) -> void:
+	set_ui_sound_enabled(pressed, true)
+
+
 func _on_aim_assist_pressed() -> void:
 	cycle_aim_assist_mode(true)
 
@@ -492,6 +546,13 @@ func _refresh_ui() -> void:
 	if toggle_button != null:
 		toggle_button.set_pressed_no_signal(_auto_aim_enabled)
 		toggle_button.text = "Auto-Aim: ON" if _auto_aim_enabled else "Auto-Aim: OFF"
+
+	var ui_sound_button := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/UISoundToggle"
+	) as Button
+	if ui_sound_button != null:
+		ui_sound_button.set_pressed_no_signal(_ui_sound_enabled)
+		ui_sound_button.text = "UI Sound: ON" if _ui_sound_enabled else "UI Sound: OFF"
 
 	var motion_toggle := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/ReducedMotionToggle"

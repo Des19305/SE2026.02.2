@@ -17,7 +17,9 @@ const MusicPlayerScript := preload("res://scripts/audio/music_player.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 signal played(sound_name: String)
+signal ui_played(sound_name: String)
 signal volume_changed(volume: float, muted: bool)
+signal ui_sound_changed(enabled: bool)
 
 ## Players in the pool: up to this many sounds overlap.
 const POOL_SIZE := 8
@@ -27,11 +29,16 @@ const HISTORY_SIZE := 32
 
 var volume: float = DEFAULT_VOLUME
 var muted: bool = false
+## Independent toggle for UI click feedback only; never alters gameplay SFX or music.
+var ui_sound_enabled: bool = true
 ## Most recent sound names, oldest first (for tests and debugging).
 var history: Array[String] = []
+## Most recent UI sound names, oldest first (isolated from gameplay history).
+var ui_history: Array[String] = []
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
+var _ui_player: AudioStreamPlayer = null
 var _next_player := 0
 var _player_node: Node = null
 var _player_last_hp := -1
@@ -55,6 +62,10 @@ func _ready() -> void:
 		audio_player.name = "Sfx%d" % i
 		add_child(audio_player)
 		_players.append(audio_player)
+	_ui_player = AudioStreamPlayer.new()
+	_ui_player.name = "UISfx"
+	_ui_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_ui_player)
 	music = MusicPlayerScript.new()
 	music.name = "Music"
 	add_child(music)
@@ -85,6 +96,44 @@ func has_sound(sound_name: String) -> bool:
 	return _streams.has(sound_name) and _streams[sound_name] != null
 
 
+func is_ui_sound_enabled() -> bool:
+	return ui_sound_enabled
+
+
+## Enables or disables UI sounds only without changing gameplay SFX, music, volume, or mute.
+func set_ui_sound_enabled(enabled: bool) -> void:
+	var changed := ui_sound_enabled != enabled
+	ui_sound_enabled = enabled
+	if not ui_sound_enabled and _ui_player != null:
+		_ui_player.stop()
+	if changed:
+		ui_sound_changed.emit(ui_sound_enabled)
+
+
+## Plays a UI feedback sound (default "ui_click") when ui_sound_enabled is true.
+## Never mutates gameplay SFX history or simulation state.
+func play_ui(sound_name: String = "ui_click") -> bool:
+	if not ui_sound_enabled:
+		return false
+	if not _streams.has(sound_name):
+		return false
+	ui_history.append(sound_name)
+	if ui_history.size() > HISTORY_SIZE:
+		ui_history.remove_at(0)
+	ui_played.emit(sound_name)
+	if muted or _ui_player == null or _streams[sound_name] == null:
+		return true
+	if not is_inside_tree() or not _ui_player.is_inside_tree():
+		return true
+	_ui_player.stream = _streams[sound_name]
+	_ui_player.play()
+	return true
+
+
+func play_ui_click() -> bool:
+	return play_ui("ui_click")
+
+
 func set_volume(new_volume: float) -> void:
 	volume = clampf(snappedf(new_volume, 0.01), 0.0, 1.0)
 	_apply_volume()
@@ -112,6 +161,10 @@ func _apply_volume() -> void:
 		audio_player.volume_db = db
 		if muted:
 			audio_player.stop()
+	if _ui_player != null:
+		_ui_player.volume_db = db
+		if muted:
+			_ui_player.stop()
 	if music != null:
 		music.set_volume(volume, muted)
 	volume_changed.emit(volume, muted)

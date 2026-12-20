@@ -1,6 +1,8 @@
 extends Label
 ## Top-right sound status line above the minimap (Coins moved to top-left Player HUD in Issue #87).
 
+const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
+
 
 var _coins := 0
 var _volume := 0.0
@@ -14,6 +16,10 @@ func _ready() -> void:
 	offset_top = 18.0
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shared_theme := PixelUIThemeScript.load_shared_theme()
+	if shared_theme != null:
+		theme = shared_theme
+		theme_type_variation = &"PixelSubtleLabel"
 	_refresh()
 
 

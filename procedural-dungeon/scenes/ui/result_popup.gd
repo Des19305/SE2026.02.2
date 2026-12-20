@@ -9,6 +9,7 @@ signal back_to_menu_requested
 const SeedUtilsScript := preload(
 	"res://scripts/generation/seed_utils.gd"
 )
+const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 
 var _won := false
 var _reason := ""
@@ -159,7 +160,7 @@ func _refresh_ui() -> void:
 		title_label.text = "Victory" if _won else "Defeat"
 		title_label.add_theme_color_override(
 			"font_color",
-			Color(0.45, 0.95, 0.55) if _won else Color(1.0, 0.42, 0.42)
+			PixelUIThemeScript.COLOR_VICTORY if _won else PixelUIThemeScript.COLOR_DANGER
 		)
 
 	var reason_label := get_node_or_null("PanelContainer/VBoxContainer/ReasonLabel") as Label
