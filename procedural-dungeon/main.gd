@@ -161,6 +161,9 @@ var current_tick: int = 0
 var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
+var _continue_fast_forwarding: bool = false
+var _continue_prev_sfx_suppressed: bool = false
+var _continue_sfx_suppression_active: bool = false
 var _replay_inputs_by_tick: Array = []
 ## Actions of the replayed record, applied at the start of their tick.
 var _replay_actions: Array = []
@@ -1488,7 +1491,7 @@ func _update_follow_camera(delta: float) -> void:
 
 
 func _start_boss_intro(room_index: int) -> void:
-	if _replay_mode:
+	if _continue_fast_forwarding:
 		return
 	var title: String = hud.get_boss_bar_state()["base_title"] if hud != null else "BOSS"
 	if not camera_director.start_boss_intro(title):
@@ -1891,8 +1894,11 @@ func _build_checkpoint_summary() -> Dictionary:
 func continue_from_checkpoint(progress_callback: Callable = Callable()) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
+
+	_begin_continue_sfx_suppression()
 	var start_result: Dictionary = run_manager.begin_continue()
 	if not bool(start_result.get("ok", false)):
+		_restore_continue_sfx_suppression()
 		return {"ok": false, "error": str(start_result.get("error", "Unable to restore unfinished run."))}
 
 	var checkpoint: Dictionary = start_result["checkpoint"]
@@ -1914,6 +1920,24 @@ func continue_from_checkpoint(progress_callback: Callable = Callable()) -> Dicti
 	return {"ok": true, "error": "", "floor": current_floor, "tick": current_tick, "summary": actual_summary}
 
 
+func _begin_continue_sfx_suppression() -> void:
+	_continue_fast_forwarding = true
+	if sound_manager == null or _continue_sfx_suppression_active:
+		return
+	_continue_prev_sfx_suppressed = bool(sound_manager.is_gameplay_sfx_suppressed())
+	_continue_sfx_suppression_active = true
+	sound_manager.set_gameplay_sfx_suppressed(true)
+
+
+func _restore_continue_sfx_suppression() -> void:
+	_continue_fast_forwarding = false
+	if not _continue_sfx_suppression_active:
+		return
+	_continue_sfx_suppression_active = false
+	if sound_manager != null:
+		sound_manager.set_gameplay_sfx_suppressed(_continue_prev_sfx_suppressed)
+
+
 func _finish_continue_replay_to_live() -> void:
 	_exit_replay_mode_safely()
 	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
@@ -1922,6 +1946,7 @@ func _finish_continue_replay_to_live() -> void:
 
 func _exit_replay_mode_safely() -> void:
 	_replay_mode = false
+	_restore_continue_sfx_suppression()
 	_replay_inputs_by_tick.clear()
 	_replay_actions.clear()
 	_next_replay_action = 0

@@ -31,6 +31,9 @@ var volume: float = DEFAULT_VOLUME
 var muted: bool = false
 ## Independent toggle for UI click feedback only; never alters gameplay SFX or music.
 var ui_sound_enabled: bool = true
+## Suppresses gameplay SFX playback (e.g. during Continue fast-forward replay)
+## without altering volume, mute, UI sounds, or gameplay state.
+var gameplay_sfx_suppressed: bool = false
 ## Most recent sound names, oldest first (for tests and debugging).
 var history: Array[String] = []
 ## Most recent UI sound names, oldest first (isolated from gameplay history).
@@ -81,7 +84,7 @@ func play(sound_name: String) -> bool:
 	if history.size() > HISTORY_SIZE:
 		history.remove_at(0)
 	played.emit(sound_name)
-	if muted or _players.is_empty() or _streams[sound_name] == null:
+	if gameplay_sfx_suppressed or muted or _players.is_empty() or _streams[sound_name] == null:
 		return true
 	var audio_player := _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
@@ -94,6 +97,19 @@ func play(sound_name: String) -> bool:
 
 func has_sound(sound_name: String) -> bool:
 	return _streams.has(sound_name) and _streams[sound_name] != null
+
+
+func is_gameplay_sfx_suppressed() -> bool:
+	return gameplay_sfx_suppressed
+
+
+## Suppresses or restores gameplay SFX playback without touching volume, mute,
+## or UI feedback sounds. Stops any currently playing gameplay SFX when enabled.
+func set_gameplay_sfx_suppressed(suppressed: bool) -> void:
+	gameplay_sfx_suppressed = suppressed
+	if gameplay_sfx_suppressed:
+		for audio_player in _players:
+			audio_player.stop()
 
 
 func is_ui_sound_enabled() -> bool:

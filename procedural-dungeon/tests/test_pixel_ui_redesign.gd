@@ -103,7 +103,7 @@ func test_shared_classic_fantasy_theme_and_pixel_button_states() -> void:
 
 	# Verify language split: Main Menu Vietnamese; all other screens and HUD English.
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel") as Label).text, "Menu chính", "Main Menu subtitle is Vietnamese")
-	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/StartButton") as Button).text, "Bắt đầu", "Main Menu Start button is Vietnamese")
+	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton") as Button).text, "Chơi mới", "Main Menu Start button is Vietnamese")
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
 	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Paused", "Pause Menu title is English")
 	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Settings", "Settings title is English")

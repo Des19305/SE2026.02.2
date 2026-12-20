@@ -283,14 +283,14 @@ func test_continue_malformed_return_and_missing_completed() -> void:
 
 func test_continue_loading_lifecycle_and_completion() -> void:
 	var menu := await _spawn_menu()
-	var continue_calls := 0
+	var continue_calls: Array[int] = [0]
 	menu.set_unfinished_run_state(true, {"floor": 3, "hp": 60, "coins": 90, "seed": 777})
 	menu.continue_handler = func() -> Dictionary:
-		continue_calls += 1
+		continue_calls[0] += 1
 		return {"ok": true, "completed": false}
 
 	menu._on_continue_pressed()
-	check_eq(continue_calls, 1, "first continue call should run")
+	check_eq(continue_calls[0], 1, "first continue call should run")
 	check(menu.is_continue_loading(), "loading state should be active")
 	check(menu.continue_loading_overlay.visible, "loading overlay should be visible")
 	check(menu.loading_progress_bar.indeterminate, "progress should be indeterminate by default")
@@ -298,7 +298,7 @@ func test_continue_loading_lifecycle_and_completion() -> void:
 
 	# Duplicate request while loading is blocked.
 	menu._on_continue_pressed()
-	check_eq(continue_calls, 1, "duplicate continue request should be blocked while loading")
+	check_eq(continue_calls[0], 1, "duplicate continue request should be blocked while loading")
 
 	# Backend reports explicit progress.
 	menu.set_continue_loading(true, "Đang phát lại...", 50.0)
