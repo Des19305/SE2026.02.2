@@ -54,6 +54,7 @@ const HIT_KNOCKBACK_PX: float = 4.0
 const HIT_KNOCKBACK_DURATION: float = 0.15
 const HIT_STUN_DURATION: float = 0.1
 const HIT_STUN_IMMUNITY_DURATION: float = 0.25
+const LOW_HEALTH_TINT_THRESHOLD: float = 0.25
 const HEALTH_BAR_WIDTH_PX: float = 22.0
 const BODY_COLOR := Color("#bf616a")
 const AGGRO_COLOR := Color("#d08770")
@@ -168,6 +169,9 @@ func _update_visual_sprite() -> void:
 		mod = Color(2.0, 1.0, 0.55, 1.0)
 	elif _state == State.TELEGRAPH:
 		mod = Color(1.7, 0.9, 0.6, 1.0)
+	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
+		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
+		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
 	if _archetype == Archetype.EXPLODER and _state == State.WARNING:
 		var swelling := 1.0 + 0.16 * (1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION)
 		scale_factor *= swelling

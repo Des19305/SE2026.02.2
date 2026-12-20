@@ -5,6 +5,7 @@ const IMPACT_LIFETIME: float = 0.34
 const BURST_LIFETIME: float = 0.8
 const PORTAL_LIFETIME: float = 0.7
 const EXPLOSION_LIFETIME: float = 1.8
+const VICTORY_LIFETIME: float = 2.4
 
 const ACID_COLOR := Color("#a5e65a")
 const ENERGY_COLOR := Color("#f0c674")
@@ -61,6 +62,8 @@ static func _lifetime_for(kind: StringName) -> float:
 	match kind:
 		&"phase_portal", &"enemy_spawn", &"phase_burst":
 			return PORTAL_LIFETIME
+		&"boss_victory":
+			return VICTORY_LIFETIME
 		&"explosion":
 			return EXPLOSION_LIFETIME
 		&"slam":
@@ -94,6 +97,8 @@ func _draw() -> void:
 			_draw_enemy_spawn(progress)
 		&"phase_burst":
 			_draw_phase_burst(progress)
+		&"boss_victory":
+			_draw_boss_victory(progress)
 		&"enemy_death":
 			_draw_enemy_death(progress)
 		&"acid_impact":
@@ -179,6 +184,24 @@ func _draw_phase_burst(progress: float) -> void:
 	_draw_ring(progress, 58.0 * effect_scale, Color(ENERGY_COLOR, fade), 4.0)
 	_draw_ring(progress, 35.0 * effect_scale, Color(FIRE_COLOR, fade * 0.8), 2.0)
 	_draw_particles(progress, ENERGY_COLOR, 20, 33.0)
+
+
+func _draw_boss_victory(progress: float) -> void:
+	var fade := 1.0 - progress
+	for ring in 3:
+		var stagger := fposmod(progress - float(ring) * 0.12, 1.0)
+		_draw_ring(stagger, (52.0 + float(ring) * 13.0) * effect_scale,
+			Color(ENERGY_COLOR if ring == 0 else FIRE_COLOR, fade * (1.0 - float(ring) * 0.16)), 3.2)
+	_draw_cracks(minf(progress * 1.8, 1.0), Color(ENERGY_COLOR, fade * 0.65))
+	_draw_particles(progress, ENERGY_COLOR, 24, 46.0)
+	for i in 10:
+		var angle := TAU * float(i) / 10.0 - progress * 0.35
+		var direction := Vector2.from_angle(angle)
+		var start := direction * (8.0 + progress * 16.0)
+		var end := direction * (22.0 + progress * 36.0)
+		draw_line(start, end, Color(1.0, 0.92, 0.58, fade * 0.8), 2.2 * effect_scale)
+	if progress < 0.12:
+		draw_circle(Vector2.ZERO, 42.0 * progress * effect_scale, Color(1.0, 0.96, 0.78, (1.0 - progress / 0.12) * 0.8))
 
 
 func _draw_enemy_death(progress: float) -> void:

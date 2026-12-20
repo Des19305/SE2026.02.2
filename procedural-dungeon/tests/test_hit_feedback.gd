@@ -319,6 +319,29 @@ func test_hit_stun_interrupts_rusher_and_exploder_windups() -> void:
 	exploder.free()
 
 
+func test_low_health_enemy_gets_a_visual_enrage_tint() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var grid := _create_grid()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(2, 2), 30)
+	tree.root.add_child(enemy)
+	await tree.process_frame
+	enemy._update_visual_sprite()
+	var healthy_tint: Color = enemy._visual_sprite.modulate
+
+	enemy.take_damage(23)
+	enemy.advance_hit_feedback(1.0)
+	enemy._update_visual_sprite()
+
+	check(enemy._visual_sprite.modulate != healthy_tint,
+		"an enemy below a quarter health should shift to a pulsing danger tint")
+	check_eq(enemy.get_cell(), Vector2i(2, 2),
+		"the visual enrage state must not change its gameplay cell")
+
+	enemy.queue_free()
+	await tree.process_frame
+
+
 func test_flash_shader_is_applied_to_the_sprite_only_while_flashing() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var grid := _create_grid()

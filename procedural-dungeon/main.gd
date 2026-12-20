@@ -1424,6 +1424,14 @@ func _on_boss_died(_source: Node) -> void:
 		return
 	if not _boss_defeat_handled:
 		_boss_defeat_handled = true
+		if is_instance_valid(boss):
+			CombatVfxScript.spawn(
+				dungeon_renderer,
+				&"boss_victory",
+				boss.global_position,
+				Vector2.UP,
+				1.5
+			)
 		enemies_defeated += 1
 		if room_controller != null and boss != null:
 			room_controller.on_enemy_died(boss.get_instance_id())
