@@ -183,6 +183,10 @@ func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
 		return
 	if not _grid.is_walkable(cell) or _drops.has(cell):
 		var bounds := Rect2i(0, 0, _grid.width, _grid.height)
+		if _room_controller != null and "has_variable_shapes" in _room_controller and _room_controller.has_variable_shapes:
+			var room_index: int = _room_controller.room_at(cell)
+			if room_index >= 0:
+				bounds = _room_controller.get_room_rect(room_index)
 		var cells := RoomReward.drop_cells(bounds, 1, _is_free_drop_cell, cell)
 		if cells.is_empty():
 			return
@@ -287,6 +291,10 @@ func _sync_drop_nodes() -> void:
 
 
 func _is_drop_visible(cell: Vector2i, kind: int) -> bool:
+	if is_cell_visible.is_valid() and _room_controller != null:
+		var room_index: int = _room_controller.room_at(cell)
+		if room_index != -1:
+			return _room_controller.has_visited_room(room_index)
 	return kind != RoomReward.Kind.POTION or not is_cell_visible.is_valid() or is_cell_visible.call(cell)
 
 

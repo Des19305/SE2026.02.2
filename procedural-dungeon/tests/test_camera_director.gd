@@ -357,6 +357,23 @@ func test_room_size_zoom_preserves_13_by_9_and_eases_between_sizes() -> void:
 	await _cleanup()
 
 
+func test_shaped_room_zoom_fits_actual_room_and_wall_margin() -> void:
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG)["ok"], "shaped floor starts")
+	var director := main.camera_director
+	var room_index: int = main.room_controller.room_at(main.player.cell)
+	var rect: Rect2i = main.room_controller.get_room_rect(room_index)
+	check_eq(director.room_size, rect.size, "camera receives the generated room dimensions")
+	var viewport := Vector2(1280, 720)
+	var zoom := director.follow_zoom(viewport)
+	var height := (viewport.y - Director.HOTBAR_RESERVED_HEIGHT) / zoom
+	check(height >= (rect.size.y + 2) * DungeonGrid.CELL_SIZE - 0.01, "view includes room and wall margin")
+	director.room_size = Vector2i(13, 9)
+	var boss_zoom := director.follow_zoom(viewport)
+	director.room_size = Vector2i(9, 7)
+	check(director.follow_zoom(viewport) > boss_zoom, "compact rooms zoom in compared to boss")
+	await _cleanup()
+
+
 func test_reduce_shake_persists_and_disables_look_and_slow_motion() -> void:
 	_start()
 	_follow_now()

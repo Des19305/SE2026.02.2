@@ -1,7 +1,8 @@
 extends RefCounted
 ## Seeded room-grid floor generator ("room by room" layout).
 ##
-## The floor is a grid of equally sized rooms. Without "corridor_length" (old
+## The floor is a grid of rooms with aligned column widths and row heights.
+## Without "corridor_length" (old
 ## configs) neighbouring rooms share one wall and connect through a single door
 ## tile in the middle of that wall. With "corridor_length" > 0 every room has its
 ## own walls, rooms sit apart and each pair of neighbours is joined by a narrow
@@ -41,12 +42,15 @@ const MIN_ROOM_SIDE := 3
 const MIN_ROOMS := 3
 const DEFAULT_CORRIDOR_WIDTH := 3
 const MAX_CORRIDOR_LENGTH := 12
+const SHAPE_RNG_SALT := 8_391_713
+const SHAPE_CONFIG_KEY := "variable_room_shapes"
+const SHAPES := ["rectangle", "octagon", "L", "T", "Z", "cross"]
 
 ## Default floor: 7-9 rooms (start, treasure, boss + 4-6 combat), so one run
 ## lasts a few minutes instead of ~30 seconds. min_boss_distance 3 keeps at
 ## least two rooms between start and boss. A 5x5 grid still leaves room for
 ## branchy layouts; old run records keep their own config, so replay is unchanged.
-## Rooms are joined by 4-tile walled corridors, 3 tiles wide.
+## Rooms are joined by 2-tile walled corridors, 3 tiles wide.
 const DEFAULT_CONFIG := {
 	"layout": LAYOUT,
 	"grid_cols": 5,
@@ -56,8 +60,9 @@ const DEFAULT_CONFIG := {
 	"min_rooms": 7,
 	"max_rooms": 9,
 	"min_boss_distance": 3,
-	"corridor_length": 4,
+	"corridor_length": 2,
 	"corridor_width": 3,
+	"variable_room_shapes": true,
 }
 
 ## Fixed neighbour order; changing it changes layouts (bump GENERATOR_VERSION).
@@ -123,6 +128,13 @@ static func check_config(config: Dictionary) -> String:
 		# Keep a wall tile on each side of the doorway (room corners stay solid).
 		if configured_width > mini(config["room_width"], config["room_height"]) - 2:
 			return "corridor_width must leave a wall tile on each side of the door"
+	if config.has(SHAPE_CONFIG_KEY) and typeof(config[SHAPE_CONFIG_KEY]) != TYPE_BOOL:
+		return "variable_room_shapes must be a boolean"
+	if config.get(SHAPE_CONFIG_KEY, false):
+		if config["room_width"] != 13 or config["room_height"] != 9:
+			return "variable_room_shapes requires a 13x9 boss room size"
+		if corridor_width(config) > 3:
+			return "variable_room_shapes requires corridor_width <= 3"
 	return ""
 
 
@@ -142,9 +154,15 @@ static func _room_pitch(config: Dictionary) -> Vector2i:
 	return Vector2i(config["room_width"], config["room_height"]) + Vector2i.ONE * spacing
 
 
+## Exact dimensions for legacy rooms; a conservative upper bound when room
+## dimensions depend on the seed and boss slot.
 static func grid_dimensions(config: Dictionary) -> Vector2i:
 	var slots := Vector2i(config["grid_cols"], config["grid_rows"])
 	var room_size := Vector2i(config["room_width"], config["room_height"])
+	if config.get(SHAPE_CONFIG_KEY, false):
+		var gap := corridor_length(config)
+		var spacing := gap + 2 if gap > 0 else 1
+		return (slots - Vector2i.ONE) * Vector2i(11 + spacing, 9 + spacing) + room_size + Vector2i(2, 2)
 	return (slots - Vector2i.ONE) * _room_pitch(config) + room_size + Vector2i.ONE * 2
 
 
@@ -152,7 +170,8 @@ static func grid_dimensions(config: Dictionary) -> Vector2i:
 ## non-overlapping, full connectivity) plus the room-grid rules: room count,
 ## doors only between adjacent rooms, boss room is a dead end.
 static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Dictionary:
-	var base: Dictionary = DungeonGenerator.validate_dungeon(dungeon, {})
+	var shaped := dungeon.has("room_shapes")
+	var base: Dictionary = DungeonGenerator.validate_dungeon(dungeon, {}, shaped)
 	var errors: Array = base["errors"].duplicate()
 	if not errors.is_empty():
 		return {"valid": false, "errors": errors}
@@ -160,6 +179,8 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		var config_error := check_config(config)
 		if config_error != "":
 			return {"valid": false, "errors": ["invalid config: %s" % config_error]}
+		if shaped != config.get(SHAPE_CONFIG_KEY, false):
+			return {"valid": false, "errors": ["room shape metadata does not match config"]}
 
 	for key in ["doors", "room_neighbors"]:
 		if not (dungeon.get(key) is Array):
@@ -179,6 +200,31 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		slot_to_room[slot] = i
 
 	var tiles: Array = dungeon["tiles"]
+	if shaped:
+		if not (dungeon["room_shapes"] is Array) or dungeon["room_shapes"].size() != rooms.size():
+			return {"valid": false, "errors": ["room_shapes must contain one shape per room"]}
+		var column_geometry := {}
+		var row_geometry := {}
+		for i in rooms.size():
+			var rect := Rect2i(rooms[i]["position"], rooms[i]["size"])
+			var center := rect.get_center()
+			var slot: Variant = rooms[i].get("slot")
+			if not (slot is Vector2i):
+				continue
+			var column := Vector2i(rect.position.x, rect.size.x)
+			var row := Vector2i(rect.position.y, rect.size.y)
+			if column_geometry.get(slot.x, column) != column or row_geometry.get(slot.y, row) != row:
+				errors.append("room %d is not aligned to its row and column" % i)
+			column_geometry[slot.x] = column
+			row_geometry[slot.y] = row
+			if rect.size.x not in [9, 11, 13] or rect.size.y not in [7, 9]:
+				errors.append("room %d has invalid shaped-room dimensions" % i)
+			if not SHAPES.has(dungeon["room_shapes"][i]):
+				errors.append("room %d has an unknown shape" % i)
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					if (absi(x - center.x) <= 1 or absi(y - center.y) <= 1) and tiles[y][x] != FLOOR:
+						errors.append("room %d has a blocked central lane" % i)
 	for door in dungeon["doors"]:
 		var pair: Array = door.get("rooms", [])
 		var cell: Variant = door.get("cell")
@@ -194,7 +240,7 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		var slot_b: Vector2i = rooms[b]["slot"]
 		if absi(slot_a.x - slot_b.x) + absi(slot_a.y - slot_b.y) != 1:
 			errors.append("door %s joins rooms %d and %d that are not adjacent" % [cell, a, b])
-		if tiles[cell.y][cell.x] != FLOOR:
+		if not Rect2i(0, 0, dungeon["width"], dungeon["height"]).has_point(cell) or tiles[cell.y][cell.x] != FLOOR:
 			errors.append("door %s is not walkable" % cell)
 
 	var boss_room := room_index_at(rooms, dungeon["boss_cell"])
@@ -212,6 +258,12 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		var boss_distance: int = dungeon["room_distance"][boss_room]
 		if boss_distance < min_distance:
 			errors.append("boss room is %d rooms from start, need at least %d" % [boss_distance, min_distance])
+	if shaped and boss_room >= 0 and start_room >= 0:
+		if rooms[boss_room]["size"] != Vector2i(13, 9):
+			errors.append("boss room must be 13x9")
+		for i in [start_room, boss_room]:
+			if dungeon["room_shapes"][i] not in ["rectangle", "octagon"]:
+				errors.append("start and boss rooms must have open shapes")
 	return {"valid": errors.is_empty(), "errors": errors}
 
 
@@ -285,10 +337,20 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 		return {"ok": false, "error_message": "boss room only %d rooms from start, need %d" % [distance[boss_room], min_boss_distance]}
 
 	var gap := corridor_length(config)
-	var pitch := _room_pitch(config)
-	var dimensions := grid_dimensions(config)
-	var width := dimensions.x
-	var height := dimensions.y
+	var shaped: bool = config.get(SHAPE_CONFIG_KEY, false)
+	var shape_rng := RandomNumberGenerator.new()
+	shape_rng.seed = dungeon_seed + SHAPE_RNG_SALT
+	var spacing := gap + 2 if gap > 0 else 1
+	var widths: Array[int] = []
+	var heights: Array[int] = []
+	for col in cols:
+		widths.append(shape_rng.randi_range(0, 1) * 2 + 9 if shaped and col != slots[boss_room].x else room_w)
+	for row_index in rows:
+		heights.append(shape_rng.randi_range(0, 1) * 2 + 7 if shaped and row_index != slots[boss_room].y else room_h)
+	var column_origins := _axis_origins(widths, spacing)
+	var row_origins := _axis_origins(heights, spacing)
+	var width := column_origins[-1] + widths[-1] + 1
+	var height := row_origins[-1] + heights[-1] + 1
 	var tiles := []
 	for y in height:
 		var row := []
@@ -298,12 +360,28 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 
 	var rooms := []
 	for slot in slots:
-		var position := Vector2i(1 + slot.x * pitch.x, 1 + slot.y * pitch.y)
-		var size := Vector2i(room_w, room_h)
+		var position := Vector2i(column_origins[slot.x], row_origins[slot.y])
+		var size := Vector2i(widths[slot.x], heights[slot.y])
 		rooms.append({"position": position, "size": size, "slot": slot})
 		for y in range(position.y, position.y + size.y):
 			for x in range(position.x, position.x + size.x):
 				tiles[y][x] = FLOOR
+
+	var room_shapes: Array[String] = []
+	if shaped:
+		for i in rooms.size():
+			var choices: Array = ["rectangle", "octagon", "octagon", "octagon"] if i == 0 or i == boss_room \
+				else ["rectangle", "octagon", "L", "L", "T", "T", "Z", "Z", "cross", "cross"]
+			var distinct := choices.filter(func(shape: String) -> bool:
+				for neighbor in neighbors[i]:
+					if neighbor < i and room_shapes[neighbor] == shape:
+						return false
+				return true)
+			if not distinct.is_empty():
+				choices = distinct
+			var shape: String = choices[shape_rng.randi_range(0, choices.size() - 1)]
+			room_shapes.append(shape)
+			_carve_room_shape(tiles, Rect2i(rooms[i]["position"], rooms[i]["size"]), shape, shape_rng)
 
 	var doors := []
 	var corridors := []
@@ -331,7 +409,7 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 				for cell in corridor["door_cells"][k]:
 					doors.append({"cell": cell, "rooms": [i, j], "room": owner})
 
-	return {
+	var dungeon := {
 		"ok": true,
 		"error": "",
 		"seed": dungeon_seed,
@@ -350,6 +428,48 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 		"boss_cell": _center(rooms[boss_room]),
 		"generator_version": GENERATOR_VERSION,
 	}
+	if shaped:
+		dungeon["room_shapes"] = room_shapes
+	return dungeon
+
+
+static func _axis_origins(sizes: Array[int], spacing: int) -> Array[int]:
+	var origins: Array[int] = []
+	var origin := 1
+	for size in sizes:
+		origins.append(origin)
+		origin += size + spacing
+	return origins
+
+
+## Corners are numbered clockwise from the top left. Carves stay outside
+## the central three rows and columns, leaving all door approaches connected.
+static func _carve_room_shape(tiles: Array, rect: Rect2i, shape: String, rng: RandomNumberGenerator) -> void:
+	if shape == "rectangle":
+		return
+	var rotation := rng.randi_range(0, 3)
+	var corners: Array = []
+	match shape:
+		"octagon", "cross": corners = [0, 1, 2, 3]
+		"L": corners = [rotation]
+		"T": corners = [rotation, (rotation + 1) % 4]
+		"Z": corners = [rotation, (rotation + 2) % 4]
+	var max_depth := (rect.size - Vector2i(3, 3)) / 2
+	var cut := Vector2i(rng.randi_range(maxi(2, max_depth.x - 1), max_depth.x),
+		rng.randi_range(maxi(2, max_depth.y - 1), max_depth.y))
+	if shape == "octagon":
+		var bevel := rng.randi_range(2, mini(3, max_depth.y))
+		cut = Vector2i(bevel, bevel)
+	for corner in corners:
+		var left: bool = corner == 0 or corner == 3
+		var top: bool = corner == 0 or corner == 1
+		for dy in cut.y:
+			for dx in cut.x:
+				if shape == "octagon" and dx + dy >= cut.x:
+					continue
+				var x := rect.position.x + dx if left else rect.end.x - 1 - dx
+				var y := rect.position.y + dy if top else rect.end.y - 1 - dy
+				tiles[y][x] = WALL
 
 
 static func _count_used_neighbors(used: Dictionary, slot: Vector2i) -> int:

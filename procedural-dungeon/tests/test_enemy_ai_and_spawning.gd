@@ -1089,7 +1089,7 @@ func test_rusher_recovery_does_not_block_room_wave_progression() -> void:
 	var records_dir := "user://test_rusher_room_wave/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(
 		321,
-		RoomGridGenerator.DEFAULT_CONFIG,
+		RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true),
 		records_dir
 	)
 
@@ -1729,7 +1729,7 @@ func test_real_room_entry_starts_one_held_two_wave_encounter() -> void:
 	var records_dir := "user://test_room_entry_waves/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(
 		321,
-		RoomGridGenerator.DEFAULT_CONFIG,
+		RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true),
 		records_dir
 	)
 
@@ -1814,7 +1814,7 @@ func test_small_room_without_spawn_cells_keeps_hold_and_can_retry() -> void:
 	var records_dir := "user://test_small_room_wave/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(
 		321,
-		RoomGridGenerator.DEFAULT_CONFIG,
+		RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true),
 		records_dir
 	)
 
@@ -1876,7 +1876,7 @@ func test_many_occupied_cells_leave_one_candidate_and_hold() -> void:
 	var records_dir := "user://test_occupied_room_wave/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(
 		321,
-		RoomGridGenerator.DEFAULT_CONFIG,
+		RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true),
 		records_dir
 	)
 
@@ -1927,7 +1927,7 @@ func test_wave2_candidate_loss_keeps_hold_until_retry() -> void:
 	var records_dir := "user://test_wave2_candidate_loss/%d" % Time.get_ticks_usec()
 	var main: Main = await _spawn_main_with_config(
 		321,
-		RoomGridGenerator.DEFAULT_CONFIG,
+		RoomGridGenerator.DEFAULT_CONFIG.merged({"variable_room_shapes": false}, true),
 		records_dir
 	)
 
@@ -2014,7 +2014,7 @@ func test_wave2_candidate_loss_keeps_hold_until_retry() -> void:
 func test_deterministic_enemy_spawning() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var seed_val := 12345
-	var spawn_config: Dictionary = Main.DEFAULT_RUN_CONFIG
+	var spawn_config: Dictionary = Main.DEFAULT_RUN_CONFIG.merged({"variable_room_shapes": false}, true)
 	var records_dir_1 := "user://test_enemy_spawn_1/%d" % Time.get_ticks_usec()
 	var main_1: Main = await _spawn_main_with_config(seed_val, spawn_config, records_dir_1)
 

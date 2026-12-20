@@ -307,6 +307,146 @@ func test_room_grid_fog_hides_lock_on_until_room_entered() -> void:
 	_remove_dir(records_dir)
 
 
+## Sample the shader's distance fields at a tile center with neutral cloud noise.
+func _mist_strength(renderer: DungeonRenderer, cell: Vector2i) -> float:
+	var fields := renderer._fog_shade.get_image().get_pixelv(cell)
+	var weight: float = renderer._fog_material.get_shader_parameter("reveal_weight")
+	return lerpf(smoothstep(14.0, 86.0, fields.r * 128.0),
+		smoothstep(14.0, 86.0, fields.g * 128.0), weight) * fields.b
+
+
+func test_mist_reveals_only_visited_content_and_respects_reduce_shake() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_mist/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+	main.set_process(false)
+	var renderer := main.dungeon_renderer
+	renderer.set_process(false)
+	var rc = main.room_controller
+	var start_rect: Rect2i = rc.get_room_rect(0).grow(1)
+	renderer.set_view(start_rect, false)
+	renderer._process(0.3)
+	check_eq(_mist_strength(renderer, start_rect.get_center()), 0.0, "start room has a clear interior")
+	check(not main.boss.is_visible_in_tree(), "unvisited boss and its bar stay hidden")
+	check(not main.hud.get_boss_bar_state()["visible"], "unvisited boss health bar stays hidden")
+	for chest in main.treasure_chests:
+		check(not chest.is_visible_in_tree(), "unvisited chest stays hidden")
+		var rewards = main.room_reward_manager
+		var kind: int = rewards.RoomReward.Kind.EQUIPMENT
+		check(not rewards.is_drop_visible(chest.cell, kind), "unvisited equipment stays hidden")
+		renderer.set_view(Rect2i(Vector2i.ZERO, Vector2i(main.dungeon_grid.width, main.dungeon_grid.height)), true)
+		check(not chest.is_visible_in_tree(), "overview must not reveal unvisited chest")
+		var initial_mist := _mist_strength(renderer, chest.cell)
+		check(initial_mist > 0.0, "unvisited treasure room has mist")
+		rc.on_player_moved(chest.cell)
+		check(chest.is_visible_in_tree(), "entry reveals the chest")
+		check(rewards.is_drop_visible(chest.cell, kind), "entry reveals equipment")
+		renderer._process(0.15)
+		var halfway := _mist_strength(renderer, chest.cell)
+		check(halfway > 0.0 and halfway < initial_mist, "new room mist fades smoothly")
+		check_eq(_mist_strength(renderer, start_rect.get_center()), 0.0, "start room stays clear during the fade")
+		renderer._process(0.15)
+		check_eq(_mist_strength(renderer, chest.cell), 0.0, "clearing completes in 0.3 seconds")
+		rc.on_player_moved(start_rect.get_center())
+		check(chest.is_visible_in_tree(), "visited chest stays visible after leaving")
+		check(rewards.is_drop_visible(chest.cell, kind), "visited equipment stays visible after leaving")
+		break
+	check(not main.treasure_chests.is_empty(), "seed 42 includes a treasure room")
+	var prior_time: float = renderer._fog_time
+	renderer._process(0.1)
+	check(renderer._fog_time > prior_time, "mist drifts in normal motion mode")
+	main.settings_ui.set_reduced_motion_enabled(true, false)
+	prior_time = renderer._fog_time
+	renderer._process(0.1)
+	check_eq(renderer._fog_time, prior_time, "Reduce Shake stops mist drift")
+	main.settings_ui.set_reduced_motion_enabled(false, false)
+	renderer._process(0.1)
+	check(renderer._fog_time > prior_time, "mist resumes without a time jump")
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
+func test_explored_rooms_and_corridors_stay_clear_until_floor_reset() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_mist_memory/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(42, Main.DEFAULT_RUN_CONFIG, records_dir)
+	main.set_process(false)
+	var renderer := main.dungeon_renderer
+	renderer.set_process(false)
+	var rc = main.room_controller
+	var start: int = rc.get_current_room()
+	var start_rect: Rect2i = rc.get_room_rect(start).grow(1)
+	var passage: Rect2i
+	var next_room := -1
+	for corridor in rc.corridors:
+		if start in corridor["rooms"]:
+			passage = corridor["rect"]
+			next_room = corridor["rooms"][0] if corridor["rooms"][1] == start else corridor["rooms"][1]
+			break
+	check(next_room >= 0, "start has a connected passage")
+	if next_room >= 0:
+		var next_rect: Rect2i = rc.get_room_rect(next_room).grow(1)
+		var passage_cell := passage.get_center()
+		var other_room := -1
+		for i in rc.rooms.size():
+			if i != start and i != next_room:
+				other_room = i
+				break
+		var other_cell: Vector2i = rc.get_room_rect(other_room).get_center()
+		check(_mist_strength(renderer, passage_cell) > 0.0, "unexplored passage has mist")
+		rc.on_player_moved(passage_cell)
+		check_eq(_mist_strength(renderer, passage_cell), 0.0, "passage clears on entry")
+		rc.on_player_moved(start_rect.get_center())
+		check_eq(_mist_strength(renderer, passage_cell), 0.0, "passage stays clear even when turning back")
+		rc.on_player_moved(next_rect.get_center())
+		renderer.set_view(next_rect, false)
+		for delta in [0.0, 0.15, 0.15]:
+			renderer._process(delta)
+			check_eq(_mist_strength(renderer, passage_cell), 0.0, "passage stays clear throughout room entry")
+			for y in range(start_rect.position.y, start_rect.end.y):
+				for x in range(start_rect.position.x, start_rect.end.x):
+					check_eq(_mist_strength(renderer, Vector2i(x, y)), 0.0, "visited room and walls stay clear")
+			check(_mist_strength(renderer, other_cell) > 0.0, "unvisited room stays misty")
+		check_eq(_mist_strength(renderer, next_rect.get_center()), 0.0, "second room is fully clear")
+		check(not renderer.is_cell_visible_in_fog(start_rect.get_center()), "reticle still respects the room view")
+		renderer.set_view(Rect2i(Vector2i.ZERO, Vector2i(main.dungeon_grid.width, main.dungeon_grid.height)), true)
+		check_eq(_mist_strength(renderer, start_rect.get_center()), 0.0, "overview keeps the start clear")
+		check_eq(_mist_strength(renderer, passage_cell), 0.0, "overview keeps the passage clear")
+		check(_mist_strength(renderer, other_cell) > 0.0, "overview keeps unvisited rooms misty")
+		for corridor in rc.corridors:
+			if not next_room in corridor["rooms"] or start in corridor["rooms"]:
+				continue
+			var joined: Array = corridor["rooms"]
+			var destination: int = joined[0] if joined[1] == next_room else joined[1]
+			var linked_passage: Vector2i = corridor["rect"].get_center()
+			check(_mist_strength(renderer, linked_passage) > 0.0, "unexplored connecting passage stays misty")
+			rc.on_player_moved(rc.get_room_rect(destination).get_center())
+			check_eq(_mist_strength(renderer, linked_passage), 0.0, "passage clears when both endpoints are visited")
+			check_eq(_mist_strength(renderer, next_rect.get_center()), 0.0, "second room stays clear after leaving")
+			break
+		check(main.run_manager.start_next_floor()["ok"], "next floor starts")
+		check(renderer._fog_visited_corridors.is_empty(), "new floor forgets explored passages")
+		rc = main.room_controller
+		for i in rc.rooms.size():
+			var center: Vector2i = rc.get_room_rect(i).get_center()
+			if rc.has_visited_room(i):
+				check_eq(_mist_strength(renderer, center), 0.0, "new floor start is clear")
+			else:
+				check(_mist_strength(renderer, center) > 0.0, "new floor resets the other rooms")
+		check(main.run_manager.end_run(false, "test fog reset")["ok"], "save the run")
+		check(main.replay_last_run()["ok"], "replay starts")
+		check(_mist_strength(renderer, next_rect.get_center()) > 0.0, "replay resets visited rooms")
+		check(_mist_strength(renderer, passage_cell) > 0.0, "replay resets visited passages")
+		main.room_controller.on_player_moved(next_rect.get_center())
+		check(main.run_manager.start_new_run(42, Main.DEFAULT_RUN_CONFIG, true)["ok"], "new run starts")
+		check(_mist_strength(renderer, next_rect.get_center()) > 0.0, "new run resets visited rooms")
+		check(_mist_strength(renderer, passage_cell) > 0.0, "new run resets visited passages")
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
+
 func _setup_visited_target_outside_camera(main: Main) -> Node:
 	var lane := _find_unvisited_room_threshold(main)
 	check(not lane.is_empty(), "seed 42 has a target in range across a doorway")

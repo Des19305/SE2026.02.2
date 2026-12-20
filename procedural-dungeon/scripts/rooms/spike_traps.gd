@@ -68,6 +68,7 @@ var _hit_rise: Dictionary = {}
 var _tick: int = 0
 var _drawn_key: Array = []
 var _tileset: Texture2D = null
+var visual_room_controller = null
 
 
 static func trap_rng(run_seed: int) -> RandomNumberGenerator:
@@ -102,6 +103,9 @@ static func build(dungeon: Dictionary, types: Array, obstacles: Array,
 			for x in range(rect.position.x + 1, rect.end.x - 1):
 				candidates.append(Vector2i(x, y))
 		var count: int = rng.randi_range(TRAP_COUNT[type][0], TRAP_COUNT[type][1])
+		var shaped := dungeon.has("room_shapes")
+		if shaped:
+			count = mini(count, 3)
 		var pattern: int = rng.randi_range(0, Pattern.size() - 1)
 		var base: int = rng.randi_range(0, PERIOD_TICKS - 1)
 		var cells: Array[Vector2i] = []
@@ -114,6 +118,9 @@ static func build(dungeon: Dictionary, types: Array, obstacles: Array,
 			candidates[j] = candidates[k]
 			candidates[k] = picked
 			if reserved.has(picked) or not RoomObstacles.can_place(picked, rect, door_cells, taken):
+				continue
+			if shaped and (dungeon["tiles"][picked.y][picked.x] != 1 \
+					or picked.x == rect.get_center().x or picked.y == rect.get_center().y):
 				continue
 			taken[picked] = true
 			cells.append(picked)
@@ -217,6 +224,8 @@ func _draw() -> void:
 	_drawn_key = _visual_key(_tick)
 	var frames := [FRAME_DOWN, FRAME_WARNING, FRAME_RISING, FRAME_UP]
 	for n in traps.size():
+		if visual_room_controller != null and not visual_room_controller.has_visited_room(traps[n]["room"]):
+			continue
 		var cell: Vector2i = traps[n]["cell"]
 		var rect := Rect2(Vector2(cell * DungeonGrid.CELL_SIZE), Vector2.ONE * DungeonGrid.CELL_SIZE)
 		var frame: int = _drawn_key[n]

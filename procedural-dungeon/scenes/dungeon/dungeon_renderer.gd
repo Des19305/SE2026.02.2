@@ -16,7 +16,7 @@ const TILE := 32
 
 const FLOOR_COLOR := Color("#3b4252")
 const WALL_COLOR := Color("#11141a")
-const VOID_COLOR := Color("#0b0d11")
+const VOID_COLOR := Color("#202831")
 const START_COLOR := Color("#a3be8c")
 const DOOR_OPEN_COLOR := Color("#8f6a3a")
 const DOOR_LOCKED_COLOR := Color("#bf616a")
@@ -35,8 +35,8 @@ var decor: Array = []
 var managed_chest_cells: Dictionary = {}
 ## RoomObstacles.build() entries (shared with Main, which marks broken crates).
 var obstacles: Array = []
-## Tiles the camera shows. In room view everything outside is covered by fog;
-## in overview the rooms around stay visible, unvisited ones dimmed.
+## Tiles the camera shows, also used for reticle visibility.
+## The visual mist remembers explored rooms independently of the camera.
 ## An empty rect means no fog (BSP runs).
 var view_rect := Rect2i()
 var view_is_overview := false
@@ -44,9 +44,17 @@ var _terrain: Node2D = null
 var _obstacles_layer: Node2D = null
 var _obstacle_nodes_by_cell: Dictionary = {}
 var _fog: Node2D = null
-
-const FOG_COLOR := Color(0.03, 0.035, 0.05, 0.96)
-const UNVISITED_DIM := Color(0.03, 0.035, 0.05, 0.6)
+const FogShader := preload("res://scripts/rendering/dungeon_fog.gdshader")
+const FOG_TRANSITION_SECONDS := 0.3
+static var _cloud_noise: ImageTexture
+var _fog_material: ShaderMaterial
+var _fog_shade: ImageTexture
+var _fog_visited_rooms: Dictionary = {}
+var _fog_visited_corridors: Dictionary = {}
+var _fog_revealing_room := -1
+var _fog_elapsed := FOG_TRANSITION_SECONDS
+var _fog_time := 0.0
+var _reduced_motion := false
 const OCCLUDED_ALPHA := 0.5
 const FULL_ALPHA := 1.0
 
@@ -164,12 +172,36 @@ func _ensure_fog() -> void:
 	_fog = Node2D.new()
 	_fog.name = "RoomFog"
 	_fog.z_index = 10
+	if _cloud_noise == null:
+		var noise := FastNoiseLite.new()
+		noise.seed = 132
+		noise.frequency = 0.018
+		noise.fractal_octaves = 3
+		_cloud_noise = ImageTexture.create_from_image(noise.get_seamless_image(256, 256))
+	_fog_material = ShaderMaterial.new()
+	_fog_material.shader = FogShader
+	_fog_material.set_shader_parameter("cloud_noise", _cloud_noise)
+	_fog.material = _fog_material
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	refresh_obstacles()
+	if grid == null or rooms == null or view_rect.size == Vector2i.ZERO:
+		return
+	if _fog_elapsed < FOG_TRANSITION_SECONDS:
+		_fog_elapsed = minf(_fog_elapsed + delta, FOG_TRANSITION_SECONDS)
+		_fog_material.set_shader_parameter("reveal_weight", smoothstep(0.0, FOG_TRANSITION_SECONDS, _fog_elapsed))
+		if _fog_elapsed >= FOG_TRANSITION_SECONDS:
+			_fog_revealing_room = -1
+	if not _reduced_motion:
+		_fog_time = fposmod(_fog_time + delta, 1000.0)
+		_fog_material.set_shader_parameter("drift_time", _fog_time)
+
+
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
 
 
 ## Sets what the camera shows; see view_rect.
@@ -199,28 +231,75 @@ func is_cell_visible_in_fog(cell: Vector2i) -> bool:
 func _draw_fog() -> void:
 	if grid == null or rooms == null or view_rect.size == Vector2i.ZERO:
 		return
-	if view_is_overview:
-		# Overview: rooms the player has not entered yet are dimmed.
-		for i in rooms.rooms.size():
-			if rooms.get_state(i) == 0:
-				_fog.draw_rect(_tiles_rect(rooms.get_room_rect(i)), UNVISITED_DIM)
-		return
-	var map := Rect2(Vector2.ZERO, Vector2(grid.width, grid.height) * TILE).grow(TILE * 40.0)
-	var shown := _tiles_rect(view_rect)
-	_fog.draw_rect(Rect2(map.position, Vector2(map.size.x, shown.position.y - map.position.y)), FOG_COLOR)
-	_fog.draw_rect(Rect2(Vector2(map.position.x, shown.end.y), Vector2(map.size.x, map.end.y - shown.end.y)), FOG_COLOR)
-	_fog.draw_rect(Rect2(Vector2(map.position.x, shown.position.y), Vector2(shown.position.x - map.position.x, shown.size.y)), FOG_COLOR)
-	_fog.draw_rect(Rect2(Vector2(shown.end.x, shown.position.y), Vector2(map.end.x - shown.end.x, shown.size.y)), FOG_COLOR)
+	var map_size := Vector2(grid.width, grid.height) * TILE
+	var map := Rect2(Vector2.ZERO, map_size).grow(maxf(map_size.x, map_size.y))
+	_fog.draw_rect(map, Color.WHITE)
 
 
-func _tiles_rect(rect: Rect2i) -> Rect2:
-	return Rect2(Vector2(rect.position * TILE), Vector2(rect.size * TILE))
+## Remember a passage as soon as the player steps into it, even between frames.
+func _on_fog_player_cell_changed(cell: Vector2i) -> void:
+	for i in rooms.corridors.size():
+		var passage: Rect2i = rooms.corridors[i]["rect"].grow(1)
+		if passage.has_point(cell) and not _fog_visited_corridors.has(i):
+			_fog_visited_corridors[i] = true
+			_update_fog_shade()
+
+
+func _on_fog_room_entered(room_index: int) -> void:
+	if not _fog_visited_rooms.has(room_index):
+		# The starting room is clear immediately. Subsequent rooms fade in place.
+		if not _fog_visited_rooms.is_empty():
+			_fog_revealing_room = room_index
+			_fog_elapsed = 0.0
+			_fog_material.set_shader_parameter("reveal_weight", 0.0)
+		_fog_visited_rooms[room_index] = true
+		_update_fog_shade()
+	_terrain.queue_redraw()
+	queue_redraw()
+
+
+## Red/green store distances to the clear regions before/after the current reveal.
+## Blue preserves the original mist density over rooms and empty space.
+func _update_fog_shade() -> void:
+	var shade := Image.create(grid.width, grid.height, false, Image.FORMAT_RGB8)
+	shade.fill(Color(1.0, 1.0, 0.92))
+	for i in rooms.rooms.size():
+		shade.fill_rect(rooms.get_room_rect(i).grow(1), Color.WHITE)
+	for i in _fog_visited_rooms:
+		_clear_fog_rect(shade, rooms.get_room_rect(i).grow(1), i == _fog_revealing_room)
+	for i in rooms.corridors.size():
+		var corridor: Dictionary = rooms.corridors[i]
+		var joined: Array = corridor["rooms"]
+		if rooms.has_visited_room(joined[0]) and rooms.has_visited_room(joined[1]):
+			_fog_visited_corridors[i] = true
+		if _fog_visited_corridors.has(i):
+			_clear_fog_rect(shade, corridor["rect"].grow(1), false)
+	_fog_shade = ImageTexture.create_from_image(shade)
+	_fog_material.set_shader_parameter("room_shade", _fog_shade)
+
+
+## Store the distance to each cleared rectangle, including a four-tile feather.
+func _clear_fog_rect(shade: Image, rect: Rect2i, revealing: bool) -> void:
+	var bounds := rect.grow(4).intersection(Rect2i(Vector2i.ZERO, shade.get_size()))
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			var center := Vector2(x + 0.5, y + 0.5)
+			var outside := (Vector2(rect.position) - center).max(center - Vector2(rect.end)).max(Vector2.ZERO)
+			var distance := minf(outside.length() / 4.0, 1.0)
+			var color := shade.get_pixel(x, y)
+			if not revealing:
+				color.r = minf(color.r, distance)
+			color.g = minf(color.g, distance)
+			shade.set_pixel(x, y, color)
 
 
 ## [param room_decor] comes from RoomDecor.build(): visual-only decorations.
 ## [param room_obstacles] comes from RoomObstacles.build(): solid pillars/crates.
 func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = [],
 		room_obstacles: Array = []) -> void:
+	if rooms != null and rooms.room_entered.is_connected(_on_fog_room_entered):
+		rooms.room_entered.disconnect(_on_fog_room_entered)
+		rooms.player_cell_changed.disconnect(_on_fog_player_cell_changed)
 	grid = new_grid
 	rooms = room_controller
 	decor = room_decor
@@ -228,7 +307,20 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 	obstacles = room_obstacles
 	view_rect = Rect2i()
 	view_is_overview = false
+	_fog_visited_rooms.clear()
+	_fog_visited_corridors.clear()
+	_fog_revealing_room = -1
+	_fog_elapsed = FOG_TRANSITION_SECONDS
 	if _fog != null:
+		_fog_material.set_shader_parameter("map_size", Vector2(grid.width, grid.height) * TILE)
+		_fog_material.set_shader_parameter("reveal_weight", 1.0)
+		if rooms != null:
+			rooms.room_entered.connect(_on_fog_room_entered)
+			rooms.player_cell_changed.connect(_on_fog_player_cell_changed)
+			for i in rooms.rooms.size():
+				if rooms.has_visited_room(i):
+					_fog_visited_rooms[i] = true
+			_update_fog_shade()
 		_fog.queue_redraw()
 	if tileset == null:
 		tileset = Atlas.get_texture()
@@ -283,6 +375,8 @@ func _room_lookup() -> Dictionary:
 
 func _room_type(room_index: int) -> int:
 	if rooms == null or room_index < 0 or room_index >= rooms.room_types.size():
+		return RoomTypes.Type.COMBAT
+	if view_rect.has_area() and not rooms.has_visited_room(room_index):
 		return RoomTypes.Type.COMBAT
 	return rooms.room_types[room_index]
 
@@ -344,6 +438,10 @@ func _draw_decor() -> void:
 	if tileset == null:
 		return
 	for item in decor:
+		if view_rect.has_area() and rooms != null:
+			var room_index: int = item.get("room", -1)
+			if room_index != -1 and not rooms.has_visited_room(room_index):
+				continue
 		var sprite: Variant = item.get("sprite")
 		if sprite is Rect2:
 			_draw_fitted_region(item["cell"], sprite as Rect2)
@@ -538,6 +636,8 @@ func _draw_room_props() -> void:
 		draw_rect(Rect2(Vector2(grid.start_cell * TILE) + size * 0.4, size * 0.2), START_COLOR)
 		return
 	for i in rooms.rooms.size():
+		if view_rect.has_area() and not rooms.has_visited_room(i):
+			continue
 		var rect: Rect2i = rooms.get_room_rect(i)
 		var center := rect.position + rect.size / 2
 		match _room_type(i):

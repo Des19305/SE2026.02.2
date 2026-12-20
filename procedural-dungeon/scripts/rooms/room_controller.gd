@@ -14,6 +14,7 @@ extends RefCounted
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 
 signal room_entered(room_index: int)
+signal player_cell_changed(cell: Vector2i)
 signal room_locked(room_index: int)
 signal room_cleared(room_index: int)
 signal combat_room_cleared(room_index: int)
@@ -23,6 +24,7 @@ enum State { UNVISITED, IN_COMBAT, CLEARED }
 
 var grid: DungeonGrid = null
 var rooms: Array = []
+var has_variable_shapes := false
 var room_types: Array = []
 ## Array of Array[Vector2i]: door cells of each room.
 var room_doors: Array = []
@@ -54,6 +56,7 @@ func setup(dungeon: Dictionary, new_grid: DungeonGrid, types: Array) -> Dictiona
 	grid = new_grid
 	grid.clear_locks()
 	rooms = new_rooms
+	has_variable_shapes = dungeon.has("room_shapes")
 	room_types = types.duplicate()
 	room_doors = []
 	_states = []
@@ -156,6 +159,18 @@ func can_projectile_cross_cell(origin_cell: Vector2i, target_cell: Vector2i) -> 
 
 func get_room_rect(room_index: int) -> Rect2i:
 	return Rect2i(rooms[room_index]["position"], rooms[room_index]["size"])
+
+
+## The spawn must leave the immediate doorway and the player's dodge space free.
+func has_spawn_clearance(cell: Vector2i, room_index: int, player_cell: Vector2i) -> bool:
+	var delta := (cell - player_cell).abs()
+	if maxi(delta.x, delta.y) <= 2:
+		return false
+	for door in room_doors[room_index]:
+		var approach: Vector2i = (cell - door).abs()
+		if approach.x + approach.y <= 1:
+			return false
+	return true
 
 
 func get_living_enemy_count(room_index: int) -> int:
@@ -269,6 +284,7 @@ func is_room_clear_held(room_index: int) -> bool:
 
 func on_player_moved(cell: Vector2i) -> void:
 	_player_cell = cell
+	player_cell_changed.emit(cell)
 	var room_index := room_at(cell)
 	if room_index == -1 or room_index == _current_room:
 		return

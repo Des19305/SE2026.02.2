@@ -66,8 +66,15 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 				var cell := Vector2i(x, y)
 				if not _is_free(cell, rect, door_cells):
 					continue
+				if dungeon.has("room_shapes") and dungeon["tiles"][y][x] != 1:
+					continue
 				var on_edge := x == rect.position.x or y == rect.position.y \
 					or x == rect.end.x - 1 or y == rect.end.y - 1
+				if dungeon.has("room_shapes") and not on_edge:
+					for step in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+						if dungeon["tiles"][y + step.y][x + step.x] == 0:
+							on_edge = true
+							break
 				if on_edge:
 					edge.append(cell)
 				else:

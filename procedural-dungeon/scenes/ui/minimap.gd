@@ -109,12 +109,33 @@ func _draw() -> void:
 		var fill: Color = ROOM_COLORS[room["type"]]
 		if room["state"] == RoomController.State.CLEARED:
 			fill = fill.lightened(0.25)
-		draw_rect(map_rect, fill)
-		if room["is_current"]:
-			draw_rect(map_rect, Color.WHITE, false, 1.0)
+		if _room_controller.has_variable_shapes:
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					var cell := Vector2i(x, y)
+					if not _room_controller.grid.is_floor(cell):
+						continue
+					var tile_rect := Rect2(origin + Vector2(cell) * cell_scale, Vector2.ONE * cell_scale)
+					draw_rect(tile_rect, fill)
+					if room["is_current"]:
+						_draw_cell_outline(cell, rect, tile_rect)
+		else:
+			draw_rect(map_rect, fill)
+			if room["is_current"]:
+				draw_rect(map_rect, Color.WHITE, false, 1.0)
 
 	var player_cell := _room_controller.get_player_cell()
 	if Rect2i(Vector2i.ZERO, _grid_size).has_point(player_cell):
 		var dot_position := origin + (Vector2(player_cell) + Vector2(0.5, 0.5)) * cell_scale
 		draw_circle(dot_position, 3.5, _background.bg_color.darkened(0.2))
 		draw_circle(dot_position, 2.5, Color.WHITE)
+
+
+func _draw_cell_outline(cell: Vector2i, room: Rect2i, tile_rect: Rect2) -> void:
+	var points := [tile_rect.position, Vector2(tile_rect.end.x, tile_rect.position.y),
+		tile_rect.end, Vector2(tile_rect.position.x, tile_rect.end.y)]
+	var directions := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+	for i in directions.size():
+		var neighbor: Vector2i = cell + directions[i]
+		if not room.has_point(neighbor) or not _room_controller.grid.is_floor(neighbor):
+			draw_line(points[i], points[(i + 1) % 4], Color.WHITE, 1.0)

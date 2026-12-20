@@ -334,6 +334,9 @@ func test_main_integration_y_sort_and_pillar_occlusion() -> void:
 		main.damage_obstacle(crate_cell)
 		await tree.process_frame
 		check(not crate_node.visible, "Breaking crate in Main hides its obstacle node")
+		check(main.room_reward_manager.get_drop_nodes().is_empty(),
+			"Loot from an unvisited room stays hidden under mist")
+		main.room_controller.on_player_moved(crate_cell)
 		check(not main.room_reward_manager.get_drop_nodes().is_empty(),
 			"Loot dropped from broken crate gets a Y-sorted DropVisual node")
 

@@ -130,8 +130,11 @@ func test_write_report_returns_error_for_invalid_path() -> void:
 
 
 func test_grid_dimensions_for_bsp_and_room_grid_configs() -> void:
-	check_eq(BenchmarkStats.grid_dimensions(Main.DEFAULT_RUN_CONFIG), Vector2i(91, 71),
+	var legacy := Main.DEFAULT_RUN_CONFIG.merged({"variable_room_shapes": false}, true)
+	check_eq(BenchmarkStats.grid_dimensions(legacy), Vector2i(83, 63),
 		"default room-grid dimensions include the walled corridors")
+	check_eq(BenchmarkStats.grid_dimensions(Main.DEFAULT_RUN_CONFIG), Vector2i(75, 63),
+		"variable room-grid upper bound includes one full-sized boss column")
 	check_eq(BenchmarkStats.grid_dimensions({"width": 50, "height": 40}), Vector2i(50, 40),
 		"BSP config uses width and height")
 	check_eq(BenchmarkStats.grid_dimensions({

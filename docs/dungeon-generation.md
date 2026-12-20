@@ -183,9 +183,11 @@ the config, so replay works for both layouts.
 
 ### Algorithm
 
-1. The floor is a `grid_cols x grid_rows` grid of slots. Every room has the same
-   interior size `room_width x room_height`. In shared-wall mode,
-   `width = grid_cols * (room_width + 1) + 1` (same formula for height).
+1. The floor is a `grid_cols x grid_rows` grid of slots. Legacy configs give
+   every room the interior size `room_width x room_height`. With
+   `variable_room_shapes: true`, each column has width 9 or 11 and each row
+   has height 7 or 9, rolled from the floor seed. The boss column and row
+   use 13 and 9 respectively, so all doors remain centred and aligned.
 2. Target room count = `rng.randi_range(min_rooms, max_rooms)`.
 3. Start slot = grid centre. Queue expansion: for each slot, try its neighbours
    in the fixed order up, right, down, left. A neighbour is added when it is in
@@ -199,12 +201,24 @@ the config, so replay works for both layouts.
 6. Without `corridor_length` (or 0): each pair of neighbouring rooms gets one
    door, a FLOOR tile in the middle of the shared wall, and there are no
    corridors. With `corridor_length` = L > 0 every room has its own wall ring,
-   slots are `L + 1` tiles further apart (`width = (grid_cols - 1) * (room_width
-   + L + 2) + room_width + 2`), and each pair of neighbours gets a corridor:
+   the gap between interiors is `L + 2` tiles (two door walls and the
+   corridor). Map width is the sum of column widths plus
+   `(grid_cols - 1) * (L + 2) + 2`; height uses row heights. In shared-wall mode
+   replace `L + 2` by 1. Each pair of neighbours gets a corridor:
    `corridor_width` tiles wide, L tiles long, centred on the wall, closed by wall
    tiles on both long sides, with a door of `corridor_width` cells in each
    room's wall. Corridors draw no random numbers, so a seed keeps the same room
    graph, boss and room types with or without them.
+7. In variable-shape mode a separate RNG seeded with `floor_seed + 8_391_713`
+   selects dimensions and room silhouettes after the graph and boss have
+   been chosen. Each room keeps its bounding rectangle and cuts wall tiles
+   into selected corners. The six silhouettes are rectangle, stepped octagon,
+   L (one corner), T (two corners on one side), Z (opposite corners), and cross
+   (all four corners). The corner orientation and cut depths vary by seed.
+   Start and boss use rectangles or octagons; other room types favour the
+   five cut forms. The selection excludes the shape of an already selected
+   neighbour when a different shape is available. The three central rows
+   and columns are always floor, preserving all door approaches.
 
 Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 `seed + k * 1_000_003`; after `max_attempts` (default 10) the result is
@@ -219,14 +233,15 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `room_width`, `room_height` | 13, 9 | >= 3 (run validator: 5..25) |
 | `min_rooms`, `max_rooms` | 7, 9 | `3 <= min <= max <= grid_cols * grid_rows` |
 | `min_boss_distance` | 3 | optional, `0..min_rooms - 1`, missing = 0 |
-| `corridor_length` | 4 | optional, 0..12; 0 / missing = shared walls |
+| `corridor_length` | 2 | optional, 0..12; 0 / missing = shared walls |
 | `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
+| `variable_room_shapes` | true | optional boolean, missing = false. When true, requires `room_width: 13`, `room_height: 9` and effective corridor width at most 3 |
 | `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
 
-The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively, on the same 91 × 71 tile grid. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
+The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 67–75 tiles wide and 55–63 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid stays at version `1`. The new room counts are part of the saved config. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively. Corridor carving uses the same room graph and draws zero additional random numbers.
+Room-grid stays at `GENERATOR_VERSION = 1` and RunManager stays at `GAMEPLAY_VERSION = 11`. The new key is saved in new records, and missing or false retains the previous geometry, RNG sequences, object placement, spawn rules and reward drops. The existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
@@ -236,12 +251,17 @@ unchanged. `rooms[0]` is the start room; each room also has `slot`. Extra keys:
 `layout`, `doors` (`[{cell, rooms: [a, b]}]`, a < b, stable order; corridor
 doors also have `room`, the room whose wall they are in), `corridors`
 (`[{rect, horizontal, rooms: [a, b], door_cells}]`, empty without corridors),
-`room_neighbors`, `room_distance`, `start_room`, `boss_room`.
+`room_neighbors`, `room_distance`, `start_room`, `boss_room`. Variable-shape
+results also include `room_shapes` (an array of shape names in room order).
+The shape's precise orientation and cuts are represented by `tiles`.
+`rooms` retains each bounding rectangle for room lookup, doors, and camera.
 
 `validate_dungeon()` runs the BSP validity rules (tiles, rooms in bounds and
 non-overlapping, full connectivity) plus: room count, one slot per room, doors
 only between adjacent rooms, start and boss in different rooms, and a dead-end
-boss room at least `min_boss_distance` steps from the start.
+boss room at least `min_boss_distance` steps from the start. Variable-shape
+validation allows wall tiles within room bounds and checks aligned dimensions,
+open central lanes, shape metadata and the 13 × 9 boss rectangle.
 
 ### Room logic on top of the layout (`scripts/rooms/`)
 
@@ -258,13 +278,30 @@ boss room at least `min_boss_distance` steps from the start.
   the near end of each corridor. `rooms_of_passage(cell)` names the two rooms of
   a door or corridor cell (camera doorway view); the minimap draws the corridors
   next to visited rooms.
-- `room_decor.gd` — visual-only decorations per room type (rocks and mushrooms
-  in the start room, bones and blood in combat rooms, jars in the treasure room,
-  coffins and slime in the boss room). Own RNG stream `seed + 3_571_000`; never
-  next to a door or on the room centre; does not block movement.
+- `room_decor.gd` — visual-only skull and bomb decorations. Own RNG stream
+  `seed + 3_571_000`. Variable shapes use floor cells, including the new wall
+  edges, and avoid the centre props and door approaches.
+- `room_obstacles.gd` — variable shapes use compact pillar patterns (up to two
+  pillars in a combat room, four in the boss room), at most two crates per room,
+  and only floor cells outside the three-tile lanes with an eight-cell floor
+  perimeter. The existing separation between obstacles preserves safe bypasses.
+  Some deeply cut rooms have no suitable pillar corner.
+- `spike_traps.gd` — variable shapes use up to three spikes on valid floor
+  cells, leaving the exact centre lines and the door approaches safe.
+- Main scales the existing seeded 2–4 enemy roll by usable floor area divided by
+  117, rounding and clamping to 2–4. Both waves and boss minions exclude traps,
+  immediate door approaches and cells within two tiles of the player
+  (Chebyshev distance). Movement and charges continue using `DungeonGrid.is_walkable()`.
+  Start, ladder, treasure chest and stairs use reserved floor cells. Loot
+  placement uses walkable cells and a same-room fallback for shaped-room drops.
 
-The camera opens on the whole floor, follows the player in rooms and passages, and shows the whole floor while Tab is held.
+The minimap draws actual floor cells of visited shaped rooms at the map's
+tile scale, with the current room outlined. Terrain renders the carved corners
+with the same wall tiles as the outer perimeter. The camera opens on the whole
+floor, follows the player in rooms and passages, and shows the whole floor
+while Tab is held. For shaped rooms its zoom fits the room dimensions plus a
+one-tile margin; the floor overview keeps wide maps clear of the HUD. Translucent, slowly drifting mist fades over 0.3 seconds when entering a new room. Visited rooms and their walls stay entirely clear in both views, as do passages the player has entered or that connect two visited rooms. Unvisited room contents and inactive enemies stay hidden. Exploration resets on a new floor, new run or replay. The mist is a visual-only shader overlay, and Reduce Shake freezes its drift.
 
 ### Tests
 
-`tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, and corridor walls and doors. Additional suites cover room types, door locking and decoration placement.
+`tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, corridor walls and doors, and occurrence of all six shapes. On the first floor of all 1,000 seeds it also checks obstacles, traps, decorations, reserved props, safe spawn space and full connectivity after solids are applied. The pinned legacy hashes use the original room-grid config without the shape key. `test_fixed_tick_replay.gd` records actual movement into combat, defeats an enemy and verifies the fight after loading the record from disk. Existing fixed-coordinate fixtures explicitly select legacy geometry.

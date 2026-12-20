@@ -207,6 +207,27 @@ func test_replay_preserves_custom_config_seed_and_layout() -> void:
 	check_eq(replay["dungeon"]["boss_cell"], first["dungeon"]["boss_cell"], "replay boss_cell")
 
 
+func test_replay_preserves_legacy_four_tile_corridors() -> void:
+	var legacy_config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	legacy_config["corridor_length"] = 4
+	legacy_config.erase("variable_room_shapes")
+	check_eq(Main.DEFAULT_RUN_CONFIG["corridor_length"], 2, "new runs use short corridors")
+	check_eq(RoomGridGenerator.DEFAULT_CONFIG["corridor_length"], 2, "generator uses short corridors")
+	check_eq(Main.DEFAULT_RUN_CONFIG["corridor_width"], 3, "corridor width is unchanged")
+	var first: Dictionary = manager.start_new_run(42, legacy_config)
+	check(first["ok"], "old config starts")
+	check_eq(first["dungeon"]["width"], 91, "legacy map width")
+	check_eq(first["dungeon"]["height"], 71, "legacy map height")
+	check(manager.end_run(false, "test replay")["ok"], "save legacy config")
+	manager.last_run = {}
+	check(manager.load_last_run().get("ok", false), "reload the stored record")
+	var replay: Dictionary = manager.replay_last_run()
+	check(replay["ok"], "legacy record replays")
+	check_eq(manager.current_run["config"]["corridor_length"], 4, "saved length wins over default")
+	check_eq(replay["dungeon"]["tiles"], first["dungeon"]["tiles"], "legacy tiles reproduce exactly")
+	check_eq(replay["dungeon"]["doors"], first["dungeon"]["doors"], "legacy door cells reproduce exactly")
+
+
 func test_failed_new_run_preserves_previous_last_run() -> void:
 	var first: Dictionary = manager.start_new_run(77, CONFIG)
 	check(first["ok"], "valid run failed: %s" % first["error"])

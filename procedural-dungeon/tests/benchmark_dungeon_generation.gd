@@ -120,6 +120,10 @@ func _benchmark_size(generator_name: String, size: String,
 	var seed_count: int = options["seed_count"]
 	var max_attempts: int = config["max_attempts"]
 	var room_grid := generator_name == "room_grid"
+	var min_dimensions := Vector2i(2147483647, 2147483647)
+	var max_dimensions := Vector2i.ZERO
+	var room_floor_tiles := 0
+	var room_count := 0
 	var floor_configs: Array[Dictionary] = []
 	for floor_number in range(1, RunManager.floor_count_of(config) + 1):
 		floor_configs.append(RunManager.floor_config(config, floor_number))
@@ -148,6 +152,15 @@ func _benchmark_size(generator_name: String, size: String,
 					generator_name, size, seed_value, floor_index + 1, dungeon["error"], dungeon["error_message"],
 				])
 				break
+			var dimensions := Vector2i(dungeon["width"], dungeon["height"])
+			min_dimensions = min_dimensions.min(dimensions)
+			max_dimensions = max_dimensions.max(dimensions)
+			for room in dungeon["rooms"]:
+				var rect := Rect2i(room["position"], room["size"])
+				room_count += 1
+				for y in range(rect.position.y, rect.end.y):
+					for x in range(rect.position.x, rect.end.x):
+						room_floor_tiles += int(dungeon["tiles"][y][x] == 1)
 			var validation := (RoomGridGenerator.validate_dungeon(dungeon, floor_config) if room_grid
 				else DungeonGenerator.validate_dungeon(dungeon, floor_config))
 			if not validation["valid"]:
@@ -163,18 +176,24 @@ func _benchmark_size(generator_name: String, size: String,
 		counts["validation_failures"] += int(not validated)
 		durations_usec.append(elapsed_usec)
 		memory_deltas.append(max_memory_delta)
-	return BenchmarkStats.build_size_report(config, options, godot_version, counts,
+	var report := BenchmarkStats.build_size_report(config, options, godot_version, counts,
 		durations_usec, memory_deltas)
+	report["min_map_size"] = [min_dimensions.x, min_dimensions.y] if room_count > 0 else [0, 0]
+	report["max_map_size"] = [max_dimensions.x, max_dimensions.y]
+	report["average_room_floor_tiles"] = float(room_floor_tiles) / maxi(1, room_count)
+	return report
 
 
 func _print_table(sizes: Dictionary) -> void:
-	print("| Size | Map (tiles/floor) | Floors/sample | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Est. grid KB/floor |")
+	print("| Size | Map bounds (tiles/floor) | Floors/sample | Avg ms | P95 ms | Max ms | Attempts | Retries | Final failures | Successes | Validated successes | Validation failures | Success rate | Avg static delta KB | Peak static delta KB | Max est. grid KB/floor |")
 	print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 	for size: String in sizes:
 		var row: Dictionary = sizes[size]
-		var dims := BenchmarkStats.grid_dimensions(row["config"])
-		print("| %s | %dx%d | %d | %.3f | %.3f | %.3f | %d | %d | %d | %d | %d | %d | %.2f%% | %.3f | %.3f | %.3f |" % [
-			size, dims.x, dims.y, RunManager.floor_count_of(row["config"]), row["average_ms"], row["p95_ms"], row["max_ms"],
+		var min_size: Array = row["min_map_size"]
+		var max_size: Array = row["max_map_size"]
+		var dims := "%dx%d" % max_size if min_size == max_size else "%d–%d x %d–%d" % [min_size[0], max_size[0], min_size[1], max_size[1]]
+		print("| %s | %s | %d | %.3f | %.3f | %.3f | %d | %d | %d | %d | %d | %d | %.2f%% | %.3f | %.3f | %.3f |" % [
+			size, dims, RunManager.floor_count_of(row["config"]), row["average_ms"], row["p95_ms"], row["max_ms"],
 			row["total_attempts"], row["total_retries"], row["final_failures"],
 			row["success_count"], row["validated_success_count"], row["validation_failures"],
 			row["success_rate"] * 100.0, row["average_static_memory_delta_kb"],
