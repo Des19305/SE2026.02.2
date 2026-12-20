@@ -2037,6 +2037,9 @@ func _spawn_enemy_for_archetype(
 	_combat_targets_by_cell[target_cell] = enemy
 	_register_room_enemy(enemy, room_index)
 	dungeon_renderer.add_child(enemy)
+	if sound_manager != null:
+		sound_manager.watch_enemy(enemy)
+		sound_manager.play("enemy_spawn")
 	CombatVfxScript.spawn(
 		dungeon_renderer,
 		&"enemy_spawn",
@@ -2127,6 +2130,8 @@ func spawn_boss(
 	boss = new_boss
 	_register_room_enemy(new_boss)
 	dungeon_renderer.add_child(new_boss)
+	if sound_manager != null:
+		sound_manager.watch_boss(new_boss)
 	if hud != null and hud.has_method("bind_boss"):
 		hud.bind_boss(new_boss)
 	return {

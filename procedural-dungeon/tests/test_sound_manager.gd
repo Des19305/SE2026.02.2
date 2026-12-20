@@ -4,6 +4,8 @@ extends "res://tests/test_case.gd"
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
 const SoundManager := preload("res://scripts/audio/sound_manager.gd")
 const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
 
 var sound
 
@@ -112,6 +114,118 @@ func test_combat_hits_and_kills_play_sounds() -> void:
 	target.set_script(_alive_script(false))
 	combat.attack_resolved.emit(null, target, 1)
 	check_eq(sound.history, ["hit", "enemy_death"] as Array[String], "hit then death")
+
+
+func test_each_enemy_archetype_has_a_distinct_death_sound() -> void:
+	var expected := [
+		"crawler_death",
+		"spitter_death",
+		"rusher_death",
+		"poison_slime_death",
+		"exploder_blast",
+	]
+	for archetype in EnemyScript.Archetype.values():
+		var enemy := EnemyScript.new()
+		enemy._set_archetype(archetype)
+		sound.watch_enemy(enemy)
+		enemy.died.emit(null)
+		enemy.free()
+	check_eq(sound.history, expected, "each enemy death maps to its own sound")
+
+
+func test_enemy_ability_sounds_are_wired_once_and_mute_stops_them() -> void:
+	var enemy := EnemyScript.new()
+	sound.watch_enemy(enemy)
+	sound.watch_enemy(enemy)
+
+	enemy.sound_requested.emit(&"crawler_bite")
+	enemy.sound_requested.emit(&"rusher_warning")
+	enemy.aggro_entered.emit(enemy)
+	check_eq(sound.history, ["crawler_bite", "rusher_warning", "enemy_aggro"] as Array[String],
+		"each actor event plays once even when watched repeatedly")
+
+	sound.toggle_mute()
+	enemy.sound_requested.emit(&"exploder_warning")
+	check_eq(sound.history, ["crawler_bite", "rusher_warning", "enemy_aggro", "exploder_warning"] as Array[String],
+		"muted events remain observable without starting audio")
+	for audio_player in sound._players:
+		check(not audio_player.playing, "mute stops every combat voice")
+	enemy.free()
+
+
+func test_boss_telegraphs_attacks_phase_and_summons_have_distinct_cues() -> void:
+	var boss := BossScript.new()
+	sound.watch_boss(boss)
+	sound.watch_boss(boss)
+
+	boss.ranged_telegraph_started.emit(Vector2i(2, 2))
+	boss.ranged_attack_fired.emit([])
+	boss.ground_slam_telegraph_started.emit(Vector2i(3, 3))
+	boss.ground_slam_impacted.emit(Vector2i(3, 3), false, 0)
+	var charge_path: Array[Vector2i] = [Vector2i.RIGHT]
+	boss.charge_telegraph_started.emit(Vector2i.RIGHT, charge_path)
+	boss.charge_started.emit(Vector2i.RIGHT)
+	boss.phase_changed.emit(2)
+	var spawn_cells: Array[Vector2i] = []
+	boss.summon_minions_requested.emit(spawn_cells, 42)
+
+	check_eq(sound.history, [
+		"boss_energy",
+		"boss_spread",
+		"boss_slam_warning",
+		"boss_slam",
+		"boss_charge_warning",
+		"boss_charge",
+		"boss_phase2",
+		"boss_summon",
+	] as Array[String], "boss cues map one-to-one to attack signal stages")
+	boss.free()
+
+
+func test_voice_limit_prioritizes_player_shots_over_enemy_cues() -> void:
+	for _index in SoundManager.POOL_SIZE:
+		sound.play("rusher_warning")
+	var voices_before := 0
+	for audio_player in sound._players:
+		if audio_player.playing:
+			voices_before += 1
+	check_eq(voices_before, SoundManager.POOL_SIZE, "all available voices are occupied")
+
+	sound.play("enemy_spawn")
+	check_eq(_count_playing_voices(),
+		SoundManager.POOL_SIZE, "crowd sounds do not exceed the voice limit")
+	check_eq(_count_playing_voices("enemy_spawn"), 0,
+		"low-priority crowd cues are dropped before cutting active telegraphs")
+
+	sound.play("shoot")
+	check_eq(_count_playing_voices("shoot"), 1, "a player shot takes priority over an enemy cue")
+	check_eq(_count_playing_voices(),
+		SoundManager.POOL_SIZE, "player shot still respects the hard cap")
+	for _index in SoundManager.POOL_SIZE - 1:
+		sound.play("shoot")
+	sound.play("boss_slam")
+	check_eq(_count_playing_voices("shoot"), SoundManager.POOL_SIZE,
+		"boss cues never replace active player shots")
+
+
+func _count_playing_voices(sound_name: String = "") -> int:
+	var count := 0
+	for audio_player in sound._players:
+		var matches_sound: bool = sound_name.is_empty() or audio_player.stream == sound._streams[sound_name]
+		if audio_player.playing and matches_sound:
+			count += 1
+	return count
+
+
+func test_repeated_sfx_vary_pitch_in_a_seed_independent_cycle() -> void:
+	for _index in 3:
+		sound.play("crawler_bite")
+	check(is_equal_approx(sound._players[0].pitch_scale, SoundManager.VARIATION_PITCHES[0]),
+		"first take uses first fixed pitch")
+	check_eq(sound._players[1].pitch_scale, SoundManager.VARIATION_PITCHES[1], "second take uses second fixed pitch")
+	check(is_equal_approx(sound._players[2].pitch_scale, SoundManager.VARIATION_PITCHES[2]),
+		"third take uses third fixed pitch")
+	check_eq(sound._sound_play_counts["crawler_bite"], 3, "the deterministic variation counter advances")
 
 
 func test_player_damage_plays_hurt_but_healing_does_not() -> void:

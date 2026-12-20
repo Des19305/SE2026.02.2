@@ -18,6 +18,7 @@ signal exploded(world_position: Vector2)
 signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
 signal attacked(target: Node, damage: int)
+signal sound_requested(sound_name: StringName)
 
 enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
 enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER }
@@ -757,6 +758,7 @@ func _step_crawler(
 				if res.get("ok", false):
 					_attack_cooldown = _attack_interval
 					attacked.emit(_target_player, int(res.get("damage", attack_damage)))
+					sound_requested.emit(&"crawler_bite")
 		return
 
 	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
@@ -833,8 +835,10 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	projectile.set_fixed_tick_managed(_fixed_tick_managed)
 	projectile.modulate = ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target)
+	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle)
 	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
 	parent_node.add_child(projectile)
+	sound_requested.emit(&"spitter_spit")
 	return true
 
 
@@ -850,6 +854,11 @@ static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) ->
 func _on_projectile_hit_target(target: Node, result: Dictionary) -> void:
 	if result.get("ok", false):
 		attacked.emit(target, int(result.get("damage", 0)))
+		sound_requested.emit(&"spitter_impact")
+
+
+func _on_spitter_projectile_hit_obstacle(_obstacle_cell: Vector2i) -> void:
+	sound_requested.emit(&"spitter_impact")
 
 
 func _step_rusher(
@@ -875,6 +884,7 @@ func _step_rusher(
 		if _rusher_telegraph_timer <= 0.0:
 			_state = State.CHARGING
 			queue_redraw()
+			sound_requested.emit(&"rusher_charge")
 		return
 
 	if _state == State.CHARGING:
@@ -944,6 +954,7 @@ func _step_rusher(
 		_rusher_telegraph_timer = RUSHER_TELEGRAPH_DURATION
 		_state = State.TELEGRAPH
 		queue_redraw()
+		sound_requested.emit(&"rusher_warning")
 
 
 func _begin_rusher_stun() -> void:
@@ -1019,6 +1030,7 @@ func _step_exploder(
 		_exploder_warning_flash_visible = true
 		_state = State.WARNING
 		queue_redraw()
+		sound_requested.emit(&"exploder_warning")
 		return
 
 	if _move_cooldown <= 0.0:
@@ -1073,6 +1085,7 @@ func _spawn_poison_pool() -> void:
 	)
 	pool.set_fixed_tick_managed(true)
 	get_parent().add_child(pool)
+	sound_requested.emit(&"poison_pool")
 
 
 func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
@@ -1206,6 +1219,7 @@ func get_rusher_charge_path(player_override: Node = null) -> Array[Vector2i]:
 func _end_rusher_charge(occ_checker: Callable) -> void:
 	if _rusher_charge_blocked:
 		CombatVfxScript.spawn(get_parent(), &"charge_impact", global_position, Vector2(_rusher_charge_direction), 0.8)
+		sound_requested.emit(&"rusher_wall")
 	if _rusher_overlapping:
 		var back: Vector2i = -_rusher_charge_direction
 		var candidate: Vector2i = cell + back
