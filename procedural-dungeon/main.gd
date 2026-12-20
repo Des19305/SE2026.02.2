@@ -46,6 +46,7 @@ const ScreenTransitionScript := preload("res://scripts/ui/screen_transition.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
 const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
+const FloorTutorialScript := preload("res://scripts/visuals/floor_tutorial.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
@@ -212,6 +213,8 @@ var current_floor := 1
 var floor_count := 1
 ## Stairs placed on the boss cell once a non-final boss dies (null otherwise).
 var staircase: Node2D = null
+## Controls written on the floor of the start room (floor 1 only).
+var floor_tutorial: Node2D = null
 var _floor_boss_cell := Vector2i(-1, -1)
 var _descend_pending := false
 ## Seed of the run started when main.tscn opens with no menu request.
@@ -1047,6 +1050,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_attack_blocked_until_release = false
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
+	_place_floor_tutorial()
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_spawn_shop(run_seed, new_grid)
 	_update_chest_prompt()
@@ -1115,6 +1119,21 @@ func _open_staircase() -> void:
 		hud.show_loot_status("Đã mở cầu thang xuống tầng %d" % (current_floor + 1))
 	if player != null and player.cell == _floor_boss_cell:
 		_descend_pending = true
+
+
+## Writes the controls on the start room floor of floor 1 (visual only).
+func _place_floor_tutorial() -> void:
+	if is_instance_valid(floor_tutorial):
+		if floor_tutorial.get_parent() != null:
+			floor_tutorial.get_parent().remove_child(floor_tutorial)
+		floor_tutorial.queue_free()
+	floor_tutorial = null
+	if current_floor != 1 or dungeon_renderer == null or dungeon_grid == null:
+		return
+	floor_tutorial = FloorTutorialScript.new()
+	floor_tutorial.name = "FloorTutorial"
+	dungeon_renderer.add_child(floor_tutorial)
+	floor_tutorial.setup(dungeon_grid, room_controller if is_room_grid_run() else null, player.cell)
 
 
 func _clear_staircase() -> void:
