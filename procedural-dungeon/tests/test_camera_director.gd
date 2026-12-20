@@ -93,6 +93,7 @@ func test_screen_space_look_is_bounded_smooth_and_independent_of_camera_position
 	main.settings_ui.open_panel()
 	check_eq(main._camera_look_target(), Vector2.ZERO, "open settings ignores the physical mouse")
 	main.settings_ui.close_panel()
+	main.close_pause_menu()  # closing Settings now returns to the pause menu
 	main.set_replay_input_sequence([])
 	check_eq(main._camera_look_target(), Vector2.ZERO, "replay uses a centred follow camera")
 	await _cleanup()

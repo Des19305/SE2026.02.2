@@ -31,9 +31,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -160.0
-offset_top = -175.0
+offset_top = -200.0
 offset_right = 160.0
-offset_bottom = 175.0
+offset_bottom = 200.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_type_variation = &"PixelDialogPanel"
@@ -69,6 +69,11 @@ text = "Continue"
 custom_minimum_size = Vector2(220, 42)
 layout_mode = 2
 text = "Replay"
+
+[node name="SettingsButton" type="Button" parent="PanelContainer/VBoxContainer/Buttons"]
+custom_minimum_size = Vector2(220, 42)
+layout_mode = 2
+text = "Settings"
 
 [node name="BackToMenuButton" type="Button" parent="PanelContainer/VBoxContainer/Buttons"]
 custom_minimum_size = Vector2(220, 42)

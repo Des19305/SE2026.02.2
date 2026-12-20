@@ -331,18 +331,6 @@ func _exit_tree() -> void:
 	_panel_open = false
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if not _panel_open:
-		return
-	if not (event is InputEventKey):
-		return
-	var key_event := event as InputEventKey
-	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
-		if get_viewport() != null:
-			get_viewport().set_input_as_handled()
-		close_panel()
-
-
 func toggle_panel() -> void:
 	if _panel_open:
 		close_panel()
