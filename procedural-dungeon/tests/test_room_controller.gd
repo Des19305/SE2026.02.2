@@ -459,6 +459,8 @@ func test_issue_104_seed_42_doorway_projectile_blocked_until_room_entered() -> v
 		check_eq(main.room_controller.get_state(room_idx), RoomController.State.IN_COMBAT,
 			"Stepping inside combat room must trigger IN_COMBAT state")
 
+		if main.camera_director.intro_active:
+			main._finish_boss_intro()
 		main.advance_fixed_ticks(15)
 		main.player.auto_target_enabled = true
 		main.player.set_facing_direction(inward_dir)

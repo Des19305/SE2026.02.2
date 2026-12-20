@@ -322,6 +322,9 @@ func _setup_visited_target_outside_camera(main: Main) -> Node:
 	check(main.player.get_locked_target() == null, "boss unlock alone does not make an unvisited target eligible")
 	main.room_controller.on_player_moved(lane["inside_cell"])
 	main._on_player_moved(outside)
+	# Finish the encounter pan before testing the independent Tab transition.
+	if main.camera_director.intro_active:
+		main._finish_boss_intro()
 	# A room camera can still be showing the previous view during a tween.
 	var previous_view := Rect2i(outside, Vector2i.ONE)
 	main._focus_rect(previous_view, 0.0)
