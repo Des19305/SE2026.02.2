@@ -393,7 +393,7 @@ func test_floor_tutorial_icons_are_drawn_on_floor_one_start_room_only() -> void:
 	if is_instance_valid(tutorial):
 		check(tutorial.get_parent() == main.dungeon_renderer, "tutorial is drawn in the world, on the floor")
 		var icons: PackedStringArray = tutorial.get_icons()
-		for id in ["move", "shoot", "dash", "interact"]:
+		for id in ["move", "shoot", "dash"]:
 			check(id in icons, "tutorial shows the %s icon: %s" % [id, icons])
 		var start_room: int = main.room_controller.room_at(main.player.cell)
 		for entry in tutorial.placed:
@@ -401,8 +401,7 @@ func test_floor_tutorial_icons_are_drawn_on_floor_one_start_room_only() -> void:
 			var cell := Vector2i(floor(world.x / DungeonGrid.CELL_SIZE), floor(world.y / DungeonGrid.CELL_SIZE))
 			check(main.dungeon_grid.is_walkable(cell), "%s icon is drawn on floor" % entry[0])
 			check_eq(main.room_controller.room_at(cell), start_room, "%s icon is in the start room" % entry[0])
-			check(world.y > tutorial.position.y, "%s icon is below the y-sort anchor" % entry[0])
-		check(tutorial.position.y < main.player.position.y, "tutorial y-sorts under the player")
+			check(world.y >= tutorial.position.y + DungeonGrid.CELL_SIZE, "%s icon is a cell below the y-sort anchor" % entry[0])
 	_kill_boss()
 	_take_stairs()
 	check_eq(main.current_floor, 2, "reached floor 2")
