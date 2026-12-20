@@ -60,7 +60,7 @@ func test_screen_space_look_is_bounded_smooth_and_independent_of_camera_position
 	_follow_now()
 	var director := main.camera_director
 	var size := Vector2(1000, 715)
-	var center := Vector2(500, 300)
+	var center := Vector2(size.x, size.y - Director.HOTBAR_RESERVED_HEIGHT) * 0.5
 	check_eq(director.mouse_look_target(center + Vector2(10, 0), size), Vector2.ZERO, "small screen displacement is a dead zone")
 	var desired := director.mouse_look_target(center + Vector2(800, 100), size)
 	check(is_equal_approx(desired.length(), DungeonGrid.CELL_SIZE), "look-ahead is capped at one tile")

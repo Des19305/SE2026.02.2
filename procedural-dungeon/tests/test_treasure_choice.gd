@@ -104,7 +104,7 @@ func test_boon_damage_and_attack_speed_last_until_new_run() -> void:
 	check(state["choice_mode"], "UI should be in choose-1-of-3 mode")
 	var title := main.chest_loot_ui.get_node(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel") as Label
-	check_eq(title.text, "Choose 1 of 3", "Title should say Choose 1 of 3")
+	check_eq(title.text, "Chọn 1 trong 3", "Title should say Choose 1 of 3")
 	var take_all_btn := main.chest_loot_ui.get_node(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/TakeAllButton") as Button
 	check(not take_all_btn.visible, "Take All is hidden on a choice chest")
@@ -117,7 +117,7 @@ func test_boon_damage_and_attack_speed_last_until_new_run() -> void:
 	check_eq(main.room_reward_manager.coins, 0, "Coins unchanged (not picked)")
 	check(chest.is_empty(), "Other offers vanish")
 	check_eq(chest.get_chosen_offer_id(), "sharp_arrows", "Chest remembers the choice")
-	check(main.hud.get_loot_status().contains("Sharpened Arrows"), "HUD names the boon")
+	check(main.hud.get_loot_status().contains("Tên sắc"), "HUD names the boon")
 	main.chest_loot_ui.close_chest()
 
 	check(main.player.add_run_boon("attack_interval", 0.75)["ok"], "Attack interval boon applies")
@@ -139,7 +139,7 @@ func test_coin_pouch_and_second_wind() -> void:
 	check(not full.get("ok", true), "Second Wind is refused at full HP")
 	check_eq(full.get("error", ""), "hp_full", "Refusal reason is hp_full")
 	check_eq(chest.get_loot_items().size(), 3, "A refused pick keeps all offers")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "HP is already full.", "UI explains the refusal")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Máu đang đầy.", "UI explains the refusal")
 
 	var coins: Dictionary = main.chest_loot_ui.choose_offer_at(1)
 	check(coins.get("ok", false), "Coin Pouch should succeed")
@@ -164,7 +164,7 @@ func test_item_offer_refused_when_bag_full() -> void:
 
 	var armor: Dictionary = main.chest_loot_ui.choose_offer_at(0)
 	check(not armor.get("ok", true), "Item offer fails with a full bag")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI says Inventory Full!")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Túi đầy!", "UI says Túi đầy!")
 	check_eq(chest.get_loot_items().size(), 3, "Offers stay after a failed pick")
 	check_eq(main.inventory_manager.get_item_count("vital_armor"), 0, "Nothing added")
 
@@ -174,7 +174,7 @@ func test_item_offer_refused_when_bag_full() -> void:
 
 	main.try_interact_with_chest()
 	check(
-		str(main.chest_loot_ui.get_ui_state()["status"]).contains("already took Coin Pouch"),
+		str(main.chest_loot_ui.get_ui_state()["status"]).contains("Đã nhận Túi xu"),
 		"Reopening shows what was taken"
 	)
 	main.chest_loot_ui.close_chest()

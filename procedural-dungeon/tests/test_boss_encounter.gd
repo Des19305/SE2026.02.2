@@ -810,7 +810,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(main.hud.get_boss_bar_phase(), 2, "HUD Boss bar must switch to Phase 2")
 	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE2_FILL_COLOR, "HUD Boss bar fill getter must report Phase 2 color")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "BossHPBar StyleBox fill must switch to Phase 2 color")
-	check_eq(title_label.text, "BOSS [PHASE 2]", "BossTitleLabel must display Phase 2 indicator")
+	check_eq(title_label.text, "BOSS [GIAI ĐOẠN 2]", "BossTitleLabel must display Phase 2 indicator")
 	check_eq(main.hud.get_display_state()["boss_phase"], 2, "HUD display state must report boss_phase 2")
 	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE2_FILL_COLOR, "HUD display state must report Phase 2 bar color")
 
@@ -888,7 +888,7 @@ func test_boss_bar_rebind_syncs_phase_and_disconnects_old_signals() -> void:
 	hud.bind_boss(enraged_boss)
 	check_eq(hud.get_boss_bar_phase(), 2, "Binding an already Phase 2 boss must sync HUD to Phase 2")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "Already Phase 2 boss must apply Phase 2 bar fill")
-	check_eq(title_label.text, "BOSS [PHASE 2]", "Already Phase 2 boss must apply Phase 2 title")
+	check_eq(title_label.text, "BOSS [GIAI ĐOẠN 2]", "Already Phase 2 boss must apply Phase 2 title")
 
 	# Direct set_boss_phase(1) / set_boss_phase(2) helper support.
 	hud.set_boss_phase(1)

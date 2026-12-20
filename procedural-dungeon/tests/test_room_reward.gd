@@ -21,7 +21,7 @@ func after_each() -> void:
 	main = null
 
 
-func _start_main(run_seed: int) -> void:
+func _start_main(run_seed: int, config: Dictionary = Main.DEFAULT_RUN_CONFIG) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	records_dir = "user://test_room_reward/%d" % Time.get_ticks_usec()
 	main = MainScene.instantiate() as Main
@@ -29,13 +29,13 @@ func _start_main(run_seed: int) -> void:
 	tree.root.add_child(main)
 	await tree.process_frame
 	await tree.process_frame
-	await _restart(run_seed)
+	await _restart(run_seed, config)
 
 
 ## Main starts seed 42 in _ready; a run in progress must end before another starts.
-func _restart(run_seed: int) -> void:
+func _restart(run_seed: int, config: Dictionary = Main.DEFAULT_RUN_CONFIG) -> void:
 	main.run_manager.end_run(true, "test restart")
-	var result: Dictionary = main.start_run(run_seed, Main.DEFAULT_RUN_CONFIG)
+	var result: Dictionary = main.start_run(run_seed, config)
 	check(bool(result.get("ok", false)), "run %d starts: %s" % [run_seed, result.get("error", "")])
 	await (Engine.get_main_loop() as SceneTree).process_frame
 
@@ -240,14 +240,16 @@ func test_clearing_a_combat_room_drops_its_seeded_reward() -> void:
 func test_start_and_treasure_rooms_drop_nothing() -> void:
 	await _start_main(1234)
 	for i in main.room_types.size():
-		if main.room_types[i] in [RoomTypes.Type.START, RoomTypes.Type.TREASURE]:
+		if main.room_types[i] in [RoomTypes.Type.START, RoomTypes.Type.TREASURE, RoomTypes.Type.SHOP]:
 			var rect: Rect2i = main.room_controller.get_room_rect(i)
 			main.room_controller.on_player_moved(rect.position + rect.size / 2)
 	check(main.room_reward_manager.get_drops().is_empty(), "peaceful rooms give no room-clear reward")
 
 
 func test_walking_over_drops_collects_coins_and_heals() -> void:
-	await _start_main(1234)
+	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	config.erase("shop_rooms")
+	await _start_main(1234, config)
 	var room := _first_fight_room()
 	if room == -1:
 		check(false, "fixture needs a combat room")

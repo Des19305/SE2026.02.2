@@ -101,15 +101,17 @@ func test_shared_classic_fantasy_theme_and_pixel_button_states() -> void:
 		if surface_theme != null:
 			check_eq(surface_theme.resource_path, PixelUIThemeScript.THEME_PATH, "%s uses centralized Theme" % surface_name)
 
-	# Verify language split: Main Menu Vietnamese; all other screens and HUD English.
+	# Verify the visible Vietnamese labels and icon-only hotbar.
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel") as Label).text, "Menu chính", "Main Menu subtitle is Vietnamese")
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/StartButton") as Button).text, "Bắt đầu", "Main Menu Start button is Vietnamese")
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
-	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Paused", "Pause Menu title is English")
+	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Tạm dừng", "Pause Menu title is Vietnamese")
 	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Settings", "Settings title is English")
-	check_eq((inventory.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Inventory", "Inventory title is English")
-	check_eq((chest.get_node("CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel") as Label).text, "Chest Loot", "Chest title is English")
-	check_eq((hotbar.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Hotbar", "Hotbar title is English")
+	check_eq((inventory.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Túi đồ [E]", "Inventory title is Vietnamese")
+	check_eq((chest.get_node("CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel") as Label).text, "Rương đồ", "Chest title is Vietnamese")
+	check_eq(hotbar.get_node("Slots").get_child_count(), 4, "Hotbar contains four icon slots")
+	for button in hotbar.get_node("Slots").get_children():
+		check(button.text.is_empty(), "Hotbar slot has no text label")
 
 	for node in [menu, pause, result, inventory, chest, settings, hotbar, hud]:
 		node.queue_free()
@@ -316,7 +318,7 @@ func test_responsive_16_by_9_layouts_at_1280x720_and_1920x1080() -> void:
 		main.inventory_ui.open_inventory()
 		await tree.process_frame
 		var inv_rect := (main.inventory_ui.get_node("MarginContainer") as Control).get_global_rect()
-		var hotbar_rect := (main.hotbar_ui.get_node("MarginContainer") as Control).get_global_rect()
+		var hotbar_rect := (main.hotbar_ui.get_node("Slots") as Control).get_global_rect()
 		check(vp.encloses(inv_rect), "InventoryUI fits inside %s" % str(target_res))
 		check(vp.encloses(hotbar_rect), "HotbarUI fits inside %s" % str(target_res))
 		check(inv_rect.end.y <= hotbar_rect.position.y, "InventoryUI does not overlap HotbarUI at %s" % str(target_res))

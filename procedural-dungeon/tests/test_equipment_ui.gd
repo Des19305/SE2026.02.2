@@ -192,16 +192,16 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	var buttons := _get_slot_buttons()
 	check_eq(buttons.size(), 7, "all 7 default equipment slots are rendered")
 	var expected_order := [
-		"Weapon 1: Empty",
-		"Weapon 2: Empty",
-		"Helmet: Empty",
-		"Armor: Empty",
-		"Boots: Empty",
-		"Accessory 1: Empty",
-		"Accessory 2: Empty",
+		"weapon_1",
+		"weapon_2",
+		"helmet",
+		"armor",
+		"boots",
+		"accessory_1",
+		"accessory_2",
 	]
 	for i in range(expected_order.size()):
-		check_eq(buttons[i].text, expected_order[i], "slot %d renders in logical order" % i)
+		check_eq(buttons[i].get_meta("slot_id"), expected_order[i], "slot %d renders in logical order" % i)
 
 	var add_result: Dictionary = equipment_manager.add_slot("charm_1", "accessory")
 	check_eq(add_result["ok"], true, "adding dynamic slot succeeds")
@@ -209,8 +209,8 @@ func test_default_and_dynamic_slots_render_in_logical_order() -> void:
 	buttons = _get_slot_buttons()
 	check_eq(buttons.size(), 8, "equipment_slots_changed refreshes dynamic slot in UI")
 	check_eq(
-		buttons[7].text,
-		"Charm 1: Empty",
+		buttons[7].get_meta("slot_id"),
+		"charm_1",
 		"dynamic slot appears after default slots"
 	)
 
@@ -240,12 +240,12 @@ func test_inventory_layout_displays_default_equipment_without_overlap() -> void:
 		"MarginContainer/VBoxContainer/EquipmentSection/EquipmentScrollContainer/EquipmentSlotsGrid"
 	) as GridContainer
 
-	check_eq(grid.columns, 2, "Equipment remains arranged in two columns")
+	check_eq(grid.columns, 7, "Equipment fits in one square-slot row")
 	check_eq(grid.get_child_count(), 7, "layout test starts with seven default equipment slots")
-	check(margin.global_position.y <= viewport_size.y * 0.05, "Inventory has reduced top whitespace")
+	check(margin.get_global_rect().get_center().distance_to(viewport_size * 0.5) < 50.0, "Inventory panel remains centered")
 	check(margin.get_global_rect().size.y > 0.0, "Inventory has a usable panel height")
 	check(item_scroll.get_global_rect().size.y >= 120.0, "Inventory item list has sufficient height")
-	check(equipment_section.get_global_rect().size.y >= 184.0, "Equipment section reserves the default slot height")
+	check(equipment_section.get_global_rect().size.y >= 56.0, "Equipment section reserves the square slot height")
 
 	var equipment_scroll_rect := equipment_scroll.get_global_rect()
 	var grid_rect := grid.get_global_rect()
@@ -260,9 +260,9 @@ func test_inventory_layout_displays_default_equipment_without_overlap() -> void:
 			check(slot_rect.position.y >= equipment_scroll_rect.position.y - 0.5, "Equipment slot stays inside viewport")
 			check(slot_rect.end.y <= equipment_scroll_rect.end.y + 0.5, "Equipment slot is not clipped at the bottom")
 
-	var hotbar_margin: MarginContainer = hotbar.get_node("MarginContainer") as MarginContainer
+	var hotbar_margin: HBoxContainer = hotbar.get_node("Slots") as HBoxContainer
 	check(hotbar_margin.get_global_rect().end.y <= viewport_size.y, "Hotbar remains inside the viewport")
-	var slots: HBoxContainer = hotbar.get_node("MarginContainer/VBoxContainer/Slots") as HBoxContainer
+	var slots: HBoxContainer = hotbar.get_node("Slots") as HBoxContainer
 	check_eq(slots.get_child_count(), 4, "layout test retains all four Hotbar slots")
 	for child in slots.get_children():
 		if child is Button:
@@ -314,7 +314,7 @@ func test_equipment_slot_pressed_signals_select_without_recreating_buttons() -> 
 				"selection does not recreate slot button %d" % j
 			)
 			check_eq(
-				current_buttons[j].button_pressed,
+				current_buttons[j].has_theme_stylebox_override("normal"),
 				j == i,
 				"only %s is pressed in toggle state" % expected_slot_ids[i]
 			)
@@ -365,16 +365,16 @@ func test_two_handed_bow_occupies_both_weapon_slots_and_unequips() -> void:
 	check_eq(res["ok"], true, "equipping two-handed bow succeeds")
 
 	var buttons := _get_slot_buttons()
-	check_eq(buttons[0].text, "Weapon 1: Hunter Bow", "weapon_1 shows Hunter Bow")
-	check_eq(buttons[1].text, "Weapon 2: Hunter Bow", "weapon_2 shows Hunter Bow")
+	check_eq(buttons[0].get_meta("item_id"), "bow", "weapon_1 shows Hunter Bow")
+	check_eq(buttons[1].get_meta("item_id"), "bow", "weapon_2 shows Hunter Bow")
 
 	check(inventory_ui.select_slot("weapon_2"), "select weapon_2 to unequip bow")
 	var unequip_res: Dictionary = inventory_ui.unequip_selected_slot()
 	check_eq(unequip_res["ok"], true, "unequipping bow from weapon_2 succeeds")
 	check_eq(inventory_manager.get_item_count("bow"), 1, "bow returns to inventory")
 	buttons = _get_slot_buttons()
-	check_eq(buttons[0].text, "Weapon 1: Empty", "weapon_1 cleared")
-	check_eq(buttons[1].text, "Weapon 2: Empty", "weapon_2 cleared")
+	check_eq(buttons[0].get_meta("item_id"), "", "weapon_1 cleared")
+	check_eq(buttons[1].get_meta("item_id"), "", "weapon_2 cleared")
 
 
 func test_failure_feedback_for_missing_selection_incompatible_slot_and_full_inventory() -> void:
@@ -391,7 +391,7 @@ func test_failure_feedback_for_missing_selection_incompatible_slot_and_full_inve
 	check_eq(no_slot_res["error"], "no_slot_selected", "reports no_slot_selected")
 	check_eq(
 		inventory_ui.get_display_state()["feedback_message"],
-		"Select an equipment slot first.",
+		"Chọn ô trang bị trước.",
 		"prompts user to select a slot"
 	)
 
@@ -401,7 +401,7 @@ func test_failure_feedback_for_missing_selection_incompatible_slot_and_full_inve
 	check_eq(incompat_res["error"], "incompatible_slot", "reports incompatible_slot")
 	check_eq(
 		inventory_ui.get_display_state()["feedback_message"],
-		"Item cannot be equipped in that slot.",
+		"Trang bị không phù hợp với ô.",
 		"shows incompatible slot feedback"
 	)
 
@@ -426,7 +426,7 @@ func test_failure_feedback_for_missing_selection_incompatible_slot_and_full_inve
 	check_eq(full_res["error"], "inventory_full", "reports inventory_full")
 	check_eq(
 		inventory_ui.get_display_state()["feedback_message"],
-		"Inventory is full; cannot swap or unequip.",
+		"Túi đầy, không thể đổi hoặc tháo.",
 		"shows inventory_full feedback"
 	)
 	check_eq(equipment_manager.get_equipment()["accessory_1"], "ring", "ring stays equipped")
@@ -448,14 +448,14 @@ func test_combat_lock_disables_buttons_and_enforces_equipment_manager_rejection(
 	) as Label
 
 	check_eq(equip_button.disabled, false, "EquipButton enabled out of combat")
-	check_eq(unequip_button.disabled, false, "UnequipButton enabled out of combat")
+	check(not unequip_button.visible, "Empty slot cannot be unequipped")
 	check_eq(combat_label.visible, false, "CombatLockLabel hidden out of combat")
 
 	player.start_combat()
-	check_eq(equip_button.disabled, true, "EquipButton disabled in combat")
-	check_eq(unequip_button.disabled, true, "UnequipButton disabled in combat")
+	check(not equip_button.visible and equip_button.disabled, "EquipButton locked in combat")
+	check(not unequip_button.visible and unequip_button.disabled, "UnequipButton locked in combat")
 	check_eq(combat_label.visible, true, "CombatLockLabel visible in combat")
-	check_eq(combat_label.text, "In Combat — Equipment Locked", "CombatLockLabel text")
+	check_eq(combat_label.text, "Đang đánh · Khóa trang bị", "CombatLockLabel text")
 	check_eq(inventory_ui.get_display_state()["in_combat"], true, "display state reports in_combat")
 
 	var combat_res: Dictionary = inventory_ui.equip_selected_item()
@@ -463,13 +463,13 @@ func test_combat_lock_disables_buttons_and_enforces_equipment_manager_rejection(
 	check_eq(combat_res["error"], "in_combat", "reports in_combat")
 	check_eq(
 		inventory_ui.get_display_state()["feedback_message"],
-		"Cannot change equipment while in combat.",
+		"Đang đánh, không thể đổi trang bị.",
 		"shows combat lock feedback"
 	)
 
 	player.end_combat()
 	check_eq(equip_button.disabled, false, "EquipButton re-enabled after combat")
-	check_eq(unequip_button.disabled, false, "UnequipButton re-enabled after combat")
+	check(not unequip_button.visible, "Empty slot still cannot be unequipped")
 	check_eq(combat_label.visible, false, "CombatLockLabel hidden after combat")
 	check_eq(inventory_ui.equip_selected_item()["ok"], true, "equip succeeds after combat ends")
 
@@ -514,18 +514,18 @@ func test_all_seven_equipment_slots_display_clean_labels_empty_and_occupied() ->
 
 	var empty_buttons := _get_slot_buttons()
 	var expected_empty := [
-		"Weapon 1: Empty",
-		"Weapon 2: Empty",
-		"Helmet: Empty",
-		"Armor: Empty",
-		"Boots: Empty",
-		"Accessory 1: Empty",
-		"Accessory 2: Empty",
+		"weapon_1",
+		"weapon_2",
+		"helmet",
+		"armor",
+		"boots",
+		"accessory_1",
+		"accessory_2",
 	]
 	check_eq(empty_buttons.size(), 7, "seven default slots rendered")
 	for i in range(expected_empty.size()):
-		check_eq(empty_buttons[i].text, expected_empty[i], "empty slot %d shows clean label" % i)
-		check(not empty_buttons[i].text.contains("("), "empty slot %d has no parenthesized category" % i)
+		check_eq(empty_buttons[i].get_meta("slot_id"), expected_empty[i], "empty slot %d shows clean label" % i)
+		check(empty_buttons[i].text.is_empty() and empty_buttons[i].get_node("Picture").texture != null and empty_buttons[i].get_node("Picture").modulate.a < 1.0, "empty slot %d shows dim placeholder" % i)
 
 	var equips := [
 		["sword", "weapon_1"],
@@ -546,17 +546,17 @@ func test_all_seven_equipment_slots_display_clean_labels_empty_and_occupied() ->
 
 	var occupied_buttons := _get_slot_buttons()
 	var expected_occupied := [
-		"Weapon 1: Iron Sword",
-		"Weapon 2: Steel Dagger",
-		"Helmet: Vitality Helm",
-		"Armor: Iron Armor",
-		"Boots: Leather Boots",
-		"Accessory 1: Silver Ring",
-		"Accessory 2: Gold Ring",
+		"sword",
+		"dagger",
+		"vitality_helm",
+		"iron_armor",
+		"leather_boots",
+		"ring",
+		"gold_ring",
 	]
 	for i in range(expected_occupied.size()):
-		check_eq(occupied_buttons[i].text, expected_occupied[i], "occupied slot %d shows clean label" % i)
-		check(not occupied_buttons[i].text.contains("("), "occupied slot %d has no parenthesized category" % i)
+		check_eq(occupied_buttons[i].get_meta("item_id"), expected_occupied[i], "occupied slot %d shows clean label" % i)
+		check(occupied_buttons[i].text.is_empty() and occupied_buttons[i].get_node("Picture").texture != null and occupied_buttons[i].get_node("Picture").modulate.a == 1.0, "occupied slot %d shows full item image" % i)
 		check_eq(
 			occupied_buttons[i].name,
 			"Slot_%s" % InventoryUI.DEFAULT_SLOT_ORDER[i],

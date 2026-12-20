@@ -431,12 +431,12 @@ func test_hud_displays_swing_and_hit_attack_status() -> String:
 		message = "AttackLabel should start hidden"
 	else:
 		player.try_attack()
-		if not attack_label.visible or attack_label.text != "Attack: Swing":
-			message = "AttackLabel should show 'Attack: Swing' on empty swing"
+		if not attack_label.visible or attack_label.text != "Vung vũ khí":
+			message = "AttackLabel should show 'Vung vũ khí' on empty swing"
 		else:
 			player.try_attack(target, combat)
-			if not attack_label.visible or attack_label.text != "Attack: Hit (-10 HP)":
-				message = "AttackLabel should show 'Attack: Hit (-10 HP)' on hit"
+			if not attack_label.visible or attack_label.text != "Trúng (-10 HP)":
+				message = "AttackLabel should show 'Trúng (-10 HP)' on hit"
 			else:
 				hud._process(hud.ATTACK_STATUS_DURATION + 0.05)
 				if attack_label.visible or attack_label.text != "":
@@ -457,14 +457,10 @@ func test_ui_non_interactive_containers_ignore_mouse_clicks() -> String:
 
 	if hud.get_node("MarginContainer/VBoxContainer").mouse_filter != Control.MOUSE_FILTER_IGNORE:
 		message = "HUD VBoxContainer must use MOUSE_FILTER_IGNORE"
-	elif hotbar.get_node("MarginContainer").mouse_filter != Control.MOUSE_FILTER_IGNORE:
-		message = "Hotbar MarginContainer must use MOUSE_FILTER_IGNORE"
-	elif hotbar.get_node("MarginContainer/VBoxContainer").mouse_filter != Control.MOUSE_FILTER_IGNORE:
-		message = "Hotbar VBoxContainer must use MOUSE_FILTER_IGNORE"
-	elif hotbar.get_node("MarginContainer/VBoxContainer/Slots").mouse_filter != Control.MOUSE_FILTER_IGNORE:
-		message = "Hotbar Slots container must use MOUSE_FILTER_IGNORE"
-	elif hotbar.get_node("MarginContainer/VBoxContainer/Slots/Slot1Button").mouse_filter != Control.MOUSE_FILTER_STOP:
-		message = "Hotbar Slot1Button must still stop mouse clicks"
+	elif hotbar.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		message = "Hotbar root must ignore mouse clicks"
+	elif hotbar.get_node("Slots").mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		message = "Hotbar Slots must ignore mouse clicks"
 
 	hud.free()
 	hotbar.free()
