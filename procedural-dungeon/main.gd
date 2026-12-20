@@ -46,6 +46,7 @@ const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
 signal floor_changed(floor_number: int, floor_count: int)
@@ -1102,7 +1103,10 @@ func _step_arrow_poison() -> void:
 		poison["ticks_left"] -= 1
 		if poison["ticks_left"] == 0:
 			_arrow_poison_by_target.erase(target)
-		target.take_damage(ARROW_POISON_DAMAGE, player)
+		if target.has_method("take_damage_over_time"):
+			target.take_damage_over_time(ARROW_POISON_DAMAGE, player)
+		else:
+			target.take_damage(ARROW_POISON_DAMAGE, player)
 
 
 ## A projectile reports the actual obstacle tile it crossed on this tick.
@@ -1860,6 +1864,13 @@ func _spawn_enemy_for_archetype(
 	_combat_targets_by_cell[target_cell] = enemy
 	_register_room_enemy(enemy, room_index)
 	dungeon_renderer.add_child(enemy)
+	CombatVfxScript.spawn(
+		dungeon_renderer,
+		&"enemy_spawn",
+		enemy.global_position,
+		Vector2.UP,
+		float(int(archetype) + 1)
+	)
 	return {
 		"ok": true,
 		"error": "",
@@ -2035,6 +2046,13 @@ func _on_boss_summon_minions_requested(
 		if not res.get("ok", false) or res.get("enemy") == null:
 			continue
 		var minion: Enemy = res["enemy"] as Enemy
+		CombatVfxScript.spawn(
+			dungeon_renderer,
+			&"phase_portal",
+			minion.global_position,
+			Vector2.UP,
+			1.0
+		)
 		if current_floor > 1:
 			minion._damage_multiplier *= get_floor_damage_multiplier()
 			minion._pool_damage_multiplier *= get_floor_damage_multiplier()
@@ -2616,6 +2634,9 @@ func _remove_from_combat_group(enemy: Node) -> void:
 func _reset_hit_effects(floor_seed: int) -> void:
 	if hit_effects != null:
 		hit_effects.setup(HitEffectsScript.effects_rng(floor_seed))
+	for effect in get_tree().get_nodes_in_group(&"combat_vfx"):
+		if is_instance_valid(effect) and effect.get_parent() == dungeon_renderer:
+			effect.queue_free()
 	screen_shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(floor_seed))
 	if dungeon_camera != null:
 		dungeon_camera.offset = Vector2.ZERO
@@ -2631,11 +2652,20 @@ func _on_enemy_died_effects(_source: Node, enemy: Node) -> void:
 	if visual.is_empty():
 		return
 	hit_effects.spawn_death(visual["position"], visual)
+	var archetype_index := int(enemy.get_archetype()) if enemy.has_method("get_archetype") else 0
+	CombatVfxScript.spawn(
+		dungeon_renderer,
+		&"enemy_death",
+		visual["position"],
+		Vector2.UP,
+		float(archetype_index) + 1.0
+	)
 
 
 func _on_enemy_exploded(world_position: Vector2) -> void:
 	if hit_effects != null:
 		hit_effects.spawn_dust(world_position, HitEffectsScript.EXPLOSION_DUST_COUNT)
+	CombatVfxScript.spawn(dungeon_renderer, &"explosion", world_position, Vector2.UP, 1.25)
 	if screen_shake != null:
 		screen_shake.add_trauma(ScreenShakeScript.EXPLOSION_TRAUMA)
 

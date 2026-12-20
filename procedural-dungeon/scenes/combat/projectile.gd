@@ -10,6 +10,7 @@ signal expired()
 const GROUP_NAME: StringName = &"projectiles"
 const CORNER_EPSILON_PX: float = 0.001
 const MAX_SUBSTEP_PX: float = 0.25 * DungeonGrid.CELL_SIZE
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 
 const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
@@ -43,6 +44,7 @@ var _active: bool = false
 var _sprite_sheet: Texture2D = null
 var _fixed_tick_managed: bool = false
 var is_enemy_projectile: bool = false
+var vfx_style: StringName = &"arrow"
 var _hit_target_ids: Dictionary = {}
 var _left_start_cell: bool = false
 
@@ -143,6 +145,10 @@ func get_attack_damage() -> int:
 
 func get_attack_range() -> int:
 	return 1
+
+
+func get_flight_direction() -> Vector2:
+	return velocity_dir
 
 
 func _process(delta: float) -> void:
@@ -259,6 +265,7 @@ func _corner_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vect
 	if not boundary_x or not boundary_y:
 		# Report the side cell that actually blocked the diagonal step.
 		hit_obstacle.emit(side_x if not boundary_x else side_y)
+		_spawn_impact(next_pos)
 		_despawn()
 		return {"ok": false}
 	var block_x := _is_static_obstacle(side_x)
@@ -281,6 +288,7 @@ func _corner_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vect
 			_commit_bounce(side_x if block_x else side_y)
 			return {"ok": true, "pos": reflected_pos, "bounced": true}
 		hit_obstacle.emit(side_x if block_x else side_y)
+		_spawn_impact(next_pos)
 		_despawn()
 		return {"ok": false}
 	return _straight_transition(prev_cell, next_cell, next_pos, false)
@@ -306,6 +314,7 @@ func _straight_transition(
 		position = next_pos
 		cell = next_cell
 		hit_obstacle.emit(next_cell)
+		_spawn_impact(next_pos)
 		_despawn()
 		return {"ok": false}
 	return {"ok": true, "pos": next_pos}
@@ -412,7 +421,19 @@ func _resolve_hit(target: Node) -> void:
 	else:
 		var source := owner_actor if is_instance_valid(owner_actor) else null
 		result = target.take_damage(damage, source)
+	if result.get("ok", false):
+		var impact_position := global_position
+		if target is Node2D and is_instance_valid(target):
+			impact_position = (target as Node2D).global_position
+		_spawn_impact(impact_position)
 	hit_target.emit(target, result)
+
+
+func _spawn_impact(world_position: Vector2) -> void:
+	if not is_enemy_projectile:
+		return
+	var effect_kind: StringName = &"acid_impact" if vfx_style == &"acid" else &"boss_impact"
+	CombatVfxScript.spawn(get_parent(), effect_kind, world_position, velocity_dir)
 
 
 func _despawn() -> void:
@@ -431,8 +452,36 @@ func _draw() -> void:
 	if not _active:
 		return
 	if is_enemy_projectile:
-		draw_circle(Vector2.ZERO, RADIUS + 1.5, ENEMY_BODY_COLOR)
-		draw_circle(Vector2.ZERO, RADIUS * 0.55, Color("#ffd166"))
+		var tail := -velocity_dir
+		var perpendicular := Vector2(-tail.y, tail.x)
+		var is_acid := vfx_style == &"acid"
+		var body_color := Color("#a5e65a") if is_acid else Color("#f0c674")
+		var glow_color := Color("#d8ff87") if is_acid else Color("#fff1a8")
+		draw_line(tail * 2.0, tail * 12.0, Color(body_color, 0.22), 6.0)
+		draw_line(tail * 2.0, tail * 10.0, Color(body_color, 0.68), 2.5)
+		if is_acid:
+			draw_colored_polygon(
+				PackedVector2Array([
+					velocity_dir * 6.5,
+					velocity_dir * 1.0 + perpendicular * 3.2,
+					-tail * 3.5,
+					velocity_dir * 1.0 - perpendicular * 3.2,
+				]),
+				body_color
+			)
+			draw_circle(-tail * 0.5, 1.5, glow_color)
+		else:
+			draw_circle(Vector2.ZERO, RADIUS + 1.0, Color(body_color, 0.45))
+			draw_colored_polygon(
+				PackedVector2Array([
+					velocity_dir * 5.0,
+					perpendicular * 3.0,
+					-tail * 5.0,
+					-perpendicular * 3.0,
+				]),
+				body_color
+			)
+			draw_circle(Vector2.ZERO, 2.0, glow_color)
 		return
 	if _sprite_sheet != null:
 		var region := Atlas.WEAPON_ARROW
