@@ -284,6 +284,7 @@ func test_poison_can_defeat_the_final_boss_and_record_victory() -> void:
 	if not _stand_next_to(boss, room_index):
 		return
 	player.moved.emit(player.cell)
+	main._finish_boss_intro()
 	boss.process_mode = Node.PROCESS_MODE_DISABLED
 	boss.take_damage(boss.get_current_hp() - 13)
 	_fire_adjacent_on_fixed_tick()
