@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
@@ -21,6 +22,7 @@ const VISUAL_SCRIPTS: Array[String] = [
 	"res://scripts/visuals/hit_effects.gd",
 	"res://scripts/visuals/hit_flash.gd",
 	"res://scripts/visuals/screen_shake.gd",
+	"res://scripts/visuals/combat_vfx.gd",
 ]
 
 
@@ -259,6 +261,87 @@ func test_lethal_hit_does_not_flash() -> void:
 	enemy.free()
 
 
+func test_direct_hit_stuns_enemy_once_with_a_short_immunity_window() -> void:
+	var grid := _create_grid()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(2, 2), 30)
+
+	enemy.take_damage(1)
+	check(enemy.is_hit_stunned(), "a direct hit should briefly stun a regular enemy")
+	enemy.step_ai(EnemyScript.HIT_STUN_DURATION * 0.5, null)
+	check(enemy.is_hit_stunned(), "hit stun should persist through the first half")
+	enemy.take_damage(1)
+	check(enemy.is_hit_stunned(), "rapid hits should not extend the stun")
+	enemy.step_ai(EnemyScript.HIT_STUN_DURATION, null)
+	check(not enemy.is_hit_stunned(), "hit stun should end after about 0.1 seconds")
+
+	enemy.free()
+
+
+func test_poison_damage_does_not_stun_and_boss_is_never_stunned() -> void:
+	var grid := _create_grid()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(2, 2), 30)
+	enemy.take_damage_over_time(1, null)
+	check(not enemy.is_hit_stunned(), "poison damage over time must not stun")
+
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(3, 3), 100)
+	boss.take_damage(1)
+	check(not boss.is_hit_stunned(), "Boss should flash but never be stunned")
+
+	boss.free()
+	enemy.free()
+
+
+func test_hit_stun_interrupts_rusher_and_exploder_windups() -> void:
+	var grid := _create_grid()
+	var rusher := EnemyScript.new()
+	rusher.setup(grid, Vector2i(2, 2), 30)
+	rusher._set_archetype(EnemyScript.Archetype.RUSHER)
+	rusher._state = EnemyScript.State.TELEGRAPH
+	rusher._rusher_charge_direction = Vector2i.RIGHT
+	rusher._rusher_telegraph_timer = 0.4
+	rusher.take_damage(1)
+	check_eq(rusher.get_state(), EnemyScript.State.AGGRO, "hit should interrupt Rusher windup")
+	check_eq(rusher._rusher_charge_direction, Vector2i.ZERO, "interrupted Rusher should drop charge direction")
+
+	var exploder := EnemyScript.new()
+	exploder.setup(grid, Vector2i(3, 2), 30)
+	exploder._set_archetype(EnemyScript.Archetype.EXPLODER)
+	exploder._state = EnemyScript.State.WARNING
+	exploder._exploder_warning_timer = 1.0
+	exploder.take_damage(1)
+	check_eq(exploder.get_state(), EnemyScript.State.AGGRO, "hit should interrupt Exploder windup")
+	check_eq(exploder._exploder_warning_timer, 0.0, "interrupted Exploder should clear its fuse")
+
+	rusher.free()
+	exploder.free()
+
+
+func test_low_health_enemy_gets_a_visual_enrage_tint() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var grid := _create_grid()
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(2, 2), 30)
+	tree.root.add_child(enemy)
+	await tree.process_frame
+	enemy._update_visual_sprite()
+	var healthy_tint: Color = enemy._visual_sprite.modulate
+
+	enemy.take_damage(23)
+	enemy.advance_hit_feedback(1.0)
+	enemy._update_visual_sprite()
+
+	check(enemy._visual_sprite.modulate != healthy_tint,
+		"an enemy below a quarter health should shift to a pulsing danger tint")
+	check_eq(enemy.get_cell(), Vector2i(2, 2),
+		"the visual enrage state must not change its gameplay cell")
+
+	enemy.queue_free()
+	await tree.process_frame
+
+
 func test_flash_shader_is_applied_to_the_sprite_only_while_flashing() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var grid := _create_grid()
@@ -317,7 +400,9 @@ func test_main_shows_flash_and_death_effects_for_player_hits() -> void:
 	var result: Dictionary = main.combat_manager.resolve_attack(main.player, enemy, 5)
 	check(result.get("ok", false), "Player attack should hit the adjacent enemy")
 	check(enemy.is_hit_flashing(), "a hit enemy should flash")
-	check(not main.screen_shake.is_active(), "hitting an enemy must not shake the screen")
+	check(main.screen_shake.is_active(), "hitting an enemy should produce a light camera impact")
+	check_eq(main.screen_shake.get_trauma(), ScreenShakeScript.ENEMY_HIT_TRAUMA,
+		"enemy hits use the lighter impact level")
 
 	main.combat_manager.resolve_attack(main.player, enemy, 999)
 	check_eq(main.hit_effects.get_ghost_count(), 1, "a defeated enemy should fade out")

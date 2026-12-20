@@ -41,11 +41,20 @@ const CROSSHAIR_COLOR := Color(0.53, 0.88, 0.96, 0.95)
 const CROSSHAIR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.92)
 const CROSSHAIR_Z_INDEX: int = 50
 const AIM_VECTOR_QUANTIZE_SCALE: float = 1000000.0
+const AIM_ASSIST_OFF := "off"
+const AIM_ASSIST_LIGHT := "light"
+const AIM_ASSIST_STRONG := "strong"
+const DEFAULT_AIM_ASSIST_MODE := AIM_ASSIST_LIGHT
+const AIM_ASSIST_LIGHT_CONE_RAD: float = deg_to_rad(10.0)
+const AIM_ASSIST_STRONG_CONE_RAD: float = deg_to_rad(15.0)
+const AIM_ASSIST_LIGHT_PULL: float = 0.65
+const AIM_ASSIST_STRONG_PULL: float = 0.90
 const INVULNERABILITY_BLINK_ALPHA: float = 0.25
 const DEFAULT_INVULNERABILITY_DURATION: float = 0.5
 const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -58,6 +67,7 @@ var cell: Vector2i = Vector2i.ZERO
 var facing_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var player_class: String = "ranger"
 var auto_target_enabled: bool = false
+var aim_assist_mode: String = DEFAULT_AIM_ASSIST_MODE
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
 var _sprite_sheet: Texture2D = null
 var _sprite_region: Rect2 = Rect2()
@@ -682,6 +692,52 @@ func is_auto_target_enabled() -> bool:
 	return auto_target_enabled
 
 
+static func normalize_aim_assist_mode(mode: String) -> String:
+	match mode.strip_edges().to_lower():
+		AIM_ASSIST_OFF:
+			return AIM_ASSIST_OFF
+		AIM_ASSIST_LIGHT:
+			return AIM_ASSIST_LIGHT
+		AIM_ASSIST_STRONG:
+			return AIM_ASSIST_STRONG
+		_:
+			return DEFAULT_AIM_ASSIST_MODE
+
+
+func set_aim_assist_mode(mode: String) -> void:
+	var normalized := normalize_aim_assist_mode(mode)
+	if aim_assist_mode == normalized:
+		return
+	aim_assist_mode = normalized
+	update_aim()
+	_update_crosshair_visual()
+	_request_redraw()
+
+
+func get_aim_assist_mode() -> String:
+	return aim_assist_mode
+
+
+func get_aim_assist_cone_radians() -> float:
+	match aim_assist_mode:
+		AIM_ASSIST_LIGHT:
+			return AIM_ASSIST_LIGHT_CONE_RAD
+		AIM_ASSIST_STRONG:
+			return AIM_ASSIST_STRONG_CONE_RAD
+		_:
+			return 0.0
+
+
+func get_aim_assist_pull_strength() -> float:
+	match aim_assist_mode:
+		AIM_ASSIST_LIGHT:
+			return AIM_ASSIST_LIGHT_PULL
+		AIM_ASSIST_STRONG:
+			return AIM_ASSIST_STRONG_PULL
+		_:
+			return 0.0
+
+
 func set_live_mouse_aim_enabled(enabled: bool) -> void:
 	_live_mouse_aim_enabled = enabled
 	update_aim()
@@ -774,15 +830,16 @@ static func quantize_aim_vector(vec: Vector2) -> Vector2:
 	return q.normalized()
 
 
-## Free mouse aim for this tick (quantized), or null when Auto-Aim is on, aim is
-## locked for replay or no mouse aim is active. Main records it before step_tick.
+## Free mouse aim for this tick (quantized, with subtle aim assist when enabled),
+## or null when Auto-Aim is on, aim is locked for replay, or no mouse aim is active.
 func sample_live_mouse_aim() -> Variant:
 	if auto_target_enabled or _replay_aim_locked or not _has_active_mouse_aim():
 		return null
 	var delta := get_mouse_aim_world_position() - position
 	if delta.is_zero_approx():
 		return null
-	var quantized := quantize_aim_vector(delta.normalized())
+	var assisted := resolve_aim_assist_vector(delta.normalized())
+	var quantized := quantize_aim_vector(assisted)
 	return null if quantized.is_zero_approx() else quantized
 
 
@@ -944,6 +1001,24 @@ func _is_shot_path_passable(from_cell: Vector2i, target_cell: Vector2i, check_bo
 	)
 
 
+func _is_candidate_aim_target_valid(target: Node) -> Dictionary:
+	if target == null or not is_instance_valid(target) or target == self:
+		return {"ok": false}
+	if target.has_method("is_alive") and not bool(target.is_alive()):
+		return {"ok": false}
+	var target_cell := _read_node_cell(target)
+	if target_cell == Vector2i(-1, -1) or target_cell == cell:
+		return {"ok": false}
+	var dist_sq := Vector2(target_cell - cell).length_squared()
+	if dist_sq > PROJECTILE_RANGE * PROJECTILE_RANGE:
+		return {"ok": false}
+	if not _is_target_eligible(target):
+		return {"ok": false}
+	if not _has_line_of_sight(cell, target_cell, true):
+		return {"ok": false}
+	return {"ok": true, "cell": target_cell, "dist_sq": dist_sq}
+
+
 func find_nearest_valid_target() -> Node:
 	if not auto_target_enabled or grid == null or not _target_list_provider.is_valid():
 		return null
@@ -952,29 +1027,79 @@ func find_nearest_valid_target() -> Node:
 		return null
 	var best_target: Node = null
 	var best_dist_sq: float = INF
-	var max_range_sq: float = PROJECTILE_RANGE * PROJECTILE_RANGE
 	for candidate in raw_targets:
-		if candidate == null or not (candidate is Node):
+		if not (candidate is Node):
 			continue
 		var target := candidate as Node
-		if not is_instance_valid(target) or target == self:
+		var check_res := _is_candidate_aim_target_valid(target)
+		if not bool(check_res.get("ok", false)):
 			continue
-		if target.has_method("is_alive") and not bool(target.is_alive()):
-			continue
-		var target_cell := _read_node_cell(target)
-		if target_cell == Vector2i(-1, -1) or target_cell == cell:
-			continue
-		var delta := Vector2(target_cell - cell)
-		var dist_sq := delta.length_squared()
-		if dist_sq > max_range_sq or dist_sq >= best_dist_sq:
-			continue
-		if not _is_target_eligible(target):
-			continue
-		if not _has_line_of_sight(cell, target_cell, true):
+		var dist_sq := float(check_res["dist_sq"])
+		if dist_sq >= best_dist_sq:
 			continue
 		best_dist_sq = dist_sq
 		best_target = target
 	return best_target
+
+
+## Returns the nearest visible enemy inside the current Aim Assist cone when
+## Auto-Aim is OFF and Aim Assist is Light/Strong; null otherwise.
+func find_aim_assist_target(raw_aim_vector: Vector2) -> Node:
+	if auto_target_enabled or aim_assist_mode == AIM_ASSIST_OFF:
+		return null
+	if grid == null or not _target_list_provider.is_valid() or raw_aim_vector.is_zero_approx():
+		return null
+	var cone_rad := get_aim_assist_cone_radians()
+	if cone_rad <= 0.0:
+		return null
+	var raw_dir := raw_aim_vector.normalized()
+	var raw_targets: Variant = _target_list_provider.call()
+	if not (raw_targets is Array):
+		return null
+	var best_target: Node = null
+	var best_dist_sq: float = INF
+	var best_angle: float = INF
+	for candidate in raw_targets:
+		if not (candidate is Node):
+			continue
+		var target := candidate as Node
+		var check_res := _is_candidate_aim_target_valid(target)
+		if not bool(check_res.get("ok", false)):
+			continue
+		var target_cell: Vector2i = check_res["cell"]
+		var target_delta := grid.cell_center(target_cell) - position
+		if target_delta.is_zero_approx():
+			continue
+		var angle := absf(raw_dir.angle_to(target_delta.normalized()))
+		if angle > cone_rad + 0.0001:
+			continue
+		var dist_sq := float(check_res["dist_sq"])
+		if dist_sq < best_dist_sq or (is_equal_approx(dist_sq, best_dist_sq) and angle < best_angle):
+			best_dist_sq = dist_sq
+			best_angle = angle
+			best_target = target
+	return best_target
+
+
+## Subtly bends the normalized mouse aim vector toward the nearest visible
+## enemy inside the Aim Assist cone; returns raw_aim_vector.normalized() when Off
+## or no eligible target lies inside the cone.
+func resolve_aim_assist_vector(raw_aim_vector: Vector2) -> Vector2:
+	if raw_aim_vector.is_zero_approx():
+		return Vector2.ZERO
+	var raw_dir := raw_aim_vector.normalized()
+	var target := find_aim_assist_target(raw_dir)
+	if target == null:
+		return raw_dir
+	var target_cell := _read_node_cell(target)
+	var target_delta := grid.cell_center(target_cell) - position
+	if target_delta.is_zero_approx():
+		return raw_dir
+	var strength := get_aim_assist_pull_strength()
+	if strength <= 0.0:
+		return raw_dir
+	var angle_delta := raw_dir.angle_to(target_delta.normalized())
+	return raw_dir.rotated(angle_delta * strength).normalized()
 
 
 func update_aim() -> Vector2i:
@@ -1021,7 +1146,7 @@ func update_aim() -> Vector2i:
 		if _has_active_mouse_aim():
 			var delta := get_mouse_aim_world_position() - position
 			if not delta.is_zero_approx():
-				_aim_vector = delta.normalized()
+				_aim_vector = resolve_aim_assist_vector(delta.normalized())
 				var snapped_mouse := snap_vector_to_8dir(_aim_vector)
 				_aim_direction = snapped_mouse if snapped_mouse != Vector2i.ZERO else facing_direction
 				return _aim_direction
@@ -1507,6 +1632,8 @@ func _process(delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_update_visual_sprite()
+	if get_movement_speed_multiplier() < 1.0:
+		queue_redraw()
 	if _fixed_tick_managed:
 		return
 	var prev_target := _locked_target
@@ -1857,6 +1984,15 @@ func _draw_lock_on_reticle() -> void:
 
 
 func _draw() -> void:
+	CombatVfxScript.draw_shadow(
+		self,
+		_visual_world_position - position + Vector2(
+			0.0,
+			float(DungeonGrid.CELL_SIZE) * 0.34 + _get_visual_bob_offset()
+		),
+		DungeonGrid.CELL_SIZE * 0.5,
+		8.0
+	)
 	if _visual_sprite == null:
 		if _sprite_sheet != null:
 			var draw_size := _sprite_region.size * 1.45
@@ -1873,6 +2009,14 @@ func _draw() -> void:
 		else:
 			var side := DungeonGrid.CELL_SIZE * 0.6
 			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
+	if get_movement_speed_multiplier() < 1.0:
+		var phase := _anim_time * 2.8
+		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
+		draw_arc(Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+		for i in 4:
+			var angle := phase + TAU * float(i) / 4.0
+			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
+			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
 	_draw_facing_indicator()
 	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:

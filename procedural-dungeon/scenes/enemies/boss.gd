@@ -130,6 +130,15 @@ func get_room_bounds() -> Rect2i:
 	return _room_bounds
 
 
+func _grid_cell_world_position(target_cell: Vector2i) -> Vector2:
+	if grid == null:
+		return global_position
+	var effect_parent := get_parent()
+	if effect_parent is Node2D:
+		return (effect_parent as Node2D).to_global(grid.cell_center(target_cell))
+	return grid.cell_center(target_cell)
+
+
 func _get_archetype_frames() -> Array[Rect2]:
 	var moving := _move_cooldown > 0.0 or _is_charging
 	return Atlas.BIG_DEMON_RUN_FRAMES if moving else Atlas.BIG_DEMON_IDLE_FRAMES
@@ -264,17 +273,31 @@ func is_attack_target_in_range(target: Node) -> bool:
 	return super.is_attack_target_in_range(target)
 
 
+func _can_be_hit_stunned() -> bool:
+	return false
+
+
 func take_damage(amount: int, source: Node = null) -> Dictionary:
-	var was_phase_two := _phase_two
 	var result: Dictionary = super.take_damage(amount, source)
+	_update_phase_after_damage(result)
+	return result
+
+
+func take_damage_over_time(amount: int, source: Node = null) -> Dictionary:
+	var result: Dictionary = super.take_damage_over_time(amount, source)
+	_update_phase_after_damage(result)
+	return result
+
+
+func _update_phase_after_damage(result: Dictionary) -> void:
 	if result.get("ok", false) and is_alive():
-		if not was_phase_two and _current_hp * 2 < _max_hp:
+		if not _phase_two and _current_hp * 2 < _max_hp:
 			_phase_two = true
 			phase_changed.emit(2)
 			if not _phase2_summoned:
 				_request_phase2_minions()
+			CombatVfxScript.spawn(get_parent(), &"phase_burst", global_position, Vector2.UP, 1.2)
 			queue_redraw()
-	return result
 
 
 func _compute_minion_summon_seed() -> int:
@@ -524,6 +547,14 @@ func _execute_ground_slam(
 	_slam_cooldown = get_effective_slam_cooldown()
 	_slam_impact_flash_timer = BOSS_SLAM_IMPACT_FLASH_DURATION
 	_slam_impact_flash_cell = _slam_target_cell
+	if grid != null:
+		CombatVfxScript.spawn(
+			get_parent(),
+			&"slam",
+			_grid_cell_world_position(_slam_target_cell),
+			Vector2(_slam_target_cell - cell),
+			1.2
+		)
 
 	var hit_player := false
 	var dealt_damage := 0
@@ -633,6 +664,18 @@ func _step_room_charge(
 	cell = next_cell
 	_set_facing(_charge_direction)
 	var from_visual_world := _get_rendered_movement_world_position()
+	var effect_parent := get_parent()
+	var trail_world_position := (
+		(effect_parent as Node2D).to_global(from_visual_world)
+		if effect_parent is Node2D else from_visual_world
+	)
+	CombatVfxScript.spawn(
+		effect_parent,
+		&"charge_trail",
+		trail_world_position,
+		Vector2(_charge_direction),
+		1.5
+	)
 	position = grid.cell_center(cell)
 	_start_visual_move(from_visual_world, position, BOSS_CHARGE_STEP_INTERVAL)
 	_move_cooldown = BOSS_CHARGE_STEP_INTERVAL
@@ -688,6 +731,13 @@ func _finish_room_charge(target_player: Node, occ_checker: Callable) -> void:
 					moved.emit(old_cell, cell)
 					break
 				candidate += back
+		CombatVfxScript.spawn(
+			get_parent(),
+			&"charge_impact",
+			_grid_cell_world_position(cell),
+			Vector2(_charge_direction),
+			1.4
+		)
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO
 	_charge_cooldown = get_effective_charge_cooldown()
@@ -751,6 +801,7 @@ func _fire_ranged_spread(
 	for dir in spread_dirs:
 		var proj := ProjectileScript.new()
 		proj.is_enemy_projectile = true
+		proj.vfx_style = &"boss"
 		proj.set_fixed_tick_managed(_fixed_tick_managed)
 		var setup_res: Dictionary = proj.setup(
 			self,
@@ -781,36 +832,30 @@ func is_health_bar_visible() -> bool:
 func _draw_ground_slam_telegraph() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	var center_offset := Vector2(_slam_target_cell - cell) * cell_size
-	var area := Rect2(
-		center_offset - Vector2.ONE * (cell_size * 1.5),
-		Vector2.ONE * (cell_size * 3.0)
-	)
 	var progress: float = 1.0 - clampf(_slam_telegraph_timer / BOSS_SLAM_TELEGRAPH_DURATION, 0.0, 1.0)
-	var pulse_on: bool = int(floor(_slam_telegraph_timer * 18.0)) % 2 == 0
-	var fill_alpha: float = lerpf(0.18, 0.42, progress) + (0.08 if pulse_on else 0.0)
-	draw_rect(area, Color(BOSS_SLAM_WARNING_COLOR, fill_alpha))
-	draw_rect(area, Color(BOSS_SLAM_WARNING_COLOR, 0.95), false, 2.5)
-	for i in [1, 2]:
-		var line_offset := -cell_size * 1.5 + cell_size * float(i)
-		draw_line(
-			center_offset + Vector2(line_offset, -cell_size * 1.5),
-			center_offset + Vector2(line_offset, cell_size * 1.5),
-			Color(BOSS_SLAM_WARNING_COLOR, 0.45),
-			1.0
-		)
-		draw_line(
-			center_offset + Vector2(-cell_size * 1.5, line_offset),
-			center_offset + Vector2(cell_size * 1.5, line_offset),
-			Color(BOSS_SLAM_WARNING_COLOR, 0.45),
-			1.0
-		)
+	var crack_color := Color(1.0, 0.38, 0.26, lerpf(0.35, 0.95, progress))
+	var half_extent := cell_size * 1.42
+	for i in 8:
+		var ray := Vector2.from_angle(TAU * float(i) / 8.0 + 0.13)
+		var perpendicular := Vector2(-ray.y, ray.x)
+		var start := center_offset + ray * 4.0
+		var joint := center_offset + ray * half_extent * 0.55 + perpendicular * (4.0 if i % 2 == 0 else -4.0)
+		var end := center_offset + ray * half_extent
+		draw_line(start, joint, crack_color, 2.0)
+		draw_line(joint, end, crack_color, 1.4)
+		draw_line(joint, joint + perpendicular * 7.0, Color(crack_color, 0.8), 1.2)
+	var ring_color := Color(1.0, 0.62, 0.32, 0.9)
+	draw_arc(center_offset, cell_size * 0.42 + cell_size * 0.88 * progress,
+		0.0, TAU, 32, ring_color, 2.0, true)
+	draw_arc(center_offset, cell_size * 1.38, 0.0, TAU, 32,
+		Color(ring_color, 0.32), 1.0, true)
 	draw_arc(
 		center_offset,
-		cell_size * 1.45 * progress,
+		cell_size * 0.25 + cell_size * 0.35 * progress,
 		0.0,
 		TAU,
 		32,
-		Color(1.0, 0.45, 0.35, 0.85),
+		Color(1.0, 0.85, 0.55, 0.95),
 		2.0
 	)
 
@@ -823,8 +868,9 @@ func _draw_slam_impact_flash() -> void:
 		center_offset - Vector2.ONE * (cell_size * 1.5),
 		Vector2.ONE * (cell_size * 3.0)
 	)
-	draw_rect(area, Color(1.0, 0.35, 0.2, 0.35 * ratio))
-	draw_rect(area, Color(1.0, 0.5, 0.25, 0.9 * ratio), false, 3.0)
+	draw_arc(center_offset, cell_size * 1.48 * (1.0 - ratio * 0.45), 0.0, TAU, 32,
+		Color(1.0, 0.45, 0.25, 0.95 * ratio), 3.0)
+	draw_line(area.position, area.position + Vector2(area.size.x, area.size.y), Color(1.0, 0.55, 0.3, ratio * 0.45), 1.0)
 
 
 func _draw_charge_telegraph() -> void:
@@ -832,34 +878,33 @@ func _draw_charge_telegraph() -> void:
 	if path.is_empty():
 		return
 	var progress: float = 1.0 - clampf(_charge_telegraph_timer / BOSS_CHARGE_TELEGRAPH_DURATION, 0.0, 1.0)
-	var alpha: float = lerpf(0.28, 0.78, progress)
+	var alpha: float = lerpf(0.35, 0.95, progress)
 	var cell_size := float(DungeonGrid.CELL_SIZE)
 	var direction := Vector2(_charge_direction)
 	var perpendicular := Vector2(-direction.y, direction.x)
-	var lane_color := Color(BOSS_CHARGE_TELEGRAPH_COLOR, alpha * 0.42)
+	var lane_color := Color(1.0, 0.52, 0.28, alpha * 0.7)
+	var start := direction * (cell_size * 0.4)
 	for path_cell in path:
 		var center := Vector2(path_cell - cell) * cell_size
-		draw_rect(
-			Rect2(center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size),
-			lane_color
-		)
-	var line_color := Color(BOSS_CHARGE_TELEGRAPH_COLOR, alpha)
+		var travel := direction.dot(center - start)
+		var wave := sin(travel * 0.11 - _charge_telegraph_timer * 22.0)
+		var wave_center := center + perpendicular * wave * 3.0
+		draw_circle(wave_center, 2.5 + progress * 1.5, lane_color)
+		draw_line(wave_center - perpendicular * 5.0, wave_center + perpendicular * 5.0, Color(lane_color, 0.75), 1.3)
+	var line_color := Color(1.0, 0.76, 0.4, alpha)
 	var tip := Vector2(path[path.size() - 1] - cell) * cell_size
-	draw_line(direction * (cell_size * 0.5), tip, line_color, 3.5)
-	var head_size: float = cell_size * 0.4
-	draw_colored_polygon(
-		PackedVector2Array([
-			tip + direction * (head_size * 0.5),
-			tip - direction * head_size + perpendicular * head_size * 0.75,
-			tip - direction * head_size - perpendicular * head_size * 0.75,
-		]),
-		line_color
-	)
+	draw_line(start, tip, Color(line_color, 0.38), 1.2)
+	draw_arc(Vector2.ZERO, 9.0 + progress * 8.0, 0.0, TAU, 24, line_color, 2.2)
 
 
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
+	var shadow_center := _visual_world_position - position + Vector2(
+		0.0,
+		DungeonGrid.CELL_SIZE * 0.34 + _get_visual_bob_offset()
+	)
+	CombatVfxScript.draw_shadow(self, shadow_center, DungeonGrid.CELL_SIZE * 0.72, 10.0)
 	if _is_telegraphing_slam:
 		_draw_ground_slam_telegraph()
 	if _slam_impact_flash_timer > 0.0:
@@ -871,9 +916,17 @@ func _draw() -> void:
 	if _visual_sprite != null:
 		visual_offset = _get_visual_health_bar_offset()
 	if is_phase_two():
-		var aura_side := side * 1.18
-		var aura_rect := Rect2(Vector2.ONE * (-aura_side * 0.5) + visual_offset, Vector2.ONE * aura_side)
-		draw_rect(aura_rect, BOSS_PHASE2_AURA_COLOR, false, 3.0)
+		var aura_radius := side * (0.66 + 0.05 * sin(_anim_time * 7.0))
+		draw_arc(visual_offset + Vector2(0.0, side * 0.05), aura_radius, 0.0, TAU, 36,
+			BOSS_PHASE2_AURA_COLOR, 2.2, true)
+		draw_arc(visual_offset + Vector2(0.0, side * 0.05), aura_radius * 0.82, 0.3, TAU - 0.3,
+			36, Color(1.0, 0.72, 0.36, 0.42), 1.0, true)
+	if _is_telegraphing_ranged:
+		var charge_progress := 1.0 - clampf(_ranged_telegraph_timer / BOSS_RANGED_TELEGRAPH_DURATION, 0.0, 1.0)
+		for i in 5:
+			var angle := TAU * float(i) / 5.0 + _anim_time * 2.0
+			var orbit := Vector2.from_angle(angle) * (22.0 - charge_progress * 12.0)
+			draw_circle(visual_offset + orbit, 1.5 + charge_progress * 1.2, Color(1.0, 0.89, 0.48, 0.9))
 
 	if _sprite_sheet != null:
 		var frames := _get_archetype_frames()

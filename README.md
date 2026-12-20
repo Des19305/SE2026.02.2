@@ -7,7 +7,8 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 
 - Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
 - Game mặc định dùng bố cục room-grid. Fog-of-war che khu vực ngoài phòng đang xem và làm tối các phòng chưa ghé khi xem toàn tầng. Quái và thanh máu ở phòng chưa kích hoạt bị ẩn cho tới khi người chơi bước vào.
-- Camera bám theo nhân vật ở mức zoom gần, di chuyển mượt và không trượt ra ngoài phòng đang đứng. Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát.
+- Camera bám giữa nhân vật, nhìn chếch mượt về phía chuột tối đa một ô khi ngắm tự do và tự điều chỉnh zoom theo kích thước phòng (phòng 13×9 giữ mức zoom chuẩn). Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát. Các đòn đánh có rung/giật theo hướng; lần đầu vào phòng boss mỗi tầng camera lia tới boss trong 1,8 giây (bấm phím hoặc chuột để bỏ qua), còn khi hạ boss có hiệu ứng zoom gần và chậm 0,7 giây. Các hiệu ứng không thay đổi nội dung fixed tick hoặc replay.
+- Trong Settings, tùy chọn **Reduce Shake** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại, quái trong phòng cùng lao vào đánh; hạ hết quái thì cửa mở.
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.

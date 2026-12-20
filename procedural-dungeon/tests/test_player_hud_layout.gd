@@ -166,7 +166,6 @@ func test_coins_speed_bag_gear_floor_and_seed_update_accurately() -> void:
 	var floor_group: Control = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup")
 	var floor_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorLabel")
 	var seed_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel")
-	var reward_label := main.get_node("RewardStatusUI").get_child(0) as Label
 
 	check_eq(coins_label.text, "0", "CoinsLabel starts at 0")
 	check_eq(main.hud.get_coins(), 0, "HUD get_coins starts at 0")
@@ -176,12 +175,11 @@ func test_coins_speed_bag_gear_floor_and_seed_update_accurately() -> void:
 	check(floor_group.visible, "FloorGroup visible on 3-floor run")
 	check_eq(floor_label.text, "1/3", "FloorLabel shows 1/3")
 	check_eq(seed_label.text, "Seed: 42", "SeedLabel shows Seed: 42")
-	check(not reward_label.text.contains("Coins:"), "Top-right RewardStatusLabel no longer duplicates Coins")
+	check(main.get_node_or_null("RewardStatusUI") == null, "Standalone top-right RewardStatusUI sound label is removed")
 
 	main.room_reward_manager.add_coins(15)
 	check_eq(coins_label.text, "15", "add_coins updates HUD CoinsLabel")
 	check_eq(main.hud.get_coins(), 15, "add_coins updates HUD get_coins")
-	check_eq(reward_label.get_coins(), 15, "RewardStatusLabel keeps _coins synced")
 
 	main.room_reward_manager._drops[Vector2i(1, 1)] = {"kind": RoomReward.Kind.COIN, "amount": 7}
 	main.player.moved.emit(Vector2i(1, 1))
@@ -286,7 +284,7 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	var main := await _spawn_main(records_dir)
 
 	var boss_banner: Control = main.hud.get_node("BossHealthBanner")
-	var reward_label: Control = main.get_node("RewardStatusUI").get_child(0) as Control
+	var settings_button: Control = main.settings_ui.get_node("SettingsButton") as Control
 	var hud_margin: MarginContainer = main.hud.get_node("MarginContainer") as MarginContainer
 
 	check_eq(hud_margin.anchor_left, 0.0, "Player HUD anchor_left must stay 0.0")
@@ -323,7 +321,7 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 		var player_hud_rect: Rect2 = main.hud.get_player_hud_rect()
 		var minimap_rect: Rect2 = main.minimap.get_global_rect()
 		var boss_banner_rect: Rect2 = boss_banner.get_global_rect()
-		var reward_label_rect: Rect2 = reward_label.get_global_rect()
+		var settings_button_rect: Rect2 = settings_button.get_global_rect()
 		var content_min_height: float = hud_margin.get_combined_minimum_size().y
 
 		check(player_hud_rect.size.x > 0.0 and player_hud_rect.size.x <= HUD.PLAYER_HUD_MAX_WIDTH,
@@ -334,16 +332,20 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 			"Player HUD height (%.1f) must match content minimum height (%.1f) at %s" % [player_hud_rect.size.y, content_min_height, str(viewport_size)])
 		check(minimap_rect.size.x > 0.0 and minimap_rect.size.y > 0.0,
 			"Minimap rect must be non-empty at %s" % str(viewport_size))
+		check_eq(minimap_rect.position.y, HUD.PLAYER_HUD_MARGIN_TOP,
+			"Minimap top edge (%.1f) must align with top-left Player HUD margin (%.1f) at %s" % [minimap_rect.position.y, HUD.PLAYER_HUD_MARGIN_TOP, str(viewport_size)])
 		check(not player_hud_rect.intersects(minimap_rect),
 			"Player HUD %s must not intersect Minimap %s at %s" % [str(player_hud_rect), str(minimap_rect), str(viewport_size)])
 		check(player_hud_rect.end.x < minimap_rect.position.x,
 			"Player HUD right edge (%.1f) must stay left of Minimap (%.1f) at %s" % [player_hud_rect.end.x, minimap_rect.position.x, str(viewport_size)])
 		check(not player_hud_rect.intersects(boss_banner_rect),
 			"Player HUD %s must not intersect BossHealthBanner %s at %s" % [str(player_hud_rect), str(boss_banner_rect), str(viewport_size)])
-		check(not reward_label_rect.intersects(minimap_rect),
-			"RewardStatusLabel %s must not intersect Minimap %s at %s" % [str(reward_label_rect), str(minimap_rect), str(viewport_size)])
-		check(not reward_label_rect.intersects(boss_banner_rect),
-			"RewardStatusLabel %s must not intersect BossHealthBanner %s at %s" % [str(reward_label_rect), str(boss_banner_rect), str(viewport_size)])
+		check(not settings_button_rect.intersects(minimap_rect),
+			"SettingsButton %s must not intersect Minimap %s at %s" % [str(settings_button_rect), str(minimap_rect), str(viewport_size)])
+		check(settings_button_rect.position.y > minimap_rect.end.y and settings_button_rect.position.y - minimap_rect.end.y <= 12.0,
+			"SettingsButton (top=%.1f) must sit neatly below Minimap (bottom=%.1f) at %s" % [settings_button_rect.position.y, minimap_rect.end.y, str(viewport_size)])
+		check(not settings_button_rect.intersects(boss_banner_rect),
+			"SettingsButton %s must not intersect BossHealthBanner %s at %s" % [str(settings_button_rect), str(boss_banner_rect), str(viewport_size)])
 
 	# Clearing boons must shrink the panel tightly back down.
 	main.player.reset_hp()

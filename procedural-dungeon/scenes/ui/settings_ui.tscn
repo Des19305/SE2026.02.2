@@ -20,9 +20,9 @@ anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
 offset_left = -136.0
-offset_top = 208.0
-offset_right = -12.0
-offset_bottom = 238.0
+offset_top = 144.0
+offset_right = -16.0
+offset_bottom = 174.0
 grow_horizontal = 0
 focus_mode = 0
 text = "Settings (Esc)"
@@ -34,9 +34,9 @@ anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
 offset_left = -284.0
-offset_top = 244.0
-offset_right = -12.0
-offset_bottom = 432.0
+offset_top = 180.0
+offset_right = -16.0
+offset_bottom = 462.0
 grow_horizontal = 0
 mouse_filter = 0
 
@@ -64,11 +64,48 @@ focus_mode = 0
 toggle_mode = true
 text = "Auto-Aim: OFF"
 
+[node name="AimAssistButton" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+focus_mode = 0
+text = "Aim Assist: Light"
+
+[node name="VolumeRow" type="HBoxContainer" parent="SettingsPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="MuteButton" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer/VolumeRow"]
+custom_minimum_size = Vector2(30, 28)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Mute (N)"
+
+[node name="VolumeSlider" type="HSlider" parent="SettingsPanel/MarginContainer/VBoxContainer/VolumeRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+focus_mode = 0
+max_value = 100.0
+step = 1.0
+value = 80.0
+
+[node name="VolumeValueLabel" type="Label" parent="SettingsPanel/MarginContainer/VBoxContainer/VolumeRow"]
+custom_minimum_size = Vector2(46, 0)
+layout_mode = 2
+horizontal_alignment = 2
+text = "80%"
+
 [node name="AimHintLabel" type="Label" parent="SettingsPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_type_variation = &"PixelSubtleLabel"
 theme_override_font_sizes/font_size = 16
-text = "OFF: 360° mouse aim | ON: auto-lock target"
+text = "OFF: 360° mouse + Aim Assist | ON: auto-lock"
+
+[node name="ReducedMotionToggle" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer"]
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+text = "Reduce Shake: OFF"
 
 [node name="UISoundToggle" type="Button" parent="SettingsPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2

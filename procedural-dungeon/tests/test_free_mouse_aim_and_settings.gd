@@ -150,7 +150,8 @@ func test_off_axis_mouse_free_aim_hits_exact_non_8dir_and_corner_enemies() -> vo
 	player.set_target_provider(func() -> Array: return [closer_enemy, off_axis_enemy, corner_enemy])
 	player.setup_combat(combat, func(c: Vector2i) -> Node: return targets_by_cell.get(c, null))
 
-	# Auto-Aim is OFF by default: aim mouse directly at off-axis enemy (6, 3).
+	# Auto-Aim is OFF by default; explicitly set Aim Assist OFF to test raw mouse vectors.
+	player.set_aim_assist_mode(PlayerScript.AIM_ASSIST_OFF)
 	var mouse_world: Vector2 = grid.cell_center(Vector2i(6, 3)) + Vector2(2.0, -1.5)
 	player.set_mouse_aim_world_position(mouse_world)
 	var expected_vec: Vector2 = (mouse_world - player.position).normalized()

@@ -6,9 +6,8 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 
 const PANEL_SIZE := Vector2(160.0, 120.0)
-## Top margin leaves room for the "Coins / Sound" lines (RewardStatusLabel),
-## which sit in the same top-right corner.
-const PANEL_MARGIN := Vector2(12.0, 80.0)
+## Top/right margin aligns cleanly with the top-left Player HUD margin.
+const PANEL_MARGIN := Vector2(16.0, 16.0)
 const MAP_PADDING := 8.0
 const CORRIDOR_COLOR := Color(0.62, 0.64, 0.70)
 const ROOM_COLORS := {

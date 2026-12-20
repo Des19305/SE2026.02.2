@@ -14,6 +14,7 @@ var _inside: bool = false
 var _damage_elapsed: float = 0.0
 var _damage_multiplier: float = 1.0
 var _fixed_tick_managed: bool = false
+var _visual_time: float = 0.0
 
 
 func setup(
@@ -54,6 +55,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	_visual_time += delta
+	queue_redraw()
 	# Preserve direct-characterization behavior outside Main fixed-tick mode.
 	if not _fixed_tick_managed:
 		_step(delta)
@@ -139,9 +142,24 @@ func get_visible_cells() -> Array[Vector2i]:
 
 func _draw() -> void:
 	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var fade := clampf(_remaining, 0.0, 1.0)
 	for cell in get_visible_cells():
-		var top_left := Vector2(cell - center_cell) * cell_size - Vector2.ONE * (cell_size * 0.5)
-		draw_rect(
-			Rect2(top_left, Vector2.ONE * cell_size),
-			Color(0.45, 0.18, 0.62, 0.45)
-		)
+		var center := Vector2(cell - center_cell) * cell_size
+		var points := PackedVector2Array()
+		for i in 20:
+			var angle := TAU * float(i) / 20.0
+			var wobble := 0.88 + 0.08 * sin(float(i) * 2.1 + _visual_time * 2.0)
+			var radius := cell_size * 0.53 * wobble
+			points.append(center + Vector2(cos(angle) * radius, sin(angle) * radius * 0.86))
+		draw_colored_polygon(points, Color(0.20, 0.58, 0.22, 0.67 * fade))
+		draw_arc(center, cell_size * (0.36 + 0.025 * sin(_visual_time * 3.2)), 0.0, TAU, 24,
+			Color(0.65, 0.94, 0.26, 0.82 * fade), 1.4, true)
+		for bubble in 3:
+			var phase := _visual_time * (1.3 + float(bubble) * 0.22) + float(cell.x * 11 + cell.y * 7 + bubble) * 1.7
+			var bubble_center := center + Vector2(sin(phase) * cell_size * 0.3, cos(phase * 0.7) * cell_size * 0.2)
+			var bubble_radius := 1.4 + (0.5 + 0.5 * sin(phase * 2.0)) * 1.4
+			draw_circle(bubble_center, bubble_radius, Color(0.78, 1.0, 0.42, 0.8 * fade))
+			draw_arc(bubble_center, bubble_radius, 0.0, TAU, 12, Color(0.9, 1.0, 0.67, fade), 0.8)
+			var steam_height := fposmod(_visual_time * 11.0 + float(bubble * 9 + cell.x * 3 + cell.y), 13.0)
+			var steam_center := bubble_center + Vector2(0.0, -steam_height)
+			draw_circle(steam_center, 1.8 + steam_height * 0.07, Color(0.72, 0.94, 0.58, fade * (1.0 - steam_height / 15.0) * 0.36))

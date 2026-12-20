@@ -148,6 +148,13 @@ func toggle_mute() -> void:
 	_apply_volume()
 
 
+func set_muted(new_muted: bool) -> void:
+	if muted == new_muted:
+		return
+	muted = new_muted
+	_apply_volume()
+
+
 func _apply_volume() -> void:
 	var db := linear_to_db(volume) if volume > 0.0 else -80.0
 	for audio_player in _players:
