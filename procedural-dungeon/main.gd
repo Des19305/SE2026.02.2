@@ -2,6 +2,7 @@ extends Node2D
 class_name Main
 
 const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
+const ActiveCheckpointRepositoryScript := preload("res://scripts/run_management/active_checkpoint_repository.gd")
 const ItemDatabaseScript := preload("res://scripts/inventory/item_database.gd")
 const InventoryManagerScript := preload("res://scripts/inventory/inventory_manager.gd")
 const EquipmentManagerScript := preload("res://scripts/inventory/equipment_manager.gd")
@@ -218,6 +219,8 @@ const _NO_QUEUED_SEED := -2
 ## Start-menu hand-off (B1): queue_start_seed() before changing scene to
 ## main.tscn; _ready() then starts that seed instead of DEFAULT_START_SEED.
 static var _queued_start_seed: int = _NO_QUEUED_SEED
+static var _queued_continue: bool = false
+static var _queued_continue_records_dir: String = ""
 
 ## When false, _ready() starts no run (a menu embedding main.tscn starts one
 ## itself with start_run_with_seed()). A queued seed still starts.
@@ -405,7 +408,17 @@ func _ready() -> void:
 	chest_loot_ui.action_done.connect(_on_run_action_done)
 	UISoundControllerScript.bind_root(chest_loot_ui, sound_manager)
 
-	if has_queued_start_seed():
+	if has_queued_continue():
+		var override_dir := _queued_continue_records_dir
+		take_queued_continue()
+		if not override_dir.is_empty():
+			records_dir = override_dir
+			if run_manager != null:
+				run_manager.records_dir = override_dir
+		var continue_result := continue_from_checkpoint()
+		if not bool(continue_result.get("ok", false)) and is_instance_valid(hud) and hud.has_method("show_loot_status"):
+			hud.show_loot_status(str(continue_result.get("error", "Unable to continue run")))
+	elif has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
 	elif auto_start_run:
 		start_run(DEFAULT_START_SEED, DEFAULT_RUN_CONFIG)
@@ -954,6 +967,8 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	floor_count = run_manager.get_floor_count() if run_manager != null else 1
 	player.set_facing_direction(PlayerScript.DEFAULT_FACING_DIRECTION)
 	_load_floor(run_seed, dungeon, false)
+	if not _replay_mode and run_manager != null:
+		run_manager.save_floor_checkpoint(0, _build_checkpoint_summary())
 
 
 ## Next floor of the run (RunManager.start_next_floor): same run, same tick
@@ -1089,6 +1104,9 @@ func descend_stairs() -> Dictionary:
 	if not bool(result.get("ok", false)):
 		_clear_staircase()
 		_finish_run(false, "Floor %d failed: %s" % [current_floor + 1, result["error"]])
+	elif not _replay_mode:
+		# Save after floor creation and healing complete; checkpoint_tick = T + 1 (Decision 3).
+		run_manager.save_floor_checkpoint(current_tick + 1, _build_checkpoint_summary())
 	return result
 
 
@@ -1470,6 +1488,8 @@ func _update_follow_camera(delta: float) -> void:
 
 
 func _start_boss_intro(room_index: int) -> void:
+	if _replay_mode:
+		return
 	var title: String = hud.get_boss_bar_state()["base_title"] if hud != null else "BOSS"
 	if not camera_director.start_boss_intro(title):
 		return
@@ -1835,6 +1855,88 @@ static func take_queued_start_seed() -> int:
 	var run_seed := _queued_start_seed
 	_queued_start_seed = _NO_QUEUED_SEED
 	return run_seed
+
+
+## Menu scene: call before change_scene_to_file("res://main.tscn") to continue
+## from the active floor-start checkpoint.
+static func queue_continue(records_dir_override: String = "") -> void:
+	_queued_continue = true
+	_queued_continue_records_dir = records_dir_override
+	_queued_start_seed = _NO_QUEUED_SEED
+
+
+static func has_queued_continue() -> bool:
+	return _queued_continue
+
+
+static func take_queued_continue() -> bool:
+	var queued := _queued_continue
+	_queued_continue = false
+	_queued_continue_records_dir = ""
+	return queued
+
+
+func _build_checkpoint_summary() -> Dictionary:
+	return {
+		"floor": current_floor,
+		"hp": player.get_current_hp() if player != null and is_instance_valid(player) else 0,
+		"coins": room_reward_manager.coins if room_reward_manager != null else 0,
+		"seed": get_current_seed(),
+	}
+
+
+## Fast-forwards from the active floor-start checkpoint through checkpoint_tick - 1,
+## compares the reconstructed summary against the checkpoint, and switches safely
+## to live mode only when verification passes (Decision 3).
+func continue_from_checkpoint(progress_callback: Callable = Callable()) -> Dictionary:
+	if run_manager == null:
+		return {"ok": false, "error": "Production composition is not ready"}
+	var start_result: Dictionary = run_manager.begin_continue()
+	if not bool(start_result.get("ok", false)):
+		return {"ok": false, "error": str(start_result.get("error", "Unable to restore unfinished run."))}
+
+	var checkpoint: Dictionary = start_result["checkpoint"]
+	var target_tick := int(checkpoint.get("checkpoint_tick", 0))
+	var expected_summary: Dictionary = checkpoint.get("summary", {})
+
+	for i in range(target_tick):
+		step_fixed_tick()
+		if progress_callback.is_valid() and target_tick > 0:
+			progress_callback.call((float(i + 1) / float(target_tick)) * 100.0)
+
+	var actual_summary := _build_checkpoint_summary()
+	var compare := ActiveCheckpointRepositoryScript.compare_summary(expected_summary, actual_summary)
+	if not bool(compare["ok"]):
+		_exit_replay_mode_safely()
+		return {"ok": false, "error": str(compare["error"])}
+
+	_finish_continue_replay_to_live()
+	return {"ok": true, "error": "", "floor": current_floor, "tick": current_tick, "summary": actual_summary}
+
+
+func _finish_continue_replay_to_live() -> void:
+	_exit_replay_mode_safely()
+	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
+		run_manager.current_run["tick_count"] = current_tick
+
+
+func _exit_replay_mode_safely() -> void:
+	_replay_mode = false
+	_replay_inputs_by_tick.clear()
+	_replay_actions.clear()
+	_next_replay_action = 0
+	if run_manager != null:
+		run_manager.replay_source_record = {}
+	_attack_pressed_pending = false
+	_dash_pressed_pending = false
+	_live_input_override_dash = false
+	_attack_blocked_until_release = Input.is_action_pressed("attack")
+	clear_tick_input()
+	if player != null and is_instance_valid(player):
+		player.set_replay_aim_locked(false)
+		if is_instance_valid(settings_ui):
+			player.set_auto_target_enabled(settings_ui.is_auto_aim_enabled())
+			player.set_aim_assist_mode(settings_ui.get_aim_assist_mode())
 
 
 func replay_last_run() -> Dictionary:
