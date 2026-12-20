@@ -25,7 +25,7 @@ const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## Increment when gameplay rules change the outcome for the same inputs
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
-const GAMEPLAY_VERSION := 9
+const GAMEPLAY_VERSION := 11
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
@@ -233,6 +233,10 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 				return {"ok": false, "error": "Invalid replay record: aim x/y at tick %d must be in range -1..1" % tick}
 		if entry.has("auto_aim") and typeof(entry.get("auto_aim")) != TYPE_BOOL:
 			return {"ok": false, "error": "Invalid replay record: auto_aim at tick %d must be a boolean" % tick}
+		if entry.has("aim_assist"):
+			var aim_assist_val: Variant = entry.get("aim_assist")
+			if not (aim_assist_val is String) or not (aim_assist_val in ["off", "light", "strong"]):
+				return {"ok": false, "error": "Invalid replay record: aim_assist at tick %d must be off, light, or strong" % tick}
 		if entry.has("aim_vec"):
 			var aim_vec: Variant = entry.get("aim_vec")
 			if not _is_valid_aim_vec(aim_vec):
@@ -458,6 +462,12 @@ func record_input(tick: int, input: Dictionary) -> bool:
 		normalized["aim_vec"] = normalized_aim_vec
 	if bool(input.get("auto_aim", false)):
 		normalized["auto_aim"] = true
+	var aim_assist_raw: Variant = input.get("aim_assist", "")
+	if aim_assist_raw is String and not (aim_assist_raw as String).is_empty():
+		var mode := (aim_assist_raw as String).strip_edges().to_lower()
+		if not (mode in ["off", "light", "strong"]):
+			return false
+		normalized["aim_assist"] = mode
 	# The run owns this array. Replay and saved records take their own copies.
 	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
@@ -490,7 +500,8 @@ func record_tick_input(
 	dash_pressed: bool = false,
 	aim_dir: Vector2i = Vector2i.ZERO,
 	aim_input: Variant = Vector2.ZERO,
-	auto_aim: bool = false
+	auto_aim: bool = false,
+	aim_assist: String = ""
 ) -> bool:
 	return record_input(
 		tick,
@@ -501,6 +512,7 @@ func record_tick_input(
 			"aim": {"x": aim_dir.x, "y": aim_dir.y},
 			"aim_vec": aim_input,
 			"auto_aim": auto_aim,
+			"aim_assist": aim_assist,
 		}
 	)
 

@@ -400,7 +400,9 @@ func test_main_shows_flash_and_death_effects_for_player_hits() -> void:
 	var result: Dictionary = main.combat_manager.resolve_attack(main.player, enemy, 5)
 	check(result.get("ok", false), "Player attack should hit the adjacent enemy")
 	check(enemy.is_hit_flashing(), "a hit enemy should flash")
-	check(not main.screen_shake.is_active(), "hitting an enemy must not shake the screen")
+	check(main.screen_shake.is_active(), "hitting an enemy should produce a light camera impact")
+	check_eq(main.screen_shake.get_trauma(), ScreenShakeScript.ENEMY_HIT_TRAUMA,
+		"enemy hits use the lighter impact level")
 
 	main.combat_manager.resolve_attack(main.player, enemy, 999)
 	check_eq(main.hit_effects.get_ghost_count(), 1, "a defeated enemy should fade out")

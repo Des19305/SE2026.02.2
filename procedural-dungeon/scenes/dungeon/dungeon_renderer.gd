@@ -41,25 +41,135 @@ var obstacles: Array = []
 var view_rect := Rect2i()
 var view_is_overview := false
 var _terrain: Node2D = null
+var _obstacles_layer: Node2D = null
+var _obstacle_nodes_by_cell: Dictionary = {}
 var _fog: Node2D = null
 
 const FOG_COLOR := Color(0.03, 0.035, 0.05, 0.96)
 const UNVISITED_DIM := Color(0.03, 0.035, 0.05, 0.6)
+const OCCLUDED_ALPHA := 0.5
+const FULL_ALPHA := 1.0
+
+
+class ObstacleNode:
+	extends Node2D
+
+	var cell: Vector2i = Vector2i.ZERO
+	var kind: int = RoomObstacles.Kind.PILLAR
+	var foot_y: float = 0.0
+	var visual_rect: Rect2 = Rect2()
+	var entry: Dictionary = {}
+	var tileset: Texture2D = null
+	var _last_hits: int = -1
+	var _last_broken: bool = false
+
+	func configure(p_entry: Dictionary, p_tileset: Texture2D) -> void:
+		entry = p_entry
+		cell = p_entry["cell"]
+		kind = int(p_entry["kind"])
+		tileset = p_tileset
+		foot_y = float((cell.y + 1) * DungeonRenderer.TILE)
+		position = Vector2((float(cell.x) + 0.5) * float(DungeonRenderer.TILE), foot_y)
+		visual_rect = _compute_visual_rect()
+		_last_hits = -1
+		_last_broken = false
+		sync_state()
+
+	func _compute_visual_rect() -> Rect2:
+		var tile := float(DungeonRenderer.TILE)
+		var cell_x := float(cell.x) * tile
+		var region := RoomObstacles.sprite_region(kind)
+		if kind == RoomObstacles.Kind.PILLAR:
+			var size := Vector2(tile, tile * region.size.y / region.size.x)
+			return Rect2(Vector2(cell_x, foot_y - size.y), size)
+		var crate_size := region.size * (tile / region.size.y)
+		var crate_x := cell_x + (tile - crate_size.x) * 0.5
+		return Rect2(Vector2(crate_x, foot_y - crate_size.y), crate_size)
+
+	func sync_state(p_tileset: Texture2D = tileset) -> void:
+		if p_tileset != tileset:
+			tileset = p_tileset
+			queue_redraw()
+		var broken := bool(entry.get("broken", false))
+		var hits := int(entry.get("hits", 0))
+		visible = not broken
+		if broken:
+			modulate.a = DungeonRenderer.FULL_ALPHA
+		if broken != _last_broken or hits != _last_hits:
+			_last_broken = broken
+			_last_hits = hits
+			queue_redraw()
+
+	func _draw() -> void:
+		if bool(entry.get("broken", false)):
+			return
+		var tile := float(DungeonRenderer.TILE)
+		draw_rect(
+			Rect2(Vector2(-tile * 0.5 + 3.0, -8.0), Vector2(tile - 6.0, 6.0)),
+			DungeonRenderer.OBSTACLE_SHADOW
+		)
+		var is_pillar: bool = kind == RoomObstacles.Kind.PILLAR
+		var damaged: bool = not is_pillar and int(entry.get("hits", 0)) < RoomObstacles.CRATE_HITS
+		if tileset == null:
+			draw_rect(
+				Rect2(Vector2(-tile * 0.5 + 3.0, -tile + 3.0), Vector2(tile - 6.0, tile - 6.0)),
+				DungeonRenderer.PILLAR_FALLBACK if is_pillar else DungeonRenderer.CRATE_FALLBACK
+			)
+			return
+		var region := RoomObstacles.sprite_region(kind)
+		if is_pillar:
+			var size := Vector2(tile, tile * region.size.y / region.size.x)
+			draw_texture_rect_region(tileset, Rect2(Vector2(-size.x * 0.5, -size.y), size), region)
+		else:
+			var crate_size := region.size * (tile / region.size.y)
+			draw_texture_rect_region(
+				tileset,
+				Rect2(Vector2(-crate_size.x * 0.5, -crate_size.y), crate_size),
+				region,
+				DungeonRenderer.CRATE_DAMAGED if damaged else Color.WHITE
+			)
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	y_sort_enabled = true
+	_ensure_terrain()
+	_ensure_obstacles_layer()
+	_ensure_fog()
+
+
+func _ensure_terrain() -> void:
+	if _terrain != null and is_instance_valid(_terrain):
+		return
 	_terrain = Node2D.new()
 	_terrain.name = "Terrain"
 	_terrain.show_behind_parent = true
 	_terrain.draw.connect(_draw_terrain)
 	add_child(_terrain)
+
+
+func _ensure_obstacles_layer() -> void:
+	if _obstacles_layer != null and is_instance_valid(_obstacles_layer):
+		return
+	_obstacles_layer = Node2D.new()
+	_obstacles_layer.name = "Obstacles"
+	_obstacles_layer.y_sort_enabled = true
+	add_child(_obstacles_layer)
+
+
+func _ensure_fog() -> void:
+	if _fog != null and is_instance_valid(_fog):
+		return
 	# Fog is a child drawn above the player and enemies (also children).
 	_fog = Node2D.new()
 	_fog.name = "RoomFog"
 	_fog.z_index = 10
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
+
+
+func _process(_delta: float) -> void:
+	refresh_obstacles()
 
 
 ## Sets what the camera shows; see view_rect.
@@ -124,6 +234,8 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 		tileset = Atlas.get_texture()
 	if _terrain != null:
 		_terrain.queue_redraw()
+	_rebuild_obstacle_nodes()
+	update_obstacle_occlusion()
 	queue_redraw()
 
 
@@ -137,7 +249,6 @@ func _draw() -> void:
 	_draw_decor()
 	_draw_doors()
 	_draw_room_props()
-	_draw_obstacles()
 	if _fog != null:
 		_fog.queue_redraw()
 
@@ -244,32 +355,162 @@ const CRATE_FALLBACK := Color("#a0703c")
 const CRATE_DAMAGED := Color(1.0, 0.7, 0.6, 1.0)
 
 
-## Pillars and crates, top rows first so a tall pillar overlaps the row above it.
-## A pillar is drawn one tile wide and three tall (sprite ratio), standing on its cell.
-func _draw_obstacles() -> void:
+## Pillars and crates live as dedicated Y-sorted child nodes under _obstacles_layer,
+## ordered by their foot/base Y position and faded when occluding entities behind them.
+func _rebuild_obstacle_nodes() -> void:
+	_ensure_obstacles_layer()
+	for child in _obstacles_layer.get_children():
+		_obstacles_layer.remove_child(child)
+		child.queue_free()
+	_obstacle_nodes_by_cell.clear()
 	var ordered := obstacles.duplicate()
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a["cell"].y < b["cell"].y or (a["cell"].y == b["cell"].y and a["cell"].x < b["cell"].x))
 	for entry in ordered:
-		if entry.get("broken", false):
-			continue
 		var cell: Vector2i = entry["cell"]
-		var rect := _cell_rect(cell)
-		var is_pillar: bool = entry["kind"] == RoomObstacles.Kind.PILLAR
-		draw_rect(Rect2(rect.position + Vector2(3, TILE - 8), Vector2(TILE - 6, 6)), OBSTACLE_SHADOW)
-		var damaged: bool = not is_pillar and entry["hits"] < RoomObstacles.CRATE_HITS
-		if tileset == null:
-			draw_rect(rect.grow(-3.0), PILLAR_FALLBACK if is_pillar else CRATE_FALLBACK)
+		var node := ObstacleNode.new()
+		node.name = "Obstacle_%d_%d" % [cell.x, cell.y]
+		node.configure(entry, tileset)
+		_obstacles_layer.add_child(node)
+		_obstacle_nodes_by_cell[cell] = node
+
+
+## Syncs obstacle hit/broken state from [member obstacles] and updates occlusion alpha.
+func refresh_obstacles() -> void:
+	if _obstacles_layer == null:
+		return
+	for child in _obstacles_layer.get_children():
+		if child is ObstacleNode:
+			(child as ObstacleNode).sync_state(tileset)
+	update_obstacle_occlusion()
+
+
+func get_obstacle_nodes() -> Array[Node2D]:
+	var result: Array[Node2D] = []
+	if _obstacles_layer == null:
+		return result
+	for child in _obstacles_layer.get_children():
+		if child is ObstacleNode and child.visible:
+			result.append(child as Node2D)
+	result.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+		return a.position.y < b.position.y or (is_equal_approx(a.position.y, b.position.y) and a.position.x < b.position.x))
+	return result
+
+
+func get_obstacle_node_at(cell: Vector2i) -> Node2D:
+	var node: Variant = _obstacle_nodes_by_cell.get(cell, null)
+	if node != null and is_instance_valid(node):
+		return node as Node2D
+	return null
+
+
+func is_obstacle_occluded(cell: Vector2i) -> bool:
+	var node := get_obstacle_node_at(cell)
+	if node == null or not node.visible:
+		return false
+	return node.modulate.a < 0.99
+
+
+func update_obstacle_occlusion() -> void:
+	if _obstacles_layer == null:
+		return
+	var occluders := _collect_occludable_entities()
+	for child in _obstacles_layer.get_children():
+		if not (child is ObstacleNode):
 			continue
-		var region := RoomObstacles.sprite_region(entry["kind"])
-		if is_pillar:
-			var size := Vector2(TILE, TILE * region.size.y / region.size.x)
-			draw_texture_rect_region(tileset, Rect2(rect.end - size, size), region)
-		else:
-			var size := region.size * (float(TILE) / region.size.y)
-			var pos := Vector2(rect.position.x + (TILE - size.x) * 0.5, rect.end.y - size.y)
-			draw_texture_rect_region(tileset, Rect2(pos, size), region,
-				CRATE_DAMAGED if damaged else Color.WHITE)
+		var obs := child as ObstacleNode
+		if not obs.visible:
+			obs.modulate.a = FULL_ALPHA
+			continue
+		var occluded := false
+		for entity in occluders:
+			if float(entity["y"]) < obs.foot_y and obs.visual_rect.intersects(entity["rect"] as Rect2):
+				occluded = true
+				break
+		obs.modulate.a = OCCLUDED_ALPHA if occluded else FULL_ALPHA
+
+
+func _collect_occludable_entities() -> Array[Dictionary]:
+	var occluders: Array[Dictionary] = []
+	var tile := float(TILE)
+	for child in get_children():
+		if child == _terrain or child == _obstacles_layer or child == _fog:
+			continue
+		if child is Player:
+			var p := child as Player
+			if not p.visible or (p.has_method("is_alive") and not p.is_alive()):
+				continue
+			var vpos := _entity_visual_position(p)
+			var size := Vector2(16.0, 28.0) * 1.45
+			var sprite_var: Variant = p.get("_visual_sprite")
+			if sprite_var is Sprite2D:
+				var spr := sprite_var as Sprite2D
+				if spr.region_rect.size != Vector2.ZERO:
+					size = spr.region_rect.size * 1.45
+			var bottom_y := vpos.y + tile * 0.45
+			occluders.append({
+				"y": p.position.y,
+				"rect": Rect2(Vector2(vpos.x - size.x * 0.5, bottom_y - size.y), size),
+			})
+		elif child is Enemy:
+			var e := child as Enemy
+			if not e.visible or (e.has_method("is_alive") and not e.is_alive()):
+				continue
+			var vpos := _entity_visual_position(e)
+			var size := Vector2(25.6, 25.6)
+			var sprite_var: Variant = e.get("_visual_sprite")
+			if sprite_var is Sprite2D:
+				var spr := sprite_var as Sprite2D
+				if spr.region_rect.size != Vector2.ZERO:
+					size = spr.region_rect.size * spr.scale
+			var bottom_y := vpos.y + tile * 0.45
+			occluders.append({
+				"y": e.position.y,
+				"rect": Rect2(Vector2(vpos.x - size.x * 0.5, bottom_y - size.y), size),
+			})
+		elif child is TreasureChest:
+			var c := child as TreasureChest
+			if not c.visible:
+				continue
+			occluders.append({
+				"y": c.position.y,
+				"rect": Rect2(c.position - Vector2.ONE * (tile * 0.4), Vector2.ONE * (tile * 0.8)),
+			})
+		elif child is CombatDummy:
+			var d := child as CombatDummy
+			if not d.visible or (d.has_method("is_alive") and not d.is_alive()):
+				continue
+			var side := tile * 0.6
+			occluders.append({
+				"y": d.position.y,
+				"rect": Rect2(d.position - Vector2.ONE * (side * 0.5), Vector2.ONE * side),
+			})
+		elif child.has_method("get_drops"):
+			if not (child is CanvasItem) or not (child as CanvasItem).visible:
+				continue
+			var drops: Dictionary = child.get_drops()
+			for drop_cell_var in drops:
+				if not (drop_cell_var is Vector2i):
+					continue
+				var drop_cell := drop_cell_var as Vector2i
+				var drop_data: Dictionary = drops[drop_cell]
+				var drop_kind: int = int(drop_data.get("kind", -1))
+				if child.has_method("is_drop_visible") and not bool(child.is_drop_visible(drop_cell, drop_kind)):
+					continue
+				var center := Vector2(drop_cell * TILE) + Vector2.ONE * (tile * 0.5)
+				occluders.append({
+					"y": center.y - 1.0,
+					"rect": Rect2(center - Vector2.ONE * (tile * 0.35), Vector2.ONE * (tile * 0.7)),
+				})
+	return occluders
+
+
+func _entity_visual_position(entity: Node2D) -> Vector2:
+	if "_visual_move_active" in entity and bool(entity.get("_visual_move_active")):
+		var vpos: Variant = entity.get("_visual_world_position")
+		if vpos is Vector2:
+			return vpos as Vector2
+	return entity.position
 
 
 func _draw_doors() -> void:

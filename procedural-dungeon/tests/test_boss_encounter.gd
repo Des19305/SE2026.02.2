@@ -233,6 +233,9 @@ func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
 	main.player.cell = adj
 	main.player.position = main.dungeon_grid.cell_center(adj)
 	main._on_player_moved(adj)
+	# The encounter intro freezes fixed ticks until it is skipped or finishes.
+	if main.camera_director.intro_active:
+		main._finish_boss_intro()
 	main.clear_tick_input()
 	main.player.set_auto_target_enabled(true)
 	main.get_viewport().warp_mouse(Vector2.ZERO)

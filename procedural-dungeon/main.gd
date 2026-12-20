@@ -41,12 +41,13 @@ const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
-const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
 const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+const CameraDirectorScript := preload("res://scripts/visuals/camera_director.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
 signal floor_changed(floor_number: int, floor_count: int)
@@ -86,6 +87,10 @@ var room_reward_manager
 var hit_effects
 ## Camera shake; its offset goes on the camera each frame (visual only).
 var screen_shake
+## Deterministic fixed-tick hitstop and input buffer.
+var hitstop_controller: HitstopController
+var camera_director: CameraDirector
+var _attack_blocked_until_release := false
 var boss: Node = null
 var _boss_minions: Array = []
 var _pending_defeated_boss: Node = null
@@ -93,6 +98,7 @@ var _player_defeat_handled := false
 var _boss_defeat_handled := false
 var _boss_victory_recorded := false
 var _pending_run_result := {}
+var _result_reveal_pending := false
 var _pending_boss_victory_retry := false
 var _boss_victory_retry_timer: float = 0.0
 const BOSS_VICTORY_RETRY_INTERVAL: float = 0.25
@@ -129,10 +135,6 @@ var _camera_follow := false
 const ROOM_ZOOM_TIME := 0.35
 const DOORWAY_ZOOM_TIME := 0.3
 const FLOOR_INTRO_HOLD := 0.9
-## Tiles shown top to bottom (above the hotbar) while following the player.
-const FOLLOW_TILES_HIGH := 6.0
-## How fast the camera catches up with the player (higher = snappier).
-const FOLLOW_SMOOTH_SPEED := 10.0
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -140,7 +142,7 @@ var settings_path := SettingsUIScript.DEFAULT_SETTINGS_PATH
 var load_user_settings_on_ready: bool = DisplayServer.get_name() != "headless"
 
 ## Screen height kept free for the hotbar at the bottom (see hotbar_ui.tscn).
-const HOTBAR_RESERVED_HEIGHT := 115.0
+const HOTBAR_RESERVED_HEIGHT := CameraDirectorScript.HOTBAR_RESERVED_HEIGHT
 const COMBAT_END_GRACE_PERIOD: float = 3.0
 const SPAWN_RNG_SALT: int = 104729
 const WAVE_RNG_SALT: int = 3_578_569
@@ -163,6 +165,8 @@ var _next_replay_action := 0
 var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
 var _arrow_poison_by_target: Dictionary = {}
+var _applying_poison_damage: bool = false
+var _in_fixed_tick: bool = false
 var _dash_pressed_pending: bool = false
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
@@ -265,7 +269,9 @@ func _ready() -> void:
 	hit_effects = HitEffectsScript.new()
 	hit_effects.name = "HitEffects"
 	dungeon_renderer.add_child(hit_effects)
-	screen_shake = ScreenShakeScript.new()
+	camera_director = CameraDirectorScript.new(dungeon_camera, self)
+	screen_shake = camera_director.shake
+	hitstop_controller = HitstopControllerScript.new()
 
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	inventory_manager.can_change_items_checker = func() -> bool:
@@ -315,12 +321,13 @@ func _ready() -> void:
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	hotbar_ui.can_use_checker = func() -> bool:
 		return inventory_manager.can_change_items() and not chest_loot_ui.is_chest_open() \
-			and not result_popup.visible
+			and not result_popup.visible and not _result_reveal_pending and not camera_director.intro_active
 	hotbar_ui.action_done.connect(_on_run_action_done)
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 	inventory_ui.set_can_open_checker(
 		func() -> bool:
-			return not _replay_mode and (not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open())
+			return not _replay_mode and not _result_reveal_pending and not camera_director.intro_active \
+				and (not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open())
 	)
 
 	result_popup = ResultPopupScene.instantiate()
@@ -352,6 +359,8 @@ func _ready() -> void:
 	else:
 		settings_ui.settings_path = settings_path
 	settings_ui.setup(player, load_user_settings_on_ready)
+	camera_director.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	settings_ui.reduced_motion_changed.connect(camera_director.set_reduced_motion)
 	if not is_headless:
 		player.set_live_mouse_aim_enabled(true)
 
@@ -360,6 +369,7 @@ func _ready() -> void:
 	sound_manager.watch_player(player)
 	sound_manager.watch_combat(combat_manager)
 	sound_manager.watch_run(run_manager)
+	settings_ui.bind_sound_manager(sound_manager)
 	room_reward_manager = RoomRewardManagerScript.new()
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
@@ -371,12 +381,6 @@ func _ready() -> void:
 	room_reward_manager.inventory_manager = inventory_manager
 	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
 		hud.bind_reward_manager(room_reward_manager)
-	var reward_layer := CanvasLayer.new()
-	reward_layer.name = "RewardStatusUI"
-	add_child(reward_layer)
-	var reward_label := RewardStatusLabelScript.new()
-	reward_layer.add_child(reward_label)
-	reward_label.setup(room_reward_manager, sound_manager)
 
 	var chest_ui_layer := CanvasLayer.new()
 	chest_ui_layer.name = "ChestLootUILayer"
@@ -399,6 +403,20 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _result_reveal_pending:
+		get_viewport().set_input_as_handled()
+		return
+	if camera_director != null and camera_director.intro_active:
+		get_viewport().set_input_as_handled()
+		if event is InputEventKey and event.keycode == KEY_TAB and not event.pressed:
+			_overview_held = false
+		if (event is InputEventKey or event is InputEventMouseButton) \
+				and event.is_pressed() and not event.is_echo():
+			_finish_boss_intro()
+		return
+	if _attack_blocked_until_release and event.is_action_released("attack") \
+			and not Input.is_action_pressed("attack"):
+		_attack_blocked_until_release = false
 	# M toggles the minimap (room-grid runs).
 	if minimap != null and is_room_grid_run() and event.is_action_pressed("toggle_minimap"):
 		get_viewport().set_input_as_handled()
@@ -409,7 +427,7 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing E itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
-	if not _pending_run_result.is_empty():
+	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return
 	if event is InputEventMouseButton:
 		var mouse_event := event as InputEventMouseButton
@@ -509,7 +527,15 @@ func _process(delta: float) -> void:
 	if get_tree().paused:
 		_tick_accumulator = 0.0
 		return
-	_tick_accumulator += maxf(delta, 0.0)
+	if camera_director.intro_active:
+		_tick_accumulator = 0.0
+		_advance_boss_intro(delta)
+		if not camera_director.intro_active:
+			_finish_boss_intro()
+		return
+	var run_active: bool = run_manager.current_run.get("status", "") == "in_progress" \
+		and _pending_run_result.is_empty()
+	_tick_accumulator += camera_director.tick_delta(delta, run_active)
 	var steps_this_frame: int = 0
 	var hit_budget: bool = false
 	while _tick_accumulator + 0.0000001 >= FIXED_TICK_SECONDS:
@@ -520,14 +546,35 @@ func _process(delta: float) -> void:
 		_tick_accumulator -= FIXED_TICK_SECONDS
 		advance_fixed_tick()
 		steps_this_frame += 1
+		# Let the entry tick finish, then freeze the timeline until the pan ends.
+		if camera_director.intro_active:
+			_tick_accumulator = 0.0
+			break
 	_tick_lagging = hit_budget
+	if camera_director.intro_active:
+		return
 	_update_follow_camera(delta)
 	_update_screen_shake(delta)
+	if _result_reveal_pending and camera_director.defeat_remaining <= 0.0:
+		_reveal_run_result()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED and camera_director != null:
+		camera_director.defeat_remaining = 0.0
+		camera_director.look_offset = Vector2.ZERO
+		screen_shake.reset()
+		dungeon_camera.offset = Vector2.ZERO
+		if _camera_follow and not camera_director.intro_active:
+			camera_director.snap_follow(_camera_player_center(), get_follow_zoom())
+		elif not is_room_grid_run() and not camera_director.intro_active:
+			camera_director.update_static_frame()
+		_reveal_run_result()
 
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
 func advance_fixed_tick() -> void:
-	if get_tree().paused:
+	if get_tree().paused or camera_director.intro_active:
 		return
 	if not _pending_run_result.is_empty():
 		# Keep the completed input timeline fixed while storage is unavailable.
@@ -566,6 +613,8 @@ func advance_fixed_tick() -> void:
 					aim_dir = aim_value as Vector2i
 				if player != null and is_instance_valid(player):
 					player.set_auto_target_enabled(bool(recorded.get("auto_aim", false)))
+					if recorded.has("aim_assist"):
+						player.set_aim_assist_mode(str(recorded.get("aim_assist", PlayerScript.DEFAULT_AIM_ASSIST_MODE)))
 				tick_aim_input = _extract_recorded_aim_input(recorded)
 		if tick_aim_input == null and player != null and is_instance_valid(player):
 			player.clear_explicit_aim_vector()
@@ -584,6 +633,9 @@ func advance_fixed_tick() -> void:
 			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
 			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
 		var held_attack := false if _live_input_override_active else Input.is_action_pressed("attack")
+		if _attack_blocked_until_release:
+			_attack_blocked_until_release = Input.is_action_pressed("attack")
+			held_attack = false
 		if (
 			held_attack
 			and not _attack_pressed_pending
@@ -616,6 +668,7 @@ func advance_fixed_tick() -> void:
 		elif tick_aim_input is Vector2i:
 			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
 		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
+		var recorded_aim_assist := player.get_aim_assist_mode() if (player != null and is_instance_valid(player)) else PlayerScript.DEFAULT_AIM_ASSIST_MODE
 		run_manager.record_input(
 			current_tick,
 			{
@@ -625,9 +678,35 @@ func advance_fixed_tick() -> void:
 				"aim": {"x": aim_dir.x, "y": aim_dir.y},
 				"aim_vec": recorded_aim_vec,
 				"auto_aim": recorded_auto_aim,
+				"aim_assist": recorded_aim_assist,
 			}
 		)
 
+	if hitstop_controller != null:
+		if hitstop_controller.is_active():
+			hitstop_controller.buffer_input(
+				movement,
+				attack_pressed,
+				dash_pressed,
+				aim_dir,
+				tick_aim_input
+			)
+			hitstop_controller.step_tick()
+			tick_counter += 1
+			current_tick = tick_counter
+			return
+		if hitstop_controller.has_buffered_input():
+			var buffered: Dictionary = hitstop_controller.consume_buffered_input()
+			if movement == Vector2i.ZERO and buffered["movement"] != Vector2i.ZERO:
+				movement = buffered["movement"]
+			attack_pressed = attack_pressed or bool(buffered["attack"])
+			dash_pressed = dash_pressed or bool(buffered["dash"])
+			if aim_dir == Vector2i.ZERO and buffered["aim_dir"] != Vector2i.ZERO:
+				aim_dir = buffered["aim_dir"]
+			if tick_aim_input == null and bool(buffered["has_aim_input"]):
+				tick_aim_input = buffered["aim_input"]
+
+	_in_fixed_tick = true
 	if player != null and is_instance_valid(player):
 		player.step_tick(
 			FIXED_TICK_SECONDS,
@@ -692,6 +771,7 @@ func advance_fixed_tick() -> void:
 				enemy_target.step_tick(FIXED_TICK_SECONDS)
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
+	_in_fixed_tick = false
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
 	if _descend_pending:
@@ -720,12 +800,21 @@ func get_fixed_tick_count() -> int:
 	return tick_counter
 
 
+func is_hitstop_active() -> bool:
+	return hitstop_controller != null and hitstop_controller.is_active()
+
+
+func get_hitstop_ticks_remaining() -> int:
+	return hitstop_controller.get_remaining_ticks() if hitstop_controller != null else 0
+
+
 func get_fixed_tick_state() -> Dictionary:
 	return {
 		"tick": tick_counter,
 		"accumulator": _tick_accumulator,
 		"lagging": _tick_lagging,
 		"replay": _replay_mode,
+		"hitstop_ticks": get_hitstop_ticks_remaining(),
 	}
 
 
@@ -820,12 +909,14 @@ func advance_combat_timer(delta: float) -> void:
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	_pending_run_result.clear()
+	_result_reveal_pending = false
 	clear_tick_input()
 	_replay_mode = not run_manager.replay_source_record.is_empty()
 	if player != null and is_instance_valid(player):
 		player.set_replay_aim_locked(_replay_mode)
 		if not _replay_mode and is_instance_valid(settings_ui):
 			player.set_auto_target_enabled(settings_ui.is_auto_aim_enabled())
+			player.set_aim_assist_mode(settings_ui.get_aim_assist_mode())
 	if _replay_mode:
 		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
 	else:
@@ -896,6 +987,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_reset_combat_state()
 	dungeon_grid = new_grid
 	_reset_hit_effects(run_seed)
+	_attack_blocked_until_release = false
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
@@ -1002,6 +1094,9 @@ func _clear_projectiles() -> void:
 
 ## Zooms out over the whole floor while [param held] is true, then back in.
 func set_floor_overview(held: bool) -> void:
+	if camera_director.intro_active:
+		_overview_held = held
+		return
 	if held == _overview_held or room_controller == null:
 		return
 	_overview_held = held
@@ -1073,6 +1168,8 @@ func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 
 
 func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -> void:
+	if screen_shake != null:
+		screen_shake.add_impact(-projectile.velocity_dir, ScreenShakeScript.SHOT_TRAUMA)
 	projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
 	if projectile.poisonous:
 		projectile.hit_target.connect(_on_poison_arrow_hit)
@@ -1103,10 +1200,12 @@ func _step_arrow_poison() -> void:
 		poison["ticks_left"] -= 1
 		if poison["ticks_left"] == 0:
 			_arrow_poison_by_target.erase(target)
+		_applying_poison_damage = true
 		if target.has_method("take_damage_over_time"):
 			target.take_damage_over_time(ARROW_POISON_DAMAGE, player)
 		else:
 			target.take_damage(ARROW_POISON_DAMAGE, player)
+		_applying_poison_damage = false
 
 
 ## A projectile reports the actual obstacle tile it crossed on this tick.
@@ -1134,6 +1233,7 @@ func damage_obstacle(cell: Vector2i) -> bool:
 			if not entry["loot"].is_empty():
 				room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	return true
 
@@ -1215,7 +1315,9 @@ func _on_room_entered(room_index: int) -> void:
 	):
 		if hud != null and hud.has_method("show_boss_health_bar"):
 			hud.show_boss_health_bar()
+		_start_boss_intro(room_index)
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
@@ -1225,6 +1327,7 @@ func _on_room_entered(room_index: int) -> void:
 func _on_room_cleared(_room_index: int) -> void:
 	_set_room_lock_aggro(_room_index, false, false)
 	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
 	if minimap != null and is_room_grid_run():
 		minimap.refresh()
@@ -1265,6 +1368,7 @@ func _focus_room(room_index: int) -> void:
 	if room_controller == null or room_index < 0:
 		return
 	_camera_room = room_index
+	camera_director.room_size = room_controller.get_room_rect(room_index).size
 	_set_follow_view(room_controller.get_room_rect(room_index).grow(1), false)
 
 
@@ -1308,12 +1412,7 @@ func _start_follow(duration: float, delay: float = 0.0) -> void:
 	if delay > 0.0:
 		_camera_tween.tween_interval(delay)
 	var zoom_in := func(weight: float) -> void:
-		var follow_zoom := get_follow_zoom()
-		var zoom_scale := lerpf(start_zoom, follow_zoom, weight)
-		# Weight the pan by zoom so the sprite approaches the centre in screen space.
-		var pan_weight := weight * follow_zoom / zoom_scale
-		dungeon_camera.position = start_position.lerp(get_follow_camera_target(), pan_weight)
-		dungeon_camera.zoom = Vector2.ONE * zoom_scale
+		camera_director.follow_transition(start_position, start_zoom, get_follow_camera_target(), get_follow_zoom(), weight)
 	_camera_tween.tween_method(zoom_in, 0.0, 1.0, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	_camera_tween.tween_callback(func() -> void:
@@ -1323,26 +1422,72 @@ func _start_follow(duration: float, delay: float = 0.0) -> void:
 	)
 
 
-## Zoom of the follow camera: FOLLOW_TILES_HIGH tiles above the hotbar.
+## Base follow zoom for the current room size.
 func get_follow_zoom() -> float:
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
-	return maxf(usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE), 0.01)
+	return camera_director.follow_zoom(get_viewport().get_visible_rect().size)
 
 
 ## Centres the rendered player in the screen area above the hotbar.
 func get_follow_camera_target() -> Vector2:
-	var center := to_local(player.get_visual_center()) if player != null else Vector2.ZERO
-	return center + Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / get_follow_zoom())
+	return camera_director.centered_target(_camera_player_center(), get_follow_zoom())
+
+
+func _camera_player_center() -> Vector2:
+	return to_local(player.get_visual_center()) if player != null else Vector2.ZERO
+
+
+func _camera_boss_center() -> Vector2:
+	return to_local(boss.global_position) if is_instance_valid(boss) else _camera_player_center()
+
+
+func _camera_look_target() -> Vector2:
+	if camera_director.reduced_motion or _replay_mode \
+			or player.is_auto_target_enabled() or not player.is_live_mouse_aim_enabled() \
+			or settings_ui.is_panel_open() or inventory_ui.is_inventory_open() \
+			or chest_loot_ui.is_chest_open() or pause_menu.is_pause_open() \
+			or result_popup.visible or _result_reveal_pending:
+		return Vector2.ZERO
+	return camera_director.mouse_look_target(get_viewport().get_mouse_position(), get_viewport().get_visible_rect().size)
 
 
 ## Glides the camera towards the player every rendered frame (visual only).
 func _update_follow_camera(delta: float) -> void:
-	if not _camera_follow or dungeon_camera == null or not is_room_grid_run():
+	if not is_room_grid_run():
+		camera_director.update_static_frame()
 		return
-	dungeon_camera.zoom = Vector2.ONE * get_follow_zoom()
-	var weight := 1.0 - exp(-FOLLOW_SMOOTH_SPEED * maxf(delta, 0.0))
-	dungeon_camera.position = dungeon_camera.position.lerp(get_follow_camera_target(), weight)
+	if not _camera_follow or dungeon_camera == null:
+		return
+	camera_director.update_follow(delta, _camera_player_center(), get_follow_zoom(), _camera_look_target())
+
+
+func _start_boss_intro(room_index: int) -> void:
+	var title: String = hud.get_boss_bar_state()["base_title"] if hud != null else "BOSS"
+	if not camera_director.start_boss_intro(title):
+		return
+	_cancel_camera_tween()
+	if is_room_grid_run():
+		_camera_follow = true
+		_focus_room(room_index)
+	_attack_pressed_pending = false
+	_dash_pressed_pending = false
+
+
+func _finish_boss_intro() -> void:
+	if camera_director.intro_active:
+		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
+	_attack_pressed_pending = false
+	_dash_pressed_pending = false
+	_live_input_override_dash = false
+	_attack_blocked_until_release = Input.is_action_pressed("attack")
+	if _overview_held:
+		_camera_room = -1
+		_focus_floor(ROOM_ZOOM_TIME)
+
+
+func _advance_boss_intro(delta: float) -> void:
+	camera_director.advance_intro(
+		delta, _camera_player_center(), _camera_boss_center(), get_follow_zoom(), is_room_grid_run()
+	)
 
 
 func _focus_floor(duration: float) -> void:
@@ -1366,16 +1511,10 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 	_cancel_camera_tween()
 	_camera_follow = false
 	_camera_focus_rect = rect
-	var cell_size := float(DungeonGrid.CELL_SIZE)
-	var world_size := Vector2(rect.size) * cell_size
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	# Only the hotbar band at the bottom is kept free, so rooms fill as much of
-	# the screen as possible; the view is centred in the area above the hotbar.
-	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
-	var zoom_scale := maxf(minf(viewport_size.x / world_size.x, usable_height / world_size.y), 0.01)
-	var target_position := Vector2(rect.position) * cell_size + world_size * 0.5 \
-		+ Vector2(0.0, HOTBAR_RESERVED_HEIGHT * 0.5 / zoom_scale)
-	var target_zoom := Vector2(zoom_scale, zoom_scale)
+	camera_director.look_offset = Vector2.ZERO
+	var frame := camera_director.rect_frame(rect, get_viewport().get_visible_rect().size)
+	var target_position := Vector2(frame.x, frame.y)
+	var target_zoom := Vector2.ONE * frame.z
 	if duration <= 0.0:
 		dungeon_camera.position = target_position
 		dungeon_camera.zoom = target_zoom
@@ -1395,13 +1534,20 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 
 
 func _on_run_ended(won: bool, reason: String) -> void:
+	if camera_director.intro_active:
+		_finish_boss_intro()
+	if not won or get_tree().paused:
+		camera_director.defeat_remaining = 0.0
 	_boss_victory_recorded = won
 	_pending_run_result.clear()
 	_reset_combat_state()
 	if not is_instance_valid(result_popup) or run_manager == null:
 		return
 	var run_seed := int(run_manager.last_run.get("seed", 0))
-	result_popup.show_result(
+	# The record is already saved. Keep the result hidden and non-interactive
+	# until the real-time camera effect finishes, without delaying run completion.
+	_result_reveal_pending = won and camera_director.defeat_remaining > 0.0 and not result_popup.visible
+	result_popup.setup(
 		won,
 		reason,
 		run_seed,
@@ -1410,6 +1556,26 @@ func _on_run_ended(won: bool, reason: String) -> void:
 		items_collected,
 		room_reward_manager.coins if room_reward_manager != null else 0
 	)
+	if _result_reveal_pending:
+		# An overview or floor zoom tween must not override the defeat zoom.
+		if is_room_grid_run() and not _camera_follow:
+			_cancel_camera_tween()
+			_overview_held = false
+			_camera_follow = true
+			var room_index: int = room_controller.room_at(player.cell)
+			if room_index >= 0:
+				_focus_room(room_index)
+			else:
+				_focus_doorway(player.cell)
+			camera_director.snap_follow(_camera_player_center(), get_follow_zoom())
+	else:
+		result_popup.show()
+
+
+func _reveal_run_result() -> void:
+	if _result_reveal_pending:
+		_result_reveal_pending = false
+		result_popup.show()
 
 
 func _on_player_died(_source: Node) -> void:
@@ -1422,7 +1588,11 @@ func _on_player_died(_source: Node) -> void:
 func _on_boss_died(_source: Node) -> void:
 	if _boss_victory_recorded or _player_defeat_handled or not _pending_run_result.is_empty():
 		return
+	_trigger_heavy_hitstop_in_tick()
 	if not _boss_defeat_handled:
+		if camera_director.intro_active:
+			_finish_boss_intro()
+		camera_director.start_boss_defeat()
 		_boss_defeat_handled = true
 		if is_instance_valid(boss):
 			CombatVfxScript.spawn(
@@ -1480,6 +1650,8 @@ func _save_pending_run_result() -> void:
 	if won:
 		_pending_boss_victory_retry = true
 		_boss_victory_retry_timer = BOSS_VICTORY_RETRY_INTERVAL
+		# Expose save failures immediately, including manual retry and discard.
+		camera_director.defeat_remaining = 0.0
 	if is_instance_valid(result_popup):
 		if not result_popup.visible:
 			result_popup.show_result(
@@ -1493,24 +1665,7 @@ func _save_pending_run_result() -> void:
 func _frame_camera(grid: DungeonGrid) -> void:
 	if dungeon_camera == null:
 		return
-
-	var dungeon_width: float = grid.width * DungeonGrid.CELL_SIZE
-	var dungeon_height: float = grid.height * DungeonGrid.CELL_SIZE
-	var viewport_size: Vector2 = get_viewport().get_visible_rect().size
-	var padding := 1.10
-	# The hotbar covers the bottom of the screen. The camera stays centred on the
-	# dungeon, so the same band is kept free at the top and the bottom.
-	var usable_height := maxf(viewport_size.y - 2.0 * HOTBAR_RESERVED_HEIGHT, 1.0)
-	var scale_x := viewport_size.x / (dungeon_width * padding)
-	var scale_y := usable_height / (dungeon_height * padding)
-	var zoom_scale := minf(scale_x, scale_y)
-	zoom_scale = maxf(zoom_scale, 0.01)
-
-	dungeon_camera.position = Vector2(
-		dungeon_width * 0.5,
-		dungeon_height * 0.5
-	)
-	dungeon_camera.zoom = Vector2(zoom_scale, zoom_scale)
+	camera_director.frame_dungeon(grid, get_viewport().get_visible_rect().size)
 
 
 func start_run(run_seed: int, config: Dictionary) -> Dictionary:
@@ -1522,7 +1677,7 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 func open_pause_menu() -> bool:
 	if not is_instance_valid(pause_menu):
 		return false
-	if _replay_mode or not _pending_run_result.is_empty():
+	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return false
 	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
 		return false
@@ -1956,6 +2111,7 @@ func spawn_boss(
 	new_boss.damaged.connect(_on_target_damaged.bind(new_boss))
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
+	new_boss.ground_slam_impacted.connect(_on_boss_slam)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
@@ -2645,9 +2801,8 @@ func _reset_hit_effects(floor_seed: int) -> void:
 	for effect in get_tree().get_nodes_in_group(&"combat_vfx"):
 		if is_instance_valid(effect) and effect.get_parent() == dungeon_renderer:
 			effect.queue_free()
-	screen_shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(floor_seed))
-	if dungeon_camera != null:
-		dungeon_camera.offset = Vector2.ZERO
+	camera_director.reset(floor_seed)
+	screen_shake = camera_director.shake
 
 
 ## A defeated enemy fades out where it stood, with a puff of dust.
@@ -2675,7 +2830,9 @@ func _on_enemy_exploded(world_position: Vector2) -> void:
 		hit_effects.spawn_dust(world_position, HitEffectsScript.EXPLOSION_DUST_COUNT)
 	CombatVfxScript.spawn(dungeon_renderer, &"explosion", world_position, Vector2.UP, 1.25)
 	if screen_shake != null:
-		screen_shake.add_trauma(ScreenShakeScript.EXPLOSION_TRAUMA)
+		var direction := player.global_position - world_position
+		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.EXPLOSION_TRAUMA)
+	_trigger_heavy_hitstop_in_tick()
 
 
 ## Moves the camera by this frame's shake offset. The offset is in screen pixels,
@@ -2683,13 +2840,11 @@ func _on_enemy_exploded(world_position: Vector2) -> void:
 func _update_screen_shake(delta: float) -> void:
 	if dungeon_camera == null or screen_shake == null:
 		return
-	if screen_shake.is_active():
-		dungeon_camera.offset = screen_shake.advance(delta) / dungeon_camera.zoom
-	elif dungeon_camera.offset != Vector2.ZERO:
-		dungeon_camera.offset = Vector2.ZERO
+	camera_director.update_shake(delta)
 
 
 func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) -> void:
+	_trigger_heavy_hitstop_in_tick()
 	_overlapping_enemies.erase(target)
 	var current_cell: Vector2i = target_cell
 	if is_instance_valid(target) and target.has_method("get_cell"):
@@ -2768,6 +2923,8 @@ func _on_room_enemy_removed(enemy_id: int, controller_id: int, room_index: int) 
 
 
 func _reset_combat_state() -> void:
+	if hitstop_controller != null:
+		hitstop_controller.reset()
 	_clear_combat_targets()
 	_combat_group.clear()
 	_arrow_poison_by_target.clear()
@@ -2882,18 +3039,47 @@ func _clear_damage_numbers() -> void:
 	_damage_numbers.clear()
 
 
-func _on_player_damaged(amount: int, _source: Node) -> void:
+func _trigger_heavy_hitstop_in_tick() -> void:
+	if _in_fixed_tick and hitstop_controller != null:
+		hitstop_controller.trigger_hit(true)
+
+
+func _trigger_hitstop_from_damage_in_tick(amount: int, is_kill: bool) -> void:
+	if _in_fixed_tick and hitstop_controller != null:
+		hitstop_controller.trigger_hit_from_damage(amount, is_kill)
+
+
+func _on_player_damaged(amount: int, source: Node) -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
 	if screen_shake != null:
-		screen_shake.add_trauma(ScreenShakeScript.PLAYER_HIT_TRAUMA)
+		screen_shake.add_impact(_impact_direction(source, player), ScreenShakeScript.PLAYER_HIT_TRAUMA)
+	if amount >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD or not player.is_alive():
+		_trigger_heavy_hitstop_in_tick()
 
 
-func _on_target_damaged(amount: int, _source: Node, target: Node) -> void:
+func _on_target_damaged(amount: int, source: Node, target: Node) -> void:
 	if target == null or not is_instance_valid(target):
 		return
 	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
+	if not _applying_poison_damage:
+		var is_kill: bool = target.has_method("is_alive") and not bool(target.is_alive())
+		_trigger_hitstop_from_damage_in_tick(amount, is_kill)
+	if screen_shake != null and (source == player or (source is Projectile and source.owner_actor == player)):
+		screen_shake.add_impact(_impact_direction(source, target), ScreenShakeScript.ENEMY_HIT_TRAUMA)
+
+
+func _impact_direction(source: Node, target: Node2D) -> Vector2:
+	if source is Projectile:
+		return source.velocity_dir
+	return target.global_position - source.global_position if is_instance_valid(source) and source is Node2D else Vector2.ZERO
+
+
+func _on_boss_slam(center_cell: Vector2i, _hit_player: bool, _damage: int) -> void:
+	if screen_shake != null:
+		var direction := player.position - dungeon_grid.cell_center(center_cell)
+		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
 
 
 func _ensure_interact_input_action() -> void:
@@ -2983,7 +3169,7 @@ func try_interact_with_chest() -> Dictionary:
 		return {"ok": false, "error": "replay_active", "items": []}
 	if player == null or not is_instance_valid(player) or not player.is_alive():
 		return {"ok": false, "error": "player_unavailable", "items": []}
-	if is_inside_tree() and get_tree().paused:
+	if (is_inside_tree() and get_tree().paused) or camera_director.intro_active:
 		return {"ok": false, "error": "paused", "items": []}
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return {"ok": false, "error": "inventory_open", "items": []}
