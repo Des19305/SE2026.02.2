@@ -41,7 +41,6 @@ const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const RoomRewardManagerScript := preload("res://scripts/loot/room_reward_manager.gd")
-const RewardStatusLabelScript := preload("res://scenes/ui/reward_status_label.gd")
 const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
 const StaircaseScript := preload("res://scenes/dungeon/staircase.gd")
 const HitEffectsScript := preload("res://scripts/visuals/hit_effects.gd")
@@ -363,6 +362,7 @@ func _ready() -> void:
 	sound_manager.watch_player(player)
 	sound_manager.watch_combat(combat_manager)
 	sound_manager.watch_run(run_manager)
+	settings_ui.bind_sound_manager(sound_manager)
 	room_reward_manager = RoomRewardManagerScript.new()
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
@@ -374,12 +374,6 @@ func _ready() -> void:
 	room_reward_manager.inventory_manager = inventory_manager
 	if is_instance_valid(hud) and hud.has_method("bind_reward_manager"):
 		hud.bind_reward_manager(room_reward_manager)
-	var reward_layer := CanvasLayer.new()
-	reward_layer.name = "RewardStatusUI"
-	add_child(reward_layer)
-	var reward_label := RewardStatusLabelScript.new()
-	reward_layer.add_child(reward_label)
-	reward_label.setup(room_reward_manager, sound_manager)
 
 	var chest_ui_layer := CanvasLayer.new()
 	chest_ui_layer.name = "ChestLootUILayer"
@@ -612,6 +606,8 @@ func advance_fixed_tick() -> void:
 					aim_dir = aim_value as Vector2i
 				if player != null and is_instance_valid(player):
 					player.set_auto_target_enabled(bool(recorded.get("auto_aim", false)))
+					if recorded.has("aim_assist"):
+						player.set_aim_assist_mode(str(recorded.get("aim_assist", PlayerScript.DEFAULT_AIM_ASSIST_MODE)))
 				tick_aim_input = _extract_recorded_aim_input(recorded)
 		if tick_aim_input == null and player != null and is_instance_valid(player):
 			player.clear_explicit_aim_vector()
@@ -665,6 +661,7 @@ func advance_fixed_tick() -> void:
 		elif tick_aim_input is Vector2i:
 			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
 		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
+		var recorded_aim_assist := player.get_aim_assist_mode() if (player != null and is_instance_valid(player)) else PlayerScript.DEFAULT_AIM_ASSIST_MODE
 		run_manager.record_input(
 			current_tick,
 			{
@@ -674,6 +671,7 @@ func advance_fixed_tick() -> void:
 				"aim": {"x": aim_dir.x, "y": aim_dir.y},
 				"aim_vec": recorded_aim_vec,
 				"auto_aim": recorded_auto_aim,
+				"aim_assist": recorded_aim_assist,
 			}
 		)
 
@@ -876,6 +874,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 		player.set_replay_aim_locked(_replay_mode)
 		if not _replay_mode and is_instance_valid(settings_ui):
 			player.set_auto_target_enabled(settings_ui.is_auto_aim_enabled())
+			player.set_aim_assist_mode(settings_ui.get_aim_assist_mode())
 	if _replay_mode:
 		set_replay_input_sequence(run_manager.current_run["inputs_by_tick"], run_manager.current_run["actions"])
 	else:
