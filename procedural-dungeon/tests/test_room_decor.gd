@@ -40,7 +40,8 @@ func test_property_decor_placement() -> void:
 			var center := rect.position + rect.size / 2
 			var ok: bool = rect.has_point(cell) and not seen.has(cell) and cell != center \
 				and cell != dungeon["start_cell"]
-			ok = ok and item["sprite"] in [Atlas.SKULL, Atlas.BOMB]
+			var sprites := [Atlas.FLASK_BLUE, Atlas.FLASK_YELLOW] if data["types"][item["room"]] == RoomTypes.Type.SHOP else [Atlas.SKULL, Atlas.BOMB]
+			ok = ok and item["sprite"] in sprites
 			for door in dungeon["doors"]:
 				if absi(door["cell"].x - cell.x) + absi(door["cell"].y - cell.y) <= 2:
 					ok = false

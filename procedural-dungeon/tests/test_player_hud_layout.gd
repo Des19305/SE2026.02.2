@@ -56,11 +56,7 @@ func test_player_hud_icons_exist_with_pixel_textures() -> void:
 	var icon_paths := {
 		"HeartIcon": "MarginContainer/VBoxContainer/HPRow/HeartIcon",
 		"CoinIcon": "MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon",
-		"SpeedIcon": "MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon",
-		"BagIcon": "MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon",
-		"ArmorIcon": "MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon",
-		"HelmIcon": "MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon",
-		"FloorIcon": "MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon",
+		"FloorIcon": "MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon",
 		"BuffIcon": "MarginContainer/VBoxContainer/BuffsRow/BuffIcon",
 	}
 	for icon_name in icon_paths:
@@ -79,10 +75,8 @@ func test_player_hud_icons_exist_with_pixel_textures() -> void:
 	if hp_bar != null:
 		check(hp_bar.size.x > 0.0 and hp_bar.size.x <= 105.0, "HPBar width (%.1f) should be shortened to ~100px" % hp_bar.size.x)
 
-	var seed_label := hud.get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel") as Label
-	check(seed_label != null, "SeedLabel must exist")
-	if seed_label != null:
-		check(seed_label.text.begins_with("Seed:"), "Seed must remain rendered as 'Seed: <value>' text")
+	check(hud.get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel") == null, "Seed is removed from play HUD")
+	check(hud.get_node_or_null("MarginContainer/VBoxContainer/BagGearRow") == null, "Capacity and equipment are removed from play HUD")
 
 	hud.queue_free()
 	await tree.process_frame
@@ -147,7 +141,7 @@ func test_player_hp_bar_and_label_update_on_damage_heal_and_max_hp() -> void:
 	check_eq(hp_label.text, "80 / 120", "Max HP change updates HPLabel to 80 / 120")
 	check_eq(int(hp_bar.max_value), 120, "Max HP change updates HPBar max_value to 120")
 	check_eq(int(hp_bar.value), 80, "Max-only change keeps HPBar value at 80")
-	check(buffs_row.visible and buffs_label.visible and buffs_label.text.contains("Max HP +20"), "BuffsLabel shows Max HP +20")
+	check(buffs_row.visible and buffs_label.visible and buffs_label.text.contains("HP tối đa +20"), "BuffsLabel shows Max HP +20")
 
 	hud.queue_free()
 	await tree.process_frame
@@ -160,21 +154,22 @@ func test_coins_speed_bag_gear_floor_and_seed_update_accurately() -> void:
 	var main := await _spawn_main(records_dir)
 
 	var coins_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinsLabel")
-	var speed_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedLabel")
-	var bag_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagLabel")
-	var gear_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/BagGearRow/GearGroup/GearLabel")
-	var floor_group: Control = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup")
-	var floor_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorLabel")
-	var seed_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel")
+	var buffs_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/BuffsRow/BuffsLabel")
+	var floor_group: Control = main.hud.get_node("MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup")
+	var floor_label: Label = main.hud.get_node("MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorLabel")
+	var seed_label: Label = main.pause_menu.get_node("PanelContainer/VBoxContainer/SeedLabel")
+	var capacity: Label = main.inventory_ui.get_node("MarginContainer/VBoxContainer/CapacityLabel")
 
 	check_eq(coins_label.text, "0", "CoinsLabel starts at 0")
 	check_eq(main.hud.get_coins(), 0, "HUD get_coins starts at 0")
-	check_eq(speed_label.text, "100%", "SpeedLabel starts at 100%")
-	check_eq(bag_label.text, "0/12", "BagLabel starts at 0/12")
-	check_eq(gear_label.text, "0", "GearLabel starts at 0")
+	check(not buffs_label.visible, "Normal speed has no status indicator")
+	check_eq(capacity.text, "0 / 12", "Inventory starts empty")
+	check(main.hud.get_display_state()["equipment"].values().all(func(id): return id == ""), "Equipment starts empty")
 	check(floor_group.visible, "FloorGroup visible on 3-floor run")
 	check_eq(floor_label.text, "1/3", "FloorLabel shows 1/3")
-	check_eq(seed_label.text, "Seed: 42", "SeedLabel shows Seed: 42")
+	check(main.open_pause_menu(), "Pause menu opens")
+	check_eq(seed_label.text, "Seed: 42", "Pause shows seed 42")
+	main.close_pause_menu()
 	check(main.get_node_or_null("RewardStatusUI") == null, "Standalone top-right RewardStatusUI sound label is removed")
 
 	main.room_reward_manager.add_coins(15)
@@ -187,20 +182,20 @@ func test_coins_speed_bag_gear_floor_and_seed_update_accurately() -> void:
 
 	main.player.set_movement_speed_multiplier("test_slow", 0.5)
 	await (Engine.get_main_loop() as SceneTree).process_frame
-	check_eq(speed_label.text, "50%", "SpeedLabel reflects movement slow")
+	check(buffs_label.visible and buffs_label.text.contains("Chậm -50%"), "Status reflects movement slow")
 	main.player.clear_movement_slow("test_slow")
 	await (Engine.get_main_loop() as SceneTree).process_frame
-	check_eq(speed_label.text, "100%", "SpeedLabel restores 100% after clearing slow")
+	check(not buffs_label.visible, "Status clears after slow ends")
 
 	check(main.inventory_manager.add_item("vital_helm", 1), "Add vital_helm to inventory")
 	check(main.inventory_manager.add_item("vital_armor", 1), "Add vital_armor to inventory")
-	check_eq(bag_label.text, "2/12", "BagLabel reflects 2 used inventory slots")
+	check_eq(capacity.text, "2 / 12", "BagLabel reflects 2 used inventory slots")
 	check(main.equipment_manager.equip_item("vital_helm", "helmet")["ok"], "Equip vital_helm")
-	check_eq(bag_label.text, "1/12", "Equipping moves item out of bag")
-	check_eq(gear_label.text, "1", "GearLabel updates to 1 equipped item")
+	check_eq(capacity.text, "1 / 12", "Equipping moves item out of bag")
+	check_eq(main.hud.get_display_state()["equipment"]["helmet"], "vital_helm", "HUD state tracks helmet")
 	check(main.equipment_manager.equip_item("vital_armor", "armor")["ok"], "Equip vital_armor")
-	check_eq(bag_label.text, "0/12", "BagLabel updates to 0/12")
-	check_eq(gear_label.text, "2", "GearLabel updates to 2 equipped items")
+	check_eq(capacity.text, "0 / 12", "BagLabel updates to 0/12")
+	check_eq(main.hud.get_display_state()["equipment"]["armor"], "vital_armor", "HUD state tracks armor")
 
 	main.hud.set_floor(2, 3)
 	check_eq(floor_label.text, "2/3", "FloorLabel updates to 2/3")
@@ -209,10 +204,12 @@ func test_coins_speed_bag_gear_floor_and_seed_update_accurately() -> void:
 	check(main.start_run(73, Main.DEFAULT_RUN_CONFIG).get("ok", false), "New run should start")
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	check_eq(coins_label.text, "0", "New run resets HUD CoinsLabel to 0")
-	check_eq(gear_label.text, "0", "New run resets HUD GearLabel to 0")
-	check_eq(bag_label.text, "0/12", "New run resets HUD BagLabel to 0/12")
+	check(main.hud.get_display_state()["equipment"].values().all(func(id): return id == ""), "New run resets equipment")
+	check_eq(capacity.text, "0 / 12", "New run resets HUD BagLabel to 0/12")
 	check_eq(floor_label.text, "1/3", "New run resets FloorLabel to 1/3")
-	check_eq(seed_label.text, "Seed: 73", "New run updates SeedLabel to Seed: 73")
+	check(main.open_pause_menu(), "Pause opens on new run")
+	check_eq(seed_label.text, "Seed: 73", "Pause displays new seed")
+	main.close_pause_menu()
 
 	await _cleanup_main(main, records_dir)
 
@@ -229,13 +226,13 @@ func test_active_buffs_display_updates_with_run_boons_and_clears_on_reset() -> v
 
 	check(main.player.add_run_boon("attack_damage", 5)["ok"], "Damage boon should apply")
 	check(buffs_row.visible and buffs_label.visible, "BuffsRow and BuffsLabel become visible when damage boon is active")
-	check(buffs_label.text.contains("(1)") and buffs_label.text.contains("Damage +5"), "BuffsLabel displays count and Damage +5")
+	check(buffs_label.text.contains("Sát thương +5"), "BuffsLabel displays count and Damage +5")
 	check(main.hud.get_active_buffs().has("Damage +5"), "get_active_buffs includes Damage +5")
 
 	check(main.player.add_run_boon("attack_interval", 0.75)["ok"], "Fire rate boon should apply")
-	check(buffs_label.text.contains("(2)"), "BuffsLabel displays count (2)")
-	check(buffs_label.text.contains("Damage +5"), "BuffsLabel retains Damage +5")
-	check(buffs_label.text.contains("Fire Rate +33%"), "BuffsLabel displays Fire Rate +33%")
+	check_eq(main.hud.get_active_buffs().size(), 2, "Both active buffs are tracked")
+	check(buffs_label.text.contains("Sát thương +5"), "BuffsLabel retains Damage +5")
+	check(buffs_label.text.contains("Tốc bắn +33%"), "BuffsLabel displays Fire Rate +33%")
 
 	main.player.reset_hp()
 	check(not buffs_row.visible and not buffs_label.visible, "BuffsRow and BuffsLabel hide after player.reset_hp()")
@@ -243,7 +240,7 @@ func test_active_buffs_display_updates_with_run_boons_and_clears_on_reset() -> v
 	check(main.hud.get_active_buffs().is_empty(), "Active buffs list clears after player.reset_hp()")
 
 	check(main.player.add_run_boon("pierce_count", 1)["ok"], "Pierce boon should apply")
-	check(buffs_label.text.contains("Pierce +1"), "BuffsLabel displays Pierce +1")
+	check(buffs_label.text.contains("Xuyên +1"), "BuffsLabel displays Pierce +1")
 	main.player.reset_hp()
 	check(not buffs_row.visible, "Reset hides BuffsRow when pierce was the only boon")
 
@@ -265,7 +262,7 @@ func test_active_buffs_display_updates_with_run_boons_and_clears_on_reset() -> v
 	check(not buffs_row.visible, "Unequipping the bow clears its buffs")
 
 	check(main.player.add_run_boon("attack_damage", 8)["ok"], "Second damage boon should apply")
-	check(buffs_row.visible and buffs_label.text.contains("Damage +8"), "BuffsLabel displays Damage +8")
+	check(buffs_row.visible and buffs_label.text.contains("Sát thương +8"), "BuffsLabel displays Damage +8")
 
 	main.run_manager.end_run(false, "reset boons test")
 	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG).get("ok", false), "New run should start")
@@ -295,7 +292,7 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	var initial_rect: Rect2 = main.hud.get_player_hud_rect()
 	check(initial_rect.size.x > 160.0 and initial_rect.size.x < 260.0,
 		"Initial Player HUD width (%.1f) must fit its compact state tightly" % initial_rect.size.x)
-	check(initial_rect.size.y > 60.0 and initial_rect.size.y < 160.0,
+	check(initial_rect.size.y > 40.0 and initial_rect.size.y < 160.0,
 		"Initial Player HUD height (%.1f) must be compact and content-fitted" % initial_rect.size.y)
 
 	# Activate boons and max HP modifiers + boss banner (normal active gameplay HUD).
@@ -326,7 +323,7 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 
 		check(player_hud_rect.size.x > 0.0 and player_hud_rect.size.x <= HUD.PLAYER_HUD_MAX_WIDTH,
 			"Player HUD width (%.1f) must stay bounded at %s" % [player_hud_rect.size.x, str(viewport_size)])
-		check(player_hud_rect.size.y > 60.0 and player_hud_rect.size.y < 220.0,
+		check(player_hud_rect.size.y > 40.0 and player_hud_rect.size.y < 220.0,
 			"Player HUD height (%.1f) must stay under 220px at %s" % [player_hud_rect.size.y, str(viewport_size)])
 		check(player_hud_rect.size.y <= content_min_height + 1.0,
 			"Player HUD height (%.1f) must match content minimum height (%.1f) at %s" % [player_hud_rect.size.y, content_min_height, str(viewport_size)])
@@ -354,7 +351,7 @@ func test_player_hud_never_overlaps_minimap_or_boss_banner_at_standard_resolutio
 	var compact_rect: Rect2 = main.hud.get_player_hud_rect()
 	check(compact_rect.size.x > 160.0 and compact_rect.size.x < 260.0,
 		"Player HUD width (%.1f) must shrink back tightly after clearing boons" % compact_rect.size.x)
-	check(compact_rect.size.y > 60.0 and compact_rect.size.y < 160.0,
+	check(compact_rect.size.y > 40.0 and compact_rect.size.y < 160.0,
 		"Player HUD height (%.1f) must shrink back tightly after clearing boons" % compact_rect.size.y)
 	check(compact_rect.size.y <= hud_margin.get_combined_minimum_size().y + 1.0,
 		"Compact Player HUD height (%.1f) must match content height (%.1f)" % [compact_rect.size.y, hud_margin.get_combined_minimum_size().y])
@@ -376,23 +373,13 @@ func test_player_hud_controls_ignore_mouse_clicks() -> void:
 		"MarginContainer/VBoxContainer/CoinsSpeedRow",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinsLabel",
-		"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon",
-		"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedLabel",
-		"MarginContainer/VBoxContainer/BagGearRow",
-		"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon",
-		"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagLabel",
-		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon",
-		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon",
-		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/GearLabel",
-		"MarginContainer/VBoxContainer/FloorSeedRow",
-		"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon",
-		"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorLabel",
-		"MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel",
+		"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon",
+		"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorLabel",
 		"MarginContainer/VBoxContainer/BuffsRow",
 		"MarginContainer/VBoxContainer/BuffsRow/BuffIcon",
 		"MarginContainer/VBoxContainer/BuffsRow/BuffsLabel",
 		"MarginContainer/VBoxContainer/AttackLabel",
-		"MarginContainer/VBoxContainer/PromptLabel",
+		"PromptLabel",
 		"MarginContainer/VBoxContainer/LootLabel",
 		"IconTooltip",
 		"IconTooltip/TooltipLabel",

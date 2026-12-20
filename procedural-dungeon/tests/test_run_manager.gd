@@ -211,6 +211,7 @@ func test_replay_preserves_legacy_four_tile_corridors() -> void:
 	var legacy_config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	legacy_config["corridor_length"] = 4
 	legacy_config.erase("variable_room_shapes")
+	legacy_config.erase("shop_rooms")
 	check_eq(Main.DEFAULT_RUN_CONFIG["corridor_length"], 2, "new runs use short corridors")
 	check_eq(RoomGridGenerator.DEFAULT_CONFIG["corridor_length"], 2, "generator uses short corridors")
 	check_eq(Main.DEFAULT_RUN_CONFIG["corridor_width"], 3, "corridor width is unchanged")

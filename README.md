@@ -12,14 +12,18 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa khóa lại. Hai đợt có 2–4 quái, điều chỉnh số lượng theo diện tích sàn và sinh cách người chơi ít nhất ba ô theo một trong hai trục. Hạ hết quái thì cửa mở.
 - Phòng chiến đấu có vật cản: cột đá chặn đường đi và đạn, thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
-- Dọn xong phòng chiến đấu sẽ rơi xu, tim hồi máu, bình máu và đôi khi mũ hoặc giáp (tăng máu tối đa). Người chơi nhặt đồ khi đi qua và xem số xu ở góc màn hình. Mở rương phòng kho báu bằng `F` để chọn một trong ba phần thưởng.
+- Dọn xong phòng chiến đấu sẽ rơi 1–3 xu, đôi khi có tim hồi máu, bình máu, mũ hoặc giáp. Boss tầng 1 và 2 rơi thêm 10 xu. Xu còn trên sàn phòng khi dọn xong tự bay về người chơi và được cộng ngay trong tick đó nếu người chơi còn sống. Tim, bình và trang bị cần đi tới ô chứa đồ để nhặt.
+- Mỗi tầng mặc định có một phòng cửa hàng yên bình, đánh dấu xanh lam ngọc trên minimap sau khi khám phá. Đứng cạnh người bán và nhấn `F` để mua bốn loại hàng ở tầng 1 gồm bình máu (10 xu, tối đa 2), bình nổ hoặc bình chạy nhanh theo seed (11 hoặc 10 xu, tối đa 2), một trang bị (15–26 xu) và một phần thưởng chiến đấu (20–35 xu). Mỗi tầng sau tăng 3 xu cho mỗi món. Hàng được sinh theo seed của tầng và giữ nguyên giá, số lượng còn lại khi mở lại cửa hàng.
 - Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng giữ qua các tầng như bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
-- Quái thường có 20% cơ hội rơi một `Healing Potion`, thùng gỗ vỡ có 35%, còn Boss luôn rơi một bình. Bước lên ô có bình để nhặt vào túi, sau đó dùng bình để hồi 35 HP. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả rơi và nhặt khi phát lại.
+- Khi bật `shop_rooms`, mỗi quái thường do người chơi giết có 60% cơ hội rơi xu (1 xu cho Crawler/Spitter, 1–2 xu cho Rusher/Poison Slime/Exploder), 8% rơi tim hồi 15 HP và 6% rơi bình máu, tối đa một món hồi máu mỗi con. Exploder tự nổ và lính do boss gọi không rơi đồ. Thùng gỗ vỡ có 15% cơ hội rơi bình máu, 6% rơi bình nổ và 6% rơi bình chạy nhanh, tối đa một bình mỗi thùng. Boss luôn rơi một bình máu. Bước lên ô có bình để nhặt vào túi. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả khi phát lại. Config thiếu `shop_rooms` hoặc đặt `false` giữ cơ chế cũ.
+- Bình máu hồi 35 HP. Bình nổ (`explosive_flask`) bay theo hướng ngắm của tick, tối đa 6 ô, nổ khi chạm quái, Boss, vật cản hoặc hết tầm. Nổ gây 30 sát thương trong bán kính 1,5 ô, bị tường và vật cản chắn, phá được thùng và không làm người chơi mất máu. Bình chạy nhanh (`speed_flask`) tăng tốc độ di chuyển 40% trong 480 tick (8 giây), uống thêm sẽ đặt lại thời gian, hệ số nhân với làm chậm của độc. Hiệu ứng hết khi sang tầng hoặc khởi động lượt mới. Mỗi chồng chứa tối đa 3 bình.
+- Trong lượt bật `shop_rooms`, nhặt hoặc mua bình sẽ tự gán vào ô hotbar trống đầu tiên nếu bình đó chưa được gán. Bấm ô để dùng ngay, hoặc chọn ô gán khi túi đang mở. Bình máu và bình chạy nhanh dùng trong túi sẽ có hiệu lực khi đóng túi. Bình nổ cần đóng túi trước khi ném.
+- Giao diện trong trận ưu tiên hình thay cho chữ: bốn ô nhanh hiện hình bình, phím bấm và số lượng; túi đồ và trang bị là các ô hình. Rê chuột hoặc chọn một món để xem tên và công dụng. Seed của lượt nằm trong menu tạm dừng.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện hình dáng và tỷ lệ thực của các phòng đã ghé cùng vị trí nhân vật.
 - Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng. Bước lên để xuống tầng sau, hồi một nửa máu và mang theo túi đồ, trang bị, buff từ rương và xu. Giới hạn số phòng tăng thêm một ở mỗi tầng sau. Hạ Boss tầng 3 để thắng lượt chơi. HUD hiện số tầng, ví dụ `Floor 2/3`.
 - Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng các tầng và cùng phần thưởng. Tầng 1 dùng đúng seed của lượt, các tầng sau dùng seed phụ suy ra từ seed gốc (`SeedUtils.floor_seed`).
-- Gameplay chạy theo tick cố định 60 Hz. Run record trong `user://runs/` lưu seed, cấu hình, phiên bản generator và luật chơi, cùng input di chuyển, tấn công và các thao tác rương, túi đồ, trang bị, hotbar theo tick.
+- Gameplay chạy theo tick cố định 60 Hz. Run record trong `user://runs/` lưu seed, cấu hình, phiên bản generator và luật chơi, cùng input di chuyển, tấn công và các thao tác rương, mua đồ, túi đồ, trang bị, hotbar theo tick.
 - HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
 
 ## 2. Yêu cầu
@@ -48,8 +52,9 @@ godot --path procedural-dungeon
 | `W`, `A`, `S`, `D` hoặc các phím mũi tên | Di chuyển. Giữ hai hướng vuông góc để đi chéo. |
 | `J` hoặc chuột trái | Bắn đạn (`attack`). |
 | `E` | Mở hoặc đóng túi đồ. |
-| `F` | Mở rương khi đứng cạnh rương ở phòng kho báu. |
-| `1`–`4` | Dùng vật phẩm ở ô hotbar tương ứng. Khi mở túi, hiệu ứng chờ đến lúc đóng túi. Phím tắt bị khóa khi mở rương, hiện kết quả hoặc đang phát lại. |
+| `F` | Mở rương hoặc cửa hàng khi đứng cạnh. Nhấn lại `F` hoặc `Esc` để đóng bảng mua đồ. |
+| `1`–`4` | Mua món tương ứng khi mở cửa hàng. Trong lúc chơi, dùng vật phẩm từ hotbar. Khi mở túi, bình máu và bình chạy nhanh chờ đến lúc đóng túi, bình nổ bị từ chối. Phím hotbar bị khóa khi mở rương, cửa hàng, hiện kết quả hoặc đang phát lại. |
+| Chuột trái trên ô hotbar | Dùng bình trong lúc chơi hoặc chọn ô gán trong túi. Bấm ô không bắn tên. |
 | Giữ `Tab` | Xem toàn tầng trong chế độ room-grid. Thả phím để trở về góc nhìn gần. |
 | `M` | Bật hoặc tắt minimap (chế độ room-grid). Minimap chỉ hiện các phòng đã ghé và vị trí nhân vật. |
 | `N` | Tắt hoặc bật âm thanh. |
@@ -65,13 +70,14 @@ Khi tự khởi động lượt chơi, `main.gd` dùng seed `42` và `Main.DEFAU
 | `grid_cols`, `grid_rows` | `5`, `5` |
 | `room_width`, `room_height` | `13`, `9` ô (khung phòng Boss) |
 | `variable_room_shapes` | `true` (ngẫu nhiên hình dạng và kích thước phòng theo seed) |
+| `shop_rooms` | `true` (phòng cửa hàng và kinh tế dùng xu) |
 | `min_rooms`, `max_rooms` | `7`, `9` ở tầng 1, `8`, `10` ở tầng 2, `9`, `11` ở tầng 3 |
 | `min_boss_distance` | `3` bước trên đồ thị phòng |
 | `corridor_length`, `corridor_width` | `2`, `3` ô |
 | `floors` | `3` |
 
 Khi hạ Boss tầng cuối hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng, cách đặt vật thể và luật sinh quái cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Generator room-grid giữ phiên bản 1, luật chơi giữ phiên bản 11. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
+**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng, cách đặt vật thể và luật sinh quái cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Khi thiếu `shop_rooms` hoặc giá trị là `false`, game giữ các loại phòng, mức rơi 1–3 xu/phòng, phần thưởng boss và thao tác gán hotbar cũ. Generator room-grid giữ phiên bản 1, luật chơi giữ phiên bản 11 vì các luật mới chỉ áp dụng khi khóa tương ứng được bật trong config đã lưu. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
 **New Run** tạo seed mới tự động.
 
 ## 4. Cách chạy test
@@ -91,6 +97,7 @@ GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kí
 
 - [`test_dungeon_generator.gd`](procedural-dungeon/tests/test_dungeon_generator.gd) kiểm tra BSP với 200 seed cho cấu hình chuẩn, 100 seed cho cấu hình debug nhỏ và có test riêng về tính tất định.
 - Property test chạy 1.000 seed trên cả ba tầng mặc định. Kiểm tra tính liên thông, hình phòng, hành lang, bố cục phòng, vật cản, bẫy, trang trí, vị trí dành cho rương và khoảng cách sinh quái. Test replay có ghi và phát lại một trận chiến. [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd)
+- [`test_shop.gd`](procedural-dungeon/tests/test_shop.gd) kiểm tra cửa hàng trên 1.000 seed, cân bằng đồ rơi trên 200 seed × 3 tầng với hai đợt quái thực tế, tỉ lệ rơi, hút xu, điều kiện mua, giữ hàng, phím tắt, font tiếng Việt, sang tầng, va chạm và phạm vi bình nổ, 480 tick tăng tốc, tự gán và click hotbar, replay chiến đấu, nhặt đồ, mua đồ và dùng cả ba loại bình từ bản ghi trên đĩa. Số liệu thu và giá trong [tài liệu sinh dungeon](docs/dungeon-generation.md#shop-economy-issue-132).
 
 ## 5. Benchmark
 
@@ -104,9 +111,9 @@ Kết quả room-grid trên Godot 4.7.2 headless, Windows, Intel Core i5-11400H.
 
 | Kích thước | Ô mỗi tầng | TB (ms) | P95 (ms) | Mức tăng bộ nhớ TB (KB) |
 | --- | --- | ---: | ---: | ---: |
-| Nhỏ (mặc định) | 67–75 × 55–63 | 6,037 | 6,954 | 169,482 |
-| Vừa | 93–105 × 77–89 | 8,130 | 9,508 | 283,794 |
-| Lớn | 132–150 × 110–128 | 18,093 | 20,790 | 598,196 |
+| Nhỏ (mặc định) | 67–75 × 55–63 | 5,733 | 6,340 | 169,545 |
+| Vừa | 93–105 × 77–89 | 7,745 | 8,633 | 283,856 |
+| Lớn | 132–150 × 110–128 | 17,309 | 19,679 | 598,259 |
 
 CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeon-generation-benchmark`. Xem bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh trong tài liệu benchmark. [`docs/benchmark.md`](docs/benchmark.md)
 

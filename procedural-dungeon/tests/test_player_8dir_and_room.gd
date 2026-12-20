@@ -916,8 +916,8 @@ func test_auto_target_lock_on_reticle_and_combat_feedback_polish() -> String:
 		message = "Lock-on reticle should be active on dummy at (4, 1), got active=%s cell=%s" % [str(reticle_on_locked), str(reticle_cell)]
 	elif flash_after_bow != 0.0:
 		message = "Ranged bow attack must not trigger red melee flash, got timer=%f" % flash_after_bow
-	elif not attack_label.visible or shoot_text != "Attack: Shoot":
-		message = "HUD should display 'Attack: Shoot' on bow fire, got '%s'" % shoot_text
+	elif not attack_label.visible or shoot_text != "Bắn":
+		message = "HUD should display 'Bắn' on bow fire, got '%s'" % shoot_text
 	elif reticle_after_death:
 		message = "Lock-on reticle must hide when locked target dies"
 	elif alpha_on_hit >= 0.5:

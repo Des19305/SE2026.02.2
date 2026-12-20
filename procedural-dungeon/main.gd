@@ -36,6 +36,7 @@ const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
 const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
+const ShopUIScene := preload("res://scenes/ui/shop_ui.tscn")
 const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
 const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
@@ -78,6 +79,8 @@ var inventory_ui
 var hotbar_ui
 var result_popup
 var chest_loot_ui
+var shop_ui: ShopUI
+var shop_merchant: ShopMerchant
 var pause_menu
 var settings_ui: SettingsUIScript
 var ui_layer: CanvasLayer
@@ -192,6 +195,7 @@ const DEFAULT_RUN_CONFIG := {
 	"corridor_length": 2,
 	"corridor_width": 3,
 	"variable_room_shapes": true,
+	"shop_rooms": true,
 	"floors": 3,
 }
 ## Difficulty added per floor after the first (floor 1 is unchanged).
@@ -323,14 +327,16 @@ func _ready() -> void:
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
 	hotbar_ui.can_use_checker = func() -> bool:
-		return inventory_manager.can_change_items() and not chest_loot_ui.is_chest_open() \
+		return inventory_manager.can_change_items() and not _loot_modal_open() \
 			and not result_popup.visible and not _result_reveal_pending and not camera_director.intro_active
 	hotbar_ui.action_done.connect(_on_run_action_done)
+	hotbar_ui.use_failed.connect(_on_hotbar_use_failed)
+
 	inventory_ui.set_hotbar_ui(hotbar_ui)
 	inventory_ui.set_can_open_checker(
 		func() -> bool:
 			return not _replay_mode and not _result_reveal_pending and not camera_director.intro_active \
-				and (not is_instance_valid(chest_loot_ui) or not chest_loot_ui.is_chest_open())
+				and not _loot_modal_open()
 	)
 
 	result_popup = ResultPopupScene.instantiate()
@@ -356,6 +362,8 @@ func _ready() -> void:
 	add_child(settings_layer)
 	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
 	settings_layer.add_child(settings_ui)
+	var settings_button := settings_ui.get_node("SettingsButton") as Button
+	settings_button.icon = HudIcons.get_icon("gear")
 	var is_headless := DisplayServer.get_name() == "headless"
 	if is_headless and settings_path == SettingsUIScript.DEFAULT_SETTINGS_PATH and not load_user_settings_on_ready:
 		settings_ui.settings_path = ""
@@ -386,6 +394,7 @@ func _ready() -> void:
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
 	room_reward_manager.potion_pickup_blocked.connect(_on_potion_pickup_blocked)
+	room_reward_manager.potion_collected.connect(_on_potion_collected)
 	room_reward_manager.is_cell_visible = dungeon_renderer.is_cell_visible_in_fog
 	room_reward_manager.equipment_collected.connect(_on_equipment_collected)
 	RoomRewardManagerScript.EquipmentRewards.register_all(item_database)
@@ -407,6 +416,7 @@ func _ready() -> void:
 	chest_loot_ui.offer_taken.connect(_on_chest_offer_taken)
 	chest_loot_ui.action_done.connect(_on_run_action_done)
 	UISoundControllerScript.bind_root(chest_loot_ui, sound_manager)
+	_setup_shop_ui(chest_ui_layer)
 
 	if has_queued_start_seed():
 		start_run_with_seed(take_queued_start_seed())
@@ -429,6 +439,10 @@ func _input(event: InputEvent) -> void:
 	if _attack_blocked_until_release and event.is_action_released("attack") \
 			and not Input.is_action_pressed("attack"):
 		_attack_blocked_until_release = false
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
+			and is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position):
+		_attack_blocked_until_release = true
+		_attack_pressed_pending = false
 	# M toggles the minimap (room-grid runs).
 	if minimap != null and is_room_grid_run() and event.is_action_pressed("toggle_minimap"):
 		get_viewport().set_input_as_handled()
@@ -469,7 +483,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key_event.pressed or key_event.echo:
 		return
 	if key_event.keycode == KEY_ESCAPE:
-		if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+		if _loot_modal_open():
 			return
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 			return
@@ -493,14 +507,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
-		if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+		if _loot_modal_open():
 			return
 		inventory_ui.toggle_inventory()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 			return
-		try_interact_with_chest()
+		if not try_interact_with_shop().get("ok", false):
+			try_interact_with_chest()
 	elif key_event.keycode == KEY_T and _can_toggle_test_target():
 		get_viewport().set_input_as_handled()
 		toggle_test_target_in_front()
@@ -512,6 +527,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			sound_manager.change_volume(1 if key_event.keycode == KEY_EQUAL else -1)
 
 
+func _on_hotbar_use_failed(error: String) -> void:
+	var messages := {
+		"slot_empty": "Ô trống.",
+		"hp_full": "Máu đang đầy.",
+		"item_unavailable": "Hết vật phẩm.",
+		"item_not_owned": "Hết vật phẩm.",
+		"close_inventory": "Đóng túi để ném bình nổ.",
+	}
+	if messages.has(error) and not _replay_mode:
+		hud.show_loot_status(messages[error])
+
+
 func _on_reward_collected(kind: int, _amount: int) -> void:
 	if sound_manager != null:
 		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
@@ -521,9 +548,18 @@ func _on_reward_collected(kind: int, _amount: int) -> void:
 		RoomRewardManagerScript.RoomReward.Kind.POTION,
 	]:
 		items_collected += 1
-	if kind == RoomRewardManagerScript.RoomReward.Kind.POTION and is_instance_valid(hud):
-		var definition: ItemData = item_database.get_item_definition(TreasureLootScript.HEALING_POTION_ID)["definition"]
-		hud.show_loot_status("Picked up %s" % definition.name)
+
+
+func _on_potion_collected(item_id: String) -> void:
+	_auto_assign_consumable(item_id)
+	if is_instance_valid(hud):
+		var definition: ItemData = item_database.get_item_definition(item_id)["definition"]
+		hud.show_loot_status("Nhặt %s" % HudIcons.item_info(item_id, definition)[0])
+
+
+func _auto_assign_consumable(item_id: String) -> void:
+	if _shops_enabled():
+		hotbar_ui.auto_assign(item_id)
 
 
 func _on_equipment_collected(_item_id: String) -> void:
@@ -532,7 +568,7 @@ func _on_equipment_collected(_item_id: String) -> void:
 
 func _on_potion_pickup_blocked() -> void:
 	if is_instance_valid(hud):
-		hud.show_loot_status("Inventory full")
+		hud.show_loot_status("Túi đầy")
 
 
 func _process(delta: float) -> void:
@@ -681,7 +717,7 @@ func advance_fixed_tick() -> void:
 			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
 		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
 		var recorded_aim_assist := player.get_aim_assist_mode() if (player != null and is_instance_valid(player)) else PlayerScript.DEFAULT_AIM_ASSIST_MODE
-		run_manager.record_input(
+		var recorded_ok: bool = run_manager.record_input(
 			current_tick,
 			{
 				"move": {"x": movement.x, "y": movement.y},
@@ -693,6 +729,10 @@ func advance_fixed_tick() -> void:
 				"aim_assist": recorded_aim_assist,
 			}
 		)
+		if recorded_ok and not _replay_mode and _shops_enabled() and tick_aim_input != null:
+			# Use the serialized aim on new runs, so live and disk replay agree even
+			# for off-axis scripted input close to a quantization boundary.
+			tick_aim_input = _extract_recorded_aim_input(run_manager.current_run["inputs_by_tick"][current_tick])
 
 	if hitstop_controller != null:
 		if hitstop_controller.is_active():
@@ -704,6 +744,7 @@ func advance_fixed_tick() -> void:
 				tick_aim_input
 			)
 			hitstop_controller.step_tick()
+			player.step_speed_boost_tick()
 			tick_counter += 1
 			current_tick = tick_counter
 			return
@@ -783,6 +824,10 @@ func advance_fixed_tick() -> void:
 				enemy_target.step_tick(FIXED_TICK_SECONDS)
 
 	advance_combat_timer(FIXED_TICK_SECONDS)
+	if room_reward_manager != null:
+		room_reward_manager.collect_cleared_room_coins()
+	if _shops_enabled() and _boss_defeat_handled and is_last_floor() and not _boss_victory_recorded and not _player_defeat_handled:
+		_finish_run(true, "boss defeated")
 	_in_fixed_tick = false
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
@@ -970,7 +1015,7 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 	if player != null and player.is_alive():
 		player.heal(maxi(1, int(ceil(player.get_max_hp() * FLOOR_HEAL_FRACTION))))
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
-		hud.show_loot_status("Floor %d / %d" % [current_floor, floor_count])
+		hud.show_loot_status("Tầng %d / %d" % [current_floor, floor_count])
 
 
 ## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
@@ -1003,6 +1048,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
 	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
+	_spawn_shop(run_seed, new_grid)
 	_update_chest_prompt()
 	_cancel_camera_tween()
 	_camera_follow = false
@@ -1066,7 +1112,7 @@ func _open_staircase() -> void:
 	dungeon_renderer.add_child(staircase)
 	staircase.setup(_floor_boss_cell)
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
-		hud.show_loot_status("Stairs opened: step on them to reach floor %d" % (current_floor + 1))
+		hud.show_loot_status("Đã mở cầu thang xuống tầng %d" % (current_floor + 1))
 	if player != null and player.cell == _floor_boss_cell:
 		_descend_pending = true
 
@@ -1130,7 +1176,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	_enemies_by_room.clear()
 	_wave_run_seed = run_seed
 	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
-	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
+	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed), _shops_enabled())
 	room_controller = RoomControllerScript.new()
 	room_controller.setup(dungeon, grid, room_types)
 	camera_director.frame_shaped_rooms = room_controller.has_variable_shapes
@@ -1154,7 +1200,7 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if sound_manager != null:
 		sound_manager.watch_rooms(room_controller)
 	if room_reward_manager != null:
-		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins)
+		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins, _shops_enabled())
 
 
 func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
@@ -1182,11 +1228,71 @@ func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 
 
 func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -> void:
+	if projectile.explosion_radius_cells > 0.0:
+		projectile.detonated.connect(_on_flask_detonated.bind(projectile))
+		return
 	if screen_shake != null:
 		screen_shake.add_impact(-projectile.velocity_dir, ScreenShakeScript.SHOT_TRAUMA)
 	projectile.hit_obstacle.connect(_on_projectile_hit_obstacle.bind(projectile))
 	if projectile.poisonous:
 		projectile.hit_target.connect(_on_poison_arrow_hit)
+
+
+func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:
+	var center := projectile.cell
+	var radius := projectile.explosion_radius_cells
+	var targets := _get_auto_target_candidates()
+	for enemy in _overlapping_enemies:
+		if is_instance_valid(enemy) and enemy.is_alive() and not targets.has(enemy):
+			targets.append(enemy)
+	# Capture all victims and crates before damage changes doors, waves or solids.
+	var victims: Array[Node] = []
+	for target in targets:
+		if target != player and target.is_alive() and target.process_mode != Node.PROCESS_MODE_DISABLED:
+			var at: Vector2i = target.get_cell()
+			if Vector2(at - center).length() <= radius and _blast_path_clear(projectile, at):
+				victims.append(target)
+	victims.sort_custom(func(a: Node, b: Node) -> bool:
+		var ac: Vector2i = a.get_cell()
+		var bc: Vector2i = b.get_cell()
+		if ac == bc:
+			return targets.find(a) < targets.find(b)
+		return ac.y < bc.y or (ac.y == bc.y and ac.x < bc.x)
+	)
+	var crates: Array[Vector2i] = []
+	for at in _obstacle_at:
+		if _obstacle_at[at]["kind"] == RoomObstaclesScript.Kind.CRATE \
+				and (at == impact_cell or Vector2(at - center).length() <= radius) \
+				and _blast_path_clear(projectile, at, true):
+			crates.append(at)
+	crates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.y < b.y or (a.y == b.y and a.x < b.x)
+	)
+	for target in victims:
+		if is_instance_valid(target) and target.is_alive():
+			combat_manager.resolve_attack(projectile, target, projectile.damage)
+	for at in crates:
+		damage_obstacle(at, RoomObstaclesScript.CRATE_HITS)
+	_on_enemy_exploded(dungeon_grid.cell_center(center))
+	if sound_manager != null:
+		sound_manager.play("hit")
+
+
+func _blast_path_clear(projectile: Projectile, target: Vector2i, crate: bool = false) -> bool:
+	var origin := projectile.cell
+	var at := origin
+	while at != target:
+		var next := Projectile.next_ray_cell(origin, at, Vector2(target - origin))
+		if next.x != at.x and next.y != at.y:
+			for side in [Vector2i(next.x, at.y), Vector2i(at.x, next.y)]:
+				if not dungeon_grid.is_walkable(side) or not _is_projectile_boundary_passable(projectile.get_origin_cell(), side):
+					return false
+		if not _is_projectile_boundary_passable(projectile.get_origin_cell(), next):
+			return false
+		if not dungeon_grid.is_walkable(next) and not (crate and next == target):
+			return false
+		at = next
+	return true
 
 
 func _on_poison_arrow_hit(target: Node, result: Dictionary) -> void:
@@ -1230,11 +1336,11 @@ func _on_projectile_hit_obstacle(hit_cell: Vector2i, projectile: Projectile) -> 
 
 ## Hits the crate at [param cell]. Returns true when there was a crate.
 ## Pillars and walls ignore hits. A broken crate frees its cell and drops loot.
-func damage_obstacle(cell: Vector2i) -> bool:
+func damage_obstacle(cell: Vector2i, hits: int = 1) -> bool:
 	var entry: Variant = _obstacle_at.get(cell)
 	if entry == null or entry["kind"] != RoomObstaclesScript.Kind.CRATE:
 		return false
-	entry["hits"] -= 1
+	entry["hits"] -= hits
 	if sound_manager != null:
 		sound_manager.play("hit")
 	if entry["hits"] <= 0:
@@ -1243,7 +1349,7 @@ func damage_obstacle(cell: Vector2i) -> bool:
 		if dungeon_grid != null:
 			dungeon_grid.set_cell_solid(cell, false)
 		if room_reward_manager != null:
-			room_reward_manager.try_drop_potion(cell, RoomRewardManagerScript.RoomReward.CRATE_POTION_CHANCE)
+			room_reward_manager.try_drop_crate_potion(cell)
 			if not entry["loot"].is_empty():
 				room_reward_manager.drop_loot(cell, entry["loot"])
 	if dungeon_renderer != null:
@@ -1318,6 +1424,8 @@ func _on_room_entered(room_index: int) -> void:
 	for chest in treasure_chests:
 		if is_instance_valid(chest) and chest.room_index == room_index:
 			chest.show()
+	if is_instance_valid(shop_merchant) and shop_merchant.room_index == room_index:
+		shop_merchant.show()
 	_update_chest_prompt()
 	if spike_traps != null:
 		spike_traps.queue_redraw()
@@ -1464,7 +1572,7 @@ func _camera_look_target() -> Vector2:
 	if camera_director.reduced_motion or _replay_mode \
 			or player.is_auto_target_enabled() or not player.is_live_mouse_aim_enabled() \
 			or settings_ui.is_panel_open() or inventory_ui.is_inventory_open() \
-			or chest_loot_ui.is_chest_open() or pause_menu.is_pause_open() \
+			or _loot_modal_open() or pause_menu.is_pause_open() \
 			or result_popup.visible or _result_reveal_pending:
 		return Vector2.ZERO
 	return camera_director.mouse_look_target(get_viewport().get_mouse_position(), get_viewport().get_visible_rect().size)
@@ -1601,6 +1709,8 @@ func _reveal_run_result() -> void:
 func _on_player_died(_source: Node) -> void:
 	if _player_defeat_handled or _boss_victory_recorded or not _pending_run_result.is_empty():
 		return
+	if _shops_enabled() and _boss_defeat_handled and is_last_floor() and _in_fixed_tick:
+		return
 	_player_defeat_handled = true
 	_finish_run(false, "player died")
 
@@ -1633,6 +1743,7 @@ func _on_boss_died(_source: Node) -> void:
 		if is_instance_valid(boss):
 			if room_reward_manager != null:
 				room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
+				room_reward_manager.drop_boss_coins(boss.get_cell(), is_last_floor())
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
 			_pending_defeated_boss = boss
@@ -1643,6 +1754,10 @@ func _on_boss_died(_source: Node) -> void:
 		_free_pending_defeated_boss()
 		_open_staircase()
 		return
+	if _shops_enabled():
+		if _in_fixed_tick:
+			return
+		room_reward_manager.collect_cleared_room_coins()
 	_finish_run(true, "boss defeated")
 
 
@@ -1699,7 +1814,7 @@ func open_pause_menu() -> bool:
 		return false
 	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return false
-	if is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open():
+	if _loot_modal_open():
 		return false
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return false
@@ -1707,6 +1822,7 @@ func open_pause_menu() -> bool:
 		return false
 	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
 		return false
+	pause_menu.get_node("PanelContainer/VBoxContainer/SeedLabel").text = "Seed: %s" % hud.get_display_state()["seed"]
 	return pause_menu.open_pause()
 
 
@@ -2900,7 +3016,9 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 			_counted_enemy_death_ids[enemy_id] = true
 			enemies_defeated += 1
 	if target is Enemy and room_reward_manager != null:
-		room_reward_manager.try_drop_potion(current_cell, RoomRewardManagerScript.RoomReward.ENEMY_POTION_CHANCE)
+		var player_kill: bool = _source == player or (_source is Projectile and _source.owner_actor == player)
+		var eligible: bool = player_kill and not _boss_minions.has(target)
+		room_reward_manager.drop_enemy_loot(current_cell, target.get_archetype(), eligible)
 	_remove_from_combat_group(target)
 	_boss_minions.erase(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
@@ -3264,6 +3382,8 @@ func _apply_replay_action(action: Dictionary) -> void:
 			hotbar_ui.assign_item(int(action["slot"]), action["item"])
 		"hotbar_use":
 			hotbar_ui.use_slot(int(action["slot"]), action["deferred"])
+		"buy":
+			apply_shop_action(action)
 		_:
 			apply_chest_action(action)
 
@@ -3300,33 +3420,112 @@ func apply_chest_action(action: Dictionary) -> Dictionary:
 		match str(action.get("type", "")):
 			"take":
 				items_collected += maxi(int(res.get("added", 0)), 0)
+				_auto_assign_consumable(res["item_id"])
 			"take_all":
 				items_collected += _count_taken_items(res.get("taken", []))
+				for entry in res.get("taken", []):
+					_auto_assign_consumable(entry["item_id"])
 			"offer":
 				var offer_id := str(res.get("offer_id", ""))
 				var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
 				if str(offer.get("kind", "")) == "item":
 					items_collected += maxi(int(offer.get("amount", 0)), 0)
+					_auto_assign_consumable(offer["item_id"])
 	return res
 
 
 func _update_chest_prompt() -> void:
 	if hud == null or not hud.has_method("set_interaction_prompt"):
 		return
+	if _is_shop_adjacent():
+		hud.set_interaction_prompt("[F] Mua đồ")
+		return
 	var chest := get_adjacent_chest()
 	if chest != null and chest.visible:
 		if not chest.is_opened() or not chest.is_empty():
-			hud.set_interaction_prompt("[F] Open Chest")
+			hud.set_interaction_prompt("[F] Mở rương")
 		else:
-			hud.set_interaction_prompt("[F] Inspect Chest (Empty)")
+			hud.set_interaction_prompt("[F] Rương trống")
 	else:
 		hud.set_interaction_prompt("")
+
+
+func _shops_enabled() -> bool:
+	return bool(run_manager.current_run.get("config", {}).get("shop_rooms", false))
+
+
+func _loot_modal_open() -> bool:
+	return (is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open()) \
+		or (is_instance_valid(shop_ui) and shop_ui.is_shop_open())
+
+
+func _setup_shop_ui(layer: CanvasLayer) -> void:
+	shop_ui = ShopUIScene.instantiate()
+	layer.add_child(shop_ui)
+	shop_ui.reward_manager = room_reward_manager
+	shop_ui.purchase = apply_shop_action
+	shop_ui.action_done.connect(_on_run_action_done)
+	shop_ui.closed_ui.connect(_update_chest_prompt)
+	UISoundControllerScript.bind_root(shop_ui, sound_manager)
+
+
+func _spawn_shop(floor_seed: int, grid: DungeonGrid) -> void:
+	if is_instance_valid(shop_ui):
+		shop_ui.close_shop()
+	if is_instance_valid(shop_merchant):
+		dungeon_renderer.remove_child(shop_merchant)
+		shop_merchant.queue_free()
+		shop_merchant = null
+	var index := room_types.find(RoomTypesScript.Type.SHOP)
+	if index < 0:
+		return
+	var cell := ShopMerchant.merchant_cell(room_controller.get_room_rect(index), grid)
+	if cell.x < 0:
+		return
+	shop_merchant = ShopMerchant.new()
+	shop_merchant.name = "ShopMerchant"
+	dungeon_renderer.add_child(shop_merchant)
+	shop_merchant.setup(index, cell, floor_seed, current_floor)
+	grid.set_cell_solid(cell, true)
+	shop_merchant.visible = room_controller.has_visited_room(index)
+
+
+func _is_shop_adjacent() -> bool:
+	return is_instance_valid(shop_merchant) and shop_merchant.visible \
+		and is_instance_valid(player) and room_controller.room_at(player.cell) == shop_merchant.room_index \
+		and shop_merchant.can_interact(player.cell)
+
+
+func try_interact_with_shop() -> Dictionary:
+	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending \
+			or get_tree().paused or camera_director.intro_active or camera_director.defeat_remaining > 0.0:
+		return {"ok": false, "error": "unavailable"}
+	if not _is_shop_adjacent() or not player.is_alive():
+		return {"ok": false, "error": "out_of_range"}
+	shop_ui.open_shop(shop_merchant)
+	return {"ok": true, "error": ""}
+
+
+func apply_shop_action(action: Dictionary) -> Dictionary:
+	if not _is_shop_adjacent() or shop_merchant.room_index != int(action.get("shop", -1)):
+		return {"ok": false, "error": "out_of_range"}
+	var result := shop_merchant.buy(int(action.get("index", -1)), player, inventory_manager, room_reward_manager)
+	if result.get("ok", false):
+		items_collected += int(result.get("items_collected", 0))
+		var entry: Dictionary = shop_merchant.goods[int(action["index"])]
+		if not entry.get("offer", false):
+			_auto_assign_consumable(entry["id"])
+		if sound_manager != null:
+			sound_manager.play("coin")
+	return result
 
 
 func _on_chest_items_taken(taken_items: Array) -> void:
 	if taken_items.is_empty():
 		return
 	items_collected += _count_taken_items(taken_items)
+	for entry in taken_items:
+		_auto_assign_consumable(entry["item_id"])
 	if hud != null and hud.has_method("show_loot_status"):
 		hud.show_loot_status(_format_loot_status(taken_items))
 
@@ -3348,7 +3547,7 @@ func _on_chest_offer_taken(offer_id: String) -> void:
 	if sound_manager != null:
 		sound_manager.play("heal" if str(offer.get("boon", "")) == "full_heal" else "coin")
 	if str(offer.get("kind", "")) == "boon" and hud != null and hud.has_method("show_loot_status"):
-		hud.show_loot_status("%s: %s" % [str(offer["name"]), str(offer["description"])])
+		hud.show_loot_status("%s · %s" % [HudIcons.item_info(offer_id)[0], HudIcons.item_info(offer_id)[1]])
 
 
 func _format_loot_status(items: Array) -> String:
@@ -3360,8 +3559,8 @@ func _format_loot_status(items: Array) -> String:
 		if item_database != null:
 			var lookup: Dictionary = item_database.get_item_definition(item_id)
 			if bool(lookup.get("ok", false)) and lookup.get("definition") != null:
-				display_name = str(lookup["definition"].name)
+				display_name = HudIcons.item_info(item_id, lookup["definition"])[0]
 		parts.append("+%d %s" % [amount, display_name])
 	if parts.is_empty():
-		return "Chest opened!"
-	return "Looted: %s" % ", ".join(parts)
+		return "Đã mở rương"
+	return "Nhận %s" % ", ".join(parts)

@@ -46,7 +46,7 @@ const SHAPE_RNG_SALT := 8_391_713
 const SHAPE_CONFIG_KEY := "variable_room_shapes"
 const SHAPES := ["rectangle", "octagon", "L", "T", "Z", "cross"]
 
-## Default floor: 7-9 rooms (start, treasure, boss + 4-6 combat), so one run
+## Default floor: 7-9 rooms (start, treasure, shop, boss + 3-5 combat), so one run
 ## lasts a few minutes instead of ~30 seconds. min_boss_distance 3 keeps at
 ## least two rooms between start and boss. A 5x5 grid still leaves room for
 ## branchy layouts; old run records keep their own config, so replay is unchanged.
@@ -63,6 +63,7 @@ const DEFAULT_CONFIG := {
 	"corridor_length": 2,
 	"corridor_width": 3,
 	"variable_room_shapes": true,
+	"shop_rooms": true,
 }
 
 ## Fixed neighbour order; changing it changes layouts (bump GENERATOR_VERSION).
@@ -88,6 +89,8 @@ static func generate_dungeon(dungeon_seed: int, config: Dictionary) -> Dictionar
 		var check := validate_dungeon(dungeon, config)
 		if check["valid"]:
 			dungeon["attempts"] = attempt + 1
+			if config.get("shop_rooms", false):
+				dungeon["shop_rooms"] = true
 			return dungeon
 		attempt_errors.append("attempt %d: %s" % [attempt, "; ".join(check["errors"])])
 	return _failure(dungeon_seed, ERR_GENERATION_FAILED,
@@ -130,6 +133,8 @@ static func check_config(config: Dictionary) -> String:
 			return "corridor_width must leave a wall tile on each side of the door"
 	if config.has(SHAPE_CONFIG_KEY) and typeof(config[SHAPE_CONFIG_KEY]) != TYPE_BOOL:
 		return "variable_room_shapes must be a boolean"
+	if config.has("shop_rooms") and typeof(config["shop_rooms"]) != TYPE_BOOL:
+		return "shop_rooms must be a boolean"
 	if config.get(SHAPE_CONFIG_KEY, false):
 		if config["room_width"] != 13 or config["room_height"] != 9:
 			return "variable_room_shapes requires a 13x9 boss room size"

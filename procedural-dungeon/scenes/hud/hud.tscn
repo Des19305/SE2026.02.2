@@ -14,7 +14,7 @@ anchor_bottom = 0.0
 offset_left = 16.0
 offset_top = 16.0
 offset_right = 216.0
-offset_bottom = 120.0
+offset_bottom = 80.0
 size_flags_horizontal = 0
 size_flags_vertical = 0
 mouse_filter = 2
@@ -87,85 +87,13 @@ mouse_filter = 2
 theme_type_variation = &"PixelCoinLabel"
 text = "0"
 
-[node name="SpeedGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="SpeedIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
-texture_filter = 1
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 5
-
-[node name="SpeedLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup"]
-layout_mode = 2
-mouse_filter = 2
-text = "100%"
-
-[node name="BagGearRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 14
-
-[node name="BagGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="BagIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
-texture_filter = 1
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 5
-
-[node name="BagLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/BagGroup"]
-layout_mode = 2
-mouse_filter = 2
-text = "0/12"
-
-[node name="GearGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/BagGearRow"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 3
-
-[node name="ArmorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
-texture_filter = 1
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 5
-
-[node name="HelmIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
-texture_filter = 1
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-stretch_mode = 5
-
-[node name="GearLabel" type="Label" parent="MarginContainer/VBoxContainer/BagGearRow/GearGroup"]
-layout_mode = 2
-mouse_filter = 2
-text = "0"
-
-[node name="FloorSeedRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 12
-
-[node name="FloorGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
+[node name="FloorGroup" type="HBoxContainer" parent="MarginContainer/VBoxContainer/CoinsSpeedRow"]
 visible = false
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="FloorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+[node name="FloorIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup"]
 texture_filter = 1
 custom_minimum_size = Vector2(16, 16)
 layout_mode = 2
@@ -173,16 +101,10 @@ size_flags_vertical = 4
 mouse_filter = 2
 stretch_mode = 5
 
-[node name="FloorLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup"]
+[node name="FloorLabel" type="Label" parent="MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup"]
 layout_mode = 2
 mouse_filter = 2
 text = ""
-
-[node name="SeedLabel" type="Label" parent="MarginContainer/VBoxContainer/FloorSeedRow"]
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"PixelSubtleLabel"
-text = "Seed: —"
 
 [node name="BuffsRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 visible = false
@@ -211,14 +133,6 @@ autowrap_mode = 3
 visible = false
 layout_mode = 2
 mouse_filter = 2
-text = ""
-autowrap_mode = 3
-
-[node name="PromptLabel" type="Label" parent="MarginContainer/VBoxContainer"]
-visible = false
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"PixelSectionLabel"
 text = ""
 autowrap_mode = 3
 
@@ -286,3 +200,22 @@ theme_type_variation = &"PixelTooltipPanel"
 layout_mode = 2
 mouse_filter = 2
 text = ""
+
+[node name="PromptLabel" type="Label" parent="."]
+visible = false
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = -180.0
+offset_right = 180.0
+offset_top = -105.0
+offset_bottom = -70.0
+mouse_filter = 2
+theme = ExtResource("2_pixel_theme")
+theme_type_variation = &"PixelSectionLabel"
+horizontal_alignment = 1
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 26

@@ -8,7 +8,7 @@ const LOOT_STATUS_DURATION := 3.0
 const BOSS_PHASE1_FILL_COLOR := Color(0.75, 0.24, 0.29, 1.0)
 const BOSS_PHASE2_FILL_COLOR := Color(0.96, 0.36, 0.12, 1.0)
 const BOSS_PHASE2_TITLE_COLOR := Color(1.0, 0.62, 0.36, 1.0)
-const BOSS_PHASE2_TITLE_SUFFIX := " [PHASE 2]"
+const BOSS_PHASE2_TITLE_SUFFIX := " [GIAI ĐOẠN 2]"
 const PLAYER_HUD_MARGIN_LEFT := 16.0
 const PLAYER_HUD_MARGIN_TOP := 16.0
 const PLAYER_HUD_MAX_WIDTH := 320.0
@@ -19,14 +19,10 @@ const HP_COLOR_HIGH := Color(0.26, 0.75, 0.41, 1.0)
 const HP_COLOR_MID := Color(0.88, 0.68, 0.22, 1.0)
 const HP_COLOR_LOW := Color(0.86, 0.25, 0.28, 1.0)
 const ICON_TOOLTIPS := {
-	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "Health (HP): Current / Max HP",
-	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "Coins: Gold collected during this run",
-	"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon": "Move Speed: Current movement speed multiplier",
-	"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon": "Bag: Used / Total inventory slots",
-	"MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon": "Equipped Gear: Total equipped armor & gear",
-	"MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon": "Equipped Gear: Total equipped helmets & gear",
-	"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon": "Floor: Current dungeon floor / Total floors",
-	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "Active Boons: Run buffs & stat modifiers",
+	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "Máu — Lượng máu hiện tại / tối đa",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "Xu — Dùng để mua vật phẩm",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "Tầng — Tiến độ xuống hầm ngục",
+	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "Hiệu ứng — Các chỉ số đang được thay đổi",
 }
 
 var _player: Player
@@ -513,11 +509,7 @@ func _apply_icons() -> void:
 	var icon_bindings := {
 		"MarginContainer/VBoxContainer/HPRow/HeartIcon": "heart",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "coin",
-		"MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedIcon": "speed",
-		"MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagIcon": "bag",
-		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/ArmorIcon": "armor",
-		"MarginContainer/VBoxContainer/BagGearRow/GearGroup/HelmIcon": "helm",
-		"MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorIcon": "stairs",
+		"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "stairs",
 		"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "buff",
 	}
 	for node_path in icon_bindings:
@@ -567,22 +559,6 @@ func get_icon_tooltip_state() -> Dictionary:
 	}
 
 
-func _get_equipped_gear_count() -> int:
-	var count := 0
-	var counted_bow := false
-	for slot_id in _equipment:
-		var item_id: String = str(_equipment[slot_id])
-		if item_id.is_empty():
-			continue
-		if item_id == "bow":
-			if not counted_bow:
-				count += 1
-				counted_bow = true
-		else:
-			count += 1
-	return count
-
-
 func _refresh_ui() -> void:
 	var hp_label := get_node_or_null("MarginContainer/VBoxContainer/HPRow/HPLabel")
 	if hp_label != null:
@@ -598,29 +574,13 @@ func _refresh_ui() -> void:
 	if coins_label != null:
 		coins_label.text = "%d" % _coins
 
-	var speed_label := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/SpeedGroup/SpeedLabel")
-	if speed_label != null:
-		speed_label.text = "%d%%" % roundi(_speed_multiplier * 100.0)
-
-	var bag_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearRow/BagGroup/BagLabel")
-	if bag_label != null:
-		bag_label.text = "%d/%d" % [_inventory_used, _inventory_capacity]
-
-	var gear_label := get_node_or_null("MarginContainer/VBoxContainer/BagGearRow/GearGroup/GearLabel")
-	if gear_label != null:
-		gear_label.text = "%d" % _get_equipped_gear_count()
-
-	var floor_group := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup") as Control
-	var floor_label := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/FloorGroup/FloorLabel")
+	var floor_group := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup") as Control
+	var floor_label := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorLabel")
 	var has_floor := not _floor_text.is_empty()
 	if floor_group != null:
 		floor_group.visible = has_floor
 	if floor_label != null:
 		floor_label.text = _floor_text.trim_prefix("Floor ") if has_floor else ""
-
-	var seed_label := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow/SeedLabel")
-	if seed_label != null:
-		seed_label.text = "Seed: %s" % _seed
 
 	var buffs_row := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow") as Control
 	var buffs_label := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow/BuffsLabel")
@@ -630,17 +590,20 @@ func _refresh_ui() -> void:
 		buffs_row.visible = has_buffs
 	if buffs_label != null:
 		buffs_label.visible = has_buffs
-		buffs_label.text = "(%d) %s" % [buffs.size(), ", ".join(buffs)] if has_buffs else ""
+		var translated: Array[String] = []
+		for buff in buffs:
+			translated.append(buff.replace("Damage", "Sát thương").replace("Fire Rate", "Tốc bắn").replace("Speed", "Tốc chạy").replace("Slow", "Chậm").replace("Max HP", "HP tối đa").replace("Multi-Shot", "Thêm tên").replace("Pierce", "Xuyên").replace("Bounce", "Nảy"))
+		buffs_label.text = ", ".join(translated)
 
 	var attack_label := get_node_or_null(
 		"MarginContainer/VBoxContainer/AttackLabel"
 	)
 	if attack_label != null:
 		attack_label.visible = not _attack_status.is_empty()
-		attack_label.text = _attack_status
+		attack_label.text = _attack_status.replace("Attack: Swing", "Vung vũ khí").replace("Attack: Shoot", "Bắn").replace("Attack: Hit", "Trúng")
 
 	var prompt_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/PromptLabel"
+		"PromptLabel"
 	)
 	if prompt_label != null:
 		prompt_label.visible = not _interaction_prompt.is_empty()
@@ -728,7 +691,6 @@ func _enforce_layout_bounds() -> void:
 		natural_width = maxf(natural_width, _measure_label_width(buffs_label) + 21.0 + h_padding)
 	for status_path in [
 		"MarginContainer/VBoxContainer/AttackLabel",
-		"MarginContainer/VBoxContainer/PromptLabel",
 		"MarginContainer/VBoxContainer/LootLabel",
 	]:
 		var status_label := get_node_or_null(status_path) as Label
@@ -751,7 +713,7 @@ func _enforce_layout_bounds() -> void:
 	var inner_width := maxf(target_width - h_padding, 1.0)
 	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if vbox != null:
-		vbox.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		vbox.size_flags_horizontal = Control.SIZE_FILL
 		vbox.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		vbox.size.x = inner_width
 		for child in vbox.get_children():
@@ -759,7 +721,7 @@ func _enforce_layout_bounds() -> void:
 				var label := child as Label
 				if label.autowrap_mode != TextServer.AUTOWRAP_OFF and label.size.x < inner_width:
 					label.size.x = inner_width
-	var floor_seed_row := get_node_or_null("MarginContainer/VBoxContainer/FloorSeedRow") as HBoxContainer
+	var floor_seed_row := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow") as HBoxContainer
 	if floor_seed_row != null:
 		floor_seed_row.size.x = inner_width
 	var buffs_row := get_node_or_null("MarginContainer/VBoxContainer/BuffsRow") as HBoxContainer
@@ -767,8 +729,7 @@ func _enforce_layout_bounds() -> void:
 		buffs_row.size.x = inner_width
 		if buffs_label != null:
 			var target_buffs_w := maxf(inner_width - 21.0, 40.0)
-			if buffs_label.size.x < target_buffs_w:
-				buffs_label.size.x = target_buffs_w
+			buffs_label.size.x = target_buffs_w
 
 	_fit_player_hud_height()
 	if is_inside_tree():

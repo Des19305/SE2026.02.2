@@ -6,10 +6,11 @@ extends RefCounted
 ## room_rng(run_seed), so the same seed always gives the same room types and
 ## adding room types never changes a layout.
 
-enum Type { START, COMBAT, TREASURE, BOSS }
+enum Type { START, COMBAT, TREASURE, BOSS, SHOP }
 
 ## Salt for the room-type RNG stream; distinct from Main.SPAWN_RNG_SALT.
 const ROOM_RNG_SALT := 7_919_000
+const SHOP_RNG_SALT := 9_138_461
 
 
 static func room_rng(run_seed: int) -> RandomNumberGenerator:
@@ -28,14 +29,16 @@ static func type_name(type: int) -> String:
 			return "treasure"
 		Type.BOSS:
 			return "boss"
+		Type.SHOP:
+			return "shop"
 	return "unknown"
 
 
 ## Returns one Type per entry of dungeon["rooms"], in the same order.
 ## Exactly one START (room holding start_cell) and one BOSS (room holding
 ## boss_cell); one TREASURE when at least three rooms exist, preferring dead
-## ends off the start-to-boss path; every other room is COMBAT.
-static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator) -> Array:
+## ends off the start-to-boss path. Optional shops replace one remaining combat room.
+static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator, shop_enabled: bool = false) -> Array:
 	var rooms: Array = dungeon.get("rooms", [])
 	var types: Array = []
 	types.resize(rooms.size())
@@ -65,7 +68,29 @@ static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator) -
 			candidates = off_path
 
 	types[candidates[rng.randi_range(0, candidates.size() - 1)]] = Type.TREASURE
+	if shop_enabled or dungeon.get("shop_rooms", false):
+		_assign_shop(types, neighbors, start_room, boss_room, rng.seed)
 	return types
+
+
+static func _assign_shop(types: Array, neighbors: Variant, start_room: int, boss_room: int, seed_value: int) -> void:
+	var candidates: Array = []
+	for i in types.size():
+		if types[i] == Type.COMBAT:
+			candidates.append(i)
+	if candidates.size() < 3:
+		return
+	if neighbors is Array and neighbors.size() == types.size() and start_room >= 0 and boss_room >= 0:
+		var path := _path_rooms(neighbors, start_room, boss_room)
+		var off_path := candidates.filter(func(i: int) -> bool: return not path.has(i))
+		if not off_path.is_empty():
+			candidates = off_path
+		var dead_ends := candidates.filter(func(i: int) -> bool: return neighbors[i].size() == 1)
+		if not dead_ends.is_empty():
+			candidates = dead_ends
+	var shop_rng := RandomNumberGenerator.new()
+	shop_rng.seed = seed_value + SHOP_RNG_SALT
+	types[candidates[shop_rng.randi_range(0, candidates.size() - 1)]] = Type.SHOP
 
 
 static func _room_at(rooms: Array, cell: Variant) -> int:

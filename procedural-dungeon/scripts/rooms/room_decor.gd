@@ -37,6 +37,10 @@ const STYLE := {
 		"edge": SKULLS + BOMBS, "edge_count": [4, 6],
 		"floor": SKULLS, "floor_count": [5, 7],
 	},
+	RoomTypes.Type.SHOP: {
+		"edge": [Atlas.FLASK_BLUE, Atlas.FLASK_YELLOW], "edge_count": [2, 3],
+		"floor": [], "floor_count": [0, 0],
+	},
 }
 
 

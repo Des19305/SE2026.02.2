@@ -39,32 +39,21 @@ func test_empty_inventory_presentation() -> void:
 
 	check_eq(
 		fixture.inventory_ui.get_node("MarginContainer/VBoxContainer/CapacityLabel").text,
-		"Capacity: 0 / 12",
+		"0 / 12",
 		"rendered capacity label shows empty Inventory"
-	)
-	check(
-		fixture.inventory_ui.get_node("MarginContainer/VBoxContainer/EmptyLabel").visible,
-		"rendered empty-state label is visible"
-	)
-	check_eq(
-		fixture.inventory_ui.get_node(
-			"MarginContainer/VBoxContainer/EmptyLabel"
-		).text,
-		"Inventory is empty",
-		"rendered empty-state label text"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/ScrollContainer/ItemGrid"
 		).get_child_count(),
-		0,
-		"rendered item grid has no item slots"
+		12,
+		"rendered empty grid has all capacity slots"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/DetailsNameLabel"
 		).text,
-		"No item selected",
+		"",
 		"rendered details name shows no selection"
 	)
 	check_eq(
@@ -112,17 +101,22 @@ func test_real_inventory_snapshot_details_and_selection() -> void:
 	var item_grid: GridContainer = fixture.inventory_ui.get_node(
 		"MarginContainer/VBoxContainer/ScrollContainer/ItemGrid"
 	) as GridContainer
-	check_eq(item_grid.get_child_count(), 5, "rendered item grid contains one slot per stack")
+	check_eq(item_grid.get_child_count(), 12, "rendered item grid contains one slot per stack")
 	var potion_button_1: Button = item_grid.get_child(0) as Button
 	var potion_button_2: Button = item_grid.get_child(1) as Button
 	var sword_button_1: Button = item_grid.get_child(2) as Button
 	var sword_button_2: Button = item_grid.get_child(3) as Button
 	var sword_button_3: Button = item_grid.get_child(4) as Button
-	check_eq(potion_button_1.text, "Healing Potion x3", "first rendered potion stack")
-	check_eq(potion_button_2.text, "Healing Potion x2", "second rendered potion stack")
-	check_eq(sword_button_1.text, "Iron Sword x1", "first rendered sword slot")
-	check_eq(sword_button_2.text, "Iron Sword x1", "second rendered sword slot")
-	check_eq(sword_button_3.text, "Iron Sword x1", "third rendered sword slot")
+	check_eq(potion_button_1.get_node("Quantity").text, "3", "first rendered potion stack quantity")
+	check(potion_button_1.text.is_empty() and potion_button_1.get_node("Picture").texture != null and not potion_button_1.tooltip_text.is_empty(), "first rendered potion stack icon and tooltip")
+	check_eq(potion_button_2.get_node("Quantity").text, "2", "second rendered potion stack quantity")
+	check(potion_button_2.text.is_empty() and potion_button_2.get_node("Picture").texture != null and not potion_button_2.tooltip_text.is_empty(), "second rendered potion stack icon and tooltip")
+	check_eq(sword_button_1.get_node("Quantity").text, "1", "first rendered sword slot quantity")
+	check(sword_button_1.text.is_empty() and sword_button_1.get_node("Picture").texture != null and not sword_button_1.tooltip_text.is_empty(), "first rendered sword slot icon and tooltip")
+	check_eq(sword_button_2.get_node("Quantity").text, "1", "second rendered sword slot quantity")
+	check(sword_button_2.text.is_empty() and sword_button_2.get_node("Picture").texture != null and not sword_button_2.tooltip_text.is_empty(), "second rendered sword slot icon and tooltip")
+	check_eq(sword_button_3.get_node("Quantity").text, "1", "third rendered sword slot quantity")
+	check(sword_button_3.text.is_empty() and sword_button_3.get_node("Picture").texture != null and not sword_button_3.tooltip_text.is_empty(), "third rendered sword slot icon and tooltip")
 
 	check(fixture.inventory_ui.select_item("potion"), "select potion")
 	state = fixture.inventory_ui.get_display_state()
@@ -142,21 +136,21 @@ func test_real_inventory_snapshot_details_and_selection() -> void:
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/DetailsNameLabel"
 		).text,
-		"Iron Sword",
+		"Kiếm",
 		"rendered details name updates on selection"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/DetailsDescriptionLabel"
 		).text,
-		"A basic sword.",
+		"Vũ khí",
 		"rendered details description updates on selection"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/DetailsQuantityLabel"
 		).text,
-		"Quantity: 3",
+		"3",
 		"rendered details quantity updates on selection"
 	)
 
@@ -174,14 +168,14 @@ func test_inventory_signals_refresh_ui_and_ui_snapshot_is_not_authoritative() ->
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/DetailsQuantityLabel"
 		).text,
-		"Quantity: 2",
+		"2",
 		"rendered selected quantity refreshes after add"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/CapacityLabel"
 		).text,
-		"Capacity: 1 / 12",
+		"1 / 12",
 		"rendered capacity label refreshes after add"
 	)
 
@@ -198,26 +192,22 @@ func test_inventory_signals_refresh_ui_and_ui_snapshot_is_not_authoritative() ->
 	check_eq(state["empty"], true, "inventory_changed refreshes empty state")
 	check_eq(state["used_slots"], 0, "inventory_changed refreshes capacity usage")
 	check_eq(state["selected_item_id"], "", "empty Inventory clears selection")
-	check(
-		fixture.inventory_ui.get_node(
-			"MarginContainer/VBoxContainer/EmptyLabel"
-		).visible,
-		"rendered empty label becomes visible after remove"
-	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/CapacityLabel"
 		).text,
-		"Capacity: 0 / 12",
+		"0 / 12",
 		"rendered capacity label refreshes after remove"
 	)
 	check_eq(
 		fixture.inventory_ui.get_node(
 			"MarginContainer/VBoxContainer/ScrollContainer/ItemGrid"
 		).get_child_count(),
-		0,
-		"rendered item grid removes stale item buttons"
+		12,
+		"rendered grid restores all empty slots"
 	)
+	for button in fixture.inventory_ui.get_node("MarginContainer/VBoxContainer/ScrollContainer/ItemGrid").get_children():
+		check(button.disabled and button.get_node("Picture").texture == null, "empty slot has no item icon")
 
 
 func test_no_selected_item_actions_are_safe() -> void:

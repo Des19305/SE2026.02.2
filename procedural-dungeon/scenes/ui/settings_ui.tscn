@@ -19,13 +19,17 @@ layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -136.0
+offset_left = -54.0
 offset_top = 144.0
 offset_right = -16.0
-offset_bottom = 174.0
+offset_bottom = 182.0
 grow_horizontal = 0
 focus_mode = 0
-text = "Settings (Esc)"
+text = ""
+expand_icon = true
+icon_alignment = 1
+texture_filter = 1
+tooltip_text = "Cài đặt [Esc] — Điều chỉnh trò chơi"
 
 [node name="SettingsPanel" type="PanelContainer" parent="."]
 visible = false
@@ -34,9 +38,9 @@ anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
 offset_left = -284.0
-offset_top = 180.0
+offset_top = 188.0
 offset_right = -16.0
-offset_bottom = 462.0
+offset_bottom = 470.0
 grow_horizontal = 0
 mouse_filter = 0
 

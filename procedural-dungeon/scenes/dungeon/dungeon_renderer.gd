@@ -25,6 +25,7 @@ const TYPE_TINTS := {
 	RoomTypes.Type.START: Color(0.64, 0.75, 0.55, 0.14),
 	RoomTypes.Type.TREASURE: Color(0.92, 0.78, 0.42, 0.16),
 	RoomTypes.Type.BOSS: Color(0.80, 0.28, 0.34, 0.22),
+	RoomTypes.Type.SHOP: Color(0.30, 0.73, 0.68, 0.19),
 }
 
 var grid: DungeonGrid = null
@@ -376,7 +377,7 @@ func _room_lookup() -> Dictionary:
 func _room_type(room_index: int) -> int:
 	if rooms == null or room_index < 0 or room_index >= rooms.room_types.size():
 		return RoomTypes.Type.COMBAT
-	if view_rect.has_area() and not rooms.has_visited_room(room_index):
+	if (view_rect.has_area() or rooms.room_types[room_index] == RoomTypes.Type.SHOP) and not rooms.has_visited_room(room_index):
 		return RoomTypes.Type.COMBAT
 	return rooms.room_types[room_index]
 
@@ -425,6 +426,8 @@ func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:
 					return Atlas.WALL_BANNER_YELLOW
 				RoomTypes.Type.BOSS:
 					return Atlas.WALL_BANNER_RED
+				RoomTypes.Type.SHOP:
+					return Atlas.WALL_BANNER_GREEN
 	var h := _cell_hash(cell) % 17
 	if h == 0:
 		return Atlas.WALL_HOLE_1
@@ -438,9 +441,10 @@ func _draw_decor() -> void:
 	if tileset == null:
 		return
 	for item in decor:
-		if view_rect.has_area() and rooms != null:
+		if rooms != null:
 			var room_index: int = item.get("room", -1)
-			if room_index != -1 and not rooms.has_visited_room(room_index):
+			if room_index != -1 and not rooms.has_visited_room(room_index) \
+					and (view_rect.has_area() or rooms.room_types[room_index] == RoomTypes.Type.SHOP):
 				continue
 		var sprite: Variant = item.get("sprite")
 		if sprite is Rect2:

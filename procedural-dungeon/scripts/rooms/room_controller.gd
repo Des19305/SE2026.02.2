@@ -294,7 +294,7 @@ func on_player_moved(cell: Vector2i) -> void:
 	if _states[room_index] != State.UNVISITED:
 		return
 	var type: int = room_types[room_index]
-	var peaceful := type == RoomTypes.Type.START or type == RoomTypes.Type.TREASURE
+	var peaceful := type in [RoomTypes.Type.START, RoomTypes.Type.TREASURE, RoomTypes.Type.SHOP]
 	if peaceful or (_living_by_room[room_index] == 0 and not _clear_held.has(room_index)):
 		_states[room_index] = State.CLEARED
 		room_cleared.emit(room_index)

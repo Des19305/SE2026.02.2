@@ -6,6 +6,7 @@ signal hit_target(target: Node, result: Dictionary)
 signal hit_obstacle(cell: Vector2i)
 signal bounced(wall_cell: Vector2i, new_velocity_dir: Vector2)
 signal expired()
+signal detonated(impact_cell: Vector2i)
 
 const GROUP_NAME: StringName = &"projectiles"
 const CORNER_EPSILON_PX: float = 0.001
@@ -27,6 +28,7 @@ var max_range_cells: float = 8.0
 var max_range_px: float = 8.0 * DungeonGrid.CELL_SIZE
 var traveled_px: float = 0.0
 var damage: int = 10
+var explosion_radius_cells := 0.0
 var pierce_count: int = 0
 var bounce_count: int = 0
 ## Set by the shooter after setup (Poison Arrows boon).
@@ -144,7 +146,7 @@ func get_attack_damage() -> int:
 
 
 func get_attack_range() -> int:
-	return 1
+	return ceili(explosion_radius_cells * 2.0) if explosion_radius_cells > 0.0 else 1
 
 
 func get_flight_direction() -> Vector2:
@@ -223,6 +225,10 @@ func advance(delta: float) -> void:
 			var target: Node = _find_target_at_cell(cell)
 			if target != null:
 				_hit_target_ids[target.get_instance_id()] = true
+				if explosion_radius_cells > 0.0:
+					detonated.emit(cell)
+					_despawn()
+					return
 				_resolve_hit(target)
 				if pierce_count > 0:
 					pierce_count -= 1
@@ -232,6 +238,8 @@ func advance(delta: float) -> void:
 
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
+		if explosion_radius_cells > 0.0:
+			detonated.emit(cell)
 		_despawn()
 
 
@@ -264,9 +272,7 @@ func _corner_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vect
 	var boundary_y := _is_combat_boundary_passable(_origin_cell, side_y)
 	if not boundary_x or not boundary_y:
 		# Report the side cell that actually blocked the diagonal step.
-		hit_obstacle.emit(side_x if not boundary_x else side_y)
-		_spawn_impact(next_pos)
-		_despawn()
+		_hit_blocker(side_x if not boundary_x else side_y, next_pos)
 		return {"ok": false}
 	var block_x := _is_static_obstacle(side_x)
 	var block_y := _is_static_obstacle(side_y)
@@ -287,9 +293,7 @@ func _corner_transition(prev_cell: Vector2i, next_cell: Vector2i, next_pos: Vect
 			# A corner reports a single impact. If both sides block, X wins the tie.
 			_commit_bounce(side_x if block_x else side_y)
 			return {"ok": true, "pos": reflected_pos, "bounced": true}
-		hit_obstacle.emit(side_x if block_x else side_y)
-		_spawn_impact(next_pos)
-		_despawn()
+		_hit_blocker(side_x if block_x else side_y, next_pos)
 		return {"ok": false}
 	return _straight_transition(prev_cell, next_cell, next_pos, false)
 
@@ -311,13 +315,22 @@ func _straight_transition(
 				reflected_pos.y = _reflect_coord_in_cell(next_pos.y, prev_cell.y, next_cell.y)
 			_commit_bounce(next_cell)
 			return {"ok": true, "pos": reflected_pos, "bounced": true}
-		position = next_pos
-		cell = next_cell
-		hit_obstacle.emit(next_cell)
-		_spawn_impact(next_pos)
-		_despawn()
+		if explosion_radius_cells <= 0.0:
+			position = next_pos
+			cell = next_cell
+		_hit_blocker(next_cell, next_pos)
 		return {"ok": false}
 	return {"ok": true, "pos": next_pos}
+
+
+func _hit_blocker(hit_cell: Vector2i, impact_position: Vector2) -> void:
+	if explosion_radius_cells > 0.0:
+		# Detonate from the last passable cell, on the near side of the wall.
+		detonated.emit(hit_cell)
+	else:
+		hit_obstacle.emit(hit_cell)
+		_spawn_impact(impact_position)
+	_despawn()
 
 
 func _commit_bounce(wall_cell: Vector2i) -> void:
@@ -484,7 +497,7 @@ func _draw() -> void:
 			draw_circle(Vector2.ZERO, 2.0, glow_color)
 		return
 	if _sprite_sheet != null:
-		var region := Atlas.WEAPON_ARROW
+		var region := Atlas.FLASK_BIG_YELLOW if explosion_radius_cells > 0.0 else Atlas.WEAPON_ARROW
 		var draw_size := region.size * 1.15
 		var rect := Rect2(-draw_size * 0.5, draw_size)
 		draw_set_transform(Vector2.ZERO, _get_sprite_rotation(), Vector2.ONE)

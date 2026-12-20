@@ -46,7 +46,9 @@ func test_seed_and_event_index_repeat_potion_rolls_at_the_configured_rates() -> 
 
 func test_enemy_death_uses_current_cell_and_dummy_does_not_count() -> void:
 	# Seed 47 hits on the first enemy event and misses on the second.
-	_start_main(47)
+	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	config.erase("shop_rooms")
+	_start_main(47, config)
 	var start := main.player.cell
 	var dummy: Node = main.spawn_test_target(start + Vector2i.UP, 10)
 	check(is_instance_valid(dummy), "dummy spawned")
@@ -118,7 +120,7 @@ func test_full_bag_leaves_potion_until_there_is_room() -> void:
 	check_eq(main.player.cell, cell, "walk over the potion")
 	check_eq(bag.get_item_count(POTION_ID), 0, "full inventory cannot accept it")
 	check_eq(_potions(), {cell: 1}, "potion remains on the floor")
-	check_eq(main.hud.get_loot_status(), "Inventory full", "HUD explains the failed pickup")
+	check_eq(main.hud.get_loot_status(), "Túi đầy", "HUD explains the failed pickup")
 	check(bag.remove_item("iron_helm", 1), "free a slot")
 	_step_until_cell(cell + Vector2i.LEFT, Vector2i.LEFT)
 	_step_until_cell(cell, Vector2i.RIGHT)
@@ -146,6 +148,7 @@ func test_crate_drop_pickup_and_hotbar_use_match_on_replay() -> void:
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
 	config.erase("variable_room_shapes")
+	config["shop_rooms"] = false
 	_start_main(CRATE_SEED, config)
 	main.player.take_damage(50, null)
 	check(main.dungeon_grid.is_cell_solid(START_CRATE), "seed 7 has a crate left of spawn")
@@ -164,7 +167,8 @@ func test_crate_drop_pickup_and_hotbar_use_match_on_replay() -> void:
 	check_eq(main.inventory_manager.get_item_count(POTION_ID), 1, "walked into the potion and took it")
 	check(_potions().is_empty(), "collected on the entry tick")
 	check_eq(main.player.get_current_hp(), 50, "pickup does not heal")
-	check_eq(main.hud.get_loot_status(), "Picked up Healing Potion", "HUD names the pickup")
+	check_eq(main.hud.get_loot_status(), "Nhặt Bình máu", "HUD names the pickup")
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "", "legacy config has no automatic assignment")
 	check(main.hotbar_ui.assign_item(0, POTION_ID)["ok"], "registered potion can be assigned to hotbar")
 	check(main.hotbar_ui.use_slot(0)["ok"], "registered potion can be consumed normally")
 	check_eq(main.player.get_current_hp(), 85, "Healing Potion restores 35 HP")
@@ -180,6 +184,7 @@ func test_crate_drop_pickup_and_hotbar_use_match_on_replay() -> void:
 	check_eq(main.inventory_manager.get_item_count(POTION_ID), 0, "no early pickup on replay")
 	main.advance_fixed_tick()
 	check_eq(main.inventory_manager.get_item_count(POTION_ID), 1, "pickup on the same tick on replay")
+	check_eq(main.hotbar_ui.get_slot_item_id(0), "", "legacy replay waits for recorded hotbar_assign")
 	check_eq(main.player.get_current_hp(), 50, "potion not applied before its recorded action")
 	main.advance_fixed_tick()
 	check_eq(main.player.get_current_hp(), 85, "same final HP on replay")

@@ -214,6 +214,7 @@ func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: i
 func test_shapes_are_deterministic_and_preserve_legacy_graphs() -> void:
 	var legacy := RoomGridGenerator.DEFAULT_CONFIG.duplicate()
 	legacy.erase("variable_room_shapes")
+	legacy.erase("shop_rooms")
 	var hashes := {}
 	for seed_value in range(1, 21):
 		var first := RoomGridGenerator.generate_dungeon(seed_value, RoomGridGenerator.DEFAULT_CONFIG)

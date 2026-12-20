@@ -3,8 +3,10 @@ extends Control
 
 signal slot_selected(slot_index: int)
 signal action_done(action: Dictionary)
+signal use_failed(error: String)
 
 const SLOT_COUNT := 4
+const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
 
 var inventory_manager: InventoryManager
 var item_database: ItemDatabase
@@ -40,12 +42,19 @@ func setup(
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
-	for slot_index in range(SLOT_COUNT):
-		var button := get_node_or_null("MarginContainer/VBoxContainer/Slots/Slot%dButton" % [slot_index + 1])
-		if button != null:
-			button.pressed.connect(
-				func() -> void: select_slot(slot_index)
-			)
+	for slot_index in SLOT_COUNT:
+		var button := SlotButton.new()
+		button.name = "Slot%dButton" % (slot_index + 1)
+		button.custom_minimum_size = Vector2(48, 48)
+		button.focus_mode = Control.FOCUS_NONE
+		button.key_label.text = str(slot_index + 1)
+		$Slots.add_child(button)
+		button.pressed.connect(func() -> void:
+			if _inventory_pause_active:
+				select_slot(slot_index)
+			elif not get_tree().paused:
+				use_slot(slot_index)
+		)
 
 	_inventory_pause_active = false
 	_refresh_slots()
@@ -145,6 +154,13 @@ func assign_selected_item(item_id: String) -> Dictionary:
 
 
 func use_slot(slot_index: int, deferred_override: Variant = null) -> Dictionary:
+	var result := _use_slot(slot_index, deferred_override)
+	if not result["ok"]:
+		use_failed.emit(result["error"])
+	return result
+
+
+func _use_slot(slot_index: int, deferred_override: Variant) -> Dictionary:
 	if can_use_checker.is_valid() and not can_use_checker.call():
 		return {"ok": false, "error": "hotbar_blocked", "item_id": "", "consumed": false}
 	if slot_index < 0 or slot_index >= SLOT_COUNT:
@@ -196,6 +212,7 @@ func use_selected_slot() -> Dictionary:
 
 func set_inventory_pause_active(active: bool) -> void:
 	_inventory_pause_active = active
+	_refresh_slots()
 
 
 func reset_slots() -> void:
@@ -306,59 +323,56 @@ func _on_inventory_changed(_items: Array) -> void:
 
 
 func _is_eligible_definition(definition: ItemData) -> bool:
-	if definition == null:
-		return false
-	if definition.item_type != "consumable":
-		return false
-	if definition.effects.size() != 1:
-		return false
+	return definition != null and definition.consumable_effect()["ok"]
 
-	var effect: Variant = definition.effects[0]
-	if not (effect is Dictionary):
-		return false
 
-	var healing_effect: Dictionary = effect
-	if not healing_effect.has("type") or healing_effect["type"] != "heal":
+## Automatic assignments are reconstructed from acquisition, without an action.
+func auto_assign(item_id: String) -> void:
+	if _slot_item_ids.has(item_id) or inventory_manager == null or inventory_manager.get_item_count(item_id) <= 0:
+		return
+	var lookup := item_database.get_item_definition(item_id)
+	if not lookup["ok"] or not _is_eligible_definition(lookup["definition"]):
+		return
+	var slot := _slot_item_ids.find("")
+	if slot >= 0:
+		_slot_item_ids[slot] = item_id
+		_refresh_slots()
+
+
+func is_pointer_over_slot(mouse_position: Vector2) -> bool:
+	if not is_visible_in_tree():
 		return false
-	if healing_effect.keys().size() != 2:
-		return false
-	if not healing_effect.has("value"):
-		return false
-	if typeof(healing_effect["value"]) != TYPE_INT:
-		return false
-	return healing_effect["value"] > 0
+	for slot_index in SLOT_COUNT:
+		var button: Button = get_node_or_null("Slots/Slot%dButton" % [slot_index + 1])
+		if button != null and button.get_global_rect().has_point(mouse_position):
+			return true
+	return false
 
 
 func _refresh_slots() -> void:
-	var selected_label := get_node_or_null(
-		"MarginContainer/VBoxContainer/SelectedSlotLabel"
-	)
-	if selected_label != null:
-		selected_label.text = "Selected Slot: %d" % [_selected_slot_index + 1]
-
-	for slot_index in range(SLOT_COUNT):
-		var button := get_node_or_null(
-			"MarginContainer/VBoxContainer/Slots/Slot%dButton" % [slot_index + 1]
-		)
+	for slot_index in SLOT_COUNT:
+		var button := get_node_or_null("Slots/Slot%dButton" % (slot_index + 1))
 		if button == null:
 			continue
+		var id := _slot_item_ids[slot_index]
+		var definition: ItemData = null
+		var count := -1
+		if not id.is_empty() and item_database != null:
+			definition = item_database.get_item_definition(id).get("definition")
+			count = inventory_manager.get_item_count(id)
+		button.display(id, definition, count, count == 0)
+		button.set_selected(_inventory_pause_active and slot_index == _selected_slot_index)
+		if id.is_empty():
+			button.tooltip_text = "Ô nhanh %d\nChọn vật phẩm trong túi để gán." % (slot_index + 1)
+	_process(0.0)
 
-		var state: Dictionary = get_slot_state(slot_index)
-		var status: String = state["status"]
-		var slot_text := "%d: " % [slot_index + 1]
 
-		match status:
-			"empty":
-				slot_text += "Empty"
-				button.modulate = Color(0.75, 0.75, 0.75)
-			"available":
-				slot_text += state["name"]
-				button.modulate = Color(1.0, 1.0, 1.0)
-			"unavailable":
-				slot_text += "%s (Unavailable)" % state["name"]
-				button.modulate = Color(0.55, 0.55, 0.55)
-
-		if slot_index == _selected_slot_index:
-			slot_text += " [Selected]"
-
-		button.text = slot_text
+func _process(_delta: float) -> void:
+	for slot_index in SLOT_COUNT:
+		var button := get_node_or_null("Slots/Slot%dButton" % (slot_index + 1))
+		if button == null:
+			continue
+		var fraction := 0.0
+		if is_instance_valid(player) and _slot_item_ids[slot_index] == TreasureLoot.SPEED_FLASK_ID:
+			fraction = player.speed_boost_ticks_remaining / 480.0
+		button.set_timer(fraction)

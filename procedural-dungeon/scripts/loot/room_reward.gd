@@ -21,11 +21,19 @@ const POTION_EVENT_STRIDE := 1_000_033
 const ENEMY_POTION_CHANCE := 20
 const CRATE_POTION_CHANCE := 35
 const BOSS_POTION_CHANCE := 100
+const ENEMY_DROP_RNG_SALT := 8_305_271
+const ENEMY_COIN_CHANCE := 60
+const ENEMY_HEART_CHANCE := 8
+const SHOP_ENEMY_POTION_CHANCE := 6
+const SHOP_CRATE_POTION_CHANCE := 15
+const CRATE_FLASK_RNG_SALT := 9_182_437
+const CRATE_FLASK_CHANCE := 6
 
 enum Kind { COIN, HEART, POTION, EQUIPMENT }
 
 ## Coins dropped by every cleared combat room, inclusive.
 const COIN_RANGE := Vector2i(1, 3)
+const BOSS_COINS := 10
 ## Chance in percent (of 100) for one extra healing drop.
 const HEART_CHANCE := 30
 const POTION_CHANCE := 15
@@ -52,6 +60,19 @@ static func rolls_potion(floor_seed: int, event_index: int, chance: int) -> bool
 	return rng.randi_range(0, 99) < chance
 
 
+## The healing roll has precedence. On its miss, use a separate stream with
+## an 85-point range to give each new flask a marginal 6% chance.
+static func roll_crate_flask(floor_seed: int, crate_index: int) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = floor_seed + CRATE_FLASK_RNG_SALT + crate_index * POTION_EVENT_STRIDE
+	var roll := rng.randi_range(0, 99 - SHOP_CRATE_POTION_CHANCE)
+	if roll < CRATE_FLASK_CHANCE:
+		return TreasureLoot.EXPLOSIVE_FLASK_ID
+	if roll < CRATE_FLASK_CHANCE * 2:
+		return TreasureLoot.SPEED_FLASK_ID
+	return ""
+
+
 ## Drops for one cleared room: always coins, sometimes a heart or a potion,
 ## sometimes a helmet or armour piece.
 ## Each drop is {"kind": Kind, "amount": int}; amount is coins, HP healed,
@@ -71,8 +92,27 @@ static func roll_room_reward(rng: RandomNumberGenerator) -> Array:
 
 
 ## Rewards for [param room_index] of a run: same seed and room, same drops.
-static func room_reward(run_seed: int, room_index: int) -> Array:
+static func room_reward(run_seed: int, room_index: int, _shop_rooms: bool = false) -> Array:
 	return roll_room_reward(loot_rng(run_seed, room_index))
+
+
+## Each eligible death has its own stream and independent coin and healing rolls.
+static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Archetype) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = floor_seed + ENEMY_DROP_RNG_SALT + event_index * POTION_EVENT_STRIDE
+	var drops: Array = []
+	var coin_roll := rng.randi_range(0, 99)
+	var heal_roll := rng.randi_range(0, 99)
+	if coin_roll < ENEMY_COIN_CHANCE:
+		var amount := 1
+		if archetype in [Enemy.Archetype.RUSHER, Enemy.Archetype.POISON_SLIME, Enemy.Archetype.EXPLODER]:
+			amount = rng.randi_range(1, 2)
+		drops.append({"kind": Kind.COIN, "amount": amount})
+	if heal_roll < SHOP_ENEMY_POTION_CHANCE:
+		drops.append({"kind": Kind.POTION, "amount": 1})
+	elif heal_roll < SHOP_ENEMY_POTION_CHANCE + ENEMY_HEART_CHANCE:
+		drops.append({"kind": Kind.HEART, "amount": HEART_HEAL})
+	return drops
 
 
 ## Up to [param count] cells of [param rect] for drops, nearest the centre
@@ -112,10 +152,13 @@ static func kind_name(kind: int) -> String:
 	return "unknown"
 
 
-static func sprite_region(kind: int) -> Rect2:
+static func sprite_region(kind: int, item_id: String = "") -> Rect2:
 	match kind:
 		Kind.HEART:
 			return HEART_REGION
 		Kind.POTION:
+			match item_id:
+				TreasureLoot.EXPLOSIVE_FLASK_ID: return Atlas.FLASK_BIG_YELLOW
+				TreasureLoot.SPEED_FLASK_ID: return Atlas.FLASK_BIG_BLUE
 			return POTION_REGION
 	return COIN_REGION

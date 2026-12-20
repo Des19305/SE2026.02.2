@@ -185,7 +185,7 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.player.facing_direction, Vector2i.UP, "facing direction carries over to the next floor")
 	check_eq(main.player.get_aim_direction(), Vector2i.UP, "aim falls back to that direction on the new floor")
 	check_eq(main.player.get_attack_damage(), damage_before, "run boons carry over")
-	check_eq(main.room_reward_manager.coins, 7, "coins carry over")
+	check_eq(main.room_reward_manager.coins, 17, "coins and ten boss coins carry over")
 	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
 	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.5)), "floor 2 boss is tougher")
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
@@ -196,6 +196,7 @@ func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
 	config.erase("variable_room_shapes")
+	config["shop_rooms"] = false
 	await _start_main(1, config)
 	main.set_process(false)
 	_kill_boss()

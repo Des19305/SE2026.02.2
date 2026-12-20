@@ -1,9 +1,9 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://scenes/ui/hotbar_ui.gd" id="1_hotbar_ui"]
-[ext_resource type="Theme" path="res://assets/ui/pixel_ui_theme.tres" id="2_pixel_theme"]
+[ext_resource type="Script" path="res://scenes/ui/hotbar_ui.gd" id="1"]
+[ext_resource type="Theme" path="res://assets/ui/pixel_ui_theme.tres" id="2"]
 
-[node name="HotbarUI" type="Control" unique_id=1010001]
+[node name="HotbarUI" type="Control"]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,72 +11,21 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme = ExtResource("2_pixel_theme")
-script = ExtResource("1_hotbar_ui")
+theme = ExtResource("2")
+texture_filter = 1
+script = ExtResource("1")
 
-[node name="MarginContainer" type="MarginContainer" parent="." unique_id=1010002]
+[node name="Slots" type="HBoxContainer" parent="."]
 layout_mode = 1
-anchors_preset = 12
+anchor_left = 0.5
+anchor_right = 0.5
 anchor_top = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 12.0
-offset_right = -12.0
-offset_bottom = -10.0
+offset_left = -105.0
+offset_right = 105.0
+offset_top = -56.0
+offset_bottom = -8.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
-theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 6
-theme_override_constants/margin_right = 8
-theme_override_constants/margin_bottom = 6
-
-[node name="Background" type="Panel" parent="MarginContainer"]
-layout_mode = 2
-mouse_filter = 2
-theme_type_variation = &"PixelHotbarPanel"
-
-[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=1010003]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_constants/separation = 3
-
-[node name="TitleLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1010004]
-layout_mode = 2
-theme_type_variation = &"PixelSectionLabel"
-text = "Hotbar"
-
-[node name="SelectedSlotLabel" type="Label" parent="MarginContainer/VBoxContainer" unique_id=1010005]
-layout_mode = 2
-theme_type_variation = &"PixelSubtleLabel"
-text = "Selected Slot: 1"
-
-[node name="Slots" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=1010006]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 8
-
-[node name="Slot1Button" type="Button" parent="MarginContainer/VBoxContainer/Slots" unique_id=1010007]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"PixelItemSlotButton"
-text = "1: Empty"
-
-[node name="Slot2Button" type="Button" parent="MarginContainer/VBoxContainer/Slots" unique_id=1010008]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"PixelItemSlotButton"
-text = "2: Empty"
-
-[node name="Slot3Button" type="Button" parent="MarginContainer/VBoxContainer/Slots" unique_id=1010009]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"PixelItemSlotButton"
-text = "3: Empty"
-
-[node name="Slot4Button" type="Button" parent="MarginContainer/VBoxContainer/Slots" unique_id=1010010]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"PixelItemSlotButton"
-text = "4: Empty"
+theme_override_constants/separation = 6

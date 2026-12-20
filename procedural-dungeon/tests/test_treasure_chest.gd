@@ -155,7 +155,7 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	main.player.cell = adj_cell
 	main.player.moved.emit(adj_cell)
 	check(chest.can_interact(main.player.cell), "Adjacent player (Chebyshev <= 1) can interact")
-	check_eq(main.hud.get_interaction_prompt(), "[F] Open Chest", "HUD prompt should show [F] Open Chest")
+	check_eq(main.hud.get_interaction_prompt(), "[F] Mở rương", "HUD prompt should show [F] Open Chest")
 
 	_push_key(main, KEY_F)
 	await _process_frame()
@@ -235,14 +235,14 @@ func test_dual_inventory_chest_ui_open_take_persist_and_close() -> void:
 	check(take_first.get("ok", false), "Choosing the first offer should succeed")
 	check_eq(main.inventory_manager.get_item_count("vital_helm"), 1, "Chosen helm should be in InventoryManager")
 	check(chest.is_empty(), "The other two offers should disappear after a choice")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "You took: Vital Helm", "UI should name the choice")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Đã nhận Mũ sinh lực", "UI should name the choice")
 
 	var bag_box: Node = main.chest_loot_ui.get_node(
 		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
 	)
 	var bag_btn := bag_box.get_child(0) as Button
 	check(bag_btn != null, "Bag item row should be a Button")
-	check(bag_btn.tooltip_text.contains("(testing)"), "Bag item tooltip_text should include (testing)")
+	check(bag_btn.tooltip_text.contains("20 máu tối đa") and bag_btn.get_node("Picture").texture != null, "Bag item tooltip describes its effect and icon is present")
 
 	var take_second: Dictionary = main.chest_loot_ui.take_item_at(0)
 	check(not take_second.get("ok", false), "A second pick from the same chest should fail")
@@ -291,7 +291,7 @@ func test_inventory_full_and_partial_stack_transfer_atomic() -> void:
 	check_eq(equip_attempt.get("added", 0), 0, "Should transfer 0 equipment")
 	check_eq(main.inventory_manager.get_item_count("vital_armor"), 0, "Bag should not receive vital_armor")
 	check_eq(chest.loot_items[0]["item_id"], "vital_armor", "vital_armor should remain in chest")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full!")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Túi đầy!", "UI should show Túi đầy!")
 
 	# Taking 3 potions when bag has 2/3 potions at 12/12 should transfer 1 (completing 3/3) and leave 2 in chest.
 	var potion_attempt: Dictionary = main.chest_loot_ui.take_item_at(1)
@@ -300,7 +300,7 @@ func test_inventory_full_and_partial_stack_transfer_atomic() -> void:
 	check_eq(potion_attempt.get("remainder", 0), 2, "Should leave 2 potions in chest")
 	check_eq(main.inventory_manager.get_item_count("healing_potion"), 3, "Bag potion stack should be 3/3")
 	check_eq(chest.loot_items[1]["amount"], 2, "Chest should safely retain 2 remaining potions")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full! for remainder")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Túi đầy!", "UI should show Túi đầy! for remainder")
 
 	main.chest_loot_ui.close_chest()
 	await _cleanup_main(main)
@@ -419,13 +419,13 @@ func test_take_all_partial_transfer_and_hud_status() -> void:
 	check_eq(chest.loot_items[1]["item_id"], "vital_helm", "Chest should retain vital_helm")
 
 	check(
-		str(main.chest_loot_ui.get_ui_state()["status"]).contains("Inventory Full!"),
-		"ChestLootUI should show Inventory Full! status on partial transfer"
+		str(main.chest_loot_ui.get_ui_state()["status"]).contains("Túi đầy!"),
+		"ChestLootUI should show Túi đầy! status on partial transfer"
 	)
 	var hud_loot: String = main.hud.get_loot_status()
-	check(hud_loot.contains("+1 Vital Armor"), "HUD loot status should list +1 Vital Armor")
-	check(hud_loot.contains("+1 Healing Potion"), "HUD loot status should list +1 Healing Potion")
-	check(not hud_loot.contains("Vital Helm"), "HUD loot status must not list uncollected Vital Helm")
+	check(hud_loot.contains("+1 Giáp sinh lực"), "HUD loot status should list +1 Giáp sinh lực")
+	check(hud_loot.contains("+1 Bình máu"), "HUD loot status should list +1 Bình máu")
+	check(not hud_loot.contains("Mũ sinh lực"), "HUD loot status must not list uncollected Vital Helm")
 	check_eq(main.get_items_collected(), 2, "Partial chest transfer counts only collected items")
 
 	main.chest_loot_ui.close_chest()
@@ -461,12 +461,12 @@ func test_take_all_when_inventory_completely_full_transfers_zero_and_skips_hud()
 	check(not take_all_res.get("ok", false), "take_all when 12/12 full should return ok=false")
 	check(take_all_res.get("taken", []).is_empty(), "Zero items should be transferred")
 	check_eq(chest.loot_items.size(), 2, "All chest items should remain intact")
-	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Inventory Full!", "UI should show Inventory Full!")
+	check_eq(main.chest_loot_ui.get_ui_state()["status"], "Túi đầy!", "UI should show Túi đầy!")
 	var status_lbl := main.chest_loot_ui.get_node(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"
 	) as Label
 	check(status_lbl.visible, "StatusLabel should be visible when take_all fails with 0 transferred")
-	check_eq(status_lbl.text, "Inventory Full!", "StatusLabel text should show Inventory Full!")
+	check_eq(status_lbl.text, "Túi đầy!", "StatusLabel text should show Túi đầy!")
 	check_eq(main.hud.get_loot_status(), "", "HUD loot status must not trigger when 0 items taken")
 	check_eq(main.get_items_collected(), 0, "Rejected chest transfer does not increase items collected")
 

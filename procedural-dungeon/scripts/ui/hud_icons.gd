@@ -3,6 +3,7 @@ extends RefCounted
 ## Deterministic 16x16 pixel-art ImageTexture sprites for the Player HUD.
 ## Built purely in memory so icons render crisply in live play and headless tests.
 
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const ICON_SIZE := 16
 
 const PALETTE := {
@@ -22,6 +23,9 @@ const PALETTE := {
 	"m": Color("#566378"),
 	"D": Color("#252936"),
 	"C": Color("#cfe8f7"),
+	"T": Color("#64d6a3"),
+	"t": Color("#28866a"),
+	"P": Color("#b69af2"),
 }
 
 const GRIDS := {
@@ -205,6 +209,166 @@ const GRIDS := {
 		"......OO........",
 		"................",
 	],
+	"gear": [
+		".....OO..OO.....",
+		".....OSOOSO.....",
+		"..OOOOSSSSOOOO..",
+		"..OSSSSSSSSSSO..",
+		"...OSSOOOOSSO...",
+		"OOOSSODDDOSSSOOO",
+		"OSSSODDDDOSSSSO.",
+		"OSSSODDDDOSSSSO.",
+		"OOOSSODDDOSSSOOO",
+		"...OSSOOOOSSO...",
+		"..OSSSSSSSSSSO..",
+		"..OOOOSSSSOOOO..",
+		".....OSOOSO.....",
+		".....OO..OO.....",
+	],
+	"charm": [
+		"......OOO.......",
+		".....OGYGO......",
+		"....OGYGYGO.....",
+		"...OGYPPYGO.....",
+		"...OGPPPPGO.....",
+		"....OGPPGO......",
+		".....OGGO.......",
+		"......OO........",
+		".....OGGO.......",
+		"....OGGGGO......",
+		".....OGGO.......",
+		"......OO........",
+	],
+	"ring": [
+		"................",
+		".....OOOOOO.....",
+		"...OOGYYYYGOO...",
+		"..OGYGOOOOGYGO..",
+		"..OGGO....OGGO..",
+		".OGGO......OGGO.",
+		".OGGO......OGGO.",
+		".OGGO......OGGO.",
+		"..OGGO....OGGO..",
+		"..OGGGOOOOGGGO..",
+		"...OOGGGGGGOO...",
+		".....OOOOOO.....",
+	],
+	"sharp": [
+		"..........OOO...",
+		".........OSSO...",
+		"........OSSO....",
+		".......OSSO.....",
+		"......OSSO......",
+		".....OSSO.......",
+		"....OSSO........",
+		"...OSSO.........",
+		"..OSSO..........",
+		".OBBO...........",
+		"OBBO............",
+		"OBO.............",
+		"OO..............",
+	],
+	"pierce": [
+		"...........OO...",
+		"..........OSO...",
+		".........OSSO...",
+		"........OSS.....",
+		"...OOOOOSSO.....",
+		"...ORROSSO......",
+		"...OROSSOOO.....",
+		"...OOSSOORO.....",
+		"....OSSOORO.....",
+		"...OSSOOOOO.....",
+		"..OSSO..........",
+		".OBBO...........",
+		"OOO.............",
+	],
+	"triple": [
+		"..........OOO...",
+		".........OSSO...",
+		".......OSSO.....",
+		".....OSSO.......",
+		"...OSSO.........",
+		"..OOO...........",
+		"............OOO.",
+		"...OBSSSSSSSSSO.",
+		"..OOO.......OOO.",
+		"...OSSO.........",
+		".....OSSO.......",
+		".......OSSO.....",
+		".........OSSO...",
+		"..........OOO...",
+	],
+	"ricochet": [
+		".........OOOOOO.",
+		".........OMMMMM.",
+		"........OSSOOOM.",
+		".......OSSO..OM.",
+		"......OSSO...OM.",
+		".....OSSO....OM.",
+		"....OSSO.....OM.",
+		"...OSSO......OM.",
+		"..OOO........OM.",
+		"...OSS.......OM.",
+		"....OSS......OM.",
+		".....OSS.....OM.",
+		"......OOO....OM.",
+	],
+	"poison_arrow": [
+		"..........OOO...",
+		".........OTTO...",
+		"........OTTO....",
+		".......OTTO.....",
+		"......OTTO......",
+		".....OTTO.......",
+		"....OTTO........",
+		"...OTTO.........",
+		"..OTTO.....OO...",
+		"..OBO.....OTTO..",
+		".OBO.....OTTTTO.",
+		"OOO......OTTTTO.",
+		"..........OttO..",
+		"...........OO...",
+	],
+	"revive": [
+		"......OOOO......",
+		".....ORRRRO.....",
+		"....ORWWRRO.....",
+		"....ORWWRRO.....",
+		".OOOORRRRROOOO..",
+		".ORRRRRRRRRRRO..",
+		".ORRRRRRRRRRRO..",
+		".OOOORRRRROOOO..",
+		"....ORRRRRO.....",
+		"....ORRRRRO.....",
+		".....OOOO.......",
+	],
+	"swift": [
+		"..........OOO...",
+		".........OGYO...",
+		"......O.OGYO....",
+		".....OGOGYO.....",
+		"....OGYGYOO.....",
+		"...OGYYGGO......",
+		"..OGYYGO........",
+		".OGYYGO.........",
+		".OOOGYO.........",
+		"...OGYO.........",
+		"..OGYO..........",
+		".OGYO...........",
+		"OOO.............",
+	],
+	"potion_pack": [
+		"...OO.....OO....",
+		"...OBO....OBO...",
+		"...OOO....OOO...",
+		"..ORRRO..ORRRO..",
+		".ORWRRROORWRRRO.",
+		".ORRRRROORRRRRO.",
+		".ORRRRROORRRRRO.",
+		".ORRRrrOORRRrrO.",
+		"..OOOOO..OOOOO..",
+	],
 }
 
 static var _cache: Dictionary = {}
@@ -226,3 +390,94 @@ static func get_icon(icon_name: String) -> ImageTexture:
 	var tex := ImageTexture.create_from_image(img)
 	_cache[icon_name] = tex
 	return tex
+
+# Display metadata is shared by all item surfaces.
+const ITEMS := {
+	"healing_potion": ["Bình máu", "+35 HP", "Hồi 35 máu khi uống."],
+	"explosive_flask": ["Bình nổ", "30 sát thương", "Ném xa 6 ô, gây 30 sát thương trong bán kính 1,5 ô. Cần đóng túi để ném."],
+	"speed_flask": ["Bình tốc", "+40% tốc độ · 8 giây", "Tăng 40% tốc độ di chuyển trong 8 giây."],
+	"vital_charm": ["Bùa sinh lực", "+15 HP tối đa", "Trang sức tăng 15 máu tối đa."],
+	"vital_helm": ["Mũ sinh lực", "+20 HP tối đa", "Mũ tăng 20 máu tối đa."],
+	"vital_armor": ["Giáp sinh lực", "+30 HP tối đa", "Giáp tăng 30 máu tối đa."],
+	"leather_cap": ["Mũ da", "+10 HP tối đa", "Mũ tăng 10 máu tối đa."],
+	"leather_vest": ["Áo da", "+15 HP tối đa", "Áo tăng 15 máu tối đa."],
+	"iron_helm": ["Mũ sắt", "+20 HP tối đa", "Mũ tăng 20 máu tối đa."],
+	"chain_mail": ["Giáp xích", "+30 HP tối đa", "Giáp tăng 30 máu tối đa."],
+	"potion_pack": ["Cặp bình máu", "2 × 35 HP", "Nhận 2 bình máu, mỗi bình hồi 35 máu."],
+	"sharp_arrows": ["Tên sắc", "+5 sát thương", "Tăng 5 sát thương trong lượt chơi."],
+	"swift_hands": ["Tay nhanh", "-25% hồi đòn", "Giảm 25% thời gian giữa các đòn đánh."],
+	"coin_pouch": ["Túi xu", "+25 xu", "Nhận ngay 25 xu."],
+	"second_wind": ["Hồi sức", "Hồi đầy HP", "Hồi đầy máu ngay lập tức."],
+	"piercing_arrows": ["Tên xuyên", "+1 lần xuyên", "Mỗi tên xuyên thêm một kẻ địch."],
+	"triple_shot": ["Bắn ba", "+2 mũi tên", "Bắn thêm hai mũi tên chếch sang hai bên."],
+	"ricochet_arrows": ["Tên nảy", "+1 lần nảy", "Mỗi tên nảy thêm một lần khi chạm tường."],
+	"poison_arrows": ["Tên độc", "3 ST / 0,5 giây", "Gây độc mỗi 0,5 giây, tối đa 3 lần. Bắn trúng làm mới độc."],
+	"victors_respite": ["Sức sống", "+10 HP / phòng", "Hồi 10 máu sau khi dọn phòng chiến đấu."],
+	"bow": ["Cung", "Vũ khí hai tay", "Cung sử dụng cả hai ô vũ khí."],
+	"sword": ["Kiếm", "Vũ khí", "Vũ khí cận chiến."],
+}
+const REGIONS := {
+	"healing_potion": Atlas.FLASK_BIG_RED,
+	"explosive_flask": Atlas.FLASK_BIG_YELLOW,
+	"speed_flask": Atlas.FLASK_BIG_BLUE,
+	"bow": Atlas.WEAPON_BOW,
+	"sword": Atlas.WEAPON_REGULAR_SWORD,
+	"weapon": Atlas.WEAPON_REGULAR_SWORD,
+}
+const SYMBOLS := {
+	"vital_charm": "charm", "vital_helm": "helm", "vital_armor": "armor",
+	"leather_cap": "helm", "leather_vest": "armor", "iron_helm": "helm", "chain_mail": "armor",
+	"potion_pack": "potion_pack", "sharp_arrows": "sharp", "swift_hands": "swift",
+	"coin_pouch": "coin", "second_wind": "heart", "piercing_arrows": "pierce",
+	"triple_shot": "triple", "ricochet_arrows": "ricochet", "poison_arrows": "poison_arrow",
+	"victors_respite": "revive", "helmet": "helm", "boots": "speed", "accessory": "ring",
+}
+const GEAR_TINTS := {
+	"leather_cap": Color("#d6a16b"), "leather_vest": Color("#d6a16b"),
+	"vital_helm": Color("#a6e3b6"), "vital_armor": Color("#a6e3b6"),
+}
+const SLOT_NAMES := {"weapon": "Vũ khí", "helmet": "Mũ", "armor": "Giáp", "boots": "Giày", "accessory": "Trang sức"}
+
+
+static func item_icon(id: String, definition: ItemData = null) -> Texture2D:
+	if REGIONS.has(id):
+		if not _cache.has(id):
+			var tex := AtlasTexture.new()
+			tex.atlas = Atlas.get_texture()
+			tex.region = REGIONS[id]
+			_cache[id] = tex
+		return _cache[id]
+	if SYMBOLS.has(id):
+		var symbol: String = SYMBOLS[id]
+		if GEAR_TINTS.has(id):
+			if not _cache.has(id):
+				# Copy first: the headless renderer returns the shared image itself.
+				var image: Image = get_icon(symbol).get_image().duplicate()
+				for y in image.get_height():
+					for x in image.get_width():
+						image.set_pixel(x, y, image.get_pixel(x, y) * GEAR_TINTS[id])
+				_cache[id] = ImageTexture.create_from_image(image)
+			return _cache[id]
+		return get_icon(symbol)
+	if definition != null:
+		if definition.icon != null:
+			return definition.icon
+		if definition.item_type == "equipment" and not definition.allowed_slot_types.is_empty():
+			return item_icon(definition.allowed_slot_types[0])
+		if definition.item_type == "consumable":
+			return item_icon("healing_potion")
+	var existing := get_icon(id)
+	return existing if existing != null else get_icon("bag")
+
+
+static func item_info(id: String, definition: ItemData = null) -> Array:
+	if ITEMS.has(id):
+		return ITEMS[id]
+	if definition != null:
+		return [definition.name, definition.description, definition.description]
+	return [SLOT_NAMES.get(id, id.capitalize()), "Ô trang bị", "Đặt trang bị phù hợp vào ô này."]
+
+
+static func tooltip(id: String, definition: ItemData = null) -> String:
+	var info := item_info(id, definition)
+	return "%s\n%s" % [info[0], info[2]]
