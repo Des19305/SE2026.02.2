@@ -16,6 +16,7 @@ signal rewards_dropped(room_index: int, drops: Array)
 ## kind is RoomReward.Kind; amount is coins, HP healed or item count.
 signal pickup_collected(kind: int, amount: int)
 signal potion_pickup_blocked()
+signal potion_collected(item_id: String)
 signal coins_changed(coins: int)
 ## A helmet or armour piece went into the Inventory.
 signal equipment_collected(item_id: String)
@@ -28,7 +29,13 @@ var inventory_manager: InventoryManager = null
 var is_cell_visible: Callable
 
 var _run_seed := 0
+var _shop_rooms := false
+var _spending_coins := false
 var _potion_event_index := 0
+var _enemy_event_index := 0
+var _crate_event_index := 0
+var _coin_rooms: Array[int] = []
+var _coin_flights: Array[Node2D] = []
 var _potion_bob_phase := 0.0
 var _room_controller: Object = null
 var _grid: DungeonGrid = null
@@ -67,7 +74,7 @@ class DropVisual:
 				owner_manager.call("_draw_equipment_on", self, center, item_id)
 			return
 		var texture := Atlas.get_texture()
-		var region := RoomReward.sprite_region(kind)
+		var region := RoomReward.sprite_region(kind, item_id)
 		var size := region.size * 2.0
 		var top_left := center - size * 0.5
 		if kind == RoomReward.Kind.POTION:
@@ -86,9 +93,17 @@ func _ready() -> void:
 
 ## Starts a new run. Call after Main builds the run's RoomController.
 ## [param keep_coins]: next floor of the same run (coins carry over).
-func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false) -> void:
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false) -> void:
 	_run_seed = run_seed
+	_shop_rooms = shop_rooms
 	_potion_event_index = 0
+	_enemy_event_index = 0
+	_crate_event_index = 0
+	_coin_rooms.clear()
+	for flight in _coin_flights:
+		if is_instance_valid(flight):
+			flight.free()
+	_coin_flights.clear()
 	_potion_bob_phase = 0.0
 	_disconnect_room_controller()
 	_room_controller = room_controller
@@ -138,6 +153,96 @@ func add_coins(amount: int) -> void:
 	coins_changed.emit(coins)
 
 
+## An optional synchronous grant must succeed before payment. Guard against
+## reentrant spends from inventory or health signals during that grant.
+func spend_coins(amount: int, grant: Callable = Callable()) -> bool:
+	if _spending_coins or amount <= 0 or coins < amount:
+		return false
+	_spending_coins = true
+	if grant.is_valid() and not bool(grant.call()):
+		_spending_coins = false
+		return false
+	coins -= amount
+	coins_changed.emit(coins)
+	_spending_coins = false
+	return true
+
+
+func drop_boss_coins(cell: Vector2i, last_floor: bool) -> void:
+	if not _shop_rooms:
+		return
+	if not last_floor:
+		drop_loot(cell, {"kind": RoomReward.Kind.COIN, "amount": RoomReward.BOSS_COINS})
+	_queue_coin_room(_room_controller.room_at(cell))
+
+
+func drop_enemy_loot(cell: Vector2i, archetype: Enemy.Archetype, eligible: bool) -> void:
+	if not _shop_rooms:
+		try_drop_potion(cell, RoomReward.ENEMY_POTION_CHANCE)
+	elif eligible:
+		var drops := RoomReward.enemy_reward(_run_seed, _enemy_event_index, archetype)
+		_enemy_event_index += 1
+		for drop in drops:
+			drop_loot(cell, drop)
+
+
+func try_drop_crate_potion(cell: Vector2i) -> void:
+	var chance := RoomReward.SHOP_CRATE_POTION_CHANCE if _shop_rooms else RoomReward.CRATE_POTION_CHANCE
+	var healing_dropped := try_drop_potion(cell, chance)
+	if not _shop_rooms:
+		return
+	var crate_index := _crate_event_index
+	_crate_event_index += 1
+	if not healing_dropped:
+		var item_id := RoomReward.roll_crate_flask(_run_seed, crate_index)
+		if not item_id.is_empty():
+			drop_loot(cell, {"kind": RoomReward.Kind.POTION, "amount": 1, "item_id": item_id})
+
+
+func _queue_coin_room(room_index: int) -> void:
+	if room_index >= 0 and not _coin_rooms.has(room_index):
+		_coin_rooms.append(room_index)
+
+
+## Resolve after gameplay in the tick, so lethal damage takes precedence.
+func collect_cleared_room_coins() -> void:
+	if _coin_rooms.is_empty():
+		return
+	var rooms := _coin_rooms.duplicate()
+	_coin_rooms.clear()
+	if not is_instance_valid(_player) or not _player.is_alive():
+		return
+	var amount := 0
+	for cell in _drops.keys():
+		if _drops[cell]["kind"] != RoomReward.Kind.COIN or not rooms.has(_room_controller.room_at(cell)):
+			continue
+		amount += int(_drops[cell]["amount"])
+		_drops.erase(cell)
+		_fly_coin(cell)
+	if amount > 0:
+		add_coins(amount)
+		pickup_collected.emit(RoomReward.Kind.COIN, amount)
+		_sync_drop_nodes()
+
+
+## The flight is purely visual; it cannot grant coins or affect replay.
+func _fly_coin(cell: Vector2i) -> void:
+	var node: Node2D = _drop_nodes.get(cell)
+	if not is_instance_valid(node):
+		return
+	_drop_nodes.erase(cell)
+	_coin_flights.append(node)
+	var origin := node.position
+	var tween := node.create_tween()
+	tween.tween_method(func(progress: float) -> void:
+		node.position = origin.lerp(_player.position, progress)
+	, 0.0, 1.0, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(func() -> void:
+		_coin_flights.erase(node)
+		node.queue_free()
+	)
+
+
 ## Copy of the drops on the floor: cell -> {"kind", "amount"}.
 func get_drops() -> Dictionary:
 	return _drops.duplicate(true)
@@ -152,9 +257,11 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 	if _room_controller == null or controller_id != _room_controller.get_instance_id() or not _fought_rooms.has(room_index):
 		return
 	_fought_rooms.erase(room_index)
+	if _shop_rooms:
+		_queue_coin_room(room_index)
 	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
-	var drops: Array = RoomReward.room_reward(_run_seed, room_index)
+	var drops: Array = RoomReward.room_reward(_run_seed, room_index, _shop_rooms)
 	var cells := RoomReward.drop_cells(
 		_room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
 	var placed: Array = []
@@ -169,11 +276,13 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 
 
 ## Each eligible death or crate break consumes one event index, even on a miss.
-func try_drop_potion(cell: Vector2i, chance: int) -> void:
+func try_drop_potion(cell: Vector2i, chance: int) -> bool:
 	var event_index := _potion_event_index
 	_potion_event_index += 1
-	if RoomReward.rolls_potion(_run_seed, event_index, chance):
-		drop_loot(cell, {"kind": RoomReward.Kind.POTION, "amount": 1})
+	if not RoomReward.rolls_potion(_run_seed, event_index, chance):
+		return false
+	drop_loot(cell, {"kind": RoomReward.Kind.POTION, "amount": 1})
+	return true
 
 
 ## Puts a drop on the event cell, or the nearest clear cell when blocked.
@@ -183,7 +292,7 @@ func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
 		return
 	if not _grid.is_walkable(cell) or _drops.has(cell):
 		var bounds := Rect2i(0, 0, _grid.width, _grid.height)
-		if _room_controller != null and "has_variable_shapes" in _room_controller and _room_controller.has_variable_shapes:
+		if _room_controller != null and (_shop_rooms or ("has_variable_shapes" in _room_controller and _room_controller.has_variable_shapes)):
 			var room_index: int = _room_controller.room_at(cell)
 			if room_index >= 0:
 				bounds = _room_controller.get_room_rect(room_index)
@@ -218,9 +327,11 @@ func _on_player_moved(cell: Vector2i) -> void:
 			return
 		equipment_collected.emit(item_id)
 	elif kind == RoomReward.Kind.POTION:
-		if inventory_manager == null or not inventory_manager.add_item(TreasureLoot.HEALING_POTION_ID, amount):
+		var item_id: String = drop.get("item_id", TreasureLoot.HEALING_POTION_ID)
+		if inventory_manager == null or not inventory_manager.add_item(item_id, amount):
 			potion_pickup_blocked.emit()
 			return
+		potion_collected.emit(item_id)
 	else:
 		# Healing stays on the floor while HP is full, so it is not wasted.
 		if _player.get_current_hp() >= _player.get_max_hp():

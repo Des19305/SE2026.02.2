@@ -19,6 +19,8 @@ static func validate(run_seed: int, config: Dictionary) -> String:
 	var seed_error := validate_seed(run_seed)
 	if seed_error != "":
 		return seed_error
+	if config.has("shop_rooms") and typeof(config["shop_rooms"]) != TYPE_BOOL:
+		return "Config key shop_rooms must be a boolean"
 	if config.has("floors") and (typeof(config["floors"]) != TYPE_INT
 			or config["floors"] < 1 or config["floors"] > MAX_FLOORS):
 		return "Config key floors must be an integer from 1 to %d" % MAX_FLOORS

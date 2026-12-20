@@ -25,7 +25,7 @@ const CHEST_ACTION_TYPES := ["take", "offer", "take_all"]
 const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## Increment when gameplay rules change the outcome for the same inputs
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
-## Variable room shapes opt in via the saved config, so older runs keep
+## Variable room shapes and shops opt in via the saved config, so older runs keep
 ## the original spawn, obstacle and reward rules with this version.
 const GAMEPLAY_VERSION := 11
 ## Config key "floors": how many floors a run has (boss of each floor opens
@@ -300,6 +300,10 @@ static func _is_valid_action(action: Variant, tick_count: int) -> bool:
 	var has_equipment_slot: bool = slot is String and not slot.is_empty()
 	var has_hotbar_slot: bool = _is_whole_number(slot) and slot >= 0 and slot < HotbarUI.SLOT_COUNT
 	match type:
+		"buy":
+			var shop: Variant = action.get("shop")
+			var index: Variant = action.get("index")
+			return _is_whole_number(shop) and shop >= 0 and _is_whole_number(index) and index >= 0 and index < 4
 		"take", "offer", "take_all":
 			var chest: Variant = action.get("chest")
 			var index: Variant = action.get("index")

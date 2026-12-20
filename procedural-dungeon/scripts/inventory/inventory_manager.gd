@@ -167,7 +167,7 @@ func use_item(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
 		return _finish_item_use(item_id, result)
 
 	var player: Player = user
-	if player.get_current_hp() >= player.get_max_hp():
+	if validation["effect"]["type"] == "heal" and player.get_current_hp() >= player.get_max_hp():
 		result["error"] = "hp_full"
 		return _finish_item_use(item_id, result)
 
@@ -185,8 +185,8 @@ func use_item(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
 	commit_transfer_batch({item_id: 1}, {})
 	var count_after_consumption: int = get_item_count(item_id)
 
-	var healing_effect: Dictionary = validation["effect"]
-	var heal_result: Dictionary = player.heal(healing_effect["value"])
+	var effect: Dictionary = validation["effect"]
+	var effect_result: Dictionary = _apply_consumable_effect(player, effect)
 
 	if _deferred_generation != use_generation:
 		_end_inventory_publication_scope("failure")
@@ -195,7 +195,7 @@ func use_item(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
 		result["consumed"] = true
 		return result.duplicate(true)
 
-	if heal_result.get("ok", false):
+	if effect_result.get("ok", false):
 		result["ok"] = true
 		result["consumed"] = true
 		_record_consumable_action(item_id, hotbar_slot, false)
@@ -216,8 +216,8 @@ func use_item(item_id: String, user: Node, hotbar_slot: int = -1) -> Dictionary:
 		result["consumed"] = true
 		return result.duplicate(true)
 
-	var healing_error := str(heal_result.get("error", "effect_failed"))
-	result["error"] = "hp_full" if healing_error == "hp_full" or player.get_current_hp() >= player.get_max_hp() else "effect_failed"
+	var effect_error := str(effect_result.get("error", "effect_failed"))
+	result["error"] = "hp_full" if effect["type"] == "heal" and (effect_error == "hp_full" or player.get_current_hp() >= player.get_max_hp()) else "effect_failed"
 
 	var current_count: int = get_item_count(item_id)
 	var nested_delta: int = current_count - count_after_consumption
@@ -268,7 +268,9 @@ func queue_consumable_use(item_id: String, user: Node, hotbar_slot: int = -1) ->
 		)
 
 	var player: Player = user
-	if player.get_current_hp() >= player.get_max_hp():
+	if validation["effect"]["type"] == "explosion":
+		return _deferred_rejected_result(item_id, "close_inventory")
+	if validation["effect"]["type"] == "heal" and player.get_current_hp() >= player.get_max_hp():
 		return _deferred_rejected_result(item_id, "hp_full")
 
 	var preflight: Dictionary = preflight_transfer_batch(
@@ -353,22 +355,22 @@ func flush_deferred_effects(user: Node) -> Dictionary:
 			result = _failed_deferred_result(entry, "invalid_user")
 		else:
 			var player: Player = user
-			if player.get_current_hp() >= player.get_max_hp():
+			var effect: Dictionary = entry["effect"]
+			if effect["type"] == "heal" and player.get_current_hp() >= player.get_max_hp():
 				result = _failed_deferred_result(entry, "hp_full")
 			else:
-				var effect: Dictionary = entry["effect"]
-				var heal_result: Dictionary = player.heal(effect["value"])
+				var effect_result: Dictionary = _apply_consumable_effect(player, effect)
 
 				if _deferred_generation != flush_generation:
 					break
 
-				if heal_result.get("ok", false):
+				if effect_result.get("ok", false):
 					result = _applied_deferred_result(entry)
 				else:
-					var heal_error := str(heal_result.get("error", "effect_failed"))
+					var effect_error := str(effect_result.get("error", "effect_failed"))
 					result = _failed_deferred_result(
 						entry,
-						"effect_failed" if heal_error != "hp_full" else "hp_full"
+						"effect_failed" if effect_error != "hp_full" else "hp_full"
 					)
 
 		if not _remove_deferred_head(
@@ -488,36 +490,18 @@ func _validate_consumable_request(item_id: String, user: Node) -> Dictionary:
 		return {"ok": false, "error": "item_not_owned", "effect": {}}
 
 	var definition: ItemData = lookup["definition"]
-	if definition.item_type != "consumable" or definition.effects.size() != 1:
-		return {"ok": false, "error": "item_not_usable", "effect": {}}
+	return definition.consumable_effect()
 
-	var effect: Variant = definition.effects[0]
-	if not (effect is Dictionary):
-		return {"ok": false, "error": "item_not_usable", "effect": {}}
 
-	var healing_effect: Dictionary = effect
-	if not healing_effect.has("type") or healing_effect["type"] != "heal":
-		return {"ok": false, "error": "item_not_usable", "effect": {}}
-
-	for key in healing_effect:
-		if key != "type" and key != "value":
-			return {"ok": false, "error": "item_not_usable", "effect": {}}
-
-	if not healing_effect.has("value"):
-		return {"ok": false, "error": "effect_failed", "effect": {}}
-
-	var healing_value: Variant = healing_effect["value"]
-	if typeof(healing_value) != TYPE_INT or healing_value <= 0:
-		return {"ok": false, "error": "effect_failed", "effect": {}}
-
-	return {
-		"ok": true,
-		"error": "",
-		"effect": {
-			"type": "heal",
-			"value": healing_value,
-		},
-	}
+func _apply_consumable_effect(player: Player, effect: Dictionary) -> Dictionary:
+	match effect["type"]:
+		"heal":
+			return player.heal(effect["value"])
+		"speed_boost":
+			return player.apply_speed_boost(effect["multiplier"], effect["duration_ticks"])
+		"explosion":
+			return player.queue_explosive_flask(effect)
+	return {"ok": false, "error": "effect_failed"}
 
 
 func _deferred_rejected_result(item_id: String, error: String) -> Dictionary:

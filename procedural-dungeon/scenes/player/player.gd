@@ -125,6 +125,9 @@ var _crosshair_node: Node2D = null
 var _last_crosshair_local_pos: Vector2 = Vector2.ZERO
 var _last_crosshair_visible: bool = false
 var _movement_slow_sources: Dictionary = {}
+var _speed_boost_multiplier := 1.0
+var speed_boost_ticks_remaining := 0
+var _pending_flasks: Array[Dictionary] = []
 var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
 var _projectile_boundary_checker: Callable = Callable()
@@ -197,10 +200,62 @@ func clear_all_movement_slows() -> void:
 
 
 func get_movement_speed_multiplier() -> float:
+	return _get_slow_multiplier() * _speed_boost_multiplier
+
+
+func _get_slow_multiplier() -> float:
 	var speed_multiplier: float = 1.0
 	for value in _movement_slow_sources.values():
 		speed_multiplier = minf(speed_multiplier, float(value))
 	return speed_multiplier
+
+
+func apply_speed_boost(multiplier: float, duration_ticks: int) -> Dictionary:
+	if not is_alive():
+		return {"ok": false, "error": "effect_failed"}
+	_speed_boost_multiplier = multiplier
+	speed_boost_ticks_remaining = duration_ticks
+	movement_speed_changed.emit(get_movement_speed_multiplier())
+	_request_redraw()
+	return {"ok": true, "error": ""}
+
+
+func step_speed_boost_tick() -> void:
+	if speed_boost_ticks_remaining <= 0:
+		return
+	speed_boost_ticks_remaining -= 1
+	if speed_boost_ticks_remaining == 0:
+		_speed_boost_multiplier = 1.0
+		movement_speed_changed.emit(get_movement_speed_multiplier())
+		_request_redraw()
+
+
+func _clear_flask_effects() -> void:
+	_speed_boost_multiplier = 1.0
+	speed_boost_ticks_remaining = 0
+	_pending_flasks.clear()
+
+
+func queue_explosive_flask(effect: Dictionary) -> Dictionary:
+	if not is_alive() or grid == null or get_parent() == null:
+		return {"ok": false, "error": "effect_failed"}
+	_pending_flasks.append(effect.duplicate(true))
+	return {"ok": true, "error": ""}
+
+
+func _throw_pending_flasks(aim: Vector2) -> void:
+	for effect in _pending_flasks:
+		var shot := ProjectileScript.new()
+		var result := shot.setup(self, aim, grid, _combat_manager, effect["damage"],
+			effect["range_cells"], _attack_target_provider, is_cell_passable, _projectile_boundary_checker)
+		if not result["ok"]:
+			shot.free()
+			continue
+		shot.explosion_radius_cells = effect["radius_cells"]
+		shot.set_fixed_tick_managed(true)
+		get_parent().add_child(shot)
+		projectile_fired.emit(shot, snap_vector_to_8dir(aim))
+	_pending_flasks.clear()
 
 
 func get_attack_damage() -> int:
@@ -390,6 +445,18 @@ func get_run_boons() -> Dictionary:
 		"attack_damage": _attack_damage_bonus,
 		"attack_interval": _attack_interval_multiplier,
 	}
+
+
+## Shop purchases refuse effects that would leave their run-long stat unchanged.
+func can_gain_run_boon(stat: String, value: float) -> bool:
+	match stat:
+		"attack_interval":
+			return _attack_interval_multiplier > 0.4
+		"poison":
+			return not _boon_poison_arrows
+		"room_clear_heal":
+			return _boon_room_clear_heal < int(value)
+	return true
 
 
 ## Adds a run-long boon: supports attack damage, attack speed/interval/CDR,
@@ -1265,6 +1332,7 @@ func validate_max_hp_effects(effects_by_source: Dictionary) -> Dictionary:
 
 
 func reset_hp(defer_signals: bool = false) -> Dictionary:
+	_clear_flask_effects()
 	end_combat()
 	_movement_slow_sources.clear()
 	var previous_current_hp := _current_hp
@@ -1377,6 +1445,7 @@ func _get_new_current_hp_contribution(
 
 ## Places the player on grid.start_cell. Returns {"ok": bool, "error": String}.
 func setup(new_grid: DungeonGrid) -> Dictionary:
+	_clear_flask_effects()
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
 	if not new_grid.is_walkable(new_grid.start_cell):
@@ -1632,7 +1701,7 @@ func _process(delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_update_visual_sprite()
-	if get_movement_speed_multiplier() < 1.0:
+	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
 		queue_redraw()
 	if _fixed_tick_managed:
 		return
@@ -1820,6 +1889,12 @@ func step_tick(
 			_aim_vector = quantized
 			resolved_vec = quantized
 	_last_tick_aim_vector = resolved_vec
+	if not _pending_flasks.is_empty():
+		# Mouse aim must come from the sampled tick input, including after movement.
+		var flask_aim := resolved_vec
+		if aim_input == null and normalized_aim == Vector2i.ZERO and not auto_target_enabled:
+			flask_aim = Vector2(facing_direction)
+		_throw_pending_flasks(quantize_aim_vector(flask_aim))
 
 	var current_target_cell := get_lock_on_reticle_cell()
 	_last_locked_target_cell = current_target_cell
@@ -1848,6 +1923,7 @@ func step_tick(
 		if _dash_active_ticks_remaining > 0:
 			_dash_active_ticks_remaining -= 1
 
+	step_speed_boost_tick()
 	return {
 		"ok": true,
 		"error": "",
@@ -2009,7 +2085,14 @@ func _draw() -> void:
 		else:
 			var side := DungeonGrid.CELL_SIZE * 0.6
 			draw_rect(Rect2(Vector2.ONE * (-side * 0.5), Vector2.ONE * side), BODY_COLOR)
-	if get_movement_speed_multiplier() < 1.0:
+	if speed_boost_ticks_remaining > 0:
+		var trail_origin := _visual_world_position - position
+		var trail_dir := Vector2(facing_direction).normalized()
+		for i in 3:
+			var offset := trail_origin - trail_dir * (8.0 + i * 5.0)
+			draw_line(offset, offset - trail_dir * 7.0, Color(0.35, 0.85, 1.0, 0.8 - i * 0.2), 2.0)
+		draw_arc(trail_origin + Vector2(0, 5), 12.0, 0.0, TAU, 24, Color(0.35, 0.85, 1.0, 0.7), 1.5, true)
+	if _get_slow_multiplier() < 1.0:
 		var phase := _anim_time * 2.8
 		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
 		draw_arc(Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)

@@ -106,7 +106,7 @@ func _read(file_name: String) -> Dictionary:
 	if actions is Array:
 		for action in actions:
 			if action is Dictionary:
-				_restore_integers(action, ["tick", "chest", "index", "slot", "amount"])
+				_restore_integers(action, ["tick", "chest", "shop", "index", "slot", "amount"])
 	return record
 
 
