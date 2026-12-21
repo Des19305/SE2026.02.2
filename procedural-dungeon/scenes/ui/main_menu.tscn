@@ -146,7 +146,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.03, 0.02, 0.03, 0.82)
+color = Color(0.03, 0.02, 0.03, 0.28)
 
 [node name="SeedPanel" type="PanelContainer" parent="SeedEntryOverlay"]
 layout_mode = 1
@@ -238,7 +238,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.03, 0.02, 0.03, 0.82)
+color = Color(0.03, 0.02, 0.03, 0.28)
 
 [node name="ConfirmPanel" type="PanelContainer" parent="ConfirmNewGameOverlay"]
 layout_mode = 1
@@ -301,7 +301,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.03, 0.02, 0.03, 0.86)
+color = Color(0.03, 0.02, 0.03, 0.28)
 
 [node name="LoadingPanel" type="PanelContainer" parent="ContinueLoadingOverlay"]
 layout_mode = 1

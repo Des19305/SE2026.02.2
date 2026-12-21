@@ -108,9 +108,3 @@ func _draw() -> void:
 		if a > 0.02:
 			draw_circle(Vector2(ex, ey), r * 1.9, Color(0.96, 0.42, 0.12, a * 0.22))
 			draw_circle(Vector2(ex, ey), r, Color(1.0, 0.82, 0.42, a * 0.85))
-
-	# 5. Gentle central readability scrim so menu text stays crisp over the corridor
-	var scrim_w := minf(w * 0.46, 540.0)
-	var scrim_h := minf(h * 0.78, 560.0)
-	var scrim_rect := Rect2((w - scrim_w) * 0.5, (h - scrim_h) * 0.5, scrim_w, scrim_h)
-	draw_rect(scrim_rect, Color(0.02, 0.015, 0.025, 0.22))

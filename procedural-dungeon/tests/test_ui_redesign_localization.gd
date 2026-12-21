@@ -178,3 +178,40 @@ func test_pause_to_settings_language_switch_preserves_pause_and_hides_hud_settin
 
 	main.queue_free()
 	await tree.process_frame
+
+
+func test_shared_ui_theme_enforces_50_percent_panel_transparency_with_opaque_borders_and_text() -> void:
+	var theme := PixelUITheme.load_shared_theme()
+	check(theme != null, "Shared PixelUITheme must load")
+
+	for variation in [
+		&"PanelContainer",
+		&"PixelDialogPanel",
+		&"PixelModalBackdrop",
+		&"PixelBagPanel",
+		&"PixelChestPanel",
+	]:
+		var style := theme.get_stylebox("panel", variation) as StyleBoxFlat
+		check(style != null, "%s must have a StyleBoxFlat" % str(variation))
+		if style != null:
+			check(is_equal_approx(style.bg_color.a, 0.50),
+				"%s background opacity must be 50%% (got %.2f)" % [str(variation), style.bg_color.a])
+			check(is_equal_approx(style.border_color.a, 1.0),
+				"%s border opacity must remain 100%% (got %.2f)" % [str(variation), style.border_color.a])
+
+	for hud_var in [&"PixelHudPanel", &"PixelHotbarPanel", &"PixelBannerPanel"]:
+		var hud_style := theme.get_stylebox("panel", hud_var) as StyleBoxFlat
+		check(hud_style != null, "%s must have a StyleBoxFlat" % str(hud_var))
+		if hud_style != null:
+			check(hud_style.bg_color.a >= 0.25 and hud_style.bg_color.a <= 0.35,
+				"%s HUD opacity must be 25-35%% (got %.2f)" % [str(hud_var), hud_style.bg_color.a])
+			check(is_equal_approx(hud_style.border_color.a, 1.0),
+				"%s HUD border opacity must remain 100%%" % str(hud_var))
+
+	var btn_normal := theme.get_stylebox("normal", "Button") as StyleBoxFlat
+	check(btn_normal != null and btn_normal.bg_color.a >= 0.65 and btn_normal.bg_color.a <= 0.80,
+		"Button normal background opacity must be 65-80%%")
+	check(is_equal_approx(theme.get_color("font_color", "Label").a, 1.0),
+		"Label text must remain 100%% opaque")
+	check(is_equal_approx(theme.get_color("font_color", "Button").a, 1.0),
+		"Button text must remain 100%% opaque")
