@@ -393,7 +393,7 @@ func test_floor_tutorial_icons_are_drawn_on_floor_one_start_room_only() -> void:
 	if is_instance_valid(tutorial):
 		check(tutorial.get_parent() == main.dungeon_renderer, "tutorial is drawn in the world, on the floor")
 		var icons: PackedStringArray = tutorial.get_icons()
-		for id in ["move", "shoot", "dash"]:
+		for id in ["move", "attack", "dash"]:
 			check(id in icons, "tutorial shows the %s icon: %s" % [id, icons])
 		var start_room: int = main.room_controller.room_at(main.player.cell)
 		for entry in tutorial.placed:
