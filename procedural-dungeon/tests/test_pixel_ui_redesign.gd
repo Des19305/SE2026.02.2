@@ -103,7 +103,7 @@ func test_shared_classic_fantasy_theme_and_pixel_button_states() -> void:
 
 	# Verify the visible Vietnamese labels and icon-only hotbar.
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel") as Label).text, "Menu chính", "Main Menu subtitle is Vietnamese")
-	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/StartButton") as Button).text, "Bắt đầu", "Main Menu Start button is Vietnamese")
+	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton") as Button).text, "Chơi mới", "Main Menu Start button is Vietnamese")
 	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
 	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Tạm dừng", "Pause Menu title is Vietnamese")
 	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Settings", "Settings title is English")

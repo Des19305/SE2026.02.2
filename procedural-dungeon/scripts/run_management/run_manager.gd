@@ -15,6 +15,7 @@ const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
 const RunConfigValidator := preload("res://scripts/run_management/run_config_validator.gd")
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
+const ActiveCheckpointRepository := preload("res://scripts/run_management/active_checkpoint_repository.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const RECORD_RETENTION_DAYS := 70
@@ -81,6 +82,8 @@ func start_new_run(run_seed: int, config: Dictionary, discard_current: bool = fa
 	replay_source_record = _replay_source_override
 	if not keep_last_run and last_run.get("status", "") != "completed":
 		last_run = record
+	if discard_current and _replay_source_override.is_empty():
+		_checkpoint_repository().clear_checkpoint()
 	run_started.emit(run_seed, generated["dungeon"])
 	return {"ok": true, "error": "", "seed": run_seed, "dungeon": generated["dungeon"]}
 
@@ -594,6 +597,7 @@ func end_run(won: bool, reason: String) -> Dictionary:
 		return {"ok": false, "error": save_error}
 	current_run = {}
 	last_run = finished
+	_checkpoint_repository().clear_checkpoint()
 	run_ended.emit(won, reason)
 	return {"ok": true, "error": ""}
 
@@ -691,8 +695,115 @@ func _generation_version(run_config: Dictionary) -> int:
 	return GENERATION_VERSION
 
 
+## Saves an active floor-start checkpoint for Continue.
+## Trims inputs and actions strictly to tick < checkpoint_tick (Decision 3).
+## Write failures preserve the previous valid checkpoint and do not interrupt play.
+func save_floor_checkpoint(checkpoint_tick: int, summary: Dictionary) -> Dictionary:
+	if current_run.get("status", "") != "in_progress" or not replay_source_record.is_empty():
+		return {"ok": false, "error": "No live run in progress", "checkpoint": {}}
+	var safe_tick := maxi(0, checkpoint_tick)
+	var trimmed_inputs: Array = []
+	var source_inputs: Array = current_run.get("inputs_by_tick", [])
+	var input_limit := mini(source_inputs.size(), safe_tick)
+	for i in range(input_limit):
+		trimmed_inputs.append(source_inputs[i].duplicate(true))
+	var trimmed_actions: Array = []
+	for action in current_run.get("actions", []):
+		if action is Dictionary and int(action.get("tick", -1)) >= 0 and int(action.get("tick", -1)) < safe_tick:
+			trimmed_actions.append(action.duplicate(true))
+
+	var checkpoint_summary := {
+		"floor": int(summary.get("floor", current_floor)),
+		"hp": int(summary.get("hp", 0)),
+		"coins": int(summary.get("coins", 0)),
+		"seed": int(summary.get("seed", current_run["seed"])),
+	}
+	var checkpoint := {
+		"schema_version": ActiveCheckpointRepository.SCHEMA_VERSION,
+		"run_id": str(current_run["run_id"]),
+		"seed": int(current_run["seed"]),
+		"config": current_run["config"].duplicate(true),
+		"input_version": int(current_run.get("input_version", SUPPORTED_INPUT_VERSION)),
+		"generation_version": int(current_run.get("generation_version", _generation_version(current_run["config"]))),
+		"gameplay_version": int(current_run.get("gameplay_version", GAMEPLAY_VERSION)),
+		"tick_rate": int(current_run.get("tick_rate", 60)),
+		"checkpoint_tick": safe_tick,
+		"floor": int(current_floor),
+		"summary": checkpoint_summary,
+		"inputs_by_tick": trimmed_inputs,
+		"actions": trimmed_actions,
+		"saved_at": int(clock.call()),
+	}
+	var save_error := _checkpoint_repository().save_checkpoint(checkpoint)
+	if save_error != "":
+		return {"ok": false, "error": save_error, "checkpoint": {}}
+	return {"ok": true, "error": "", "checkpoint": checkpoint}
+
+
+## Public Continue query API (Decision 2).
+## Returns {"available": bool, "summary": Dictionary, "reason": String}.
+func get_continue_info() -> Dictionary:
+	var repo := _checkpoint_repository()
+	var checkpoint := repo.load_checkpoint(GAMEPLAY_VERSION, -1)
+	if checkpoint.is_empty():
+		return {"available": false, "summary": {}, "reason": "No valid unfinished run."}
+	var expected_gen := _generation_version(checkpoint.get("config", {}))
+	var check := ActiveCheckpointRepository.validate_checkpoint(checkpoint, GAMEPLAY_VERSION, expected_gen)
+	if not bool(check["ok"]):
+		return {"available": false, "summary": {}, "reason": str(check["error"])}
+	return {
+		"available": true,
+		"summary": (checkpoint["summary"] as Dictionary).duplicate(true),
+		"reason": "",
+	}
+
+
+## Public Continue execution API (Decision 2).
+## Starts a replay run using the trimmed active checkpoint without overwriting
+## last_run.json. Returns {"ok": true, "completed": false, "checkpoint": ...}
+## on start, or {"ok": false, "error": String} on failure.
+func begin_continue() -> Dictionary:
+	var repo := _checkpoint_repository()
+	var checkpoint := repo.load_checkpoint(GAMEPLAY_VERSION, -1)
+	if checkpoint.is_empty():
+		return {"ok": false, "error": "No valid unfinished run."}
+	var expected_gen := _generation_version(checkpoint.get("config", {}))
+	var check := ActiveCheckpointRepository.validate_checkpoint(checkpoint, GAMEPLAY_VERSION, expected_gen)
+	if not bool(check["ok"]):
+		return {"ok": false, "error": str(check["error"])}
+
+	var replay_record := {
+		"run_id": str(checkpoint["run_id"]),
+		"seed": int(checkpoint["seed"]),
+		"config": (checkpoint["config"] as Dictionary).duplicate(true),
+		"input_version": int(checkpoint.get("input_version", SUPPORTED_INPUT_VERSION)),
+		"generation_version": int(checkpoint["generation_version"]),
+		"gameplay_version": int(checkpoint["gameplay_version"]),
+		"tick_rate": int(checkpoint["tick_rate"]),
+		"tick_count": int(checkpoint["checkpoint_tick"]),
+		"inputs_by_tick": (checkpoint["inputs_by_tick"] as Array).duplicate(true),
+		"actions": (checkpoint["actions"] as Array).duplicate(true),
+		"floor": 1,
+	}
+	_replay_source_override = replay_record
+	var start_result := start_new_run(int(checkpoint["seed"]), checkpoint["config"], true)
+	_replay_source_override = {}
+	if not bool(start_result.get("ok", false)):
+		return {"ok": false, "error": str(start_result.get("error", "Unable to restore unfinished run."))}
+	return {"ok": true, "completed": false, "checkpoint": checkpoint}
+
+
+## Clears the active floor-start checkpoint file(s).
+func clear_active_checkpoint() -> String:
+	return _checkpoint_repository().clear_checkpoint()
+
+
 func _repository() -> RunRecordRepository:
 	return RunRecordRepository.new(records_dir)
+
+
+func _checkpoint_repository() -> ActiveCheckpointRepository:
+	return ActiveCheckpointRepository.new(records_dir)
 
 
 func _rejected(run_seed: int, error: String) -> Dictionary:
