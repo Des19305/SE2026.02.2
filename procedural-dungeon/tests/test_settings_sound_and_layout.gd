@@ -51,24 +51,14 @@ func test_standalone_sound_hud_removed_and_minimap_repositioned_above_settings()
 
 	var player_hud_rect: Rect2 = main.hud.get_player_hud_rect()
 	var minimap_rect: Rect2 = main.minimap.get_global_rect()
-	var settings_btn := main.settings_ui.get_node("SettingsButton") as Button
-	var settings_btn_rect: Rect2 = settings_btn.get_global_rect()
-	var settings_panel := main.settings_ui.get_node("SettingsPanel") as Control
+	var settings_btn := main.settings_ui.get_node_or_null("SettingsButton") as Button
 
 	check_eq(minimap_rect.position.y, HUD.PLAYER_HUD_MARGIN_TOP,
 		"Minimap top margin must align with top-left Player HUD top margin")
 	check(not minimap_rect.intersects(player_hud_rect),
 		"Minimap must not overlap top-left Player HUD")
-	check(not minimap_rect.intersects(settings_btn_rect),
-		"Minimap must not overlap SettingsButton")
-	check(settings_btn_rect.position.y > minimap_rect.end.y,
-		"SettingsButton must sit underneath Minimap")
-	check(settings_btn_rect.position.y - minimap_rect.end.y <= 12.0,
-		"SettingsButton must stay tightly anchored under Minimap with no awkward gap")
-	check_eq(settings_btn_rect.end.x, minimap_rect.end.x,
-		"SettingsButton right edge must align cleanly with Minimap right edge")
-	check(settings_panel.offset_top > settings_btn_rect.end.y,
-		"SettingsPanel must open cleanly below SettingsButton")
+	check(settings_btn == null or not settings_btn.visible,
+		"SettingsButton must not be visible in the in-game HUD")
 
 	main.queue_free()
 	await tree.process_frame
@@ -124,10 +114,11 @@ func test_settings_ui_volume_slider_mute_persistence_and_keyboard_shortcuts_sync
 	check_eq(main.settings_ui.get_display_state()["volume_percent"], 35,
 		"Display state must report updated volume_percent")
 
-	# MuteButton toggles mute -> SoundManager muted + label shows Muted.
+	# MuteButton toggles mute -> SoundManager muted + label shows localized Muted text.
 	mute_btn.pressed.emit()
 	check(main.sound_manager.muted, "Clicking MuteButton must mute SoundManager")
-	check_eq(value_label.text, "Muted", "VolumeValueLabel must display Muted when muted")
+	check(value_label.text == "Tắt tiếng" or value_label.text == "Muted",
+		"VolumeValueLabel must display muted label when muted")
 
 	# Verify persistence into a fresh SettingsUI + SoundManager + Player instance.
 	var reloaded_ui := SettingsUIScene.instantiate() as SettingsUIScript

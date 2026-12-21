@@ -82,7 +82,7 @@ func test_settings_ui_aim_assist_defaults_to_light_and_cycles_independently_of_a
 	check(assist_btn != null, "AimAssistButton must exist in SettingsUI")
 	if assist_btn != null:
 		check_eq(assist_btn.focus_mode, Control.FOCUS_NONE, "AimAssistButton must not steal gameplay focus")
-		check_eq(assist_btn.text, "Aim Assist: Light", "AimAssistButton must show Light by default")
+		check_eq(assist_btn.text, "Hỗ trợ ngắm: Nhẹ", "AimAssistButton must show Light by default")
 
 	main.settings_ui.settings_path = cfg_path
 	var observed_modes: Array[String] = []
@@ -94,7 +94,7 @@ func test_settings_ui_aim_assist_defaults_to_light_and_cycles_independently_of_a
 		"First press cycles Light -> Strong")
 	check_eq(main.player.get_aim_assist_mode(), PlayerScript.AIM_ASSIST_STRONG,
 		"Player Aim Assist updates to Strong")
-	check_eq(assist_btn.text, "Aim Assist: Strong", "Label updates to Strong")
+	check_eq(assist_btn.text, "Hỗ trợ ngắm: Mạnh", "Label updates to Strong")
 	check(not main.settings_ui.is_auto_aim_enabled(), "Aim Assist must stay independent of Auto-Aim")
 
 	# Persistence check into a fresh SettingsUI + Player.
@@ -112,7 +112,7 @@ func test_settings_ui_aim_assist_defaults_to_light_and_cycles_independently_of_a
 	assist_btn.pressed.emit()
 	check_eq(main.settings_ui.get_aim_assist_mode(), SettingsUIScript.AIM_ASSIST_OFF,
 		"Second press cycles Strong -> Off")
-	check_eq(assist_btn.text, "Aim Assist: Off", "Label updates to Off")
+	check_eq(assist_btn.text, "Hỗ trợ ngắm: Tắt", "Label updates to Off")
 
 	# Toggling Auto-Aim ON/OFF must not overwrite Aim Assist mode.
 	main.settings_ui.set_auto_aim_enabled(true, true)

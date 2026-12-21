@@ -4,6 +4,7 @@ extends RefCounted
 ## Built purely in memory so icons render crisply in live play and headless tests.
 
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 const ICON_SIZE := 16
 
 const PALETTE := {
@@ -436,7 +437,32 @@ const GEAR_TINTS := {
 	"leather_cap": Color("#d6a16b"), "leather_vest": Color("#d6a16b"),
 	"vital_helm": Color("#a6e3b6"), "vital_armor": Color("#a6e3b6"),
 }
+const ITEMS_EN := {
+	"healing_potion": ["Healing Potion", "+35 HP", "Restores 35 HP when consumed."],
+	"explosive_flask": ["Explosive Flask", "30 damage", "Throw up to 6 tiles, dealing 30 damage in a 1.5-tile radius. Close inventory to throw."],
+	"speed_flask": ["Speed Flask", "+40% speed · 8s", "Increases movement speed by 40% for 8 seconds."],
+	"vital_charm": ["Vital Charm", "+15 Max HP", "Accessory that increases Max HP by 15."],
+	"vital_helm": ["Vital Helm", "+20 Max HP", "Helmet that increases Max HP by 20."],
+	"vital_armor": ["Vital Armor", "+30 Max HP", "Armor that increases Max HP by 30."],
+	"leather_cap": ["Leather Cap", "+10 Max HP", "Helmet that increases Max HP by 10."],
+	"leather_vest": ["Leather Vest", "+15 Max HP", "Armor that increases Max HP by 15."],
+	"iron_helm": ["Iron Helm", "+20 Max HP", "Helmet that increases Max HP by 20."],
+	"chain_mail": ["Chain Mail", "+30 Max HP", "Armor that increases Max HP by 30."],
+	"potion_pack": ["Potion Pack", "2 × 35 HP", "Grants 2 healing potions, each restoring 35 HP."],
+	"sharp_arrows": ["Sharp Arrows", "+5 damage", "Increases attack damage by 5 for this run."],
+	"swift_hands": ["Swift Hands", "-25% cooldown", "Reduces time between attacks by 25%."],
+	"coin_pouch": ["Coin Pouch", "+25 coins", "Immediately grants 25 coins."],
+	"second_wind": ["Second Wind", "Full HP", "Immediately restores HP to full."],
+	"piercing_arrows": ["Piercing Arrows", "+1 pierce", "Arrows pierce through one additional enemy."],
+	"triple_shot": ["Triple Shot", "+2 arrows", "Fires two additional angled arrows."],
+	"ricochet_arrows": ["Ricochet Arrows", "+1 bounce", "Arrows bounce once more off walls."],
+	"poison_arrows": ["Poison Arrows", "3 DMG / 0.5s", "Deals poison damage every 0.5s, up to 3 ticks. Hits refresh poison."],
+	"victors_respite": ["Victor's Respite", "+10 HP / room", "Restores 10 HP after clearing a combat room."],
+	"bow": ["Bow", "Two-handed", "Bow occupies both weapon slots."],
+	"sword": ["Sword", "Weapon", "Melee weapon."],
+}
 const SLOT_NAMES := {"weapon": "Vũ khí", "helmet": "Mũ", "armor": "Giáp", "boots": "Giày", "accessory": "Trang sức"}
+const SLOT_NAMES_EN := {"weapon": "Weapon", "helmet": "Helmet", "armor": "Armor", "boots": "Boots", "accessory": "Accessory"}
 
 
 static func item_icon(id: String, definition: ItemData = null) -> Texture2D:
@@ -471,11 +497,16 @@ static func item_icon(id: String, definition: ItemData = null) -> Texture2D:
 
 
 static func item_info(id: String, definition: ItemData = null) -> Array:
-	if ITEMS.has(id):
-		return ITEMS[id]
+	var is_en := L10nScript.get_locale() == L10nScript.LOCALE_EN
+	var table := ITEMS_EN if is_en else ITEMS
+	if table.has(id):
+		return table[id]
 	if definition != null:
 		return [definition.name, definition.description, definition.description]
-	return [SLOT_NAMES.get(id, id.capitalize()), "Ô trang bị", "Đặt trang bị phù hợp vào ô này."]
+	var slot_table := SLOT_NAMES_EN if is_en else SLOT_NAMES
+	if is_en:
+		return [slot_table.get(id, id.capitalize()), "Equipment slot", "Place matching equipment in this slot."]
+	return [slot_table.get(id, id.capitalize()), "Ô trang bị", "Đặt trang bị phù hợp vào ô này."]
 
 
 static func tooltip(id: String, definition: ItemData = null) -> String:

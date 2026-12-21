@@ -18,6 +18,7 @@ func after_each() -> void:
 func _spawn_menu() -> MainMenu:
 	var tree := Engine.get_main_loop() as SceneTree
 	var menu := MainMenuScene.instantiate() as MainMenu
+	menu.auto_refresh_continue_state = false
 	tree.root.add_child(menu)
 	await tree.process_frame
 	return menu
@@ -47,12 +48,14 @@ func _cleanup_main(main: Main) -> void:
 		await (Engine.get_main_loop() as SceneTree).process_frame
 
 
-func test_default_uses_random_seed_when_manual_disabled() -> void:
+func test_default_uses_random_seed_when_input_empty() -> void:
 	var menu := await _spawn_menu()
-	check(not menu.is_manual_seed_enabled(), "manual seed should be disabled by default")
-	check(not menu.seed_input.visible, "seed input should be hidden when manual seed is disabled")
-	check(menu.validate_and_queue_seed(), "random seed should be accepted when manual seed is disabled")
-	check_eq(menu.error_label.text, "", "error label should be empty")
+	check(not menu.is_seed_entry_open(), "seed entry overlay should be closed by default")
+	menu.open_seed_entry()
+	check(menu.is_seed_entry_open(), "seed entry overlay should open on New Game")
+	menu.seed_input.text = ""
+	check(menu.validate_and_queue_seed(), "random seed should be accepted when seed input is empty")
+	check_eq(menu.seed_error_label.text, "", "error label should be empty")
 	check(Main.has_queued_start_seed(), "random seed should be queued")
 
 	var main := await _spawn_main()
@@ -63,27 +66,26 @@ func test_default_uses_random_seed_when_manual_disabled() -> void:
 	await _cleanup_main(main)
 
 
-func test_manual_seed_text_ignored_when_toggle_disabled() -> void:
+func test_whitespace_seed_uses_random_seed() -> void:
 	var menu := await _spawn_menu()
 	var started_seeds: Array[int] = []
 	menu.new_game_handler = func(s: int) -> Dictionary:
 		started_seeds.append(s)
 		return {"ok": true}
 
-	# Even with invalid text in the hidden input, disabled toggle uses random seed.
-	menu.seed_input.text = "not_a_seed"
 	menu._on_start_pressed()
+	menu.seed_input.text = "   "
+	menu._on_seed_start_pressed()
 	check_eq(started_seeds.size(), 1, "handler should be called once")
-	check_eq(started_seeds[0], Main.RANDOM_SEED, "random seed should be passed when toggle is off")
-	check_eq(menu.error_label.text, "", "no validation error when manual seed is disabled")
+	check_eq(started_seeds[0], Main.RANDOM_SEED, "random seed should be passed when input is whitespace-only")
+	check_eq(menu.seed_error_label.text, "", "no validation error when seed input is blank")
 	check(not Main.has_queued_start_seed(), "Main queued seed should not be mutated when handler is set")
 	await _cleanup_menu(menu)
 
 
 func test_valid_manual_seed_bounds_and_1000() -> void:
 	var menu := await _spawn_menu()
-	menu.manual_seed_toggle.button_pressed = true
-	menu._on_manual_seed_toggled(true)
+	menu.open_seed_entry()
 
 	menu.seed_input.text = "0"
 	check(menu.validate_and_queue_seed(), "seed 0 should be accepted")
@@ -95,7 +97,7 @@ func test_valid_manual_seed_bounds_and_1000() -> void:
 
 	menu.seed_input.text = "1000"
 	check(menu.validate_and_queue_seed(), "seed 1000 should be accepted")
-	check_eq(menu.error_label.text, "", "valid seed should clear the error")
+	check_eq(menu.seed_error_label.text, "", "valid seed should clear the error")
 	check(Main.has_queued_start_seed(), "valid seed should be queued")
 
 	var main := await _spawn_main()
@@ -111,10 +113,9 @@ func test_valid_seed_passed_to_handler_exactly_once() -> void:
 		started_seeds.append(s)
 		return {"ok": true}
 
-	menu.manual_seed_toggle.button_pressed = true
-	menu._on_manual_seed_toggled(true)
-	menu.seed_input.text = "12345"
 	menu._on_start_pressed()
+	menu.seed_input.text = "12345"
+	menu._on_seed_start_pressed()
 
 	check_eq(started_seeds.size(), 1, "handler should be called exactly once")
 	check_eq(started_seeds[0], 12345, "handler should receive validated seed verbatim")
@@ -124,30 +125,24 @@ func test_valid_seed_passed_to_handler_exactly_once() -> void:
 
 func test_invalid_manual_seed_values_are_rejected() -> void:
 	var menu := await _spawn_menu()
-	menu.manual_seed_toggle.button_pressed = true
-	menu._on_manual_seed_toggled(true)
-
-	menu.seed_input.text = ""
-	check(not menu.validate_and_queue_seed(), "empty manual seed should be rejected")
-	check_eq(menu.error_label.text, MainMenu.ERR_INVALID_SEED_EMPTY, "empty manual seed should show error")
-	check(not Main.has_queued_start_seed(), "empty manual seed should not queue a run")
+	menu.open_seed_entry()
 
 	menu.seed_input.text = "-5"
 	check(not menu.validate_and_queue_seed(), "negative seed should be rejected")
-	check_eq(menu.error_label.text, SeedUtils.ERR_NOT_DIGITS, "negative seed should show SeedUtils error")
+	check(not menu.seed_error_label.text.is_empty(), "negative seed should show localized error")
 	check(not Main.has_queued_start_seed(), "negative seed should not queue a run")
 
 	menu.seed_input.text = "12.5"
 	check(not menu.validate_and_queue_seed(), "decimal seed should be rejected")
-	check_eq(menu.error_label.text, SeedUtils.ERR_NOT_DIGITS, "decimal seed should show SeedUtils error")
+	check(not menu.seed_error_label.text.is_empty(), "decimal seed should show localized error")
 
 	menu.seed_input.text = "alphabetic"
 	check(not menu.validate_and_queue_seed(), "alphabetic seed should be rejected")
-	check_eq(menu.error_label.text, SeedUtils.ERR_NOT_DIGITS, "alphabetic seed should show SeedUtils error")
+	check(not menu.seed_error_label.text.is_empty(), "alphabetic seed should show localized error")
 
 	menu.seed_input.text = "2147483648"
 	check(not menu.validate_and_queue_seed(), "seed above max should be rejected")
-	check_eq(menu.error_label.text, SeedUtils.ERR_TOO_LARGE, "too-large seed should show SeedUtils error")
+	check(not menu.seed_error_label.text.is_empty(), "too-large seed should show localized error")
 	check(not Main.has_queued_start_seed(), "too-large seed should not queue a run")
 	await _cleanup_menu(menu)
 
@@ -159,14 +154,16 @@ func test_new_game_confirmation_and_state_clearing() -> void:
 		started_seeds.append(s)
 		return {"ok": true}
 
-	# No unfinished run: starts immediately without confirmation dialog.
+	# No unfinished run: starts immediately from Seed Entry without confirmation dialog.
 	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	check(not menu.confirm_new_game_overlay.visible, "no confirmation when there is no unfinished run")
 	check_eq(started_seeds.size(), 1, "new game should start immediately when no unfinished run")
 
 	# Unfinished run exists: shows confirmation dialog without invoking handler.
 	menu.set_unfinished_run_state(true, {"floor": 2, "hp": 80, "coins": 35, "seed": 1000})
 	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	check(menu.confirm_new_game_overlay.visible, "confirmation should appear when unfinished run exists")
 	check_eq(started_seeds.size(), 1, "opening dialog must not invoke new game handler")
 
@@ -177,7 +174,7 @@ func test_new_game_confirmation_and_state_clearing() -> void:
 	check_eq(started_seeds.size(), 1, "cancel must not invoke new game handler")
 
 	# Confirm invokes handler exactly once and clears stale Continue state on success.
-	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
 	check(not menu.confirm_new_game_overlay.visible, "confirm should close confirmation dialog")
 	check_eq(started_seeds.size(), 2, "confirm should invoke new game handler exactly once")
@@ -195,6 +192,7 @@ func test_new_game_failure_and_malformed_return_preserve_state() -> void:
 	menu.new_game_handler = func(_s: int) -> Dictionary:
 		return {"ok": false, "error": "Không thể ghi checkpoint."}
 	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
 	check_eq(menu.error_label.text, "Không thể ghi checkpoint.", "dict failure should show backend error")
 	check(menu.has_valid_unfinished_run(), "failed new game must preserve unfinished run state")
@@ -203,17 +201,17 @@ func test_new_game_failure_and_malformed_return_preserve_state() -> void:
 	# Bool failure.
 	menu.new_game_handler = func(_s: int) -> bool:
 		return false
-	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
-	check_eq(menu.error_label.text, MainMenu.ERR_NEW_GAME_FAILED, "bool false should show generic failure")
+	check(not menu.error_label.text.is_empty(), "bool false should show generic failure")
 	check(menu.has_valid_unfinished_run(), "bool failure must preserve unfinished run state")
 
 	# Malformed/null return must NOT silently look successful.
 	menu.new_game_handler = func(_s: int) -> Variant:
 		return null
-	menu._on_start_pressed()
+	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
-	check_eq(menu.error_label.text, MainMenu.ERR_NEW_GAME_HANDLER_INVALID_RESULT, "null return must be treated as failure")
+	check(not menu.error_label.text.is_empty(), "null return must be treated as failure")
 	check(menu.has_valid_unfinished_run(), "malformed return must preserve unfinished run state")
 	await _cleanup_menu(menu)
 
@@ -268,7 +266,7 @@ func test_continue_malformed_return_and_missing_completed() -> void:
 	menu._on_continue_pressed()
 	check(not menu.is_continue_loading(), "malformed return must exit loading state")
 	check(not menu.continue_loading_overlay.visible, "loading overlay must hide on malformed return")
-	check_eq(menu.error_label.text, MainMenu.ERR_CONTINUE_HANDLER_INVALID_RESULT, "malformed return must show error")
+	check(not menu.error_label.text.is_empty(), "malformed return must show error")
 	check(not menu.continue_button.disabled, "menu must return to usable state")
 
 	# {"ok": true} without boolean "completed" must also fail safely.
@@ -276,7 +274,7 @@ func test_continue_malformed_return_and_missing_completed() -> void:
 		return {"ok": true}
 	menu._on_continue_pressed()
 	check(not menu.is_continue_loading(), "missing completed flag must exit loading state")
-	check_eq(menu.error_label.text, MainMenu.ERR_CONTINUE_HANDLER_INVALID_RESULT, "missing completed must show error")
+	check(not menu.error_label.text.is_empty(), "missing completed must show error")
 	check(not menu.continue_button.disabled, "menu must return to usable state after missing completed")
 	await _cleanup_menu(menu)
 

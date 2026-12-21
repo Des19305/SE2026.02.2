@@ -3,6 +3,7 @@ extends CanvasLayer
 
 const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
 const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 const ATTACK_STATUS_DURATION := 1.5
 const LOOT_STATUS_DURATION := 3.0
 const BOSS_PHASE1_FILL_COLOR := Color(0.75, 0.24, 0.29, 1.0)
@@ -23,6 +24,12 @@ const ICON_TOOLTIPS := {
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "Xu — Dùng để mua vật phẩm",
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "Tầng — Tiến độ xuống hầm ngục",
 	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "Hiệu ứng — Các chỉ số đang được thay đổi",
+}
+const ICON_TOOLTIP_KEYS := {
+	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "hud.tooltip_heart",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "hud.tooltip_coin",
+	"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "hud.tooltip_floor",
+	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "hud.tooltip_buff",
 }
 
 var _player: Player
@@ -81,6 +88,16 @@ func _ready() -> void:
 	var margin_container := get_node_or_null("MarginContainer") as MarginContainer
 	if margin_container != null and not margin_container.minimum_size_changed.is_connected(_fit_player_hud_height):
 		margin_container.minimum_size_changed.connect(_fit_player_hud_height)
+	L10nScript.connect_locale_changed(_on_locale_changed)
+	_apply_icons()
+	_refresh_ui()
+
+
+func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
+
+
+func _on_locale_changed(_new_locale: String) -> void:
 	_apply_icons()
 	_refresh_ui()
 
@@ -332,7 +349,7 @@ func get_boss_bar_fill_color() -> Color:
 
 
 func _get_boss_display_title() -> String:
-	return _boss_title + BOSS_PHASE2_TITLE_SUFFIX if _boss_phase >= 2 else _boss_title
+	return _boss_title + L10nScript.t("hud.boss_phase2_suffix") if _boss_phase >= 2 else _boss_title
 
 
 func get_boss_bar_state() -> Dictionary:
@@ -517,7 +534,8 @@ func _apply_icons() -> void:
 		if icon_rect != null:
 			icon_rect.texture = HudIconsScript.get_icon(str(icon_bindings[node_path]))
 			icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			icon_rect.tooltip_text = str(ICON_TOOLTIPS.get(node_path, ""))
+			var key := str(ICON_TOOLTIP_KEYS.get(node_path, ""))
+			icon_rect.tooltip_text = L10nScript.t(key) if not key.is_empty() else ""
 
 
 func update_icon_tooltip(pointer_pos: Vector2) -> void:
@@ -529,13 +547,13 @@ func update_icon_tooltip(pointer_pos: Vector2) -> void:
 		tooltip_panel.visible = false
 		tooltip_label.text = ""
 		return
-	for node_path in ICON_TOOLTIPS:
+	for node_path in ICON_TOOLTIP_KEYS:
 		var icon_rect := get_node_or_null(node_path) as Control
 		if icon_rect == null or not icon_rect.is_visible_in_tree():
 			continue
 		var global_rect := icon_rect.get_global_rect()
 		if global_rect.grow(2.0).has_point(pointer_pos):
-			tooltip_label.text = str(ICON_TOOLTIPS[node_path])
+			tooltip_label.text = L10nScript.t(str(ICON_TOOLTIP_KEYS[node_path]))
 			tooltip_panel.visible = true
 			tooltip_panel.reset_size()
 			var target_pos := Vector2(global_rect.position.x, global_rect.end.y + 6.0)
@@ -590,17 +608,23 @@ func _refresh_ui() -> void:
 		buffs_row.visible = has_buffs
 	if buffs_label != null:
 		buffs_label.visible = has_buffs
-		var translated: Array[String] = []
-		for buff in buffs:
-			translated.append(buff.replace("Damage", "Sát thương").replace("Fire Rate", "Tốc bắn").replace("Speed", "Tốc chạy").replace("Slow", "Chậm").replace("Max HP", "HP tối đa").replace("Multi-Shot", "Thêm tên").replace("Pierce", "Xuyên").replace("Bounce", "Nảy"))
-		buffs_label.text = ", ".join(translated)
+		if L10nScript.get_locale() == L10nScript.LOCALE_VI:
+			var translated: Array[String] = []
+			for buff in buffs:
+				translated.append(buff.replace("Damage", "Sát thương").replace("Fire Rate", "Tốc bắn").replace("Speed", "Tốc chạy").replace("Slow", "Chậm").replace("Max HP", "HP tối đa").replace("Multi-Shot", "Thêm tên").replace("Pierce", "Xuyên").replace("Bounce", "Nảy"))
+			buffs_label.text = ", ".join(translated)
+		else:
+			buffs_label.text = ", ".join(buffs)
 
 	var attack_label := get_node_or_null(
 		"MarginContainer/VBoxContainer/AttackLabel"
 	)
 	if attack_label != null:
 		attack_label.visible = not _attack_status.is_empty()
-		attack_label.text = _attack_status.replace("Attack: Swing", "Vung vũ khí").replace("Attack: Shoot", "Bắn").replace("Attack: Hit", "Trúng")
+		if L10nScript.get_locale() == L10nScript.LOCALE_VI:
+			attack_label.text = _attack_status.replace("Attack: Swing", "Vung vũ khí").replace("Attack: Shoot", "Bắn").replace("Attack: Hit", "Trúng")
+		else:
+			attack_label.text = _attack_status.replace("Attack: ", "")
 
 	var prompt_label := get_node_or_null(
 		"PromptLabel"

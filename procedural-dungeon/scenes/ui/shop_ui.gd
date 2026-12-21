@@ -2,6 +2,8 @@ class_name ShopUI
 extends Control
 ## Paused shop modal, with a shared purchase callback for live play and replay.
 
+const L10nScript := preload("res://scripts/localization/l10n.gd")
+
 signal closed_ui()
 signal action_done(action: Dictionary)
 
@@ -14,9 +16,30 @@ var _rows: Array[Dictionary] = []
 
 func _ready() -> void:
 	%CoinIcon.texture = HudIcons.get_icon("coin")
-	%CoinIcon.tooltip_text = "Xu\nSố xu đang có."
+	%CoinIcon.tooltip_text = L10nScript.t("shop.tooltip_coin")
 	%Close.pressed.connect(close_shop)
+	L10nScript.connect_locale_changed(_on_locale_changed)
+	_refresh_localized_chrome()
 	hide()
+
+
+func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_chrome()
+	if is_shop_open():
+		_build_rows()
+		_refresh()
+
+
+func _refresh_localized_chrome() -> void:
+	%CoinIcon.tooltip_text = L10nScript.t("shop.tooltip_coin")
+	%Close.text = L10nScript.t("shop.close")
+	var title := get_node_or_null("Panel/VBox/Header/Title") as Label
+	if title != null:
+		title.text = L10nScript.t("shop.title")
 
 
 func is_shop_open() -> bool:
@@ -64,19 +87,20 @@ func buy_at(index: int) -> Dictionary:
 	var action := {"type": "buy", "shop": merchant.room_index, "index": index}
 	var result: Dictionary = purchase.call(action)
 	if result.get("ok", false):
-		%Status.text = "Đã mua %s." % HudIcons.item_info(merchant.goods[index]["id"])[0]
+		%Status.text = L10nScript.t("shop.bought", [HudIcons.item_info(merchant.goods[index]["id"])[0]])
 		%Status.modulate = Color("#a9e4ad")
 		action_done.emit(action)
 	else:
-		var messages := {
-			"inventory_full": "Túi đồ đã đầy.",
-			"hp_full": "HP của bạn đã đầy.",
-			"sold_out": "Món này đã bán hết.",
-			"not_enough_coins": "Bạn không đủ xu.",
-			"out_of_range": "Bạn ở quá xa người bán.",
-			"boon_full": "Hiệu ứng này đã đạt tối đa.",
+		var message_keys := {
+			"inventory_full": "shop.err_inventory_full",
+			"hp_full": "shop.err_hp_full",
+			"sold_out": "shop.err_sold_out",
+			"not_enough_coins": "shop.err_not_enough_coins",
+			"out_of_range": "shop.err_out_of_range",
+			"boon_full": "shop.err_boon_full",
 		}
-		%Status.text = messages.get(result.get("error", ""), "Không thể mua món này.")
+		var err_key := str(message_keys.get(result.get("error", ""), "shop.err_generic"))
+		%Status.text = L10nScript.t(err_key)
 		%Status.modulate = Color("#ff8b80")
 	_refresh()
 	return result
@@ -125,7 +149,7 @@ func _build_rows() -> void:
 		cost.add_child(price_row)
 		var coin := TextureRect.new()
 		coin.texture = HudIcons.get_icon("coin")
-		coin.tooltip_text = "Xu\nGiá của món đồ."
+		coin.tooltip_text = L10nScript.t("shop.tooltip_price")
 		coin.custom_minimum_size = Vector2(24, 24)
 		coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -141,7 +165,7 @@ func _build_rows() -> void:
 		var button := Button.new()
 		button.custom_minimum_size = Vector2(90, 42)
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		button.text = "Mua [%d]" % (i + 1)
+		button.text = L10nScript.t("shop.buy", [i + 1])
 		button.tooltip_text = HudIcons.tooltip(entry["id"])
 		button.add_theme_font_size_override("font_size", 24)
 		button.pressed.connect(buy_at.bind(i))
@@ -158,5 +182,5 @@ func _refresh() -> void:
 		var sold: bool = entry["stock"] <= 0
 		row["price"].text = "%d" % entry["price"]
 		row["price"].add_theme_color_override("font_color", Color("#f7d565") if affordable else Color("#ef7774"))
-		row["stock"].text = "Đã bán" if sold else "×%d" % entry["stock"]
+		row["stock"].text = L10nScript.t("shop.sold_out_badge") if sold else "×%d" % entry["stock"]
 		row["button"].disabled = sold or not affordable

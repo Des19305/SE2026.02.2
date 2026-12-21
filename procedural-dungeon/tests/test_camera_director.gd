@@ -386,7 +386,7 @@ func test_reduce_shake_persists_and_disables_look_and_slow_motion() -> void:
 	var button: Button = main.settings_ui.get_node("SettingsPanel/MarginContainer/VBoxContainer/ReducedMotionToggle")
 	button.button_pressed = true
 	check(main.settings_ui.is_reduced_motion_enabled() and director.reduced_motion, "settings signal updates the camera")
-	check_eq(button.text, "Reduce Shake: ON", "toggle label matches the existing English UI")
+	check_eq(button.text, "Giảm rung lắc: BẬT", "toggle label matches localized Vietnamese UI")
 	check_eq(director.look_offset, Vector2.ZERO, "reduced motion clears look-ahead")
 	check_eq(director.defeat_remaining, 0.0, "reduced motion cancels slow motion")
 	director.update_follow(1.0, main._camera_player_center(), main.get_follow_zoom(), Vector2.RIGHT * DungeonGrid.CELL_SIZE)

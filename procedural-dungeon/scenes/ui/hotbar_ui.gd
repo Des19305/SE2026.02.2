@@ -5,6 +5,8 @@ signal slot_selected(slot_index: int)
 signal action_done(action: Dictionary)
 signal use_failed(error: String)
 
+const L10nScript := preload("res://scripts/localization/l10n.gd")
+
 const SLOT_COUNT := 4
 const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
 
@@ -363,7 +365,7 @@ func _refresh_slots() -> void:
 		button.display(id, definition, count, count == 0)
 		button.set_selected(_inventory_pause_active and slot_index == _selected_slot_index)
 		if id.is_empty():
-			button.tooltip_text = "Ô nhanh %d\nChọn vật phẩm trong túi để gán." % (slot_index + 1)
+			button.tooltip_text = L10nScript.t("hud.hotbar_empty_tooltip", [slot_index + 1])
 	_process(0.0)
 
 

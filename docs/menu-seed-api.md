@@ -59,3 +59,21 @@ Cấu hình mặc định (`Main.DEFAULT_RUN_CONFIG`) có thêm khóa `"floors":
 - Màn kết quả: `run_manager.last_run["floor"]` là tầng đã tới. Đang chơi: `main.current_floor`, `main.floor_count`.
 
 Test: `procedural-dungeon/tests/test_floors.gd`.
+
+## UI Redesign, Localization, Pause/Settings Navigation & Seed Entry Flow
+
+- **Localization (`L10n` autoload)**:
+  - `procedural-dungeon/scripts/localization/l10n.gd` + `translations.gd` (registered as `L10n` in `project.godot`).
+  - Supports exactly two languages: `vi` (**Tiếng Việt**, default on fresh profile) and `en` (**English**).
+  - Persisted in `user://settings.cfg` under `[general] language` and restored on startup.
+  - Emits `L10n.locale_changed(new_locale)` so all open UI screens (Main Menu, Seed Entry, Settings, Pause Menu, HUD, Inventory, Chest Loot, Shop, Result Popup) refresh immediately without restarting or altering the active run.
+- **Main Menu & Dedicated Seed Entry**:
+  - `scenes/ui/main_menu.tscn` uses a Dark Fantasy layout with a lightweight procedural animated background (`scripts/ui/main_menu_background.gd`, respects `reduced_motion`, `MOUSE_FILTER_IGNORE`).
+  - Selecting **Chơi mới / New Game** opens `SeedEntryOverlay` with an optional `SeedInput` field.
+  - Empty/whitespace-only input queues `Main.RANDOM_SEED` (`-1`), keeping `Main.start_run_with_seed()` / `SeedUtils.new_seed()` as the single authoritative random-seed resolution point. Non-empty input is validated with `SeedUtils.parse_seed()`.
+  - **Quay lại / Back** returns to Main Menu without starting a run.
+- **Settings & Pause Navigation**:
+  - Settings is accessible from **Main Menu** (`Origin.MAIN_MENU`) and **Pause Menu** (`Origin.PAUSE_MENU`).
+  - The in-game HUD `SettingsButton` is hidden (`visible = false`).
+  - Opening Settings from Pause Menu keeps `get_tree().paused = true`; closing Settings returns to Pause Menu without resuming or resetting the run.
+- **Tests**: `procedural-dungeon/tests/test_ui_redesign_localization.gd`, `test_main_menu.gd`, `test_pause_menu.gd`, `test_settings_sound_and_layout.gd`.

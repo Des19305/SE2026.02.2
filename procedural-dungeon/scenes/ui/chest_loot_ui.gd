@@ -8,6 +8,7 @@ extends Control
 const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
 const Icons := preload("res://scripts/ui/hud_icons.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 signal opened_ui(chest: TreasureChest)
 signal closed_ui()
@@ -57,8 +58,16 @@ func _ready() -> void:
 	if close_btn != null:
 		close_btn.pressed.connect(close_chest)
 
+	L10nScript.connect_locale_changed(_on_locale_changed)
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	if visible:
+		_refresh()
+
 
 func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
 	if _wired and is_instance_valid(inventory_manager):
 		if inventory_manager.inventory_changed.is_connected(_on_inventory_changed):
 			inventory_manager.inventory_changed.disconnect(_on_inventory_changed)
@@ -97,9 +106,9 @@ func open_chest(chest: TreasureChest) -> void:
 	if chest == null or not is_instance_valid(chest):
 		return
 	_current_chest = chest
-	_status_message = "Rương trống." if chest.is_empty() else ""
+	_status_message = L10nScript.t("chest.empty") if chest.is_empty() else ""
 	if chest.is_choice_chest() and not chest.get_chosen_offer_id().is_empty():
-		_status_message = "Đã nhận %s." % _offer_name(chest.get_chosen_offer_id())
+		_status_message = L10nScript.t("chest.already_chosen", [_offer_name(chest.get_chosen_offer_id())])
 	if not visible and is_inside_tree():
 		_paused_before_open = get_tree().paused
 		get_tree().paused = true
@@ -131,11 +140,11 @@ func take_item_at(index: int) -> Dictionary:
 	var remainder: int = int(res.get("remainder", 0))
 	var item_id: String = str(res.get("item_id", ""))
 	if added <= 0 or remainder > 0:
-		_status_message = "Túi đầy!"
+		_status_message = L10nScript.t("chest.bag_full")
 	elif _current_chest.is_empty():
-		_status_message = "Rương trống."
+		_status_message = L10nScript.t("chest.empty")
 	else:
-		_status_message = "Nhận +%d %s" % [added, _display_name(item_id)]
+		_status_message = L10nScript.t("chest.received_item", [added, _display_name(item_id)])
 	if added > 0:
 		items_taken.emit([{"item_id": item_id, "amount": added}])
 		_emit_action("take", index)
@@ -154,7 +163,7 @@ func choose_offer_at(index: int) -> Dictionary:
 	})
 	var offer_id: String = str(res.get("offer_id", ""))
 	if bool(res.get("ok", false)):
-		_status_message = "Đã nhận %s" % _offer_name(offer_id)
+		_status_message = L10nScript.t("chest.received_offer", [_offer_name(offer_id)])
 		var offer: Dictionary = TreasureChoiceScript.get_offer(offer_id)
 		if str(offer.get("kind", "")) == "item":
 			items_taken.emit([{"item_id": str(offer["item_id"]), "amount": int(offer["amount"])}])
@@ -163,13 +172,13 @@ func choose_offer_at(index: int) -> Dictionary:
 	else:
 		match str(res.get("error", "")):
 			"inventory_full":
-				_status_message = "Túi đầy!"
+				_status_message = L10nScript.t("chest.bag_full")
 			"hp_full":
-				_status_message = "Máu đang đầy."
+				_status_message = L10nScript.t("chest.hp_full")
 			"already_chosen":
-				_status_message = "Đã nhận %s." % _offer_name(offer_id)
+				_status_message = L10nScript.t("chest.already_chosen", [_offer_name(offer_id)])
 			_:
-				_status_message = "Không thể nhận."
+				_status_message = L10nScript.t("chest.cannot_take")
 	_refresh()
 	return res
 
@@ -178,16 +187,16 @@ func take_all() -> Dictionary:
 	if not is_instance_valid(_current_chest) or inventory_manager == null:
 		return {"ok": false, "error": "no_chest", "taken": [], "inventory_full": false}
 	if _current_chest.is_choice_chest():
-		_status_message = "Chọn một phần thưởng."
+		_status_message = L10nScript.t("chest.choose_one")
 		_refresh()
 		return {"ok": false, "error": "choose_one", "taken": [], "inventory_full": false}
 
 	var res: Dictionary = _current_chest.take_all(inventory_manager)
 	var taken: Array = res.get("taken", [])
 	if bool(res.get("inventory_full", false)):
-		_status_message = "Túi đầy! Đã nhận một phần." if not taken.is_empty() else "Túi đầy!"
+		_status_message = L10nScript.t("chest.bag_full_partial") if not taken.is_empty() else L10nScript.t("chest.bag_full")
 	elif _current_chest.is_empty():
-		_status_message = "Rương trống."
+		_status_message = L10nScript.t("chest.empty")
 	else:
 		_status_message = ""
 	if not taken.is_empty():
@@ -235,7 +244,7 @@ func _refresh() -> void:
 		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagTitleLabel"
 	) as Label
 	if bag_title != null:
-		bag_title.text = "Túi (%d/%d)" % [bag_used, bag_capacity]
+		bag_title.text = L10nScript.t("chest.bag_title", [bag_used, bag_capacity])
 
 	var bag_box := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
@@ -271,14 +280,21 @@ func _refresh() -> void:
 	) as Button
 	var in_choice: bool = is_instance_valid(_current_chest) and _current_chest.is_choice_chest()
 	if take_all_btn != null:
+		take_all_btn.text = L10nScript.t("chest.take_all")
 		take_all_btn.disabled = chest_items.is_empty()
 		take_all_btn.visible = not in_choice
+
+	var close_btn := get_node_or_null(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/CloseButton"
+	) as Button
+	if close_btn != null:
+		close_btn.text = L10nScript.t("chest.close")
 
 	var chest_title := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel"
 	) as Label
 	if chest_title != null:
-		chest_title.text = "Chọn 1 trong 3" if in_choice else "Rương đồ"
+		chest_title.text = L10nScript.t("chest.choice_title" if in_choice else "chest.title")
 
 	var status_label := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"

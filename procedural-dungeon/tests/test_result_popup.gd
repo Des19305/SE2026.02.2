@@ -30,12 +30,12 @@ func test_victory_result_presents_reason_and_seed() -> void:
 
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/TitleLabel").text,
-		"Victory",
+		"Chiến thắng",
 		"Victory title"
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/ReasonLabel").text,
-		"Reason: boss defeated",
+		"Lý do: boss defeated",
 		"Victory reason"
 	)
 	check_eq(
@@ -45,22 +45,22 @@ func test_victory_result_presents_reason_and_seed() -> void:
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/PlayTimeLabel").text,
-		"Play Time: 02:05",
+		"Thời gian chơi: 02:05",
 		"Victory play time"
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/EnemiesDefeatedLabel").text,
-		"Enemies Defeated: 7",
+		"Kẻ địch hạ gục: 7",
 		"Victory enemies defeated"
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/ItemsCollectedLabel").text,
-		"Items Collected: 3",
+		"Vật phẩm nhặt được: 3",
 		"Victory items collected"
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/CoinsLabel").text,
-		"Coins: 29",
+		"Xu: 29",
 		"Victory coins"
 	)
 	check(popup.visible, "Popup becomes visible")
@@ -88,7 +88,7 @@ func test_hour_play_time_formats_with_three_components() -> void:
 
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/PlayTimeLabel").text,
-		"Play Time: 01:01:01",
+		"Thời gian chơi: 01:01:01",
 		"Hour play time"
 	)
 	check_eq(popup.get_enemies_defeated(), 2, "Enemies defeated getter")
@@ -101,12 +101,12 @@ func test_defeat_result_presents_reason_and_seed() -> void:
 
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/TitleLabel").text,
-		"Defeat",
+		"Thất bại",
 		"Defeat title"
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/ReasonLabel").text,
-		"Reason: player died",
+		"Lý do: player died",
 		"Defeat reason"
 	)
 	check_eq(
@@ -134,7 +134,7 @@ func test_result_buttons_emit_existing_action_signals() -> void:
 	check_eq(back_events.size(), 1, "Back to Menu button emits back-to-menu request")
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/Buttons/NewRunButton").text,
-		"Play Again",
+		"Chơi lại",
 		"Second action is labeled Play Again"
 	)
 

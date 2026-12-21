@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scenes/ui/main_menu.gd" id="1_main_menu"]
 [ext_resource type="Theme" path="res://assets/ui/pixel_ui_theme.tres" id="2_pixel_theme"]
+[ext_resource type="Script" path="res://scripts/ui/main_menu_background.gd" id="3_background"]
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -13,16 +14,17 @@ grow_vertical = 2
 theme = ExtResource("2_pixel_theme")
 script = ExtResource("1_main_menu")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="Control" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.09, 0.065, 0.055, 1)
+mouse_filter = 2
+script = ExtResource("3_background")
 
-[node name="CenterPanel" type="PanelContainer" parent="Background"]
+[node name="CenterPanel" type="PanelContainer" parent="."]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -30,138 +32,202 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -225.0
-offset_top = -255.0
+offset_top = -235.0
 offset_right = 225.0
-offset_bottom = 255.0
+offset_bottom = 235.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_type_variation = &"PixelDialogPanel"
 
-[node name="MarginContainer" type="MarginContainer" parent="Background/CenterPanel"]
+[node name="MarginContainer" type="MarginContainer" parent="CenterPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 6
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 6
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 12
 
-[node name="VBoxContainer" type="VBoxContainer" parent="Background/CenterPanel/MarginContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterPanel/MarginContainer"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="TitleLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
+[node name="TitleLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_type_variation = &"PixelTitleLabel"
-theme_override_font_sizes/font_size = 34
+theme_override_font_sizes/font_size = 36
 text = "PROCEDURAL DUNGEON"
 horizontal_alignment = 1
 
-[node name="SubtitleLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
+[node name="SubtitleLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_type_variation = &"PixelSubtleLabel"
 theme_override_font_sizes/font_size = 20
-text = "Menu chính"
+text = "Hầm ngục vô tận"
 horizontal_alignment = 1
 
-[node name="PrimaryActions" type="VBoxContainer" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
+[node name="PrimaryActions" type="VBoxContainer" parent="CenterPanel/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="StartButton" type="Button" parent="Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
-custom_minimum_size = Vector2(0, 42)
+[node name="StartButton" type="Button" parent="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Chơi mới"
 
-[node name="ContinueButton" type="Button" parent="Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
-custom_minimum_size = Vector2(0, 42)
+[node name="ContinueButton" type="Button" parent="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 disabled = true
 theme_override_font_sizes/font_size = 22
 text = "Tiếp tục"
 
-[node name="ContinueSummaryPanel" type="PanelContainer" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
+[node name="SettingsButton" type="Button" parent="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Cài đặt"
+
+[node name="QuitButton" type="Button" parent="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Thoát"
+
+[node name="ContinueSummaryPanel" type="PanelContainer" parent="CenterPanel/MarginContainer/VBoxContainer"]
 visible = false
 layout_mode = 2
 
-[node name="SummaryVBox" type="VBoxContainer" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel"]
+[node name="SummaryVBox" type="VBoxContainer" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel"]
 layout_mode = 2
 theme_override_constants/separation = 4
 
-[node name="SummaryTitle" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
+[node name="SummaryTitle" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
 layout_mode = 2
 theme_type_variation = &"PixelSectionLabel"
 theme_override_font_sizes/font_size = 18
 text = "Lượt chơi đang dở"
 
-[node name="SummaryFloorLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
+[node name="SummaryFloorLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "Tầng: -"
 
-[node name="SummaryHpLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
+[node name="SummaryHpLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "HP: -"
 
-[node name="SummaryCoinsLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
+[node name="SummaryCoinsLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
 layout_mode = 2
 theme_type_variation = &"PixelCoinLabel"
 theme_override_font_sizes/font_size = 16
 text = "Xu: -"
 
-[node name="SummarySeedLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
+[node name="SummarySeedLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox"]
 layout_mode = 2
 theme_type_variation = &"PixelSubtleLabel"
 theme_override_font_sizes/font_size = 16
 text = "Seed: -"
 
-[node name="SeedSection" type="VBoxContainer" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="SeedOptionsLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection"]
-layout_mode = 2
-theme_type_variation = &"PixelSectionLabel"
-theme_override_font_sizes/font_size = 18
-text = "Tùy chọn Seed"
-
-[node name="ManualSeedToggle" type="CheckBox" parent="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "Nhập seed thủ công"
-
-[node name="SeedHintLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection"]
-layout_mode = 2
-theme_type_variation = &"PixelSubtleLabel"
-theme_override_font_sizes/font_size = 16
-text = "Mặc định dùng seed ngẫu nhiên"
-
-[node name="SeedInput" type="LineEdit" parent="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection"]
-visible = false
-custom_minimum_size = Vector2(0, 38)
-layout_mode = 2
-editable = false
-placeholder_text = "Nhập số nguyên 0 - 2147483647"
-max_length = 64
-
-[node name="ErrorLabel" type="Label" parent="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection"]
-custom_minimum_size = Vector2(0, 28)
+[node name="ErrorLabel" type="Label" parent="CenterPanel/MarginContainer/VBoxContainer"]
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 theme_type_variation = &"PixelErrorLabel"
 text = ""
+horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="Actions" type="HBoxContainer" parent="Background/CenterPanel/MarginContainer/VBoxContainer"]
+[node name="SeedEntryOverlay" type="ColorRect" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.03, 0.02, 0.03, 0.28)
+
+[node name="SeedPanel" type="PanelContainer" parent="SeedEntryOverlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -225.0
+offset_top = -155.0
+offset_right = 225.0
+offset_bottom = 155.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_type_variation = &"PixelDialogPanel"
+
+[node name="MarginContainer" type="MarginContainer" parent="SeedEntryOverlay/SeedPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 12
+
+[node name="SeedVBox" type="VBoxContainer" parent="SeedEntryOverlay/SeedPanel/MarginContainer"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SeedTitleLabel" type="Label" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
+layout_mode = 2
+theme_type_variation = &"PixelTitleLabel"
+theme_override_font_sizes/font_size = 30
+text = "Chơi mới"
+horizontal_alignment = 1
+
+[node name="SeedSubtitleLabel" type="Label" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
+layout_mode = 2
+theme_type_variation = &"PixelSectionLabel"
+theme_override_font_sizes/font_size = 20
+text = "Nhập Seed (tùy chọn)"
+horizontal_alignment = 1
+
+[node name="SeedHintLabel" type="Label" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
+layout_mode = 2
+theme_type_variation = &"PixelSubtleLabel"
+theme_override_font_sizes/font_size = 16
+text = "Để trống để dùng Seed ngẫu nhiên. Hoặc nhập số nguyên từ 0 đến 2147483647."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="SeedInput" type="LineEdit" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+placeholder_text = "Để trống = ngẫu nhiên (0 - 2147483647)"
+max_length = 64
+
+[node name="SeedErrorLabel" type="Label" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+theme_type_variation = &"PixelErrorLabel"
+text = ""
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="SeedButtons" type="HBoxContainer" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 alignment = 1
 
-[node name="QuitButton" type="Button" parent="Background/CenterPanel/MarginContainer/VBoxContainer/Actions"]
-custom_minimum_size = Vector2(0, 40)
+[node name="BackButton" type="Button" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons"]
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 20
-text = "Thoát"
+text = "Quay lại"
+
+[node name="StartRunButton" type="Button" parent="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "Bắt đầu"
 
 [node name="ConfirmNewGameOverlay" type="ColorRect" parent="."]
 visible = false
@@ -172,7 +238,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.04, 0.03, 0.025, 0.78)
+color = Color(0.03, 0.02, 0.03, 0.28)
 
 [node name="ConfirmPanel" type="PanelContainer" parent="ConfirmNewGameOverlay"]
 layout_mode = 1
@@ -235,7 +301,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 0
-color = Color(0.04, 0.03, 0.025, 0.84)
+color = Color(0.03, 0.02, 0.03, 0.28)
 
 [node name="LoadingPanel" type="PanelContainer" parent="ContinueLoadingOverlay"]
 layout_mode = 1
@@ -277,9 +343,11 @@ layout_mode = 2
 max_value = 100.0
 show_percentage = false
 
-[connection signal="pressed" from="Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton" to="." method="_on_start_pressed"]
-[connection signal="pressed" from="Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/ContinueButton" to="." method="_on_continue_pressed"]
-[connection signal="toggled" from="Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection/ManualSeedToggle" to="." method="_on_manual_seed_toggled"]
-[connection signal="pressed" from="Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton" to="." method="_on_quit_pressed"]
+[connection signal="pressed" from="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton" to="." method="_on_start_pressed"]
+[connection signal="pressed" from="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/ContinueButton" to="." method="_on_continue_pressed"]
+[connection signal="pressed" from="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/SettingsButton" to="." method="_on_settings_pressed"]
+[connection signal="pressed" from="CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/QuitButton" to="." method="_on_quit_pressed"]
+[connection signal="pressed" from="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons/BackButton" to="." method="_on_seed_back_pressed"]
+[connection signal="pressed" from="SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons/StartRunButton" to="." method="_on_seed_start_pressed"]
 [connection signal="pressed" from="ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmButtons/CancelNewGameButton" to="." method="_on_cancel_new_game_pressed"]
 [connection signal="pressed" from="ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmButtons/ConfirmNewGameButton" to="." method="_on_confirm_new_game_pressed"]
