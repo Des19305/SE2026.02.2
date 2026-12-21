@@ -789,7 +789,12 @@ func advance_fixed_tick() -> void:
 
 	if is_inside_tree():
 		for pool in get_tree().get_nodes_in_group(PoisonPoolScript.GROUP_NAME):
-			if is_instance_valid(pool) and pool.has_method("step_tick"):
+			if not is_instance_valid(pool) or pool.is_queued_for_deletion():
+				continue
+			var remaining: Variant = pool.get("_remaining")
+			if remaining is float and float(remaining) <= 0.0:
+				continue
+			if pool.has_method("step_tick"):
 				pool.step_tick(FIXED_TICK_SECONDS)
 
 	var enemy_targets: Array = []
