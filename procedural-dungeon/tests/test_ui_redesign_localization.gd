@@ -238,3 +238,76 @@ func test_bilingual_item_catalog_dynamic_strings_and_vietnamese_glyphs() -> void
 	# Verify VT323 pixel font covers all Vietnamese diacritics.
 	var glyph_report := PixelUITheme.verify_vietnamese_glyph_coverage()
 	check(bool(glyph_report["ok"]), "VT323 pixel font must cover all Vietnamese glyphs: %s" % str(glyph_report))
+
+
+func test_single_visible_panel_stack_and_close_first_shortcuts() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+
+	# 1. MainMenu -> SeedEntry -> ConfirmNewGame -> Cancel -> Back stack behavior
+	var menu := MainMenuScene.instantiate() as MainMenu
+	menu.auto_refresh_continue_state = false
+	tree.root.add_child(menu)
+	await tree.process_frame
+
+	check(menu.center_panel.visible, "Main Menu center panel is initially visible")
+	menu.set_unfinished_run_state(true, {"floor": 2, "hp": 80, "coins": 20, "seed": 42})
+
+	menu.open_seed_entry()
+	check(menu.seed_entry_overlay.visible, "Seed Entry becomes visible")
+	check(not menu.center_panel.visible, "Main Menu center panel is hidden while Seed Entry is open")
+
+	menu.seed_input.text = "777"
+	menu._on_seed_start_pressed()
+	check(menu.confirm_new_game_overlay.visible, "Confirm New Game becomes visible")
+	check(not menu.seed_entry_overlay.visible, "Seed Entry is hidden while Confirm New Game is open")
+	check(not menu.center_panel.visible, "Main Menu stays hidden while Confirm New Game is open")
+
+	menu._on_cancel_new_game_pressed()
+	check(not menu.confirm_new_game_overlay.visible, "Confirm New Game closes on cancel")
+	check(menu.seed_entry_overlay.visible, "Seed Entry is restored on cancel")
+	check_eq(menu.seed_input.text, "777", "Restored Seed Entry preserves entered seed text")
+
+	menu.close_seed_entry()
+	check(not menu.seed_entry_overlay.visible, "Seed Entry closes on back")
+	check(menu.center_panel.visible, "Main Menu center panel is restored on back")
+
+	menu.queue_free()
+	await tree.process_frame
+
+	# 2. Gameplay Close First policy for E and ESC
+	tree.paused = false
+	var main := MainScene.instantiate() as Main
+	main.records_dir = "user://test_panel_stack_%d" % Time.get_ticks_usec()
+	tree.root.add_child(main)
+	await tree.process_frame
+	await tree.process_frame
+
+	# E while PauseMenu is active must NOT open Inventory
+	check(main.open_pause_menu(), "Pause Menu opens")
+	var e_event := InputEventKey.new()
+	e_event.keycode = KEY_E
+	e_event.pressed = true
+	main.inventory_ui._input(e_event)
+	check(not main.inventory_ui.is_inventory_open(), "E while Pause Menu is active must not open Inventory")
+
+	# E while Settings is active must NOT open Inventory
+	main.pause_menu.get_node("PanelContainer/VBoxContainer/Buttons/SettingsButton").emit_signal("pressed")
+	check(main.settings_ui.is_panel_open(), "Settings opens from Pause Menu")
+	check(not main.pause_menu.visible, "Pause Menu hidden while Settings is open")
+	main.inventory_ui._input(e_event)
+	check(not main.inventory_ui.is_inventory_open(), "E while Settings is active must not open Inventory")
+
+	main.settings_ui.close_panel()
+	main.close_pause_menu()
+
+	# ESC while Inventory is active closes Inventory ONLY (does not open Pause Menu)
+	check(main.inventory_ui.open_inventory(), "Inventory opens during gameplay")
+	var esc_event := InputEventKey.new()
+	esc_event.keycode = KEY_ESCAPE
+	esc_event.pressed = true
+	main.inventory_ui._input(esc_event)
+	check(not main.inventory_ui.is_inventory_open(), "ESC closes Inventory")
+	check(not main.pause_menu.is_pause_open(), "ESC closing Inventory must not open Pause Menu")
+
+	main.queue_free()
+	await tree.process_frame

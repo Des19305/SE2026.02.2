@@ -343,7 +343,10 @@ func _ready() -> void:
 	inventory_ui.set_can_open_checker(
 		func() -> bool:
 			return not _replay_mode and not _result_reveal_pending and not camera_director.intro_active \
-				and not _loot_modal_open()
+				and not _loot_modal_open() \
+				and not (is_instance_valid(pause_menu) and pause_menu.is_pause_open()) \
+				and not (is_instance_valid(settings_ui) and settings_ui.is_panel_open()) \
+				and not (is_instance_valid(result_popup) and result_popup.visible)
 	)
 
 	result_popup = ResultPopupScene.instantiate()

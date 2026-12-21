@@ -205,6 +205,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		_activate_selection()
 		return
+	if _inventory_open and key_event.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		close_inventory()
+		return
 	if key_event.keycode != KEY_E:
 		return
 

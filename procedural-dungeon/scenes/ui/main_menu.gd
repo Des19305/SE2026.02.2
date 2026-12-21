@@ -9,6 +9,7 @@ const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const UISoundControllerScript := preload("res://scripts/ui/ui_sound_controller.gd")
 const ScreenTransitionScript := preload("res://scripts/ui/screen_transition.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
+const UIPanelStackScript := preload("res://scripts/ui/ui_panel_stack.gd")
 
 const REQUIRED_SUMMARY_KEYS := ["floor", "hp", "coins", "seed"]
 
@@ -55,6 +56,7 @@ var settings_path: String = SettingsUIScript.DEFAULT_SETTINGS_PATH
 
 var sound_manager: Node = null
 var settings_ui: SettingsUIScript = null
+var _panel_stack = UIPanelStackScript.new()
 var _has_unfinished_run: bool = false
 var _continue_summary: Dictionary = {}
 var _is_continue_loading: bool = false
@@ -73,6 +75,7 @@ func _ready() -> void:
 	seed_entry_overlay.visible = false
 	confirm_new_game_overlay.visible = false
 	continue_loading_overlay.visible = false
+	_panel_stack.set_root_panel(center_panel)
 
 	seed_input.text_changed.connect(_on_seed_text_changed)
 	seed_input.text_submitted.connect(_on_seed_text_submitted)
@@ -191,12 +194,16 @@ func open_seed_entry() -> void:
 		return
 	seed_error_label.text = ""
 	error_label.text = ""
-	seed_entry_overlay.visible = true
+	_panel_stack.push_panel(seed_entry_overlay)
 	seed_input.grab_focus()
 
 
 func close_seed_entry() -> void:
-	seed_entry_overlay.visible = false
+	if _panel_stack.is_panel_active(seed_entry_overlay):
+		_panel_stack.pop_panel()
+	else:
+		seed_entry_overlay.visible = false
+		center_panel.visible = true
 	seed_error_label.text = ""
 	start_button.grab_focus()
 
@@ -259,11 +266,18 @@ func validate_and_queue_seed() -> bool:
 
 func set_continue_loading(loading: bool, status_text: String = "", progress: float = -1.0) -> void:
 	_is_continue_loading = loading
-	continue_loading_overlay.visible = loading
 	if loading:
 		confirm_new_game_overlay.visible = false
 		seed_entry_overlay.visible = false
+		_panel_stack.set_root_panel(center_panel)
+		_panel_stack.push_panel(continue_loading_overlay)
 		_release_menu_focus()
+	else:
+		if _panel_stack.is_panel_active(continue_loading_overlay):
+			_panel_stack.pop_panel()
+		else:
+			continue_loading_overlay.visible = false
+			center_panel.visible = true
 	_set_menu_interactable(not loading)
 
 	if not status_text.is_empty():
@@ -318,7 +332,7 @@ func _on_seed_start_pressed() -> void:
 	error_label.text = ""
 
 	if _has_unfinished_run:
-		confirm_new_game_overlay.visible = true
+		_panel_stack.push_panel(confirm_new_game_overlay)
 		cancel_new_game_button.grab_focus()
 		return
 
@@ -326,7 +340,10 @@ func _on_seed_start_pressed() -> void:
 
 
 func _on_cancel_new_game_pressed() -> void:
-	confirm_new_game_overlay.visible = false
+	if _panel_stack.is_panel_active(confirm_new_game_overlay):
+		_panel_stack.pop_panel()
+	else:
+		confirm_new_game_overlay.visible = false
 	if seed_entry_overlay.visible:
 		seed_start_button.grab_focus()
 	else:
@@ -336,7 +353,10 @@ func _on_cancel_new_game_pressed() -> void:
 func _on_confirm_new_game_pressed() -> void:
 	if _is_continue_loading or _is_starting_new_game:
 		return
-	confirm_new_game_overlay.visible = false
+	if _panel_stack.is_panel_active(confirm_new_game_overlay):
+		_panel_stack.pop_panel()
+	else:
+		confirm_new_game_overlay.visible = false
 	var resolved := _resolve_start_seed()
 	if not bool(resolved["ok"]):
 		seed_error_label.text = str(resolved["error"])
