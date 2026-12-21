@@ -33,6 +33,29 @@ const NAMES: Array[String] = [
 	"victory",
 	"defeat",
 	"ui_click",
+	"crawler_bite",
+	"spitter_spit",
+	"spitter_impact",
+	"rusher_warning",
+	"rusher_charge",
+	"rusher_wall",
+	"poison_pool",
+	"exploder_warning",
+	"exploder_blast",
+	"boss_energy",
+	"boss_spread",
+	"boss_slam_warning",
+	"boss_slam",
+	"boss_charge_warning",
+	"boss_charge",
+	"boss_phase2",
+	"boss_summon",
+	"enemy_spawn",
+	"enemy_aggro",
+	"crawler_death",
+	"spitter_death",
+	"rusher_death",
+	"poison_slime_death",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -107,6 +130,52 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 				[Wave.TRIANGLE, 660.0, 880.0, 0.025, 0.28],
 				[Wave.SQUARE, 1047.0, 784.0, 0.03, 0.22],
 			]
+		"crawler_bite":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.045, 0.38], [Wave.SQUARE, 150.0, 78.0, 0.09, 0.32]]
+		"spitter_spit":
+			segments = [[Wave.SINE, 620.0, 310.0, 0.12, 0.32], [Wave.NOISE, 0.0, 0.0, 0.045, 0.16]]
+		"spitter_impact":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.08, 0.26], [Wave.SINE, 420.0, 160.0, 0.12, 0.22]]
+		"rusher_warning":
+			segments = [[Wave.TRIANGLE, 95.0, 185.0, 0.18, 0.42], [Wave.SQUARE, 280.0, 410.0, 0.10, 0.24]]
+		"rusher_charge":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.10, 0.24], [Wave.SAW, 240.0, 92.0, 0.18, 0.24]]
+		"rusher_wall":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.12, 0.48], [Wave.SQUARE, 115.0, 48.0, 0.16, 0.42]]
+		"poison_pool":
+			segments = [[Wave.SINE, 210.0, 390.0, 0.13, 0.28], [Wave.SINE, 390.0, 150.0, 0.13, 0.22]]
+		"exploder_warning":
+			segments = [[Wave.SQUARE, 210.0, 360.0, 0.12, 0.28], [Wave.SQUARE, 275.0, 455.0, 0.12, 0.34]]
+		"exploder_blast":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.16, 0.58], [Wave.SAW, 105.0, 38.0, 0.28, 0.48]]
+		"boss_energy":
+			segments = [[Wave.SINE, 180.0, 520.0, 0.28, 0.3], [Wave.TRIANGLE, 660.0, 740.0, 0.12, 0.2]]
+		"boss_spread":
+			segments = [[Wave.SAW, 440.0, 180.0, 0.13, 0.33], [Wave.NOISE, 0.0, 0.0, 0.045, 0.12]]
+		"boss_slam_warning":
+			segments = [[Wave.TRIANGLE, 135.0, 92.0, 0.24, 0.42], [Wave.SQUARE, 185.0, 185.0, 0.055, 0.28]]
+		"boss_slam":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.12, 0.48], [Wave.SAW, 92.0, 42.0, 0.25, 0.46]]
+		"boss_charge_warning":
+			segments = [[Wave.SAW, 105.0, 245.0, 0.27, 0.4], [Wave.TRIANGLE, 280.0, 390.0, 0.10, 0.26]]
+		"boss_charge":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.12, 0.3], [Wave.SAW, 195.0, 72.0, 0.22, 0.36]]
+		"boss_phase2":
+			segments = [[Wave.SAW, 125.0, 460.0, 0.28, 0.38], [Wave.SINE, 690.0, 520.0, 0.24, 0.28]]
+		"boss_summon":
+			segments = [[Wave.SINE, 330.0, 660.0, 0.18, 0.28], [Wave.TRIANGLE, 780.0, 440.0, 0.22, 0.32]]
+		"enemy_spawn":
+			segments = [[Wave.SINE, 250.0, 410.0, 0.09, 0.20], [Wave.TRIANGLE, 520.0, 620.0, 0.08, 0.16]]
+		"enemy_aggro":
+			segments = [[Wave.SQUARE, 310.0, 470.0, 0.07, 0.24]]
+		"crawler_death":
+			segments = [[Wave.SQUARE, 350.0, 92.0, 0.18, 0.34], [Wave.NOISE, 0.0, 0.0, 0.07, 0.18]]
+		"spitter_death":
+			segments = [[Wave.SINE, 560.0, 130.0, 0.24, 0.32], [Wave.NOISE, 0.0, 0.0, 0.06, 0.18]]
+		"rusher_death":
+			segments = [[Wave.SAW, 250.0, 58.0, 0.20, 0.36], [Wave.NOISE, 0.0, 0.0, 0.06, 0.18]]
+		"poison_slime_death":
+			segments = [[Wave.SINE, 390.0, 115.0, 0.24, 0.3], [Wave.SINE, 510.0, 170.0, 0.18, 0.18]]
 		_:
 			return null
 	return _render(segments)

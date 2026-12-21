@@ -15,17 +15,26 @@ extends Node
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
 const MusicPlayerScript := preload("res://scripts/audio/music_player.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 
 signal played(sound_name: String)
 signal ui_played(sound_name: String)
 signal volume_changed(volume: float, muted: bool)
 signal ui_sound_changed(enabled: bool)
 
-## Players in the pool: up to this many sounds overlap.
+## Players in the pool: at most this many sounds overlap.
 const POOL_SIZE := 8
 const VOLUME_STEP := 0.1
 const DEFAULT_VOLUME := 0.8
 const HISTORY_SIZE := 32
+const VARIATION_PITCHES: Array[float] = [0.97, 1.0, 1.035]
+const ENEMY_DEATH_SOUNDS: Array[String] = [
+	"crawler_death",
+	"spitter_death",
+	"rusher_death",
+	"poison_slime_death",
+	"exploder_blast",
+]
 
 var volume: float = DEFAULT_VOLUME
 var muted: bool = false
@@ -41,8 +50,10 @@ var ui_history: Array[String] = []
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
+var _player_priorities: Array[int] = []
 var _ui_player: AudioStreamPlayer = null
 var _next_player := 0
+var _sound_play_counts: Dictionary = {}
 var _player_node: Node = null
 var _player_last_hp := -1
 var _locked_rooms: Dictionary = {}
@@ -53,6 +64,8 @@ var _room_entered_callback: Callable = Callable()
 var _footstep_index := 0
 var _player_moved_callback: Callable = Callable()
 var _player_dash_callback: Callable = Callable()
+var _watched_actors: Dictionary = {}
+var _watched_bosses: Dictionary = {}
 ## Background music; created in _ready.
 var music: Node = null
 
@@ -65,6 +78,7 @@ func _ready() -> void:
 		audio_player.name = "Sfx%d" % i
 		add_child(audio_player)
 		_players.append(audio_player)
+		_player_priorities.append(0)
 	_ui_player = AudioStreamPlayer.new()
 	_ui_player.name = "UISfx"
 	_ui_player.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -86,13 +100,57 @@ func play(sound_name: String) -> bool:
 	played.emit(sound_name)
 	if gameplay_sfx_suppressed or muted or _players.is_empty() or _streams[sound_name] == null:
 		return true
-	var audio_player := _players[_next_player]
-	_next_player = (_next_player + 1) % _players.size()
+	var player_index := _select_player(sound_name)
+	if player_index < 0:
+		return true
+	var audio_player := _players[player_index]
 	if not is_inside_tree() or not audio_player.is_inside_tree():
 		return true
+	var variation_index := int(_sound_play_counts.get(sound_name, 0)) % VARIATION_PITCHES.size()
+	_sound_play_counts[sound_name] = int(_sound_play_counts.get(sound_name, 0)) + 1
+	audio_player.pitch_scale = VARIATION_PITCHES[variation_index]
 	audio_player.stream = _streams[sound_name]
 	audio_player.play()
+	_player_priorities[player_index] = _priority_for(sound_name)
+	_next_player = (player_index + 1) % _players.size()
 	return true
+
+
+func _priority_for(sound_name: String) -> int:
+	if sound_name == "shoot":
+		return 100
+	if sound_name == "player_hurt":
+		return 90
+	if sound_name.begins_with("boss_") or sound_name == "boss_death":
+		return 50
+	if sound_name == "hit" or sound_name == "dash" or sound_name == "heal":
+		return 35
+	if sound_name in ["rusher_warning", "exploder_warning"]:
+		return 30
+	if sound_name in ["rusher_charge", "rusher_wall", "poison_pool", "spitter_impact"]:
+		return 22
+	if sound_name.begins_with("enemy_") or sound_name.ends_with("_death"):
+		return 15
+	return 25
+
+
+func _select_player(sound_name: String) -> int:
+	for offset in _players.size():
+		var index := (_next_player + offset) % _players.size()
+		if not _players[index].playing:
+			return index
+
+	var incoming_priority := _priority_for(sound_name)
+	var lowest_priority := 2147483647
+	var candidate := -1
+	for offset in _players.size():
+		var index := (_next_player + offset) % _players.size()
+		if _player_priorities[index] < lowest_priority:
+			lowest_priority = _player_priorities[index]
+			candidate = index
+	if incoming_priority <= lowest_priority:
+		return -1
+	return candidate
 
 
 func has_sound(sound_name: String) -> bool:
@@ -229,6 +287,108 @@ func watch_combat(combat_manager: Node) -> void:
 		combat_manager.attack_resolved.connect(_on_attack_resolved)
 
 
+func watch_enemy(enemy: Node) -> void:
+	if enemy == null or not is_instance_valid(enemy):
+		return
+	var actor_id := enemy.get_instance_id()
+	var previous: WeakRef = _watched_actors.get(actor_id)
+	if previous != null and previous.get_ref() == enemy:
+		return
+	_watched_actors[actor_id] = weakref(enemy)
+	if enemy.has_signal("sound_requested"):
+		enemy.sound_requested.connect(_on_enemy_sound_requested)
+	if enemy.has_signal("aggro_entered"):
+		enemy.aggro_entered.connect(_on_enemy_aggro_entered)
+	if enemy.has_signal("died"):
+		enemy.died.connect(_on_enemy_died.bind(enemy))
+	enemy.tree_exiting.connect(_on_actor_tree_exiting.bind(actor_id), CONNECT_ONE_SHOT)
+
+
+func watch_boss(boss: Node) -> void:
+	if boss == null or not is_instance_valid(boss):
+		return
+	watch_enemy(boss)
+	var boss_id := boss.get_instance_id()
+	var previous: WeakRef = _watched_bosses.get(boss_id)
+	if previous != null and previous.get_ref() == boss:
+		return
+	_watched_bosses[boss_id] = weakref(boss)
+	if boss.has_signal("phase_changed"):
+		boss.phase_changed.connect(_on_boss_phase_changed)
+	if boss.has_signal("ranged_telegraph_started"):
+		boss.ranged_telegraph_started.connect(_on_boss_ranged_telegraph)
+	if boss.has_signal("ranged_attack_fired"):
+		boss.ranged_attack_fired.connect(_on_boss_ranged_fired)
+	if boss.has_signal("ground_slam_telegraph_started"):
+		boss.ground_slam_telegraph_started.connect(_on_boss_slam_telegraph)
+	if boss.has_signal("ground_slam_impacted"):
+		boss.ground_slam_impacted.connect(_on_boss_slam_impacted)
+	if boss.has_signal("charge_telegraph_started"):
+		boss.charge_telegraph_started.connect(_on_boss_charge_telegraph)
+	if boss.has_signal("charge_started"):
+		boss.charge_started.connect(_on_boss_charge_started)
+	if boss.has_signal("summon_minions_requested"):
+		boss.summon_minions_requested.connect(_on_boss_summon_requested)
+
+
+func _on_actor_tree_exiting(actor_id: int) -> void:
+	_watched_actors.erase(actor_id)
+	_watched_bosses.erase(actor_id)
+
+
+func _on_enemy_sound_requested(sound_name: StringName) -> void:
+	play(String(sound_name))
+
+
+func _on_enemy_aggro_entered(_enemy: Node) -> void:
+	play("enemy_aggro")
+
+
+func _on_enemy_died(_source: Node, enemy: Node) -> void:
+	if enemy is Boss:
+		play("boss_death")
+		return
+	var archetype := int(EnemyScript.Archetype.CRAWLER)
+	if enemy.has_method("get_archetype"):
+		archetype = int(enemy.get_archetype())
+	if archetype >= 0 and archetype < ENEMY_DEATH_SOUNDS.size():
+		play(ENEMY_DEATH_SOUNDS[archetype])
+	else:
+		play("enemy_death")
+
+
+func _on_boss_phase_changed(_phase: int) -> void:
+	play("boss_phase2")
+
+
+func _on_boss_ranged_telegraph(_target_cell: Vector2i) -> void:
+	play("boss_energy")
+
+
+func _on_boss_ranged_fired(_projectiles: Array) -> void:
+	play("boss_spread")
+
+
+func _on_boss_slam_telegraph(_center_cell: Vector2i) -> void:
+	play("boss_slam_warning")
+
+
+func _on_boss_slam_impacted(_center_cell: Vector2i, _hit_player: bool, _damage: int) -> void:
+	play("boss_slam")
+
+
+func _on_boss_charge_telegraph(_direction: Vector2i, _path: Array[Vector2i]) -> void:
+	play("boss_charge_warning")
+
+
+func _on_boss_charge_started(_direction: Vector2i) -> void:
+	play("boss_charge")
+
+
+func _on_boss_summon_requested(_spawn_cells: Array[Vector2i], _seed_value: int) -> void:
+	play("boss_summon")
+
+
 ## Doors closing when a fight starts and opening when the room is cleared.
 ## Call again for every new run (Main builds a new RoomController each run).
 func watch_rooms(room_controller: Object) -> void:
@@ -293,10 +453,11 @@ func _on_attack_resolved(_attacker: Node, target: Node, _damage: int) -> void:
 		alive = bool(target.is_alive())
 	if alive:
 		play("hit")
-	elif is_instance_valid(target) and target is Boss:
-		play("boss_death")
-	else:
-		play("enemy_death")
+	elif is_instance_valid(target) and not _watched_actors.has(target.get_instance_id()):
+		if target is Boss:
+			play("boss_death")
+		else:
+			play("enemy_death")
 
 
 func _on_room_locked(room_index: int, controller_id: int) -> void:
