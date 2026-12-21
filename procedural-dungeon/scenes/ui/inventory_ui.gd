@@ -186,6 +186,12 @@ func _refresh_localized_buttons() -> void:
 		var btn := get_node_or_null(path) as Button
 		if btn != null:
 			btn.text = L10nScript.t(button_keys[path])
+	var title_label := get_node_or_null("MarginContainer/VBoxContainer/TitleLabel") as Label
+	if title_label != null:
+		title_label.text = L10nScript.t("inventory.title")
+	var eq_label := get_node_or_null("MarginContainer/VBoxContainer/EquipmentHeaderLabel") as Label
+	if eq_label != null:
+		eq_label.text = L10nScript.t("inventory.equipment_header")
 
 
 func _input(event: InputEvent) -> void:
@@ -544,7 +550,7 @@ func _refresh_inventory(items: Array) -> void:
 		grid.add_child(button)
 		if index >= items.size():
 			button.disabled = true
-			button.tooltip_text = "Ô túi trống"
+			button.tooltip_text = L10nScript.t("inventory.empty_slot_tooltip")
 			continue
 		var entry: Dictionary = items[index]
 		var id: String = entry["item_id"]
@@ -627,8 +633,8 @@ func _refresh_details() -> void:
 	actions.get_node("RemoveButton").visible = definition != null and not _equipment_focused
 	actions.get_node("AssignHotbarButton").visible = consumable and is_instance_valid(_hotbar_ui) and not _equipment_focused
 	if is_instance_valid(_hotbar_ui):
-		actions.get_node("AssignHotbarButton").text = "Gán %d" % (_hotbar_ui.get_selected_slot_index() + 1)
-		actions.get_node("AssignHotbarButton").tooltip_text = "Gán vào ô nhanh đang chọn."
+		actions.get_node("AssignHotbarButton").text = L10nScript.t("inventory.assign_slot", [_hotbar_ui.get_selected_slot_index() + 1])
+		actions.get_node("AssignHotbarButton").tooltip_text = L10nScript.t("inventory.assign_tooltip")
 	actions.get_node("EquipButton").visible = not in_combat and not _equipment_target().is_empty()
 	actions.get_node("UnequipButton").visible = not in_combat and _equipment_focused and not equipped_id.is_empty() and inventory_manager.preflight_transfer_batch({}, {equipped_id: 1})["ok"]
 
@@ -702,7 +708,7 @@ func _refresh_combat_state(_is_in_combat: bool = false) -> void:
 	)
 	if combat_label != null:
 		combat_label.visible = in_combat
-		combat_label.text = "Đang đánh · Khóa trang bị"
+		combat_label.text = L10nScript.t("inventory.combat_locked")
 
 	var equip_button := get_node_or_null(
 		"MarginContainer/VBoxContainer/Actions/EquipButton"

@@ -215,3 +215,26 @@ func test_shared_ui_theme_enforces_50_percent_panel_transparency_with_opaque_bor
 		"Label text must remain 100%% opaque")
 	check(is_equal_approx(theme.get_color("font_color", "Button").a, 1.0),
 		"Button text must remain 100%% opaque")
+
+
+func test_bilingual_item_catalog_dynamic_strings_and_vietnamese_glyphs() -> void:
+	# Every item in HudIcons.ITEMS must have a matching English entry in HudIcons.ITEMS_EN.
+	for item_id in HudIcons.ITEMS.keys():
+		check(HudIcons.ITEMS_EN.has(item_id), "HudIcons.ITEMS_EN missing key: %s" % str(item_id))
+
+	# Verify runtime switching updates item names and parameterized strings cleanly.
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	check_eq(HudIcons.item_info("healing_potion")[0], "Bình máu", "VI item name")
+	check_eq(HudIcons.item_info("piercing_arrows")[0], "Tên xuyên", "VI boon name")
+	check_eq(L10nScript.t("shop.buy", [1]), "Mua [1]", "VI parameterized shop buy")
+	check_eq(L10nScript.t("hud.floor_banner", [2, 3]), "Tầng 2 / 3", "VI floor banner")
+
+	L10nScript.set_locale(L10nScript.LOCALE_EN, false)
+	check_eq(HudIcons.item_info("healing_potion")[0], "Healing Potion", "EN item name")
+	check_eq(HudIcons.item_info("piercing_arrows")[0], "Piercing Arrows", "EN boon name")
+	check_eq(L10nScript.t("shop.buy", [1]), "Buy [1]", "EN parameterized shop buy")
+	check_eq(L10nScript.t("hud.floor_banner", [2, 3]), "Floor 2 / 3", "EN floor banner")
+
+	# Verify VT323 pixel font covers all Vietnamese diacritics.
+	var glyph_report := PixelUITheme.verify_vietnamese_glyph_coverage()
+	check(bool(glyph_report["ok"]), "VT323 pixel font must cover all Vietnamese glyphs: %s" % str(glyph_report))

@@ -1027,7 +1027,7 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 	if player != null and player.is_alive():
 		player.heal(maxi(1, int(ceil(player.get_max_hp() * FLOOR_HEAL_FRACTION))))
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
-		hud.show_loot_status("Tầng %d / %d" % [current_floor, floor_count])
+		hud.show_loot_status(L10nScript.t("hud.floor_banner", [current_floor, floor_count]))
 
 
 ## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
@@ -1124,7 +1124,7 @@ func _open_staircase() -> void:
 	dungeon_renderer.add_child(staircase)
 	staircase.setup(_floor_boss_cell)
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
-		hud.show_loot_status("Đã mở cầu thang xuống tầng %d" % (current_floor + 1))
+		hud.show_loot_status(L10nScript.t("hud.stairs_unlocked", [current_floor + 1]))
 	if player != null and player.cell == _floor_boss_cell:
 		_descend_pending = true
 
@@ -1895,7 +1895,7 @@ func _on_pause_replay_requested() -> void:
 
 	var replay_seed := get_current_seed()
 	if replay_seed < 0:
-		pause_menu.set_error("No active run to replay")
+		pause_menu.set_error(L10nScript.t("pause.err_no_active_run"))
 		return
 
 	close_pause_menu()
@@ -3598,14 +3598,14 @@ func _update_chest_prompt() -> void:
 	if hud == null or not hud.has_method("set_interaction_prompt"):
 		return
 	if _is_shop_adjacent():
-		hud.set_interaction_prompt("[F] Mua đồ")
+		hud.set_interaction_prompt(L10nScript.t("hud.prompt_shop"))
 		return
 	var chest := get_adjacent_chest()
 	if chest != null and chest.visible:
 		if not chest.is_opened() or not chest.is_empty():
-			hud.set_interaction_prompt("[F] Mở rương")
+			hud.set_interaction_prompt(L10nScript.t("hud.prompt_chest"))
 		else:
-			hud.set_interaction_prompt("[F] Rương trống")
+			hud.set_interaction_prompt(L10nScript.t("hud.prompt_chest_empty"))
 	else:
 		hud.set_interaction_prompt("")
 

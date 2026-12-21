@@ -149,7 +149,7 @@ func _build_rows() -> void:
 		cost.add_child(price_row)
 		var coin := TextureRect.new()
 		coin.texture = HudIcons.get_icon("coin")
-		coin.tooltip_text = "Xu\nGiá của món đồ."
+		coin.tooltip_text = L10nScript.t("shop.tooltip_price")
 		coin.custom_minimum_size = Vector2(24, 24)
 		coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -182,5 +182,5 @@ func _refresh() -> void:
 		var sold: bool = entry["stock"] <= 0
 		row["price"].text = "%d" % entry["price"]
 		row["price"].add_theme_color_override("font_color", Color("#f7d565") if affordable else Color("#ef7774"))
-		row["stock"].text = "Đã bán" if sold else "×%d" % entry["stock"]
+		row["stock"].text = L10nScript.t("shop.sold_out_badge") if sold else "×%d" % entry["stock"]
 		row["button"].disabled = sold or not affordable

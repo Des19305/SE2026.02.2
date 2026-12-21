@@ -71,6 +71,9 @@ const CATALOG := {
 		"pause.replay": "Phát lại",
 		"pause.settings": "Cài đặt",
 		"pause.back_to_menu": "Về menu",
+		"pause.err_no_active_run": "Không có lượt chơi để phát lại.",
+		"pause.err_replay_failed": "Phát lại thất bại.",
+		"pause.err_leave_failed": "Không thể rời lượt chơi.",
 
 		# HUD
 		"hud.boss_phase2_suffix": " [GIAI ĐOẠN 2]",
@@ -96,8 +99,12 @@ const CATALOG := {
 		"hud.pickup_item": "Nhặt %s",
 		"hud.bag_full": "Túi đầy",
 		"hud.prompt_chest": "[F] Mở rương",
-		"hud.prompt_shop": "[F] Mở cửa hàng",
+		"hud.prompt_chest_empty": "[F] Rương trống",
+		"hud.prompt_shop": "[F] Mua đồ",
 		"hud.prompt_stairs": "[F] Xuống tầng tiếp theo",
+		"hud.floor_banner": "Tầng %d / %d",
+		"hud.stairs_unlocked": "Đã mở cầu thang xuống tầng %d",
+		"hud.hotbar_empty_tooltip": "Ô nhanh %d\nChọn vật phẩm trong túi để gán.",
 
 		# Result Popup
 		"result.victory": "Chiến thắng",
@@ -117,9 +124,13 @@ const CATALOG := {
 		"result.back_to_menu": "Về menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Túi đồ",
+		"inventory.title": "Túi đồ [E]",
 		"inventory.bag_header": "Túi (%d/%d)",
 		"inventory.equipment_header": "Trang bị",
+		"inventory.empty_slot_tooltip": "Ô túi trống",
+		"inventory.assign_slot": "Gán %d",
+		"inventory.assign_tooltip": "Gán vào ô nhanh đang chọn.",
+		"inventory.combat_locked": "Đang đánh · Khóa trang bị",
 		"inventory.use": "Dùng",
 		"inventory.remove": "Bỏ",
 		"inventory.assign_hotbar": "Gắn phím tắt",
@@ -162,7 +173,7 @@ const CATALOG := {
 		"shop.title": "Cửa hàng",
 		"shop.close": "Đóng",
 		"shop.buy": "Mua [%d]",
-		"shop.sold_out_badge": "Hết",
+		"shop.sold_out_badge": "Đã bán",
 		"shop.stock_left": "Còn %d",
 		"shop.tooltip_coin": "Xu\nSố xu đang có.",
 		"shop.tooltip_price": "Xu\nGiá của món đồ.",
@@ -241,6 +252,9 @@ const CATALOG := {
 		"pause.replay": "Replay",
 		"pause.settings": "Settings",
 		"pause.back_to_menu": "Back to Menu",
+		"pause.err_no_active_run": "No active run to replay.",
+		"pause.err_replay_failed": "Replay failed.",
+		"pause.err_leave_failed": "Could not leave the run.",
 
 		# HUD
 		"hud.boss_phase2_suffix": " [PHASE 2]",
@@ -266,8 +280,12 @@ const CATALOG := {
 		"hud.pickup_item": "Picked up %s",
 		"hud.bag_full": "Inventory full",
 		"hud.prompt_chest": "[F] Open Chest",
+		"hud.prompt_chest_empty": "[F] Empty Chest",
 		"hud.prompt_shop": "[F] Open Shop",
 		"hud.prompt_stairs": "[F] Descend Stairs",
+		"hud.floor_banner": "Floor %d / %d",
+		"hud.stairs_unlocked": "Stairs to floor %d unlocked",
+		"hud.hotbar_empty_tooltip": "Hotbar Slot %d\nSelect an item in your bag to assign.",
 
 		# Result Popup
 		"result.victory": "Victory",
@@ -287,9 +305,13 @@ const CATALOG := {
 		"result.back_to_menu": "Back to Menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Inventory",
+		"inventory.title": "Inventory [E]",
 		"inventory.bag_header": "Bag (%d/%d)",
 		"inventory.equipment_header": "Equipment",
+		"inventory.empty_slot_tooltip": "Empty bag slot",
+		"inventory.assign_slot": "Assign %d",
+		"inventory.assign_tooltip": "Assign to selected hotbar slot.",
+		"inventory.combat_locked": "In combat · Equipment locked",
 		"inventory.use": "Use",
 		"inventory.remove": "Drop",
 		"inventory.assign_hotbar": "Assign Hotbar",
@@ -353,14 +375,22 @@ static func validate_catalog() -> Dictionary:
 	var en_keys: Array = CATALOG["en"].keys()
 	var missing_in_en: Array[String] = []
 	var missing_in_vi: Array[String] = []
+	var empty_in_vi: Array[String] = []
+	var empty_in_en: Array[String] = []
 	for k in vi_keys:
 		if not CATALOG["en"].has(k):
 			missing_in_en.append(str(k))
+		if str(CATALOG["vi"][k]).strip_edges().is_empty():
+			empty_in_vi.append(str(k))
 	for k in en_keys:
 		if not CATALOG["vi"].has(k):
 			missing_in_vi.append(str(k))
+		if str(CATALOG["en"][k]).strip_edges().is_empty():
+			empty_in_en.append(str(k))
 	return {
-		"ok": missing_in_en.is_empty() and missing_in_vi.is_empty(),
+		"ok": missing_in_en.is_empty() and missing_in_vi.is_empty() and empty_in_vi.is_empty() and empty_in_en.is_empty(),
 		"missing_in_en": missing_in_en,
 		"missing_in_vi": missing_in_vi,
+		"empty_in_vi": empty_in_vi,
+		"empty_in_en": empty_in_en,
 	}
