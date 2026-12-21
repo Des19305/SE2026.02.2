@@ -1,14 +1,16 @@
 class_name MainMenuBackground
 extends Control
-## Lightweight procedural Dark Fantasy animated background for the Main Menu.
-## Draws dungeon stone architecture, drifting atmospheric mist, flickering
-## torchlight glow, and a bounded pool of rising embers with zero external
-## asset dependencies. Respects reduced_motion and never blocks input.
+## Illustrated pixel-art dungeon background for the Main Menu with subtle,
+## non-obscuring atmospheric animation (gentle torchlight flicker, drifting
+## mist, and a bounded pool of rising embers). Respects reduced_motion and
+## never blocks UI input.
 
-const EMBER_COUNT := 36
-const MIST_BAND_COUNT := 5
+const BACKGROUND_TEXTURE_PATH := "res://assets/ui/main_menu_dungeon_background.png"
+const EMBER_COUNT := 28
+const MIST_BAND_COUNT := 3
 
 var reduced_motion: bool = false
+var _texture: Texture2D = null
 var _time: float = 0.0
 var _embers: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
@@ -16,8 +18,15 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if ResourceLoader.exists(BACKGROUND_TEXTURE_PATH):
+		_texture = load(BACKGROUND_TEXTURE_PATH) as Texture2D
 	_rng.seed = 0x5EED2026
 	_init_embers()
+
+
+func has_background_texture() -> bool:
+	return _texture != null
 
 
 func set_reduced_motion(enabled: bool) -> void:
@@ -31,19 +40,17 @@ func _init_embers() -> void:
 		_embers.append({
 			"x": _rng.randf(),
 			"y": _rng.randf(),
-			"speed": _rng.randf_range(0.035, 0.095),
-			"sway_amp": _rng.randf_range(0.004, 0.016),
-			"sway_freq": _rng.randf_range(0.8, 2.2),
+			"speed": _rng.randf_range(0.025, 0.07),
+			"sway_amp": _rng.randf_range(0.003, 0.012),
+			"sway_freq": _rng.randf_range(0.7, 1.8),
 			"phase": _rng.randf_range(0.0, TAU),
-			"radius": _rng.randf_range(1.5, 3.4),
-			"alpha": _rng.randf_range(0.35, 0.85),
+			"radius": _rng.randf_range(1.2, 2.6),
+			"alpha": _rng.randf_range(0.28, 0.68),
 		})
 
 
 func _process(delta: float) -> void:
-	if not visible:
-		return
-	if reduced_motion:
+	if not visible or reduced_motion:
 		return
 	_time += minf(delta, 0.05)
 	for ember in _embers:
@@ -60,46 +67,36 @@ func _draw() -> void:
 	if w <= 0.0 or h <= 0.0:
 		return
 
-	# 1. Deep obsidian dungeon backdrop
-	draw_rect(Rect2(0.0, 0.0, w, h), Color(0.045, 0.035, 0.045, 1.0))
+	# 1. Primary visual: illustrated pixel-art dungeon artwork (aspect-preserving cover)
+	if _texture != null:
+		var tex_size := _texture.get_size()
+		if tex_size.x > 0.0 and tex_size.y > 0.0:
+			var scale_factor := maxf(w / tex_size.x, h / tex_size.y)
+			var draw_size := tex_size * scale_factor
+			var draw_pos := (Vector2(w, h) - draw_size) * 0.5
+			draw_texture_rect(_texture, Rect2(draw_pos, draw_size), false)
+	else:
+		# Static fallback if texture is unavailable
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.055, 0.045, 0.06, 1.0))
 
-	# 2. Subtle layered stone horizon gradient bands
-	var band_count := 8
-	for i in band_count:
-		var t := float(i) / float(band_count)
-		var y0 := h * t
-		var bh := h / float(band_count) + 1.0
-		var shade := lerpf(0.03, 0.085, t * t)
-		draw_rect(Rect2(0.0, y0, w, bh), Color(shade * 1.05, shade * 0.78, shade * 0.72, 1.0))
+	# 2. Very subtle torchlight flicker aligned with left/right sconces
+	var flicker := 1.0 if reduced_motion else (0.92 + 0.08 * sin(_time * 4.2) * cos(_time * 2.1))
+	var glow_radius := minf(w, h) * 0.18 * flicker
+	for center in [Vector2(w * 0.11, h * 0.44), Vector2(w * 0.89, h * 0.44)]:
+		draw_circle(center, glow_radius, Color(1.0, 0.56, 0.16, 0.045 * flicker))
+		draw_circle(center, glow_radius * 0.48, Color(1.0, 0.78, 0.34, 0.06 * flicker))
 
-	# 3. Subtle gothic dungeon pillars / archway silhouettes
-	var pillar_color := Color(0.025, 0.02, 0.028, 0.75)
-	var pillar_w := maxf(w * 0.065, 42.0)
-	draw_rect(Rect2(w * 0.07, 0.0, pillar_w, h), pillar_color)
-	draw_rect(Rect2(w * 0.93 - pillar_w, 0.0, pillar_w, h), pillar_color)
-	draw_rect(Rect2(0.0, 0.0, w, h * 0.08), pillar_color)
-
-	# 4. Flickering warm torchlight glow on left and right pillars
-	var flicker := 1.0 if reduced_motion else (0.9 + 0.1 * sin(_time * 4.7) * cos(_time * 2.3))
-	var torch_left := Vector2(w * 0.14, h * 0.34)
-	var torch_right := Vector2(w * 0.86, h * 0.34)
-	var glow_radius := minf(w, h) * 0.28 * flicker
-	for center in [torch_left, torch_right]:
-		draw_circle(center, glow_radius, Color(0.82, 0.34, 0.09, 0.06))
-		draw_circle(center, glow_radius * 0.55, Color(0.95, 0.48, 0.14, 0.08))
-		draw_circle(center, glow_radius * 0.18, Color(1.0, 0.74, 0.32, 0.14))
-
-	# 5. Drifting dungeon mist bands
+	# 3. Subtle low-lying drifting mist near the floor
 	for i in MIST_BAND_COUNT:
 		var fi := float(i)
-		var mist_y := h * (0.28 + fi * 0.15)
-		var drift := 0.0 if reduced_motion else sin(_time * (0.22 + fi * 0.07) + fi * 1.4) * (w * 0.08)
-		var mist_w := w * (0.55 + 0.08 * fi)
-		var mist_h := h * 0.09
+		var mist_y := h * (0.68 + fi * 0.09)
+		var drift := 0.0 if reduced_motion else sin(_time * (0.18 + fi * 0.06) + fi * 1.7) * (w * 0.05)
+		var mist_w := w * (0.6 + 0.08 * fi)
+		var mist_h := h * 0.065
 		var mist_x := (w - mist_w) * 0.5 + drift
-		draw_rect(Rect2(mist_x, mist_y, mist_w, mist_h), Color(0.22, 0.17, 0.24, 0.055))
+		draw_rect(Rect2(mist_x, mist_y, mist_w, mist_h), Color(0.45, 0.52, 0.65, 0.032))
 
-	# 6. Rising glowing embers
+	# 4. Subtle rising embers (bounded pool, non-obscuring)
 	for ember in _embers:
 		var ex := float(ember["x"]) * w
 		if not reduced_motion:
@@ -109,9 +106,11 @@ func _draw() -> void:
 		var fade := clampf(sin(clampf(float(ember["y"]), 0.0, 1.0) * PI), 0.0, 1.0)
 		var a := float(ember["alpha"]) * fade
 		if a > 0.02:
-			draw_circle(Vector2(ex, ey), r * 2.1, Color(0.95, 0.38, 0.1, a * 0.28))
-			draw_circle(Vector2(ex, ey), r, Color(1.0, 0.76, 0.34, a))
+			draw_circle(Vector2(ex, ey), r * 1.9, Color(0.96, 0.42, 0.12, a * 0.22))
+			draw_circle(Vector2(ex, ey), r, Color(1.0, 0.82, 0.42, a * 0.85))
 
-	# 7. Subtle dark vignette around edges for text readability
-	draw_rect(Rect2(0.0, 0.0, w, h * 0.14), Color(0.015, 0.01, 0.018, 0.42))
-	draw_rect(Rect2(0.0, h * 0.86, w, h * 0.14), Color(0.015, 0.01, 0.018, 0.52))
+	# 5. Gentle central readability scrim so menu text stays crisp over the corridor
+	var scrim_w := minf(w * 0.46, 540.0)
+	var scrim_h := minf(h * 0.78, 560.0)
+	var scrim_rect := Rect2((w - scrim_w) * 0.5, (h - scrim_h) * 0.5, scrim_w, scrim_h)
+	draw_rect(scrim_rect, Color(0.02, 0.015, 0.025, 0.22))

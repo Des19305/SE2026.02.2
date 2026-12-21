@@ -69,8 +69,11 @@ func test_main_menu_dark_fantasy_settings_and_seed_entry_flow() -> void:
 	tree.root.add_child(menu)
 	await tree.process_frame
 
-	# Animated background exists and does not block input.
+	# Animated illustrated dungeon background exists, loads texture, uses nearest filter, and does not block input.
 	check(menu.background != null, "MainMenu must have animated Dark Fantasy background")
+	check(menu.background.has_background_texture(), "MainMenu background must load illustrated dungeon texture")
+	check_eq(menu.background.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST,
+		"Pixel-art dungeon background must use nearest-neighbor filtering")
 	check_eq(menu.background.mouse_filter, Control.MOUSE_FILTER_IGNORE,
 		"Animated background must not block mouse input")
 
