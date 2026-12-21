@@ -361,6 +361,8 @@ func _ready() -> void:
 	pause_menu.continue_requested.connect(_on_pause_continue_requested)
 	pause_menu.replay_requested.connect(_on_pause_replay_requested)
 	pause_menu.back_to_menu_requested.connect(_on_pause_back_to_menu_requested)
+	pause_menu.settings_requested.connect(_on_pause_settings_requested)
+	pause_menu.escape_pressed.connect(handle_escape)
 
 	var settings_layer := CanvasLayer.new()
 	settings_layer.name = "SettingsUILayer"
@@ -380,6 +382,7 @@ func _ready() -> void:
 	settings_ui.reduced_motion_changed.connect(camera_director.set_reduced_motion)
 	dungeon_renderer.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
 	settings_ui.reduced_motion_changed.connect(dungeon_renderer.set_reduced_motion)
+	settings_ui.panel_toggled.connect(_on_settings_panel_toggled)
 	if not is_headless:
 		player.set_live_mouse_aim_enabled(true)
 
@@ -505,19 +508,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if is_instance_valid(result_popup) and result_popup.visible:
 			return
-		if is_instance_valid(pause_menu) and pause_menu.is_pause_open():
-			get_viewport().set_input_as_handled()
-			pause_menu.close_pause()
-			return
-		if is_instance_valid(settings_ui):
-			if settings_ui.is_panel_open():
-				get_viewport().set_input_as_handled()
-				settings_ui.close_panel()
-				return
-		if _replay_mode:
-			return
-		open_pause_menu()
 		get_viewport().set_input_as_handled()
+		handle_escape()
 		return
 	if key_event.keycode == KEY_E:
 		if inventory_ui == null:
@@ -1830,6 +1822,42 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready"}
 	return run_manager.start_new_run(run_seed, config)
+
+
+## Single ESC controller. States: NONE (gameplay), PAUSED (pause menu open),
+## SETTING (settings panel open). NONE -> PAUSED, PAUSED -> NONE, SETTING -> PAUSED.
+## Called from main's _unhandled_input (running) and PauseMenu.escape_pressed (paused).
+func handle_escape() -> void:
+	if _loot_modal_open():
+		return
+	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		return
+	if is_instance_valid(result_popup) and result_popup.visible:
+		return
+	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
+		settings_ui.close_panel()  # panel_toggled(false) returns to the pause menu
+	elif is_instance_valid(pause_menu) and pause_menu.is_pause_open():
+		pause_menu.close_pause()
+	elif not _replay_mode:
+		open_pause_menu()
+
+
+func _on_pause_settings_requested() -> void:
+	if is_instance_valid(settings_ui) and pause_menu.is_pause_open():
+		settings_ui.open_panel()
+
+
+func _on_settings_panel_toggled(is_open: bool) -> void:
+	if not is_instance_valid(pause_menu):
+		return
+	if is_open:
+		if pause_menu.is_pause_open():
+			pause_menu.visible = false
+		return
+	if pause_menu.is_pause_open():
+		pause_menu.visible = true
+	else:
+		open_pause_menu()
 
 
 func open_pause_menu() -> bool:

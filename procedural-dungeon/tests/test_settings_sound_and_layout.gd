@@ -208,7 +208,9 @@ func test_opening_settings_button_freezes_gameplay_until_closed() -> void:
 	# Closing via CloseButton unfreezes gameplay.
 	close_btn.pressed.emit()
 	check(not main.settings_ui.is_panel_open(), "Clicking CloseButton closes SettingsPanel")
-	check(not main.get_tree().paused, "Closing SettingsPanel unfreezes SceneTree")
+	check(main.pause_menu.is_pause_open() and main.get_tree().paused, "Closing SettingsPanel returns to the paused PauseMenu")
+	main.handle_escape()
+	check(not main.get_tree().paused, "Closing PauseMenu unfreezes SceneTree")
 
 	main._process(Main.FIXED_TICK_SECONDS * 2.0)
 	check_eq(main.tick_counter, frozen_ticks + 2, "Fixed ticks resume after closing SettingsPanel")
@@ -216,12 +218,11 @@ func test_opening_settings_button_freezes_gameplay_until_closed() -> void:
 	# Opening via SettingsButton and closing via SettingsUI._unhandled_input(Esc) while paused also unfreezes.
 	settings_btn.pressed.emit()
 	check(main.get_tree().paused, "SettingsButton re-freezes SceneTree")
-	var esc_event := InputEventKey.new()
-	esc_event.keycode = KEY_ESCAPE
-	esc_event.pressed = true
-	main.settings_ui._unhandled_input(esc_event)
-	check(not main.settings_ui.is_panel_open(), "Esc closes SettingsPanel even while SceneTree is paused")
-	check(not main.get_tree().paused, "Esc closing SettingsPanel unfreezes SceneTree")
+	main.handle_escape()
+	check(not main.settings_ui.is_panel_open(), "Esc closes SettingsPanel")
+	check(main.pause_menu.is_pause_open() and main.get_tree().paused, "Esc in Settings returns to the paused PauseMenu")
+	main.handle_escape()
+	check(not main.get_tree().paused, "Second Esc resumes gameplay")
 
 	main.queue_free()
 	await tree.process_frame
