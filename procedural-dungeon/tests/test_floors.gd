@@ -384,3 +384,25 @@ func _remove_dir(path: String) -> void:
 	for file_name in dir.get_files():
 		dir.remove(file_name)
 	DirAccess.remove_absolute(path)
+
+
+func test_floor_tutorial_icons_are_drawn_on_floor_one_start_room_only() -> void:
+	await _start_main(42)
+	var tutorial: Node2D = main.floor_tutorial
+	check(is_instance_valid(tutorial), "floor 1 has the floor tutorial")
+	if is_instance_valid(tutorial):
+		check(tutorial.get_parent() == main.dungeon_renderer, "tutorial is drawn in the world, on the floor")
+		var icons: PackedStringArray = tutorial.get_icons()
+		for id in ["move", "attack", "dash"]:
+			check(id in icons, "tutorial shows the %s icon: %s" % [id, icons])
+		var start_room: int = main.room_controller.room_at(main.player.cell)
+		for entry in tutorial.placed:
+			var world: Vector2 = tutorial.position + entry[1]
+			var cell := Vector2i(floor(world.x / DungeonGrid.CELL_SIZE), floor(world.y / DungeonGrid.CELL_SIZE))
+			check(main.dungeon_grid.is_walkable(cell), "%s icon is drawn on floor" % entry[0])
+			check_eq(main.room_controller.room_at(cell), start_room, "%s icon is in the start room" % entry[0])
+			check(world.y >= tutorial.position.y + DungeonGrid.CELL_SIZE, "%s icon is a cell below the y-sort anchor" % entry[0])
+	_kill_boss()
+	_take_stairs()
+	check_eq(main.current_floor, 2, "reached floor 2")
+	check(not is_instance_valid(main.floor_tutorial), "floor 2 has no floor tutorial")
