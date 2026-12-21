@@ -6,6 +6,7 @@ signal slot_selection_changed(slot_id: String)
 
 const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
 const Icons := preload("res://scripts/ui/hud_icons.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 const DEFAULT_SLOT_ORDER: Array[String] = [
 	"weapon_1",
@@ -153,6 +154,8 @@ func _ready() -> void:
 	if unequip_button != null:
 		unequip_button.pressed.connect(_on_unequip_pressed)
 
+	L10nScript.connect_locale_changed(_on_locale_changed)
+	_refresh_localized_buttons()
 	_refresh_equipment()
 	_refresh_combat_state()
 	_refresh_feedback()
@@ -162,6 +165,27 @@ func _ready() -> void:
 
 	if not _inventory_open:
 		visible = false
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_buttons()
+	if is_instance_valid(inventory_manager):
+		_refresh_inventory(inventory_manager.get_items())
+	_refresh_equipment()
+
+
+func _refresh_localized_buttons() -> void:
+	var button_keys := {
+		"MarginContainer/VBoxContainer/Actions/UseButton": "inventory.use",
+		"MarginContainer/VBoxContainer/Actions/RemoveButton": "inventory.remove",
+		"MarginContainer/VBoxContainer/Actions/AssignHotbarButton": "inventory.assign_hotbar",
+		"MarginContainer/VBoxContainer/Actions/EquipButton": "inventory.equip",
+		"MarginContainer/VBoxContainer/Actions/UnequipButton": "inventory.unequip",
+	}
+	for path in button_keys:
+		var btn := get_node_or_null(path) as Button
+		if btn != null:
+			btn.text = L10nScript.t(button_keys[path])
 
 
 func _input(event: InputEvent) -> void:

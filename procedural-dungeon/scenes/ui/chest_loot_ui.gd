@@ -8,6 +8,7 @@ extends Control
 const SlotButton := preload("res://scripts/ui/item_slot_button.gd")
 const Icons := preload("res://scripts/ui/hud_icons.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 signal opened_ui(chest: TreasureChest)
 signal closed_ui()
@@ -57,8 +58,16 @@ func _ready() -> void:
 	if close_btn != null:
 		close_btn.pressed.connect(close_chest)
 
+	L10nScript.connect_locale_changed(_on_locale_changed)
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	if visible:
+		_refresh()
+
 
 func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
 	if _wired and is_instance_valid(inventory_manager):
 		if inventory_manager.inventory_changed.is_connected(_on_inventory_changed):
 			inventory_manager.inventory_changed.disconnect(_on_inventory_changed)
@@ -235,7 +244,7 @@ func _refresh() -> void:
 		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagTitleLabel"
 	) as Label
 	if bag_title != null:
-		bag_title.text = "Túi (%d/%d)" % [bag_used, bag_capacity]
+		bag_title.text = L10nScript.t("chest.bag_title", [bag_used, bag_capacity])
 
 	var bag_box := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/PlayerInventoryPanel/VBoxContainer/BagScroll/BagItemsContainer"
@@ -271,14 +280,21 @@ func _refresh() -> void:
 	) as Button
 	var in_choice: bool = is_instance_valid(_current_chest) and _current_chest.is_choice_chest()
 	if take_all_btn != null:
+		take_all_btn.text = L10nScript.t("chest.take_all")
 		take_all_btn.disabled = chest_items.is_empty()
 		take_all_btn.visible = not in_choice
+
+	var close_btn := get_node_or_null(
+		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/Actions/CloseButton"
+	) as Button
+	if close_btn != null:
+		close_btn.text = L10nScript.t("chest.close")
 
 	var chest_title := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel"
 	) as Label
 	if chest_title != null:
-		chest_title.text = "Chọn 1 trong 3" if in_choice else "Rương đồ"
+		chest_title.text = L10nScript.t("chest.choice_title" if in_choice else "chest.title")
 
 	var status_label := get_node_or_null(
 		"CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/StatusLabel"

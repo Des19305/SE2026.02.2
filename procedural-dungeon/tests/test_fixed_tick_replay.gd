@@ -571,7 +571,7 @@ func test_watch_replay_button_label() -> void:
 	var replay_button: Button = main.result_popup.get_node(
 		"PanelContainer/VBoxContainer/Buttons/ReplayButton"
 	)
-	check_eq(replay_button.text, "Watch Replay", "result popup names the replay action")
+	check_eq(replay_button.text, "Xem phát lại", "result popup names the replay action")
 
 
 func test_dash_aim_set_tick_input_is_recorded_and_consumed_once() -> void:

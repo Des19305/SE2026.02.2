@@ -52,6 +52,7 @@ const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const CameraDirectorScript := preload("res://scripts/visuals/camera_director.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
 signal floor_changed(floor_number: int, floor_count: int)
@@ -370,8 +371,9 @@ func _ready() -> void:
 	add_child(settings_layer)
 	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
 	settings_layer.add_child(settings_ui)
-	var settings_button := settings_ui.get_node("SettingsButton") as Button
-	settings_button.icon = HudIcons.get_icon("gear")
+	var settings_button := settings_ui.get_node_or_null("SettingsButton") as Button
+	if settings_button != null:
+		settings_button.visible = false
 	var is_headless := DisplayServer.get_name() == "headless"
 	if is_headless and settings_path == SettingsUIScript.DEFAULT_SETTINGS_PATH and not load_user_settings_on_ready:
 		settings_ui.settings_path = ""
@@ -536,15 +538,15 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_hotbar_use_failed(error: String) -> void:
-	var messages := {
-		"slot_empty": "Ô trống.",
-		"hp_full": "Máu đang đầy.",
-		"item_unavailable": "Hết vật phẩm.",
-		"item_not_owned": "Hết vật phẩm.",
-		"close_inventory": "Đóng túi để ném bình nổ.",
+	var message_keys := {
+		"slot_empty": "hud.hotbar_slot_empty",
+		"hp_full": "hud.hotbar_hp_full",
+		"item_unavailable": "hud.hotbar_item_unavailable",
+		"item_not_owned": "hud.hotbar_item_unavailable",
+		"close_inventory": "hud.hotbar_close_inventory",
 	}
-	if messages.has(error) and not _replay_mode:
-		hud.show_loot_status(messages[error])
+	if message_keys.has(error) and not _replay_mode:
+		hud.show_loot_status(L10nScript.t(message_keys[error]))
 
 
 func _on_reward_collected(kind: int, _amount: int) -> void:
@@ -562,7 +564,7 @@ func _on_potion_collected(item_id: String) -> void:
 	_auto_assign_consumable(item_id)
 	if is_instance_valid(hud):
 		var definition: ItemData = item_database.get_item_definition(item_id)["definition"]
-		hud.show_loot_status("Nhặt %s" % HudIcons.item_info(item_id, definition)[0])
+		hud.show_loot_status(L10nScript.t("hud.pickup_item", [HudIcons.item_info(item_id, definition)[0]]))
 
 
 func _auto_assign_consumable(item_id: String) -> void:
@@ -576,7 +578,7 @@ func _on_equipment_collected(_item_id: String) -> void:
 
 func _on_potion_pickup_blocked() -> void:
 	if is_instance_valid(hud):
-		hud.show_loot_status("Túi đầy")
+		hud.show_loot_status(L10nScript.t("hud.bag_full"))
 
 
 func _process(delta: float) -> void:
@@ -1844,7 +1846,7 @@ func handle_escape() -> void:
 
 func _on_pause_settings_requested() -> void:
 	if is_instance_valid(settings_ui) and pause_menu.is_pause_open():
-		settings_ui.open_panel()
+		settings_ui.open_panel_from(SettingsUIScript.Origin.PAUSE_MENU)
 
 
 func _on_settings_panel_toggled(is_open: bool) -> void:

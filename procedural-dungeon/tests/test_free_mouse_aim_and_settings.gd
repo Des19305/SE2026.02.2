@@ -78,7 +78,7 @@ func test_default_auto_aim_off_and_settings_toggle_persistence_and_focus() -> vo
 	var toggle_btn := main.settings_ui.get_node("SettingsPanel/MarginContainer/VBoxContainer/AutoAimToggle") as Button
 	check_eq(settings_btn.focus_mode, Control.FOCUS_NONE, "SettingsButton must not steal gameplay focus")
 	check_eq(toggle_btn.focus_mode, Control.FOCUS_NONE, "AutoAimToggle must not steal gameplay focus")
-	check_eq(toggle_btn.text, "Auto-Aim: OFF", "AutoAimToggle label should show OFF by default")
+	check_eq(toggle_btn.text, "Tự ngắm: TẮT", "AutoAimToggle label should show OFF by default")
 
 	# Point SettingsUI to temp cfg_path to test real persistence.
 	main.settings_ui.settings_path = cfg_path
@@ -102,7 +102,7 @@ func test_default_auto_aim_off_and_settings_toggle_persistence_and_focus() -> vo
 	toggle_btn.button_pressed = true
 	check(main.settings_ui.is_auto_aim_enabled(), "Toggling AutoAimToggle ON updates SettingsUI")
 	check(main.player.is_auto_target_enabled(), "Toggling Auto-Aim ON updates Player immediately")
-	check_eq(toggle_btn.text, "Auto-Aim: ON", "AutoAimToggle label should update to ON")
+	check_eq(toggle_btn.text, "Tự ngắm: BẬT", "AutoAimToggle label should update to ON")
 
 	# Verify persistence into a fresh SettingsUI instance.
 	var reloaded_ui := SettingsUIScene.instantiate() as SettingsUIScript

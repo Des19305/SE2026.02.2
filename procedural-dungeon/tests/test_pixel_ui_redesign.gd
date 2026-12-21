@@ -102,11 +102,11 @@ func test_shared_classic_fantasy_theme_and_pixel_button_states() -> void:
 			check_eq(surface_theme.resource_path, PixelUIThemeScript.THEME_PATH, "%s uses centralized Theme" % surface_name)
 
 	# Verify the visible Vietnamese labels and icon-only hotbar.
-	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel") as Label).text, "Menu chính", "Main Menu subtitle is Vietnamese")
-	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton") as Button).text, "Chơi mới", "Main Menu Start button is Vietnamese")
-	check_eq((menu.get_node("Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
+	check_eq((menu.get_node("CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel") as Label).text, "Hầm ngục vô tận", "Main Menu subtitle is Vietnamese")
+	check_eq((menu.get_node("CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton") as Button).text, "Chơi mới", "Main Menu Start button is Vietnamese")
+	check_eq((menu.get_node("CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
 	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Tạm dừng", "Pause Menu title is Vietnamese")
-	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Settings", "Settings title is English")
+	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Cài đặt", "Settings title is Vietnamese by default")
 	check_eq((inventory.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Túi đồ [E]", "Inventory title is Vietnamese")
 	check_eq((chest.get_node("CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel") as Label).text, "Rương đồ", "Chest title is Vietnamese")
 	check_eq(hotbar.get_node("Slots").get_child_count(), 4, "Hotbar contains four icon slots")
@@ -186,7 +186,7 @@ func test_ui_click_sound_no_hover_sound_and_ui_only_settings_isolation() -> void
 	) as Button
 	check(ui_sound_btn != null, "SettingsPanel exposes UISoundToggle")
 	check_eq(ui_sound_btn.focus_mode, Control.FOCUS_NONE, "UISoundToggle does not steal gameplay focus")
-	check_eq(ui_sound_btn.text, "UI Sound: ON", "UISoundToggle displays ON initially")
+	check_eq(ui_sound_btn.text, "Âm thanh UI: BẬT", "UISoundToggle displays ON initially")
 
 	# Hovering a button must never trigger any UI sound.
 	var settings_btn := main.settings_ui.get_node("SettingsButton") as Button
@@ -212,7 +212,7 @@ func test_ui_click_sound_no_hover_sound_and_ui_only_settings_isolation() -> void
 	ui_sound_btn.button_pressed = false
 	check(not main.settings_ui.is_ui_sound_enabled(), "UISoundToggle turns UI Sound OFF")
 	check(not main.sound_manager.is_ui_sound_enabled(), "SettingsUI syncs UI Sound OFF to SoundManager")
-	check_eq(ui_sound_btn.text, "UI Sound: OFF", "UISoundToggle label updates to OFF")
+	check_eq(ui_sound_btn.text, "Âm thanh UI: TẮT", "UISoundToggle label updates to OFF")
 	check_eq(main.sound_manager.volume, volume_before, "UI Sound toggle does not change global volume")
 	check_eq(main.sound_manager.muted, muted_before, "UI Sound toggle does not mute global SoundManager")
 
@@ -304,7 +304,7 @@ func test_responsive_16_by_9_layouts_at_1280x720_and_1920x1080() -> void:
 		var vp := Rect2(Vector2.ZERO, Vector2(target_res))
 
 		# Main Menu CenterPanel stays centered and inside viewport.
-		var menu_panel := menu.get_node("Background/CenterPanel") as Control
+		var menu_panel := menu.get_node("CenterPanel") as Control
 		check(vp.encloses(menu_panel.get_global_rect()), "MainMenu CenterPanel fits inside %s" % str(target_res))
 
 		# Pause Menu panel fits inside viewport.

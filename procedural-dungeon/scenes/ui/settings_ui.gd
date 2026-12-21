@@ -6,12 +6,22 @@ signal ui_sound_changed(enabled: bool)
 signal aim_assist_changed(mode: String)
 signal volume_changed(volume: float, muted: bool)
 signal reduced_motion_changed(enabled: bool)
+signal language_changed(locale: String)
 signal panel_toggled(is_open: bool)
 
+enum Origin {
+	NONE,
+	MAIN_MENU,
+	PAUSE_MENU,
+}
+
 const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 const DEFAULT_SETTINGS_PATH := "user://settings.cfg"
+const SECTION_GENERAL := "general"
 const SECTION_GAMEPLAY := "gameplay"
 const SECTION_AUDIO := "audio"
+const KEY_LANGUAGE := "language"
 const KEY_AUTO_AIM := "auto_aim"
 const KEY_UI_SOUND := "ui_sound"
 const KEY_AIM_ASSIST := "aim_assist"
@@ -38,17 +48,28 @@ var _muted: bool = DEFAULT_MUTED
 var _syncing_sound: bool = false
 var _updating_ui: bool = false
 var _reduced_motion_enabled: bool = false
+var _language: String = L10nScript.DEFAULT_LOCALE
 var _panel_open: bool = false
 var _paused_before_open: bool = false
+var _open_origin: int = Origin.NONE
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var settings_button := get_node_or_null("SettingsButton") as Button
 	if settings_button != null:
+		settings_button.visible = false
 		settings_button.focus_mode = Control.FOCUS_NONE
 		if not settings_button.pressed.is_connected(toggle_panel):
 			settings_button.pressed.connect(toggle_panel)
+
+	var language_button := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/LanguageButton"
+	) as Button
+	if language_button != null:
+		language_button.focus_mode = Control.FOCUS_NONE
+		if not language_button.pressed.is_connected(_on_language_pressed):
+			language_button.pressed.connect(_on_language_pressed)
 
 	var toggle_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/AutoAimToggle"
@@ -109,6 +130,8 @@ func _ready() -> void:
 		if not close_button.pressed.is_connected(close_panel):
 			close_button.pressed.connect(close_panel)
 
+	_language = L10nScript.get_locale()
+	L10nScript.connect_locale_changed(_on_locale_changed)
 	_panel_open = false
 	_refresh_ui()
 
@@ -151,6 +174,7 @@ func _reset_defaults() -> void:
 	_volume = DEFAULT_VOLUME
 	_muted = DEFAULT_MUTED
 	_ui_sound_enabled = true
+	_language = L10nScript.get_locale()
 	set_reduced_motion_enabled(false, false)
 
 
@@ -298,16 +322,48 @@ func toggle_ui_sound(persist: bool = true) -> bool:
 	return _ui_sound_enabled
 
 
+func get_language() -> String:
+	return _language
+
+
+func set_language(locale: String, persist: bool = true) -> void:
+	var normalized := L10nScript.normalize_locale(locale)
+	var changed := _language != normalized or L10nScript.get_locale() != normalized
+	_language = normalized
+	L10nScript.set_locale(_language, false)
+	_refresh_ui()
+	if persist:
+		save_settings()
+	if changed:
+		language_changed.emit(_language)
+
+
+func toggle_language(persist: bool = true) -> String:
+	var next_locale := L10nScript.LOCALE_EN if _language == L10nScript.LOCALE_VI else L10nScript.LOCALE_VI
+	set_language(next_locale, persist)
+	return _language
+
+
+func get_open_origin() -> int:
+	return _open_origin
+
+
 func is_panel_open() -> bool:
 	return _panel_open
 
 
 func open_panel() -> void:
+	open_panel_from(Origin.PAUSE_MENU)
+
+
+func open_panel_from(origin: int) -> void:
 	if _panel_open:
 		return
+	_open_origin = origin
 	if is_inside_tree() and get_tree() != null:
 		_paused_before_open = get_tree().paused
-		get_tree().paused = true
+		if origin != Origin.MAIN_MENU:
+			get_tree().paused = true
 	else:
 		_paused_before_open = false
 	_panel_open = true
@@ -318,17 +374,21 @@ func open_panel() -> void:
 func close_panel() -> void:
 	if not _panel_open:
 		return
+	var prev_origin := _open_origin
 	_panel_open = false
+	_open_origin = Origin.NONE
 	_refresh_ui()
-	if is_inside_tree() and get_tree() != null:
+	if prev_origin != Origin.MAIN_MENU and is_inside_tree() and get_tree() != null:
 		get_tree().paused = _paused_before_open
 	panel_toggled.emit(false)
 
 
 func _exit_tree() -> void:
-	if _panel_open and is_inside_tree() and get_tree() != null:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
+	if _panel_open and _open_origin != Origin.MAIN_MENU and is_inside_tree() and get_tree() != null:
 		get_tree().paused = _paused_before_open
 	_panel_open = false
+	_open_origin = Origin.NONE
 
 
 func toggle_panel() -> void:
@@ -387,6 +447,10 @@ func load_settings() -> Dictionary:
 		}
 
 	var prev_ui_sound := _ui_sound_enabled
+	_language = L10nScript.normalize_locale(
+		str(config.get_value(SECTION_GENERAL, KEY_LANGUAGE, L10nScript.DEFAULT_LOCALE))
+	)
+	L10nScript.set_locale(_language, false)
 	_auto_aim_enabled = bool(config.get_value(SECTION_GAMEPLAY, KEY_AUTO_AIM, false))
 	_ui_sound_enabled = bool(config.get_value(SECTION_AUDIO, KEY_UI_SOUND, true))
 	_aim_assist_mode = normalize_aim_assist_mode(
@@ -427,6 +491,7 @@ func save_settings() -> Dictionary:
 	var config := ConfigFile.new()
 	if FileAccess.file_exists(settings_path):
 		config.load(settings_path)
+	config.set_value(SECTION_GENERAL, KEY_LANGUAGE, _language)
 	config.set_value(SECTION_GAMEPLAY, KEY_AUTO_AIM, _auto_aim_enabled)
 	config.set_value(SECTION_AUDIO, KEY_UI_SOUND, _ui_sound_enabled)
 	config.set_value(SECTION_GAMEPLAY, KEY_AIM_ASSIST, _aim_assist_mode)
@@ -449,6 +514,7 @@ func get_display_state() -> Dictionary:
 		"volume_percent": get_volume_percent(),
 		"muted": _muted,
 		"reduced_motion": _reduced_motion_enabled,
+		"language": _language,
 		"settings_path": settings_path,
 	}
 
@@ -490,6 +556,15 @@ func _on_sound_manager_volume_changed(new_volume: float, new_muted: bool) -> voi
 		volume_changed.emit(_volume, _muted)
 
 
+func _on_language_pressed() -> void:
+	toggle_language(true)
+
+
+func _on_locale_changed(new_locale: String) -> void:
+	_language = new_locale
+	_refresh_ui()
+
+
 func _on_auto_aim_toggled(pressed: bool) -> void:
 	set_auto_aim_enabled(pressed, true)
 
@@ -515,11 +590,11 @@ func _on_volume_slider_changed(new_value: float) -> void:
 static func _aim_assist_label(mode: String) -> String:
 	match normalize_aim_assist_mode(mode):
 		AIM_ASSIST_OFF:
-			return "Aim Assist: Off"
+			return L10nScript.t("settings.aim_assist_off")
 		AIM_ASSIST_STRONG:
-			return "Aim Assist: Strong"
+			return L10nScript.t("settings.aim_assist_strong")
 		_:
-			return "Aim Assist: Light"
+			return L10nScript.t("settings.aim_assist_light")
 
 
 func _refresh_ui() -> void:
@@ -528,26 +603,41 @@ func _refresh_ui() -> void:
 	if panel != null:
 		panel.visible = _panel_open
 
+	var title_label := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/TitleLabel"
+	) as Label
+	if title_label != null:
+		title_label.text = L10nScript.t("settings.title")
+
+	var language_button := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/LanguageButton"
+	) as Button
+	if language_button != null:
+		language_button.text = L10nScript.t(
+			"settings.language",
+			[L10nScript.get_locale_display_name(_language)]
+		)
+
 	var toggle_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/AutoAimToggle"
 	) as Button
 	if toggle_button != null:
 		toggle_button.set_pressed_no_signal(_auto_aim_enabled)
-		toggle_button.text = "Auto-Aim: ON" if _auto_aim_enabled else "Auto-Aim: OFF"
+		toggle_button.text = L10nScript.t("settings.auto_aim_on" if _auto_aim_enabled else "settings.auto_aim_off")
 
 	var ui_sound_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/UISoundToggle"
 	) as Button
 	if ui_sound_button != null:
 		ui_sound_button.set_pressed_no_signal(_ui_sound_enabled)
-		ui_sound_button.text = "UI Sound: ON" if _ui_sound_enabled else "UI Sound: OFF"
+		ui_sound_button.text = L10nScript.t("settings.ui_sound_on" if _ui_sound_enabled else "settings.ui_sound_off")
 
 	var motion_toggle := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/ReducedMotionToggle"
 	) as Button
 	if motion_toggle != null:
 		motion_toggle.set_pressed_no_signal(_reduced_motion_enabled)
-		motion_toggle.text = "Reduce Shake: ON" if _reduced_motion_enabled else "Reduce Shake: OFF"
+		motion_toggle.text = L10nScript.t("settings.reduced_motion_on" if _reduced_motion_enabled else "settings.reduced_motion_off")
 
 	var aim_assist_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/AimAssistButton"
@@ -555,13 +645,19 @@ func _refresh_ui() -> void:
 	if aim_assist_button != null:
 		aim_assist_button.text = _aim_assist_label(_aim_assist_mode)
 
+	var aim_hint_label := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/AimHintLabel"
+	) as Label
+	if aim_hint_label != null:
+		aim_hint_label.text = L10nScript.t("settings.aim_hint")
+
 	var mute_button := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/VolumeRow/MuteButton"
 	) as Button
 	if mute_button != null:
 		var show_muted := _muted or _volume <= 0.0
 		mute_button.icon = HudIconsScript.get_icon("speaker_muted" if show_muted else "speaker")
-		mute_button.tooltip_text = "Unmute (N)" if _muted else "Mute (N)"
+		mute_button.tooltip_text = L10nScript.t("settings.tooltip_unmute" if _muted else "settings.tooltip_mute")
 
 	var volume_slider := get_node_or_null(
 		"SettingsPanel/MarginContainer/VBoxContainer/VolumeRow/VolumeSlider"
@@ -573,5 +669,11 @@ func _refresh_ui() -> void:
 		"SettingsPanel/MarginContainer/VBoxContainer/VolumeRow/VolumeValueLabel"
 	) as Label
 	if volume_label != null:
-		volume_label.text = "Muted" if _muted else "%d%%" % get_volume_percent()
+		volume_label.text = L10nScript.t("settings.muted") if _muted else "%d%%" % get_volume_percent()
+
+	var close_button := get_node_or_null(
+		"SettingsPanel/MarginContainer/VBoxContainer/CloseButton"
+	) as Button
+	if close_button != null:
+		close_button.text = L10nScript.t("settings.back" if _open_origin != Origin.NONE else "settings.close")
 	_updating_ui = false

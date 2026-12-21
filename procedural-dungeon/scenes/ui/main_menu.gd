@@ -4,116 +4,163 @@ class_name MainMenu
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
+const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
 const UISoundControllerScript := preload("res://scripts/ui/ui_sound_controller.gd")
 const ScreenTransitionScript := preload("res://scripts/ui/screen_transition.gd")
-
-const ERR_INVALID_SEED_EMPTY := "Vui lòng nhập seed hoặc tắt nhập seed thủ công."
-const ERR_NEW_GAME_FAILED := "Không thể bắt đầu lượt chơi mới."
-const ERR_NEW_GAME_HANDLER_INVALID_RESULT := "Backend New Game trả về kết quả không hợp lệ."
-const ERR_CONTINUE_UNAVAILABLE := "Chưa có lượt chơi đang dở hợp lệ để tiếp tục."
-const ERR_CONTINUE_NOT_CONNECTED := "Chức năng Tiếp tục chưa được kết nối với backend Run Management."
-const ERR_CONTINUE_FAILED := "Không thể khôi phục lượt chơi."
-const ERR_CONTINUE_HANDLER_INVALID_RESULT := "Backend Continue trả về kết quả không hợp lệ."
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 const REQUIRED_SUMMARY_KEYS := ["floor", "hp", "coins", "seed"]
 
 var records_dir: String = "user://runs"
 var auto_refresh_continue_state: bool = true
 var continue_info_provider: Callable = Callable()
+var settings_path: String = SettingsUIScript.DEFAULT_SETTINGS_PATH
 
-@onready var start_button: Button = $Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton
-@onready var continue_button: Button = $Background/CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/ContinueButton
-@onready var continue_summary_panel: PanelContainer = $Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel
-@onready var summary_floor_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryFloorLabel
-@onready var summary_hp_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryHpLabel
-@onready var summary_coins_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryCoinsLabel
-@onready var summary_seed_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummarySeedLabel
-@onready var manual_seed_toggle: CheckBox = $Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection/ManualSeedToggle
-@onready var seed_hint_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection/SeedHintLabel
-@onready var seed_input: LineEdit = $Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection/SeedInput
-@onready var error_label: Label = $Background/CenterPanel/MarginContainer/VBoxContainer/SeedSection/ErrorLabel
-@onready var quit_button: Button = $Background/CenterPanel/MarginContainer/VBoxContainer/Actions/QuitButton
+@onready var background: Control = $Background
+@onready var center_panel: PanelContainer = $CenterPanel
+@onready var title_label: Label = $CenterPanel/MarginContainer/VBoxContainer/TitleLabel
+@onready var subtitle_label: Label = $CenterPanel/MarginContainer/VBoxContainer/SubtitleLabel
+@onready var start_button: Button = $CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/StartButton
+@onready var continue_button: Button = $CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/ContinueButton
+@onready var settings_button: Button = $CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/SettingsButton
+@onready var quit_button: Button = $CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/QuitButton
+@onready var continue_summary_panel: PanelContainer = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel
+@onready var summary_title_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryTitle
+@onready var summary_floor_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryFloorLabel
+@onready var summary_hp_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryHpLabel
+@onready var summary_coins_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummaryCoinsLabel
+@onready var summary_seed_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ContinueSummaryPanel/SummaryVBox/SummarySeedLabel
+@onready var error_label: Label = $CenterPanel/MarginContainer/VBoxContainer/ErrorLabel
+
+@onready var seed_entry_overlay: ColorRect = $SeedEntryOverlay
+@onready var seed_title_label: Label = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedTitleLabel
+@onready var seed_subtitle_label: Label = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedSubtitleLabel
+@onready var seed_hint_label: Label = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedHintLabel
+@onready var seed_input: LineEdit = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedInput
+@onready var seed_error_label: Label = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedErrorLabel
+@onready var seed_back_button: Button = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons/BackButton
+@onready var seed_start_button: Button = $SeedEntryOverlay/SeedPanel/MarginContainer/SeedVBox/SeedButtons/StartRunButton
+
 @onready var confirm_new_game_overlay: ColorRect = $ConfirmNewGameOverlay
+@onready var confirm_title_label: Label = $ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmTitle
+@onready var confirm_message_label: Label = $ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmMessage
 @onready var cancel_new_game_button: Button = $ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmButtons/CancelNewGameButton
 @onready var confirm_new_game_button: Button = $ConfirmNewGameOverlay/ConfirmPanel/ConfirmVBox/ConfirmButtons/ConfirmNewGameButton
+
 @onready var continue_loading_overlay: ColorRect = $ContinueLoadingOverlay
+@onready var loading_title_label: Label = $ContinueLoadingOverlay/LoadingPanel/LoadingVBox/LoadingTitle
 @onready var loading_status_label: Label = $ContinueLoadingOverlay/LoadingPanel/LoadingVBox/LoadingStatusLabel
 @onready var loading_progress_bar: ProgressBar = $ContinueLoadingOverlay/LoadingPanel/LoadingVBox/LoadingProgressBar
 
 var sound_manager: Node = null
+var settings_ui: SettingsUIScript = null
 var _has_unfinished_run: bool = false
 var _continue_summary: Dictionary = {}
 var _is_continue_loading: bool = false
+var _is_starting_new_game: bool = false
 
 ## Optional backend hook for starting a new run.
-##
-## Contract (coordinate with Hùng):
-##   Signature: func(seed_value: int) -> Dictionary | bool
-##   - seed_value: Main.RANDOM_SEED (-1) when manual seed is disabled, or a
-##     validated integer in 0..SeedUtils.MAX_SEED when enabled.
-##   - Passed exactly once per confirmed New Game. Main's queued seed is not
-##     touched when this handler is assigned.
-##   - Responsibility: start the new run (handling any abandon/replace logic on
-##     the backend) and own the gameplay scene transition on success.
-##   - Return value:
-##       {"ok": true} or true                    -> success; UI clears stale
-##                                                  unfinished-run state.
-##       {"ok": false, "error": String} or false -> failure; UI stays on menu,
-##                                                  preserves unfinished-run
-##                                                  state, and displays error.
-##       Any other value (including null)        -> treated as failure.
-##   - When unassigned: UI falls back to queuing seed_value on Main and calling
-##     ScreenTransitionScript.change_scene_with_fade(..., "res://main.tscn").
 var new_game_handler: Callable = Callable()
 
 ## Optional backend hook for continuing an unfinished run (async lifecycle).
-##
-## Contract (coordinate with Hùng):
-##   Signature: func() -> Dictionary
-##   - Called at most once while not loading; duplicate requests are blocked.
-##   - Return value:
-##       {"ok": true, "completed": false} -> async restore started; UI stays
-##         locked on the loading overlay (indeterminate progress until backend
-##         calls set_continue_loading(true, status_text, progress)). Backend
-##         MUST later call finish_continue_loading(true) or
-##         finish_continue_loading(false, error_message).
-##       {"ok": true, "completed": true}  -> restore finished synchronously;
-##         UI calls finish_continue_loading(true) and clears stale menu state.
-##       {"ok": false, "error": String}   -> failed to start; UI exits loading,
-##         restores menu interaction, and displays error.
-##       Any other value (including null, non-bool ok, or missing/non-bool
-##       completed when ok is true) -> treated as failure so the UI never
-##       remains stuck in the loading state.
-##   - Scene transition ownership:
-##       When continue_handler is assigned, it owns the gameplay scene transition.
-##       When continue_handler is unassigned, MainMenu owns the single scene
-##       transition by calling Main.queue_continue(records_dir) and
-##       ScreenTransitionScript.change_scene_with_fade(..., "res://main.tscn").
-##   - Progress updates: call set_continue_loading(true, text, progress) with
-##     progress in 0.0..100.0 (pass < 0.0 for indeterminate).
 var continue_handler: Callable = Callable()
 
 
 func _ready() -> void:
 	error_label.text = ""
-	manual_seed_toggle.button_pressed = false
-	_apply_manual_seed_ui_state(false)
+	seed_error_label.text = ""
+	seed_entry_overlay.visible = false
 	confirm_new_game_overlay.visible = false
 	continue_loading_overlay.visible = false
-	if auto_refresh_continue_state:
-		refresh_continue_state()
-	else:
-		_refresh_continue_ui()
 
 	seed_input.text_changed.connect(_on_seed_text_changed)
 	seed_input.text_submitted.connect(_on_seed_text_submitted)
 
 	sound_manager = SoundManagerScript.new()
 	add_child(sound_manager)
-	if DisplayServer.get_name() != "headless":
-		sound_manager.set_ui_sound_enabled(SettingsUIScript.read_persisted_ui_sound_enabled())
+
+	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
+	add_child(settings_ui)
+	var is_headless := DisplayServer.get_name() == "headless"
+	settings_ui.settings_path = "" if (is_headless and settings_path == SettingsUIScript.DEFAULT_SETTINGS_PATH) else settings_path
+	settings_ui.setup(null, not is_headless, sound_manager)
+	settings_ui.panel_toggled.connect(_on_settings_panel_toggled)
+	settings_ui.reduced_motion_changed.connect(_on_reduced_motion_changed)
+	if is_instance_valid(background):
+		background.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	if not is_headless:
+		sound_manager.set_ui_sound_enabled(settings_ui.is_ui_sound_enabled())
+	if not settings_ui.ui_sound_changed.is_connected(sound_manager.set_ui_sound_enabled):
+		settings_ui.ui_sound_changed.connect(sound_manager.set_ui_sound_enabled)
+
 	UISoundControllerScript.bind_root(self, sound_manager)
+
+	L10nScript.connect_locale_changed(_on_locale_changed)
+	_refresh_localized_texts()
+
+	if auto_refresh_continue_state:
+		refresh_continue_state()
+	else:
+		_refresh_continue_ui()
+
+
+func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event := event as InputEventKey
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.keycode == KEY_ESCAPE:
+		if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
+			get_viewport().set_input_as_handled()
+			close_settings()
+		elif confirm_new_game_overlay.visible:
+			get_viewport().set_input_as_handled()
+			_on_cancel_new_game_pressed()
+		elif seed_entry_overlay.visible:
+			get_viewport().set_input_as_handled()
+			close_seed_entry()
+
+
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_localized_texts()
+	_refresh_continue_ui()
+
+
+func _on_reduced_motion_changed(enabled: bool) -> void:
+	if is_instance_valid(background):
+		background.set_reduced_motion(enabled)
+
+
+func _refresh_localized_texts() -> void:
+	title_label.text = L10nScript.t("main_menu.title")
+	subtitle_label.text = L10nScript.t("main_menu.subtitle")
+	start_button.text = L10nScript.t("main_menu.new_game")
+	continue_button.text = L10nScript.t("main_menu.continue")
+	settings_button.text = L10nScript.t("main_menu.settings")
+	quit_button.text = L10nScript.t("main_menu.quit")
+	summary_title_label.text = L10nScript.t("main_menu.unfinished_title")
+
+	seed_title_label.text = L10nScript.t("seed_entry.title")
+	seed_subtitle_label.text = L10nScript.t("seed_entry.subtitle")
+	seed_hint_label.text = L10nScript.t("seed_entry.hint", [SeedUtils.MAX_SEED])
+	seed_input.placeholder_text = L10nScript.t("seed_entry.placeholder", [SeedUtils.MAX_SEED])
+	seed_back_button.text = L10nScript.t("seed_entry.back")
+	seed_start_button.text = L10nScript.t("seed_entry.start")
+
+	confirm_title_label.text = L10nScript.t("main_menu.confirm_title")
+	confirm_message_label.text = L10nScript.t("main_menu.confirm_message")
+	cancel_new_game_button.text = L10nScript.t("main_menu.confirm_cancel")
+	confirm_new_game_button.text = L10nScript.t("main_menu.confirm_accept")
+
+	loading_title_label.text = L10nScript.t("main_menu.loading_title")
+	if not _is_continue_loading:
+		loading_status_label.text = L10nScript.t("main_menu.loading_status")
 
 
 ## Queries backend Continue availability and summary via continue_info_provider
@@ -133,8 +180,43 @@ func refresh_continue_state() -> void:
 		clear_unfinished_run_state()
 
 
-func is_manual_seed_enabled() -> bool:
-	return manual_seed_toggle.button_pressed
+func is_seed_entry_open() -> bool:
+	return seed_entry_overlay.visible
+
+
+func open_seed_entry() -> void:
+	if _is_continue_loading or _is_starting_new_game:
+		return
+	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
+		return
+	seed_error_label.text = ""
+	error_label.text = ""
+	seed_entry_overlay.visible = true
+	seed_input.grab_focus()
+
+
+func close_seed_entry() -> void:
+	seed_entry_overlay.visible = false
+	seed_error_label.text = ""
+	start_button.grab_focus()
+
+
+func open_settings() -> void:
+	if _is_continue_loading or _is_starting_new_game:
+		return
+	if is_instance_valid(settings_ui):
+		settings_ui.open_panel_from(SettingsUIScript.Origin.MAIN_MENU)
+
+
+func close_settings() -> void:
+	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
+		settings_ui.close_panel()
+
+
+func _on_settings_panel_toggled(is_open: bool) -> void:
+	center_panel.visible = not is_open
+	if not is_open and is_instance_valid(settings_button):
+		settings_button.grab_focus()
 
 
 func has_valid_unfinished_run() -> bool:
@@ -145,9 +227,6 @@ func is_continue_loading() -> bool:
 	return _is_continue_loading
 
 
-## Updates unfinished-run state from the backend (or isolated UI test fixtures).
-## If summary is missing required fields (floor, hp, coins, seed), Continue is
-## kept disabled so invalid or stale data is never shown.
 func set_unfinished_run_state(has_unfinished: bool, summary: Dictionary = {}) -> void:
 	if has_unfinished and _is_valid_summary(summary):
 		_has_unfinished_run = true
@@ -164,32 +243,33 @@ func clear_unfinished_run_state() -> void:
 	_refresh_continue_ui()
 
 
-## Validates the current Seed Options state and queues the seed on Main.
-## When manual seed input is disabled, always uses Main.RANDOM_SEED.
+## Validates the current Seed Input state and queues the seed on Main.
+## Empty or whitespace-only input uses Main.RANDOM_SEED.
 func validate_and_queue_seed() -> bool:
 	var resolved := _resolve_start_seed()
 	if not bool(resolved["ok"]):
+		seed_error_label.text = str(resolved["error"])
 		error_label.text = str(resolved["error"])
 		return false
+	seed_error_label.text = ""
 	error_label.text = ""
 	Main.queue_start_seed(int(resolved["seed"]))
 	return true
 
 
-## Controls the Continue loading/progress overlay.
-## Pass progress < 0.0 for an indeterminate state (no fabricated percentage).
 func set_continue_loading(loading: bool, status_text: String = "", progress: float = -1.0) -> void:
 	_is_continue_loading = loading
 	continue_loading_overlay.visible = loading
 	if loading:
 		confirm_new_game_overlay.visible = false
+		seed_entry_overlay.visible = false
 		_release_menu_focus()
 	_set_menu_interactable(not loading)
 
 	if not status_text.is_empty():
 		loading_status_label.text = status_text
 	elif loading:
-		loading_status_label.text = "Đang khôi phục từ đầu tầng gần nhất..."
+		loading_status_label.text = L10nScript.t("main_menu.loading_status")
 
 	if progress >= 0.0:
 		loading_progress_bar.indeterminate = false
@@ -201,28 +281,40 @@ func set_continue_loading(loading: bool, status_text: String = "", progress: flo
 		loading_progress_bar.value = 0.0
 
 
-## Completes a Continue loading attempt.
-## On success: clears stale unfinished-run state and error text before handing
-## control to the gameplay transition.
-## On failure: hides loading, returns to a safe interactable menu state, and
-## displays the provided error message.
 func finish_continue_loading(success: bool, error_message: String = "") -> void:
 	set_continue_loading(false)
 	if success:
 		error_label.text = ""
 		clear_unfinished_run_state()
 	else:
-		error_label.text = error_message if not error_message.is_empty() else ERR_CONTINUE_FAILED
+		error_label.text = error_message if not error_message.is_empty() else L10nScript.t("main_menu.err_continue_failed")
 		_refresh_continue_ui()
 
 
 func _on_start_pressed() -> void:
-	if _is_continue_loading or confirm_new_game_overlay.visible:
+	if _is_continue_loading or _is_starting_new_game or confirm_new_game_overlay.visible:
+		return
+	open_seed_entry()
+
+
+func _on_settings_pressed() -> void:
+	open_settings()
+
+
+func _on_seed_back_pressed() -> void:
+	if _is_starting_new_game:
+		return
+	close_seed_entry()
+
+
+func _on_seed_start_pressed() -> void:
+	if _is_continue_loading or _is_starting_new_game or confirm_new_game_overlay.visible:
 		return
 	var resolved := _resolve_start_seed()
 	if not bool(resolved["ok"]):
-		error_label.text = str(resolved["error"])
+		seed_error_label.text = str(resolved["error"])
 		return
+	seed_error_label.text = ""
 	error_label.text = ""
 
 	if _has_unfinished_run:
@@ -235,38 +327,58 @@ func _on_start_pressed() -> void:
 
 func _on_cancel_new_game_pressed() -> void:
 	confirm_new_game_overlay.visible = false
-	start_button.grab_focus()
+	if seed_entry_overlay.visible:
+		seed_start_button.grab_focus()
+	else:
+		start_button.grab_focus()
 
 
 func _on_confirm_new_game_pressed() -> void:
-	if _is_continue_loading:
+	if _is_continue_loading or _is_starting_new_game:
 		return
 	confirm_new_game_overlay.visible = false
 	var resolved := _resolve_start_seed()
 	if not bool(resolved["ok"]):
+		seed_error_label.text = str(resolved["error"])
 		error_label.text = str(resolved["error"])
 		return
+	seed_error_label.text = ""
 	error_label.text = ""
 	_start_new_game_confirmed(int(resolved["seed"]))
 
 
 func _start_new_game_confirmed(seed_value: int) -> void:
+	if _is_starting_new_game:
+		return
+	_is_starting_new_game = true
+	seed_start_button.disabled = true
+
 	if new_game_handler.is_valid():
 		var result: Variant = new_game_handler.call(seed_value)
+		_is_starting_new_game = false
+		seed_start_button.disabled = false
 		if result is bool:
 			if result:
+				seed_entry_overlay.visible = false
 				clear_unfinished_run_state()
 			else:
-				error_label.text = ERR_NEW_GAME_FAILED
+				var msg := L10nScript.t("main_menu.err_new_game_failed")
+				seed_error_label.text = msg
+				error_label.text = msg
 			return
 		if result is Dictionary:
 			if bool(result.get("ok", false)):
+				seed_entry_overlay.visible = false
 				clear_unfinished_run_state()
 			else:
 				var err := str(result.get("error", ""))
-				error_label.text = err if not err.is_empty() else ERR_NEW_GAME_FAILED
+				var msg := err if not err.is_empty() else L10nScript.t("main_menu.err_new_game_failed")
+				seed_error_label.text = msg
+				error_label.text = msg
 			return
-		error_label.text = ERR_NEW_GAME_HANDLER_INVALID_RESULT
+		var invalid_msg := L10nScript.t("main_menu.err_new_game_invalid")
+		seed_error_label.text = invalid_msg
+		error_label.text = invalid_msg
 		return
 
 	Main.queue_start_seed(seed_value)
@@ -276,22 +388,27 @@ func _start_new_game_confirmed(seed_value: int) -> void:
 	)
 	if change_error != OK:
 		Main.take_queued_start_seed()
-		error_label.text = "Không thể mở màn chơi."
+		_is_starting_new_game = false
+		seed_start_button.disabled = false
+		var open_msg := L10nScript.t("main_menu.err_open_scene")
+		seed_error_label.text = open_msg
+		error_label.text = open_msg
 	else:
+		seed_entry_overlay.visible = false
 		clear_unfinished_run_state()
 
 
 func _on_continue_pressed() -> void:
-	if _is_continue_loading or confirm_new_game_overlay.visible:
+	if _is_continue_loading or _is_starting_new_game or confirm_new_game_overlay.visible:
 		return
 	if not has_valid_unfinished_run():
-		error_label.text = ERR_CONTINUE_UNAVAILABLE
+		error_label.text = L10nScript.t("main_menu.err_continue_unavailable")
 		_refresh_continue_ui()
 		return
 
 	error_label.text = ""
 	if not continue_handler.is_valid():
-		set_continue_loading(true, "Đang khôi phục từ đầu tầng gần nhất...", -1.0)
+		set_continue_loading(true, L10nScript.t("main_menu.loading_status"), -1.0)
 		Main.queue_continue(records_dir)
 		var change_error: Error = ScreenTransitionScript.change_scene_with_fade(
 			get_tree(),
@@ -299,66 +416,61 @@ func _on_continue_pressed() -> void:
 		)
 		if change_error != OK:
 			Main.take_queued_continue()
-			finish_continue_loading(false, "Không thể mở màn chơi để tiếp tục.")
+			finish_continue_loading(false, L10nScript.t("main_menu.err_open_scene_continue"))
 		return
 
-	set_continue_loading(true, "Đang khôi phục từ đầu tầng gần nhất...", -1.0)
+	set_continue_loading(true, L10nScript.t("main_menu.loading_status"), -1.0)
 	var result: Variant = continue_handler.call()
 	if not (result is Dictionary) or not result.has("ok") or typeof(result["ok"]) != TYPE_BOOL:
-		finish_continue_loading(false, ERR_CONTINUE_HANDLER_INVALID_RESULT)
+		finish_continue_loading(false, L10nScript.t("main_menu.err_continue_invalid"))
 		return
 	if not bool(result["ok"]):
 		finish_continue_loading(false, str(result.get("error", "")))
 		return
 	if not result.has("completed") or typeof(result["completed"]) != TYPE_BOOL:
-		finish_continue_loading(false, ERR_CONTINUE_HANDLER_INVALID_RESULT)
+		finish_continue_loading(false, L10nScript.t("main_menu.err_continue_invalid"))
 		return
 	if bool(result["completed"]):
 		finish_continue_loading(true)
 
 
-func _on_manual_seed_toggled(button_pressed: bool) -> void:
-	error_label.text = ""
-	_apply_manual_seed_ui_state(button_pressed)
-
-
 func _on_quit_pressed() -> void:
-	if _is_continue_loading:
+	if _is_continue_loading or _is_starting_new_game:
 		return
 	get_tree().quit()
 
 
 func _on_seed_text_changed(_text: String) -> void:
+	if not seed_error_label.text.is_empty():
+		seed_error_label.text = ""
 	if not error_label.text.is_empty():
 		error_label.text = ""
 
 
 func _on_seed_text_submitted(_text: String) -> void:
-	_on_start_pressed()
-
-
-func _apply_manual_seed_ui_state(enabled: bool) -> void:
-	seed_input.visible = enabled
-	seed_input.editable = enabled
-	if enabled:
-		seed_hint_label.text = "Số nguyên từ 0 đến %d" % SeedUtils.MAX_SEED
-	else:
-		seed_hint_label.text = "Mặc định dùng seed ngẫu nhiên"
+	_on_seed_start_pressed()
 
 
 func _resolve_start_seed() -> Dictionary:
-	if not is_manual_seed_enabled():
-		return {"ok": true, "seed": Main.RANDOM_SEED, "error": ""}
-
 	var text := seed_input.text
 	if text.strip_edges().is_empty():
-		return {"ok": false, "seed": 0, "error": ERR_INVALID_SEED_EMPTY}
+		return {"ok": true, "seed": Main.RANDOM_SEED, "error": ""}
 
 	var parsed: Dictionary = SeedUtils.parse_seed(text)
 	if not bool(parsed["ok"]):
-		return {"ok": false, "seed": 0, "error": str(parsed["error"])}
+		return {"ok": false, "seed": 0, "error": _localize_seed_error(str(parsed["error"]))}
 
 	return {"ok": true, "seed": int(parsed["seed"]), "error": ""}
+
+
+static func _localize_seed_error(raw_error: String) -> String:
+	if raw_error == SeedUtils.ERR_EMPTY:
+		return L10nScript.t("seed_entry.err_empty")
+	if raw_error == SeedUtils.ERR_NOT_DIGITS:
+		return L10nScript.t("seed_entry.err_not_digits")
+	if raw_error == SeedUtils.ERR_TOO_LARGE:
+		return L10nScript.t("seed_entry.err_too_large", [SeedUtils.MAX_SEED])
+	return raw_error
 
 
 func _refresh_continue_ui() -> void:
@@ -367,23 +479,25 @@ func _refresh_continue_ui() -> void:
 	continue_summary_panel.visible = can_continue
 
 	if can_continue:
-		summary_floor_label.text = "Tầng: %d" % int(_continue_summary["floor"])
-		summary_hp_label.text = "HP: %d" % int(_continue_summary["hp"])
-		summary_coins_label.text = "Xu: %d" % int(_continue_summary["coins"])
-		summary_seed_label.text = "Seed: %d" % int(_continue_summary["seed"])
+		summary_floor_label.text = L10nScript.t("main_menu.summary_floor", [str(int(_continue_summary["floor"]))])
+		summary_hp_label.text = L10nScript.t("main_menu.summary_hp", [str(int(_continue_summary["hp"]))])
+		summary_coins_label.text = L10nScript.t("main_menu.summary_coins", [str(int(_continue_summary["coins"]))])
+		summary_seed_label.text = L10nScript.t("main_menu.summary_seed", [str(int(_continue_summary["seed"]))])
 	else:
-		summary_floor_label.text = "Tầng: -"
-		summary_hp_label.text = "HP: -"
-		summary_coins_label.text = "Xu: -"
-		summary_seed_label.text = "Seed: -"
+		summary_floor_label.text = L10nScript.t("main_menu.summary_floor", ["-"])
+		summary_hp_label.text = L10nScript.t("main_menu.summary_hp", ["-"])
+		summary_coins_label.text = L10nScript.t("main_menu.summary_coins", ["-"])
+		summary_seed_label.text = L10nScript.t("main_menu.summary_seed", ["-"])
 
 
 func _set_menu_interactable(interactable: bool) -> void:
 	start_button.disabled = not interactable
 	continue_button.disabled = (not interactable) or (not has_valid_unfinished_run())
-	manual_seed_toggle.disabled = not interactable
-	seed_input.editable = interactable and is_manual_seed_enabled()
+	settings_button.disabled = not interactable
 	quit_button.disabled = not interactable
+	seed_input.editable = interactable
+	seed_back_button.disabled = not interactable
+	seed_start_button.disabled = not interactable
 	cancel_new_game_button.disabled = not interactable
 	confirm_new_game_button.disabled = not interactable
 
@@ -394,9 +508,6 @@ func _release_menu_focus() -> void:
 		viewport.gui_release_focus()
 
 
-## Validates UI-level summary shape and types.
-## Backend (Hùng) remains responsible for verifying run integrity, checkpoint
-## validity, and gameplay version compatibility.
 func _is_valid_summary(summary: Dictionary) -> bool:
 	if summary.is_empty():
 		return false
@@ -414,7 +525,6 @@ func _is_valid_summary(summary: Dictionary) -> bool:
 	return true
 
 
-## JSON loads numbers as float, so whole floats (e.g. 3.0) are accepted too.
 static func _is_whole_number(value: Variant) -> bool:
 	if typeof(value) == TYPE_INT:
 		return true

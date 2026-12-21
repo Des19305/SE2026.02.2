@@ -1,0 +1,177 @@
+extends "res://tests/test_case.gd"
+
+const MainMenuScene := preload("res://scenes/ui/main_menu.tscn")
+const MainScene := preload("res://main.tscn")
+const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
+const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
+const TranslationsScript := preload("res://scripts/localization/translations.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+
+
+func before_each() -> void:
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	Main.take_queued_start_seed()
+	Main.take_queued_continue()
+
+
+func after_each() -> void:
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	Main.take_queued_start_seed()
+	Main.take_queued_continue()
+
+
+func test_translation_catalog_has_complete_vi_and_en_parity() -> void:
+	var report := TranslationsScript.validate_catalog()
+	check(bool(report["ok"]), "All translation keys must exist in both vi and en: %s" % str(report))
+
+
+func test_language_default_vi_and_persistence_round_trip() -> void:
+	var temp_dir := "user://test_l10n_%d" % Time.get_ticks_usec()
+	var cfg_path := temp_dir.path_join("settings.cfg")
+	DirAccess.make_dir_recursive_absolute(temp_dir)
+
+	# Fresh profile defaults to Vietnamese.
+	check_eq(L10nScript.read_persisted_locale(cfg_path), L10nScript.LOCALE_VI,
+		"Fresh profile without saved config must default to Vietnamese")
+
+	# Persist English via SettingsUI and verify reload.
+	var tree := Engine.get_main_loop() as SceneTree
+	var settings_ui := SettingsUIScene.instantiate() as SettingsUIScript
+	settings_ui.settings_path = cfg_path
+	tree.root.add_child(settings_ui)
+	settings_ui.setup(null, true)
+	check_eq(settings_ui.get_language(), L10nScript.LOCALE_VI, "SettingsUI starts in vi")
+
+	settings_ui.set_language(L10nScript.LOCALE_EN, true)
+	check_eq(L10nScript.get_locale(), L10nScript.LOCALE_EN, "Switching to English updates L10n immediately")
+	check_eq(L10nScript.read_persisted_locale(cfg_path), L10nScript.LOCALE_EN,
+		"English selection persists to settings.cfg")
+
+	# Reset in-memory locale and reload in a fresh SettingsUI.
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	var reloaded := SettingsUIScene.instantiate() as SettingsUIScript
+	reloaded.settings_path = cfg_path
+	tree.root.add_child(reloaded)
+	reloaded.setup(null, true)
+	check_eq(reloaded.get_language(), L10nScript.LOCALE_EN, "Reloaded SettingsUI restores persisted English")
+	check_eq(L10nScript.get_locale(), L10nScript.LOCALE_EN, "Reloaded SettingsUI updates active locale to English")
+
+	settings_ui.queue_free()
+	reloaded.queue_free()
+	await tree.process_frame
+
+
+func test_main_menu_dark_fantasy_settings_and_seed_entry_flow() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var menu := MainMenuScene.instantiate() as MainMenu
+	menu.auto_refresh_continue_state = false
+	tree.root.add_child(menu)
+	await tree.process_frame
+
+	# Animated background exists and does not block input.
+	check(menu.background != null, "MainMenu must have animated Dark Fantasy background")
+	check_eq(menu.background.mouse_filter, Control.MOUSE_FILTER_IGNORE,
+		"Animated background must not block mouse input")
+
+	# Default Vietnamese labels.
+	check_eq(menu.start_button.text, "Chơi mới", "New Game button defaults to Vietnamese")
+	check_eq(menu.continue_button.text, "Tiếp tục", "Continue button defaults to Vietnamese")
+	check_eq(menu.settings_button.text, "Cài đặt", "Settings button defaults to Vietnamese")
+	check_eq(menu.quit_button.text, "Thoát", "Quit button defaults to Vietnamese")
+	check(menu.continue_button.disabled, "Continue must be disabled when no unfinished run")
+
+	# Main Menu -> Settings -> change language -> Back -> Main Menu (localized immediately).
+	menu.open_settings()
+	check(menu.settings_ui.is_panel_open(), "Settings opens from Main Menu")
+	check_eq(menu.settings_ui.get_open_origin(), SettingsUIScript.Origin.MAIN_MENU,
+		"Settings tracks MAIN_MENU origin")
+	menu.settings_ui.set_language(L10nScript.LOCALE_EN, false)
+	check_eq(menu.start_button.text, "New Game", "MainMenu updates to English immediately")
+	check_eq(menu.settings_button.text, "Settings", "Settings button updates to English immediately")
+	menu.close_settings()
+	check(not menu.settings_ui.is_panel_open(), "Settings closes back to Main Menu")
+	check(menu.center_panel.visible, "Main Menu center panel is visible after closing Settings")
+
+	# Main Menu -> New Game -> Seed Entry -> Back (no run started).
+	var started_seeds: Array[int] = []
+	menu.new_game_handler = func(s: int) -> Dictionary:
+		started_seeds.append(s)
+		return {"ok": true}
+
+	menu._on_start_pressed()
+	check(menu.is_seed_entry_open(), "Selecting New Game opens dedicated Seed Entry screen")
+	menu._on_seed_back_pressed()
+	check(not menu.is_seed_entry_open(), "Back closes Seed Entry screen")
+	check_eq(started_seeds.size(), 0, "Back must not start a run")
+
+	# Whitespace-only input uses random seed.
+	menu._on_start_pressed()
+	menu.seed_input.text = "   "
+	menu._on_seed_start_pressed()
+	check_eq(started_seeds.size(), 1, "Whitespace seed starts run")
+	check_eq(started_seeds[0], Main.RANDOM_SEED, "Whitespace seed resolves to Main.RANDOM_SEED")
+
+	# Invalid seed rejected with localized English error.
+	menu._on_start_pressed()
+	menu.seed_input.text = "abc"
+	menu._on_seed_start_pressed()
+	check_eq(started_seeds.size(), 1, "Invalid seed must not start a run")
+	check(not menu.seed_error_label.text.is_empty(), "Invalid seed must display localized error")
+
+	# Valid manual seed passes verbatim.
+	menu.seed_input.text = "12345"
+	menu._on_seed_start_pressed()
+	check_eq(started_seeds.size(), 2, "Valid manual seed starts run")
+	check_eq(started_seeds[1], 12345, "Valid manual seed passed verbatim")
+
+	menu.queue_free()
+	await tree.process_frame
+
+
+func test_pause_to_settings_language_switch_preserves_pause_and_hides_hud_settings() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.paused = false
+	var main := MainScene.instantiate() as Main
+	main.records_dir = "user://test_pause_l10n_%d" % Time.get_ticks_usec()
+	tree.root.add_child(main)
+	await tree.process_frame
+	await tree.process_frame
+
+	# HUD must NOT show a Settings button.
+	var hud_settings_btn := main.settings_ui.get_node_or_null("SettingsButton") as Button
+	check(hud_settings_btn == null or not hud_settings_btn.visible,
+		"Settings button must not be visible in the in-game HUD")
+
+	# Active Run -> Pause -> Settings -> change language -> Back -> Pause (still paused).
+	check(main.open_pause_menu(), "Pause menu opens")
+	check(main.get_tree().paused, "Game is paused")
+	var ticks_before := main.tick_counter
+
+	main.pause_menu.get_node("PanelContainer/VBoxContainer/Buttons/SettingsButton").emit_signal("pressed")
+	check(main.settings_ui.is_panel_open(), "Settings opens from Pause Menu")
+	check(main.get_tree().paused, "Game remains paused while Settings is open")
+	check(not main.pause_menu.visible, "Pause Menu hidden while Settings is open")
+
+	main.settings_ui.set_language(L10nScript.LOCALE_EN, false)
+	main._process(Main.FIXED_TICK_SECONDS * 3.0)
+	check_eq(main.tick_counter, ticks_before, "Ticks stay frozen while Settings is open")
+
+	main.settings_ui.close_panel()
+	check(not main.settings_ui.is_panel_open(), "Settings closes")
+	check(main.pause_menu.is_pause_open() and main.pause_menu.visible,
+		"Closing Settings returns to Pause Menu")
+	check(main.get_tree().paused, "Game remains paused after closing Settings")
+	check_eq(
+		(main.pause_menu.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text,
+		"Paused",
+		"Pause Menu reflects English immediately on return from Settings"
+	)
+
+	# Resume from Pause works normally.
+	main.pause_menu.get_node("PanelContainer/VBoxContainer/Buttons/ContinueButton").emit_signal("pressed")
+	check(not main.pause_menu.is_pause_open(), "Continue closes Pause Menu")
+	check(not main.get_tree().paused, "Continue resumes gameplay")
+
+	main.queue_free()
+	await tree.process_frame
