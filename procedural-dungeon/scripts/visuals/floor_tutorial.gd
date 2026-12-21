@@ -2,7 +2,7 @@ class_name FloorTutorial
 extends Node2D
 ## Chalk-style control icons drawn on the floor of the first room of floor 1:
 ## WASD keys (move), a mouse with the left button lit (shoot) and a mouse with
-## the right button lit (dash). Visual only: no collision, no RNG.
+## the right button lit next to a sword (the "dash" button). Visual only: no collision, no RNG.
 ## The three icons go in one evenly spaced row on the nearest free run of
 ## floor cells of the start room; a room too narrow for the row gets them one
 ## by one instead, so they never cover walls whatever the room shape.
@@ -112,10 +112,8 @@ func _draw() -> void:
 				_dot(Vector2(6, 0), 1.6)
 				_dot(Vector2(11, 0), 1.2)
 			"dash":
-				for i in 3:
-					var y := -4.0 + i * 4.0
-					_line(Vector2(-14, y), Vector2(-6 - i * 2, y))
-				_mouse(Vector2(6, 0), false)
+				_mouse(Vector2(-7, 0), false)
+				_sword(Vector2(9, 0))
 	draw_set_transform(Vector2.ZERO)
 
 
@@ -139,9 +137,16 @@ func _mouse(c: Vector2, left: bool) -> void:
 	draw_line(c + Vector2(0, -8), c + Vector2(0, -2), CHALK, 1.0)
 
 
-func _line(a: Vector2, b: Vector2) -> void:
-	draw_line(a, b, SHADOW, 3.0)
-	draw_line(a, b, CHALK, 1.0)
+## A sword pointing up and to the right.
+func _sword(c: Vector2) -> void:
+	var tip := c + Vector2(7, -7)
+	var guard := c + Vector2(-3, 3)
+	var pommel := c + Vector2(-7, 7)
+	draw_line(pommel, tip, SHADOW, 5.0)
+	draw_line(guard + Vector2(-4, -4), guard + Vector2(4, 4), SHADOW, 4.0)
+	draw_line(guard, tip, CHALK, 2.5)
+	draw_line(pommel, guard, LIT, 2.0)
+	draw_line(guard + Vector2(-3, -3), guard + Vector2(3, 3), LIT, 2.0)
 
 
 func _dot(c: Vector2, radius: float) -> void:
