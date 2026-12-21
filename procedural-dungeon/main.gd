@@ -1952,6 +1952,9 @@ func _exit_replay_mode_safely() -> void:
 	_next_replay_action = 0
 	if run_manager != null:
 		run_manager.replay_source_record = {}
+		# Replay metadata is only needed for verification; exiting replay returns to Live.
+		if run_manager.current_run.get("status", "") == "in_progress":
+			run_manager.current_run["replay_source_run_id"] = ""
 	_attack_pressed_pending = false
 	_dash_pressed_pending = false
 	_live_input_override_dash = false
