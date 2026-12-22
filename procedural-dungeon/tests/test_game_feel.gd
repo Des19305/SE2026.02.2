@@ -132,7 +132,7 @@ func test_short_movement_press_is_recorded_once() -> void:
 func _queue_blocked_actions() -> void:
 	main.player._attack_cooldown = 4.0 * TICK
 	main.player._dash_cooldown_ticks_remaining = 4
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	_tap_dash()
 	main.advance_fixed_tick()
 	_tap_move(_clear_direction())
@@ -321,7 +321,7 @@ func test_action_buffer_expires_and_survives_hitstop_with_dash_priority() -> voi
 	player.set_facing_direction(direction)
 	player._attack_cooldown = 7.5 * TICK
 	player._dash_cooldown_ticks_remaining = 7
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	_tap_dash()
 	main.advance_fixed_ticks(5)
 	main.hitstop_controller.trigger_ticks(3)
@@ -339,7 +339,7 @@ func test_action_buffer_expires_and_survives_hitstop_with_dash_priority() -> voi
 	check(not _recorded(11)["attack"], "consumed swing does not repeat")
 	player._attack_cooldown = 8.5 * TICK
 	player._dash_cooldown_ticks_remaining = 9
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	_tap_dash()
 	var start_tick := main.current_tick
 	main.advance_fixed_ticks(12)
@@ -365,11 +365,11 @@ func test_buffered_warrior_run_replays_identically_from_disk() -> void:
 		swing_ticks.append(main.current_tick))
 	_tap_move(direction)
 	_tap_dash()
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	main.advance_fixed_ticks(24)
 	check_eq(dash_ticks, [0], "ready dash has priority")
 	check_eq(swing_ticks, [1], "pending swing executes once after dash")
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	main.advance_fixed_ticks(18)
 	check_eq(swing_ticks.size(), 2, "early second swing survives cooldown")
 	_tap_move(-direction)
@@ -387,7 +387,7 @@ func test_buffered_warrior_run_replays_identically_from_disk() -> void:
 	dash_ticks.clear()
 	swing_ticks.clear()
 	check(main.replay_last_run()["ok"], "load the saved record")
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	_tap_dash()
 	_tap_move(direction)
 	main.set_tick_input(direction, true, true)
@@ -412,7 +412,7 @@ func test_buffered_warrior_run_replays_identically_from_disk() -> void:
 func test_ranger_attack_does_not_use_melee_buffer() -> void:
 	_start(PlayerCharacters.RANGER)
 	main.player._attack_cooldown = 3.0 * TICK
-	_tap_key(KEY_J)
+	_tap_key(KEY_SPACE)
 	main.advance_fixed_ticks(6)
 	check(_recorded(0)["attack"], "ranger tap is recorded immediately")
 	check_eq(main.sound_manager.history.count("shoot"), 0, "early ranger attack is not queued")
