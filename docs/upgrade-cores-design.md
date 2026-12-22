@@ -20,8 +20,7 @@ Không làm ở bản này: tiến hóa vũ khí, đổi lại lựa chọn, lo�
 ## Luật lên cấp
 
 - Bắt đầu ở cấp 1. Từ cấp `n` lên cấp `n + 1` cần `5 + 2 × (n − 1)` xu: 5, 7, 9, 11...
-- Tính xu nhặt trên sàn, xu tự bay về khi dọn phòng và xu Boss. Xu vẫn tiêu được ở cửa hàng, tiêu xu không làm tụt thanh cấp.
-- Túi xu trong rương (25 xu) và xu nhận từ thẻ dự phòng **không** tính vào thanh cấp, vì một lựa chọn sẽ thành gần 3 cấp.
+- Tính xu nhặt trên sàn, xu tự bay về khi dọn phòng và xu Boss. Lượt mới không có cửa hàng nên xu chỉ dùng để lên cấp.
 - Một lượt trung bình có khoảng 110 xu, tương ứng khoảng 8 lần lên cấp.
 - Đủ nhiều cấp cùng lúc thì chọn lần lượt. Chết hoặc thắng lượt thì không hiện nữa.
 
@@ -52,12 +51,33 @@ Không làm ở bản này: tiến hóa vũ khí, đổi lại lựa chọn, lo�
 2. Có 40% khả năng thẻ đầu là lõi đang có mà chưa đủ cấp.
 3. Các thẻ còn lại chọn đều, không trùng.
 4. Luôn có ít nhất một lõi đòn đánh hoặc kỹ năng (từ `poison` trở xuống trong bảng) nếu còn.
-5. Thiếu lõi thì thêm thẻ dự phòng: hồi 30 máu, rồi 10 xu.
+5. Thiếu lõi thì thêm một thẻ dự phòng hồi 30 máu.
 
-## Rương và cửa hàng
+## Rương, cửa hàng và trang bị
 
-Khi hệ thống lõi bật, phần thưởng trùng với lõi sẽ tăng lõi đó 1 cấp: `sharp_arrows` → `power`, `swift_hands` → `haste`, `piercing_arrows` → `pierce`, `triple_shot` → `multishot`, `ricochet_arrows` → `ricochet`, `poison_arrows` → `poison`, `victors_respite` → `respite`. Lõi đã đủ cấp thì không nhận hoặc mua được, và không mất xu.
+Chốt ngày 22/12/2026: lượt mới bỏ cửa hàng, mũ, giáp và bùa, vì lõi đã thay phần nâng chỉ số.
+
+- Phòng cửa hàng thành phòng chiến đấu.
+- Rương kho báu cho chọn 1 trong 3 lõi, cùng màn chọn như khi lên cấp, không tính vào cấp.
+- Túi đồ và 4 ô phím nhanh giữ lại, chỉ chứa bình máu, bình nổ và bình chạy nhanh. Yêu cầu FR-08 vẫn cần túi đồ.
+- Bản ghi và lượt lưu cũ giữ luật cũ. Trong các lượt đó, phần thưởng trùng với lõi tăng lõi 1 cấp theo bảng `UpgradeCores.OFFER_CORES`.
 
 ## Bật và tắt
 
-Khóa `upgrade_cores` trong cấu hình lượt chơi, mặc định bật như `shop_rooms`. Lượt không có khóa này giữ luật cũ, trong đó Q và E dùng được ngay.
+`Main.NEW_RUN_OPTIONS` đặt `upgrade_cores: true`, `merchants: false`, `equipment: false` cho lượt mới. Lượt thiếu khóa giữ luật cũ: Q và E dùng được ngay, có cửa hàng và trang bị.
+
+## Thêm lõi mới
+
+Lõi riêng của một nhân vật cũng làm theo cách này. Ví dụ với ID `my_core`:
+
+1. `scripts/progression/upgrade_cores.gd`: thêm ID vào **cuối** `CORE_IDS` và một dòng vào `CORES`:
+   `"my_core": {"max_level": 3, "character": "warrior", "attack": true}`.
+   `character` là `ranger`, `warrior` hoặc `""` cho cả hai. Nhân vật khác sẽ không bao giờ gặp lõi này.
+2. `scripts/localization/translations.gd`: thêm `core.my_core.name` và `core.my_core.description` ở cả `vi` và `en`. Mô tả có số thay đổi theo cấp thì thêm một nhánh trong `UpgradeCores.describe()`.
+3. `scripts/ui/hud_icons.gd`: thêm hình vào `GRIDS` và một dòng vào `CORE_SYMBOLS`.
+4. Tác dụng: đọc `player.get_core_level("my_core")` ở chỗ tính chỉ số hoặc ra đòn. Hàm trả về 0 khi chưa có lõi.
+5. Hiệu ứng hình: `scripts/visuals/`. Âm thanh: thêm tên vào `NAMES` trong `scripts/audio/sfx_library.gd` rồi gọi `sound_manager.play("tên")`.
+
+Kỹ năng bấm phím còn cần khai báo trong `scripts/combat/active_skills.gd` với **cùng ID** với lõi, khi đó kỹ năng tự khóa tới lúc chọn lõi. Phím Q và E đang dùng chung cho cả hai nhân vật; muốn mỗi nhân vật một bộ kỹ năng thì `skill_id_for_key()` cần biết nhân vật.
+
+Quy tắc bắt buộc: thời gian tính bằng tick, ngẫu nhiên có ảnh hưởng tới trận đấu phải lấy từ seed, hiệu ứng hình và âm thanh không được làm thay đổi trận đấu. `tests/test_core_chest.gd` báo ngay nếu lõi mới thiếu tên, hình hoặc sai nhân vật.

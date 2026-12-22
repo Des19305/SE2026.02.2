@@ -435,7 +435,7 @@ const CORE_SYMBOLS := {
 	"multishot": "triple", "pierce": "pierce", "ricochet": "ricochet",
 	"dash_slash": "dash_slash",
 	"fan_shot": "fan_shot", "explosive_arrow": "explosive_arrow",
-	"heal": "heart", "coins": "coin",
+	"heal": "heart",
 }
 
 

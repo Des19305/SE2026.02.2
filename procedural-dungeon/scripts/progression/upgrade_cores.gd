@@ -3,29 +3,31 @@ extends RefCounted
 
 const OFFERS_PER_LEVEL := 3
 const HEAL_CARD := "heal"
-const COINS_CARD := "coins"
 const HEAL_CARD_HP := 30
-const COINS_CARD_AMOUNT := 10
 const CORE_IDS: Array[String] = [
 	"vitality", "power", "haste", "swiftness", "respite", "focus",
 	"poison", "multishot", "pierce", "ricochet", "wide_slash", "dash_slash",
 	"fan_shot", "explosive_arrow",
 ]
+## One entry per core. "character": the PlayerCharacters ID that can get it, ""
+## for everyone. "attack": counts as an attack or skill core, and every roll
+## offers at least one of those. Adding a core, also one for a single
+## character: see "Thêm lõi mới" in docs/upgrade-cores-design.md.
 const CORES: Dictionary = {
-	"vitality": {"max_level": 5, "character": ""},
-	"power": {"max_level": 5, "character": ""},
-	"haste": {"max_level": 5, "character": ""},
-	"swiftness": {"max_level": 3, "character": ""},
-	"respite": {"max_level": 3, "character": ""},
-	"focus": {"max_level": 3, "character": ""},
-	"poison": {"max_level": 3, "character": ""},
-	"multishot": {"max_level": 2, "character": "ranger"},
-	"pierce": {"max_level": 3, "character": "ranger"},
-	"ricochet": {"max_level": 3, "character": "ranger"},
-	"wide_slash": {"max_level": 2, "character": "warrior"},
-	"dash_slash": {"max_level": 3, "character": "warrior"},
-	"fan_shot": {"max_level": 3, "character": ""},
-	"explosive_arrow": {"max_level": 3, "character": ""},
+	"vitality": {"max_level": 5, "character": "", "attack": false},
+	"power": {"max_level": 5, "character": "", "attack": false},
+	"haste": {"max_level": 5, "character": "", "attack": false},
+	"swiftness": {"max_level": 3, "character": "", "attack": false},
+	"respite": {"max_level": 3, "character": "", "attack": false},
+	"focus": {"max_level": 3, "character": "", "attack": false},
+	"poison": {"max_level": 3, "character": "", "attack": true},
+	"multishot": {"max_level": 2, "character": "ranger", "attack": true},
+	"pierce": {"max_level": 3, "character": "ranger", "attack": true},
+	"ricochet": {"max_level": 3, "character": "ranger", "attack": true},
+	"wide_slash": {"max_level": 2, "character": "warrior", "attack": true},
+	"dash_slash": {"max_level": 3, "character": "warrior", "attack": true},
+	"fan_shot": {"max_level": 3, "character": "", "attack": true},
+	"explosive_arrow": {"max_level": 3, "character": "", "attack": true},
 }
 const OFFER_CORES := {
 	"sharp_arrows": "power",
@@ -61,7 +63,8 @@ static func available(character: String, levels: Dictionary) -> Array[String]:
 	return result
 
 
-static func roll(run_seed: int, level: int, character: String, levels: Dictionary) -> Array[String]:
+## Same arguments, same cards. [param stream] separates level ups from chests.
+static func roll(run_seed: int, level: int, character: String, levels: Dictionary, stream: String = "upgrade_cores") -> Array[String]:
 	var pool := available(character, levels)
 	var result: Array[String] = []
 	var owned: Array[String] = []
@@ -69,10 +72,10 @@ static func roll(run_seed: int, level: int, character: String, levels: Dictionar
 	for id in pool:
 		if int(levels.get(id, 0)) > 0:
 			owned.append(id)
-		if CORE_IDS.find(id) >= 6:
+		if CORES[id]["attack"]:
 			offensive.append(id)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([run_seed, level, "upgrade_cores"])
+	rng.seed = hash([run_seed, level, stream])
 	if not owned.is_empty() and rng.randf() < 0.4:
 		var first: String = owned[rng.randi_range(0, owned.size() - 1)]
 		result.append(first)
@@ -82,9 +85,8 @@ static func roll(run_seed: int, level: int, character: String, levels: Dictionar
 		result.append(id)
 	if not offensive.is_empty() and not result.any(func(id: String) -> bool: return offensive.has(id)):
 		result[result.size() - 1] = offensive[rng.randi_range(0, offensive.size() - 1)]
-	for fallback in [HEAL_CARD, COINS_CARD]:
-		if result.size() < OFFERS_PER_LEVEL:
-			result.append(fallback)
+	if result.size() < OFFERS_PER_LEVEL:
+		result.append(HEAL_CARD)
 	return result
 
 

@@ -7,6 +7,8 @@ const INPUT_GUARD_SECONDS := 0.35
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 var _level := 1
+## L10n key of a title without a level (treasure chest), "" for a level up.
+var _title_key := ""
 var _offers: Array[String] = []
 var _levels: Dictionary = {}
 var _guard_remaining := 0.0
@@ -22,8 +24,9 @@ func _exit_tree() -> void:
 	L10nScript.disconnect_locale_changed(_on_locale_changed)
 
 
-func open_choices(level: int, offers: Array, levels: Dictionary) -> void:
+func open_choices(level: int, offers: Array, levels: Dictionary, title_key: String = "") -> void:
 	_level = level
+	_title_key = title_key
 	_offers.assign(offers)
 	_levels = levels.duplicate()
 	_guard_remaining = INPUT_GUARD_SECONDS
@@ -71,7 +74,7 @@ func _on_locale_changed(_locale: String) -> void:
 
 
 func _rebuild() -> void:
-	%Title.text = L10nScript.t("core.level_up", [_level])
+	%Title.text = L10nScript.t(_title_key) if not _title_key.is_empty() else L10nScript.t("core.level_up", [_level])
 	%Subtitle.text = L10nScript.t("core.choose")
 	%OwnedTitle.text = L10nScript.t("core.owned")
 	for container in [%Cards, %Owned]:

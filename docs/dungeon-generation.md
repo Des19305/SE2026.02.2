@@ -237,6 +237,7 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `corridor_width` | 3 | optional, odd, at most `min(room_width, room_height) - 2` |
 | `variable_room_shapes` | true | optional boolean, missing = false. When true, requires `room_width: 13`, `room_height: 9` and effective corridor width at most 3 |
 | `shop_rooms` | true | optional boolean, missing = false. Enables shop assignment and coin economy. |
+| `merchants` | (absent) | optional boolean, missing = true. False keeps the coin economy but leaves the shop room as a combat room. New menu runs use false. |
 | `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
 

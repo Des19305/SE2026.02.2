@@ -275,12 +275,14 @@ func test_fallback_cards_do_not_gain_xp() -> void:
 	main.player._current_hp = 160
 	_coins(12)
 	main.advance_fixed_tick()
-	check_eq(main._core_offers(), ["heal", "coins"], "All cores capped")
-	check(main.apply_core_action({"index": 1})["ok"], "Fallback coins")
-	check_eq(main.room_reward_manager.coins, 22, "Coins granted")
-	check_eq(main.level_progress.xp, 0, "Fallback grants no XP")
+	check_eq(main._core_offers(), ["heal"], "All cores capped")
+	check(not main.apply_core_action({"index": 1})["ok"], "No second card")
 	check(main.apply_core_action({"index": 0})["ok"], "Fallback heal")
 	check_eq(main.player.get_current_hp(), 190, "Heals 30")
+	check(main.apply_core_action({"index": 0})["ok"], "Second fallback heal")
+	check_eq(main.player.get_current_hp(), 200, "Healing respects max HP")
+	check_eq(main.room_reward_manager.coins, 12, "Healing grants no coins")
+	check_eq(main.level_progress.xp, 0, "Fallback grants no XP")
 	check_eq(main.level_progress.pending, 0, "No pending choices")
 
 

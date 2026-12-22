@@ -27,6 +27,7 @@ const ICON_TOOLTIPS := {
 }
 const ICON_TOOLTIP_KEYS := {
 	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "hud.tooltip_heart",
+	"MarginContainer/VBoxContainer/LevelRow/XPCoinIcon": "hud.tooltip_level_coin",
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "hud.tooltip_coin",
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "hud.tooltip_floor",
 	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "hud.tooltip_buff",
@@ -457,6 +458,9 @@ func _refresh_inventory(_items: Array) -> void:
 
 func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_seed = str(run_seed)
+	var coin_group := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup") as Control
+	if coin_group != null:
+		coin_group.visible = bool(_run_manager.current_run.get("config", {}).get("merchants", true))
 	_attack_status = ""
 	_attack_status_timer = 0.0
 	_interaction_prompt = ""
@@ -575,6 +579,7 @@ func _ensure_boss_bar_fill_style(boss_hp_bar: ProgressBar) -> StyleBoxFlat:
 func _apply_icons() -> void:
 	var icon_bindings := {
 		"MarginContainer/VBoxContainer/HPRow/HeartIcon": "heart",
+		"MarginContainer/VBoxContainer/LevelRow/XPCoinIcon": "coin",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "coin",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "stairs",
 		"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "buff",

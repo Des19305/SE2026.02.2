@@ -7,6 +7,7 @@ extends RefCounted
 const CATALOG := {
 	"vi": {
 		"core.level_up": "LÊN CẤP %d",
+		"core.chest": "RƯƠNG KHO BÁU",
 		"core.choose": "Chọn 1 lõi",
 		"core.level": "Cấp %d",
 		"core.new": "Mới",
@@ -42,8 +43,6 @@ const CATALOG := {
 		"core.explosive_arrow.description": "+25% sát thương E",
 		"core.heal.name": "Hồi máu",
 		"core.heal.description": "Hồi 30 máu",
-		"core.coins.name": "Xu",
-		"core.coins.description": "Nhận 10 xu",
 		"core.fan_shot.unlock": "Nhấn Q để bắn 3 tia hình quạt, hồi 3 giây",
 		"core.explosive_arrow.unlock": "Nhấn E để bắn đòn nổ diện rộng, hồi 6 giây",
 		# Main Menu
@@ -124,6 +123,7 @@ const CATALOG := {
 		"hud.boss_phase2_suffix": " [GIAI ĐOẠN 2]",
 		"hud.tooltip_heart": "Máu — Lượng máu hiện tại / tối đa",
 		"hud.tooltip_coin": "Xu — Dùng để mua vật phẩm",
+		"hud.tooltip_level_coin": "Nhặt xu để lên cấp",
 		"hud.tooltip_floor": "Tầng — Tiến độ xuống hầm ngục",
 		"hud.tooltip_buff": "Hiệu ứng — Các chỉ số đang được thay đổi",
 		"hud.buff_damage": "Sát thương +%d",
@@ -244,6 +244,7 @@ const CATALOG := {
 	},
 	"en": {
 		"core.level_up": "LEVEL UP %d",
+		"core.chest": "TREASURE CHEST",
 		"core.choose": "Choose 1 core",
 		"core.level": "Level %d",
 		"core.new": "New",
@@ -279,8 +280,6 @@ const CATALOG := {
 		"core.explosive_arrow.description": "+25% E damage",
 		"core.heal.name": "Heal",
 		"core.heal.description": "Heal 30 HP",
-		"core.coins.name": "Coins",
-		"core.coins.description": "Receive 10 coins",
 		"core.fan_shot.unlock": "Press Q to fire a 3-shot fan, 3s cooldown",
 		"core.explosive_arrow.unlock": "Press E to fire an area blast, 6s cooldown",
 		# Main Menu
@@ -361,6 +360,7 @@ const CATALOG := {
 		"hud.boss_phase2_suffix": " [PHASE 2]",
 		"hud.tooltip_heart": "Health — Current / Max HP",
 		"hud.tooltip_coin": "Coins — Spend at shops",
+		"hud.tooltip_level_coin": "Collect coins to level up",
 		"hud.tooltip_floor": "Floor — Dungeon descent progress",
 		"hud.tooltip_buff": "Effects — Active stat modifiers",
 		"hud.buff_damage": "Damage +%d",

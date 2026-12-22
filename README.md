@@ -13,9 +13,10 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa gỗ có ổ khóa đóng lại và rung khi người chơi cố đi qua. Hai đợt có 2–4 quái, điều chỉnh số lượng theo diện tích sàn và sinh cách người chơi ít nhất ba ô theo một trong hai trục. Bảng ở giữa phía trên hiển thị chân dung từng quái, số quái đã hạ và đợt hiện tại. Hạ hết quái thì cửa mở và hiện thông báo dọn sạch phòng.
 - Phòng chiến đấu có vật cản: cột đá có viền đậm và bệ sáng màu đánh dấu ô chặn đường đi và đạn. Thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
 - Dọn xong phòng chiến đấu sẽ rơi 1–3 xu, đôi khi có tim hồi máu, bình máu, mũ hoặc giáp. Boss tầng 1 và 2 rơi thêm 10 xu. Xu còn trên sàn phòng khi dọn xong tự bay về người chơi và được cộng ngay trong tick đó nếu người chơi còn sống. Tim, bình và trang bị cần đi tới ô chứa đồ để nhặt.
-- Lượt chơi mới bật lõi nâng cấp. Nhặt đủ 5, 7, 9, 11… xu từ sàn, dọn phòng và Boss để lên cấp, giữ xu để mua đồ. Game dừng và hiện tối đa 3 thẻ, chọn một bằng phím 1–3 hoặc chuột. Túi xu và thẻ dự phòng không tăng tiến độ. Q và E mở qua lõi; các lõi, cấp và xu dư giữ qua tầng, rồi đặt lại khi bắt đầu lượt mới.
-- Mỗi tầng mặc định có một phòng cửa hàng yên bình, đánh dấu xanh lam ngọc trên minimap sau khi khám phá. Đứng cạnh người bán và nhấn `F` để mua bốn loại hàng ở tầng 1 gồm bình máu (10 xu, tối đa 2), bình nổ hoặc bình chạy nhanh theo seed (11 hoặc 10 xu, tối đa 2), một trang bị (15–26 xu) và một phần thưởng chiến đấu (20–35 xu). Mỗi tầng sau tăng 3 xu cho mỗi món. Hàng được sinh theo seed của tầng và giữ nguyên giá, số lượng còn lại khi mở lại cửa hàng.
-- Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Khi bật lõi nâng cấp, bảy hiệu ứng chiến đấu tương ứng trong rương và cửa hàng tăng một cấp lõi, từ chối khi đủ cấp. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng chiến đấu giữ qua các tầng. Khi tắt hệ thống lõi, hiệu ứng cũ gồm bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
+- Lượt chơi mới dùng lõi nâng cấp thay cho cửa hàng và trang bị. Nhặt đủ 5, 7, 9, 11… xu từ sàn, dọn phòng và Boss để lên cấp. Game dừng và hiện tối đa 3 thẻ, chọn một bằng phím 1–3 hoặc chuột. Rương kho báu cho chọn thêm một lõi, không tính vào cấp. Q và E mở qua lõi. Lõi, cấp và xu dư giữ qua tầng, rồi đặt lại khi bắt đầu lượt mới. Túi đồ chỉ còn chứa bình.
+- Các mục về cửa hàng, mũ, giáp và rương vật phẩm bên dưới là luật cũ, chỉ còn dùng cho bản ghi và lượt lưu thiếu khóa `merchants`, `equipment`.
+- (Luật cũ) Mỗi tầng có một phòng cửa hàng yên bình, đánh dấu xanh lam ngọc trên minimap sau khi khám phá. Đứng cạnh người bán và nhấn `F` để mua bốn loại hàng ở tầng 1 gồm bình máu (10 xu, tối đa 2), bình nổ hoặc bình chạy nhanh theo seed (11 hoặc 10 xu, tối đa 2), một trang bị (15–26 xu) và một phần thưởng chiến đấu (20–35 xu). Mỗi tầng sau tăng 3 xu cho mỗi món. Hàng được sinh theo seed của tầng và giữ nguyên giá, số lượng còn lại khi mở lại cửa hàng.
+- (Luật cũ) Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Khi bật lõi nâng cấp, bảy hiệu ứng chiến đấu tương ứng trong rương và cửa hàng tăng một cấp lõi, từ chối khi đủ cấp. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng chiến đấu giữ qua các tầng. Khi tắt hệ thống lõi, hiệu ứng cũ gồm bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
 - Khi bật `shop_rooms`, mỗi quái thường do người chơi giết có 60% cơ hội rơi xu (1 xu cho Crawler/Spitter, 1–2 xu cho Rusher/Poison Slime/Exploder), 8% rơi tim hồi 15 HP và 6% rơi bình máu, tối đa một món hồi máu mỗi con. Exploder tự nổ và lính do boss gọi không rơi đồ. Thùng gỗ vỡ có 15% cơ hội rơi bình máu, 6% rơi bình nổ và 6% rơi bình chạy nhanh, tối đa một bình mỗi thùng. Boss luôn rơi một bình máu. Bước lên ô có bình để nhặt vào túi. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả khi phát lại. Config thiếu `shop_rooms` hoặc đặt `false` giữ cơ chế cũ.
 - Bình máu hồi 35 HP. Bình nổ (`explosive_flask`) bay theo hướng ngắm của tick, tối đa 6 ô, nổ khi chạm quái, Boss, vật cản hoặc hết tầm. Nổ gây 30 sát thương trong bán kính 1,5 ô, bị tường và vật cản chắn, phá được thùng và không làm người chơi mất máu. Bình chạy nhanh (`speed_flask`) tăng tốc độ di chuyển 40% trong 480 tick (8 giây), uống thêm sẽ đặt lại thời gian, hệ số nhân với làm chậm của độc. Hiệu ứng hết khi sang tầng hoặc khởi động lượt mới. Mỗi chồng chứa tối đa 3 bình.
 - Trong lượt bật `shop_rooms`, nhặt hoặc mua bình sẽ tự gán vào ô hotbar trống đầu tiên nếu bình đó chưa được gán. Bấm ô để dùng ngay, hoặc chọn ô gán khi túi đang mở. Bình máu và bình chạy nhanh dùng trong túi sẽ có hiệu lực khi đóng túi. Bình nổ cần đóng túi trước khi ném.
@@ -75,7 +76,7 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 
 ### Seed và cấu hình mặc định
 
-Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CONFIG`. Lượt chơi mới từ menu bổ sung `upgrade_cores: true` vào cấu hình này. API `start_run_with_seed()` nhận seed cụ thể hoặc tạo seed ngẫu nhiên và có tham số `enable_upgrade_cores` để bật hệ thống lõi.
+Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CONFIG`. Lượt chơi mới từ menu bổ sung `Main.NEW_RUN_OPTIONS` vào cấu hình này. API `start_run_with_seed()` nhận seed cụ thể hoặc tạo seed ngẫu nhiên và có tham số `enable_upgrade_cores` để bật hệ thống lõi.
 
 | Tham số | Giá trị |
 | --- | --- |
@@ -83,8 +84,10 @@ Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CO
 | `grid_cols`, `grid_rows` | `5`, `5` |
 | `room_width`, `room_height` | `13`, `9` ô (khung phòng Boss) |
 | `variable_room_shapes` | `true` (ngẫu nhiên hình dạng và kích thước phòng theo seed) |
-| `shop_rooms` | `true` (phòng cửa hàng và kinh tế dùng xu) |
+| `shop_rooms` | `true` (kinh tế dùng xu, đồ rơi của quái, và phòng cửa hàng nếu `merchants` bật) |
 | `upgrade_cores` | `true` ở lượt mới từ menu (thiếu khóa hoặc `false` giữ Q/E và phần thưởng cũ) |
+| `merchants` | `false` ở lượt mới từ menu: phòng cửa hàng thành phòng chiến đấu (thiếu khóa là `true`) |
+| `equipment` | `false` ở lượt mới từ menu: không rơi mũ giáp, rương cho lõi (thiếu khóa là `true`) |
 | `min_rooms`, `max_rooms` | `7`, `9` ở tầng 1, `8`, `10` ở tầng 2, `9`, `11` ở tầng 3 |
 | `min_boss_distance` | `3` bước trên đồ thị phòng |
 | `corridor_length`, `corridor_width` | `2`, `3` ô |

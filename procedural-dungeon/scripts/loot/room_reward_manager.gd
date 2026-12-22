@@ -31,6 +31,7 @@ var is_cell_visible: Callable
 
 var _run_seed := 0
 var _shop_rooms := false
+var _equipment := true
 var _spending_coins := false
 var _potion_event_index := 0
 var _enemy_event_index := 0
@@ -94,9 +95,10 @@ func _ready() -> void:
 
 ## Starts a new run. Call after Main builds the run's RoomController.
 ## [param keep_coins]: next floor of the same run (coins carry over).
-func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false) -> void:
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false, equipment: bool = true) -> void:
 	_run_seed = run_seed
 	_shop_rooms = shop_rooms
+	_equipment = equipment
 	_potion_event_index = 0
 	_enemy_event_index = 0
 	_crate_event_index = 0
@@ -264,6 +266,8 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
 	var drops: Array = RoomReward.room_reward(_run_seed, room_index, _shop_rooms)
+	if not _equipment:
+		drops = drops.filter(func(drop: Dictionary) -> bool: return drop["kind"] != RoomReward.Kind.EQUIPMENT)
 	var cells := RoomReward.drop_cells(
 		_room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
 	var placed: Array = []

@@ -22,6 +22,9 @@ signal offer_chosen(chest: TreasureChest, offer_id: String)
 var room_index: int = -1
 var cell: Vector2i = Vector2i.ZERO
 var loot_items: Array[Dictionary] = []
+## The chest gives one upgrade core. Main rolls the cards when it is opened,
+## because they depend on the cores the player owns by then.
+var holds_core := false
 var _opened: bool = false
 var _chosen_offer_id: String = ""
 var _tileset_override: Texture2D = null
@@ -72,12 +75,23 @@ func setup(
 	room_index = p_room_index
 	cell = p_cell
 	_opened = false
+	holds_core = false
 	_chosen_offer_id = ""
 	_tileset_override = tileset
 	position = Vector2(cell * DungeonGrid.CELL_SIZE) + Vector2.ONE * (DungeonGrid.CELL_SIZE * 0.5)
 	var rng := TreasureLootScript.chest_rng(run_seed, room_index, cell)
 	loot_items = TreasureChoiceScript.roll_offers(rng, include_combat_boons, excluded_offers)
 	queue_redraw()
+
+
+## Replaces the rolled offers with one upgrade core.
+func hold_core() -> void:
+	holds_core = true
+	loot_items.clear()
+
+
+func take_core(core_id: String) -> void:
+	_chosen_offer_id = core_id
 
 
 ## True while the chest holds "choose 1 of 3" offers (or after one was taken).

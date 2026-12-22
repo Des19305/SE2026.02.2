@@ -47,6 +47,6 @@ func test_fallback_and_caps() -> void:
 	var levels := {}
 	for id in UpgradeCores.CORE_IDS:
 		levels[id] = UpgradeCores.max_level(id)
-	check_eq(UpgradeCores.roll(42, 9, "ranger", levels), ["heal", "coins"], "Exhausted")
+	check_eq(UpgradeCores.roll(42, 9, "ranger", levels), ["heal"], "Exhausted")
 	levels["power"] = 4
-	check_eq(UpgradeCores.roll(42, 9, "ranger", levels), ["power", "heal", "coins"], "One remaining")
+	check_eq(UpgradeCores.roll(42, 9, "ranger", levels), ["power", "heal"], "One remaining")

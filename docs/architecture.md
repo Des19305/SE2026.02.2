@@ -951,7 +951,7 @@ remains 12.
 - `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
   Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.
   RoomRewardManager emits coins_earned for floor pickups and cleared-room sweeps;
-  spending coins, chest pouches and fallback cards do not change XP.
+  spending coins, chest pouches and the fallback heal card do not change XP.
 - `scripts/progression/upgrade_cores.gd` defines the 14 cores, caps, character
   restrictions, fallback cards and localized effects. Its independent RNG uses
   the original run seed and the pending level (level − pending + 1).
@@ -965,3 +965,12 @@ remains 12.
   the saved inputs and actions, then opens the modal for any pending choices.
 - Chest and merchant combat offers map to the corresponding core when enabled.
   A capped core grant fails atomically, preserving both coins and stock.
+- New games also set `merchants: false` and `equipment: false`; a missing key means
+  true, so older records keep shops, gear and item chests. `shop_rooms` stays true
+  because it also controls enemy drops and the coin sweep. Without merchants the
+  shop room stays a combat room and the other room types do not change. Without
+  equipment, rooms drop no gear, the bag hides its slots and holds flasks only.
+- With cores on and equipment off, a treasure chest gives one core through the same
+  LevelUpUI. Its cards use their own RNG stream (run seed, room, floor) and the cores
+  owned when the chest is opened. The choice is recorded as the existing `offer`
+  action, so replay and Continue need no new action type.

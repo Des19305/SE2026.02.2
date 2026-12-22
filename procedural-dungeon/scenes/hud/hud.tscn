@@ -127,6 +127,15 @@ layout_mode = 2
 mouse_filter = 2
 show_percentage = false
 
+[node name="XPCoinIcon" type="TextureRect" parent="MarginContainer/VBoxContainer/LevelRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(14, 14)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
 [node name="XPLabel" type="Label" parent="MarginContainer/VBoxContainer/LevelRow"]
 unique_name_in_owner = true
 layout_mode = 2
