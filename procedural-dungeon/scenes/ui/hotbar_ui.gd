@@ -58,11 +58,13 @@ func _ready() -> void:
 				use_slot(slot_index)
 		)
 
+	L10nScript.connect_locale_changed(_on_locale_changed)
 	_inventory_pause_active = false
 	_refresh_slots()
 
 
 func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
 	if not _wired:
 		return
 
@@ -324,6 +326,10 @@ func _on_inventory_changed(_items: Array) -> void:
 	_refresh_slots()
 
 
+func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_slots()
+
+
 func _is_eligible_definition(definition: ItemData) -> bool:
 	return definition != null and definition.consumable_effect()["ok"]
 
@@ -366,6 +372,11 @@ func _refresh_slots() -> void:
 		button.set_selected(_inventory_pause_active and slot_index == _selected_slot_index)
 		if id.is_empty():
 			button.tooltip_text = L10nScript.t("hud.hotbar_empty_tooltip", [slot_index + 1])
+		else:
+			var base_tooltip: String = button.tooltip_text
+			var usage_line := L10nScript.t("hud.item_usage", [str(slot_index + 1)])
+			var qty_line := L10nScript.t("hud.item_quantity", [maxi(count, 0)])
+			button.tooltip_text = "%s\n%s · %s" % [base_tooltip, usage_line, qty_line]
 	_process(0.0)
 
 

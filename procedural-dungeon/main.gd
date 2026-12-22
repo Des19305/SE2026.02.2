@@ -321,8 +321,13 @@ func _ready() -> void:
 			equipment_manager,
 			inventory_manager,
 			run_manager,
-			combat_manager
+			combat_manager,
+			null,
+			item_database
 		)
+		var help_panel: Node = hud.get_help_panel()
+		if help_panel != null:
+			help_panel.panel_opened.connect(_on_help_panel_opened)
 
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
@@ -354,8 +359,11 @@ func _ready() -> void:
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
+	if is_instance_valid(hud) and hud.has_method("bind_hotbar_ui"):
+		hud.bind_hotbar_ui(hotbar_ui)
 	hotbar_ui.can_use_checker = func() -> bool:
 		return inventory_manager.can_change_items() and not _loot_modal_open() \
+			and not _is_help_panel_open() \
 			and not result_popup.visible and not _result_reveal_pending and not camera_director.intro_active
 	hotbar_ui.action_done.connect(_on_run_action_done)
 	hotbar_ui.use_failed.connect(_on_hotbar_use_failed)
@@ -365,6 +373,7 @@ func _ready() -> void:
 		func() -> bool:
 			return not _replay_mode and not _result_reveal_pending and not camera_director.intro_active \
 				and not _loot_modal_open() \
+				and not _is_help_panel_open() \
 				and not (is_instance_valid(pause_menu) and pause_menu.is_pause_open()) \
 				and not (is_instance_valid(settings_ui) and settings_ui.is_panel_open()) \
 				and not (is_instance_valid(result_popup) and result_popup.visible)
@@ -473,6 +482,8 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _is_help_panel_open():
+		return
 	if _result_reveal_pending:
 		get_viewport().set_input_as_handled()
 		return
@@ -488,7 +499,8 @@ func _input(event: InputEvent) -> void:
 			and not Input.is_action_pressed("attack"):
 		_attack_blocked_until_release = false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
-			and is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position):
+			and ((is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position)) \
+			or _is_pointer_over_help_toggle_button(event.position)):
 		_attack_blocked_until_release = true
 		_attack_pressed_pending = false
 		_melee_buffer_ticks = 0
@@ -502,6 +514,11 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing R itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_help_panel_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_close_help_panel()
+			get_viewport().set_input_as_handled()
+		return
 	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return
 	if event is InputEventMouseButton:
@@ -541,6 +558,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key_event.pressed or key_event.echo:
 		return
 	if key_event.keycode == KEY_ESCAPE:
+		if _is_help_panel_open():
+			_close_help_panel()
+			get_viewport().set_input_as_handled()
+			return
 		if _loot_modal_open():
 			return
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
@@ -554,22 +575,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
-		if _loot_modal_open():
+		if _loot_modal_open() or _is_help_panel_open():
 			return
 		inventory_ui.toggle_inventory()
 	elif (key_event.is_action_pressed("skill_1") or key_event.keycode == KEY_Q) and not _replay_mode:
-		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.FAN_SHOT_ID)
 		get_viewport().set_input_as_handled()
 	elif (key_event.is_action_pressed("skill_2") or key_event.keycode == KEY_E) and not _replay_mode:
-		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.EXPLOSIVE_ARROW_ID)
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
-		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		if _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		if not try_interact_with_shop().get("ok", false):
 			try_interact_with_chest()
@@ -713,6 +734,7 @@ func _clear_input_buffers() -> void:
 	_attack_pressed_pending = false
 	_dash_pressed_pending = false
 	_skills_pressed_pending.clear()
+	_live_input_override_skills.clear()
 	_melee_buffer_ticks = 0
 	_dash_buffer_ticks = 0
 	_live_input_override_dash = false
@@ -2079,10 +2101,41 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	return run_manager.start_new_run(run_seed, config)
 
 
+func _is_help_panel_open() -> bool:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return false
+	var help_panel: Node = hud.get_help_panel()
+	return help_panel != null and help_panel.has_method("is_panel_open") and bool(help_panel.is_panel_open())
+
+
+func _on_help_panel_opened() -> void:
+	_clear_input_buffers()
+	_attack_blocked_until_release = Input.is_action_pressed("attack")
+
+
+func _close_help_panel() -> void:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return
+	var help_panel: Node = hud.get_help_panel()
+	if help_panel != null and help_panel.has_method("close_panel"):
+		help_panel.close_panel()
+
+
+func _is_pointer_over_help_toggle_button(screen_pos: Vector2) -> bool:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return false
+	var help_panel: Node = hud.get_help_panel()
+	return help_panel != null and help_panel.has_method("is_pointer_over_toggle_button") \
+		and bool(help_panel.is_pointer_over_toggle_button(screen_pos))
+
+
 ## Single ESC controller. States: NONE (gameplay), PAUSED (pause menu open),
 ## SETTING (settings panel open). NONE -> PAUSED, PAUSED -> NONE, SETTING -> PAUSED.
 ## Called from main's _unhandled_input (running) and PauseMenu.escape_pressed (paused).
 func handle_escape() -> void:
+	if _is_help_panel_open():
+		_close_help_panel()
+		return
 	if _loot_modal_open():
 		return
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
@@ -2121,7 +2174,7 @@ func open_pause_menu() -> bool:
 		return false
 	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return false
-	if _loot_modal_open():
+	if _loot_modal_open() or _is_help_panel_open():
 		return false
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return false
