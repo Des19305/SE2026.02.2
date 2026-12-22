@@ -1462,8 +1462,8 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
 	var victims: Array[Node] = []
 	for at in cells:
 		for target in candidates:
-			if target.process_mode != Node.PROCESS_MODE_DISABLED and target.get_cell() == at \
-					and not victims.has(target):
+			if target.process_mode != Node.PROCESS_MODE_DISABLED and not victims.has(target) \
+					and Projectile.target_cells(target).has(at):
 				victims.append(target)
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
@@ -2736,6 +2736,7 @@ func spawn_boss(
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.ground_slam_impacted.connect(_on_boss_slam)
+	new_boss.charge_stunned.connect(_on_boss_charge_stunned)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
@@ -3745,6 +3746,30 @@ func _on_boss_slam(center_cell: Vector2i, _hit_player: bool, _damage: int) -> vo
 	if screen_shake != null:
 		var direction := player.position - dungeon_grid.cell_center(center_cell)
 		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+
+
+func _on_boss_charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, _stun_ticks: int) -> void:
+	if screen_shake != null:
+		var direction := Vector2(obstacle_cell - stop_cell)
+		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+	_collapse_boss_charge_obstacle(obstacle_cell)
+
+
+## Authoritative owner of Boss charge obstacle collapse during live runs:
+## updates obstacle state, frees the grid cell, and refreshes rubble rendering.
+func _collapse_boss_charge_obstacle(obstacle_cell: Vector2i) -> void:
+	var entry: Variant = _obstacle_at.get(obstacle_cell)
+	if entry != null:
+		if int(entry.get("kind", -1)) == RoomObstaclesScript.Kind.CRATE:
+			damage_obstacle(obstacle_cell, maxi(int(entry.get("hits", RoomObstaclesScript.CRATE_HITS)), 1))
+			return
+		entry["collapsed"] = true
+		_obstacle_at.erase(obstacle_cell)
+	if dungeon_grid != null and dungeon_grid.is_cell_solid(obstacle_cell):
+		dungeon_grid.set_cell_solid(obstacle_cell, false)
+	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
+		dungeon_renderer.queue_redraw()
 
 
 func _ensure_interact_input_action() -> void:

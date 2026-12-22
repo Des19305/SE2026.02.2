@@ -70,6 +70,7 @@ class ObstacleNode:
 	var tileset: Texture2D = null
 	var _last_hits: int = -1
 	var _last_broken: bool = false
+	var _last_collapsed: bool = false
 
 	func configure(p_entry: Dictionary, p_tileset: Texture2D) -> void:
 		entry = p_entry
@@ -79,8 +80,10 @@ class ObstacleNode:
 		foot_y = float((cell.y + 1) * DungeonRenderer.TILE)
 		position = Vector2((float(cell.x) + 0.5) * float(DungeonRenderer.TILE), foot_y)
 		visual_rect = _compute_visual_rect()
+		z_index = 0
 		_last_hits = -1
 		_last_broken = false
+		_last_collapsed = false
 		sync_state()
 
 	func _compute_visual_rect() -> Rect2:
@@ -99,24 +102,30 @@ class ObstacleNode:
 			tileset = p_tileset
 			queue_redraw()
 		var broken := bool(entry.get("broken", false))
+		var collapsed := kind == RoomObstacles.Kind.PILLAR and bool(entry.get("collapsed", false))
 		var hits := int(entry.get("hits", 0))
 		visible = not broken
-		if broken:
+		z_index = -1 if collapsed else 0
+		if broken or collapsed:
 			modulate.a = DungeonRenderer.FULL_ALPHA
-		if broken != _last_broken or hits != _last_hits:
+		if broken != _last_broken or collapsed != _last_collapsed or hits != _last_hits:
 			_last_broken = broken
+			_last_collapsed = collapsed
 			_last_hits = hits
 			queue_redraw()
 
 	func _draw() -> void:
 		if bool(entry.get("broken", false)):
 			return
+		var is_pillar: bool = kind == RoomObstacles.Kind.PILLAR
+		if is_pillar and bool(entry.get("collapsed", false)):
+			_draw_collapsed_pillar_rubble()
+			return
 		var tile := float(DungeonRenderer.TILE)
 		draw_rect(
 			Rect2(Vector2(-tile * 0.5 + 3.0, -8.0), Vector2(tile - 6.0, 6.0)),
 			DungeonRenderer.OBSTACLE_SHADOW
 		)
-		var is_pillar: bool = kind == RoomObstacles.Kind.PILLAR
 		var damaged: bool = not is_pillar and int(entry.get("hits", 0)) < RoomObstacles.CRATE_HITS
 		if tileset == null:
 			draw_rect(
@@ -147,6 +156,31 @@ class ObstacleNode:
 				region,
 				DungeonRenderer.CRATE_DAMAGED if damaged else Color.WHITE
 			)
+
+	func _draw_collapsed_pillar_rubble() -> void:
+		# Flat stone stump + rubble chunks inside the 32x32 tile (walkable floor layer).
+		draw_rect(Rect2(-12.0, -24.0, 24.0, 18.0), Color(0.0, 0.0, 0.0, 0.18))
+		# Cracked circular/octagonal column base stump.
+		draw_rect(Rect2(-9.0, -22.0, 18.0, 11.0), Color("#222222"))
+		draw_rect(Rect2(-8.0, -21.0, 16.0, 9.0), Color("#5f5350"))
+		draw_rect(Rect2(-7.0, -20.0, 14.0, 6.0), Color("#a39a92"))
+		draw_rect(Rect2(-6.0, -20.0, 10.0, 2.0), Color("#d3bfa9"))
+		draw_rect(Rect2(-2.0, -19.0, 2.0, 5.0), Color("#3a302f"))
+		draw_rect(Rect2(1.0, -17.0, 5.0, 2.0), Color("#3a302f"))
+		# Scattered broken stone chunks & dust flecks around the stump.
+		for chunk: Rect2 in [
+			Rect2(-13.0, -13.0, 6.0, 5.0),
+			Rect2(6.0, -26.0, 6.0, 5.0),
+			Rect2(7.0, -11.0, 5.0, 4.0),
+			Rect2(-11.0, -27.0, 5.0, 4.0),
+		]:
+			draw_rect(chunk, Color("#222222"))
+			var inner: Rect2 = chunk.grow(-1.0)
+			draw_rect(inner, Color("#5f5350"))
+			draw_rect(Rect2(inner.position, Vector2(inner.size.x, 1.5)), Color("#a39a92"))
+		draw_rect(Rect2(-5.0, -9.0, 3.0, 2.0), Color("#5f5350"))
+		draw_rect(Rect2(2.0, -25.0, 3.0, 2.0), Color("#a39a92"))
+		draw_rect(Rect2(-1.0, -10.0, 2.0, 2.0), Color("#3a302f"))
 
 
 func _ready() -> void:
@@ -525,7 +559,7 @@ func update_obstacle_occlusion() -> void:
 		if not (child is ObstacleNode):
 			continue
 		var obs := child as ObstacleNode
-		if not obs.visible:
+		if not obs.visible or bool(obs.entry.get("collapsed", false)):
 			obs.modulate.a = FULL_ALPHA
 			continue
 		var occluded := false
