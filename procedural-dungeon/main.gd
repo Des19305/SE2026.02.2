@@ -3521,6 +3521,8 @@ func _on_boss_charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, _stun
 	_collapse_boss_charge_obstacle(obstacle_cell)
 
 
+## Authoritative owner of Boss charge obstacle collapse during live runs:
+## updates obstacle state, frees the grid cell, and refreshes rubble rendering.
 func _collapse_boss_charge_obstacle(obstacle_cell: Vector2i) -> void:
 	var entry: Variant = _obstacle_at.get(obstacle_cell)
 	if entry != null:

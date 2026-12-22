@@ -1422,7 +1422,7 @@ func test_boss_replay_cleans_up_overlapping_unregistered_minions() -> void:
 	_remove_dir(records_dir)
 
 
-func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> void:
+func test_boss_phase_one_only_uses_slam_and_ranged_with_45_tick_recovery() -> void:
 	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 	const PlayerScript := preload("res://scenes/player/player.gd")
 
@@ -1494,7 +1494,7 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> vo
 	combat.free()
 
 
-func test_boss_phase_two_melee_telegraph_and_30_tick_recovery() -> void:
+func test_boss_phase_two_melee_telegraph_and_21_tick_recovery() -> void:
 	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 	const PlayerScript := preload("res://scenes/player/player.gd")
 
@@ -2034,6 +2034,90 @@ func test_boss_phase_one_ranged_spread_triggers_at_adjacent_range() -> void:
 		for p in batch:
 			if is_instance_valid(p):
 				p.free()
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_charge_into_octagon_bevel_wall_does_not_stun() -> void:
+	const RoomGridGen := preload("res://scripts/generation/room_grid_generator.gd")
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var dungeon: Dictionary = {}
+	var boss_rect := Rect2i()
+	var bevel_wall := Vector2i(-1, -1)
+	for run_seed in range(1, 100):
+		var candidate := RoomGridGen.generate_dungeon(run_seed, Main.DEFAULT_RUN_CONFIG)
+		if not candidate.get("ok", false):
+			continue
+		var boss_room_idx: int = candidate["boss_room"]
+		var shapes: Array = candidate.get("room_shapes", [])
+		if boss_room_idx < 0 or boss_room_idx >= shapes.size() or shapes[boss_room_idx] != "octagon":
+			continue
+		var rect := Rect2i(candidate["rooms"][boss_room_idx]["position"], candidate["rooms"][boss_room_idx]["size"])
+		var inner_corner := rect.position + Vector2i(1, 1)
+		if candidate["tiles"][inner_corner.y][inner_corner.x] == 0:
+			dungeon = candidate
+			boss_rect = rect
+			bevel_wall = inner_corner
+			break
+
+	check(not dungeon.is_empty(), "Seeded octagon Boss room with bevel-3 inner corner wall must exist")
+	if dungeon.is_empty():
+		return
+
+	var grid_res := GridScript.from_dungeon(dungeon)
+	check(grid_res.get("ok", false), "Octagon Boss dungeon converts to DungeonGrid")
+	var grid: DungeonGrid = grid_res["grid"]
+	check(boss_rect.grow(-1).has_point(bevel_wall), "Bevel corner wall lies inside _room_bounds.grow(-1)")
+	check(not grid.is_floor(bevel_wall) and not grid.is_walkable(bevel_wall), "Bevel corner tile is permanent WALL")
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_start := boss_rect.position + Vector2i(3, 3)
+	player.cell = boss_rect.position + Vector2i(5, 5)
+	player.position = grid.cell_center(player.cell)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, boss_start, BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	boss_actor.set_room_bounds(boss_rect)
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
+
+	check(
+		not boss_actor._is_internal_charge_obstacle(bevel_wall),
+		"Octagon beveled wall inside _room_bounds.grow(-1) must NOT count as internal obstacle"
+	)
+
+	var stunned_events: Array = []
+	boss_actor.charge_stunned.connect(
+		func(stop_c: Vector2i, obs_c: Vector2i, ticks: int) -> void:
+			stunned_events.append([stop_c, obs_c, ticks])
+	)
+
+	var aim_to_bevel: Vector2 = (grid.cell_center(bevel_wall) - grid.cell_center(boss_start)).normalized()
+	check(boss_actor.start_room_charge(Vector2i.ZERO, aim_to_bevel), "Diagonal charge into octagon bevel wall starts")
+	for _i in range(BossScript.BOSS_CHARGE_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+
+	check(not boss_actor.is_charging(), "Charge stops cleanly upon hitting octagon beveled corner wall")
+	check(boss_rect.has_point(boss_actor.get_cell()) and grid.is_walkable(boss_actor.get_cell()), "Boss snaps to open floor cell inside room")
+	check(not grid.is_floor(bevel_wall) and not grid.is_walkable(bevel_wall), "Beveled wall remains non-walkable WALL tile")
+	check(not boss_actor.is_stunned(), "Hitting octagon beveled wall must NOT stun Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 0, "Stun ticks must remain 0 on octagon beveled wall impact")
+	check(boss_actor.is_recovering(), "Beveled wall impact must enter normal Phase 2 recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Beveled wall recovery must be 21 ticks")
+	check_eq(stunned_events.size(), 0, "charge_stunned must not emit on octagon beveled wall")
+
 	boss_actor.free()
 	player.free()
 	combat.free()

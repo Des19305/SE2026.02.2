@@ -380,18 +380,14 @@ func _start_recovery() -> void:
 func _is_internal_charge_obstacle(check_cell: Vector2i) -> bool:
 	if grid == null or not grid.in_bounds(check_cell):
 		return false
-	if grid.is_cell_solid(check_cell):
-		return true
-	if grid.is_floor(check_cell):
+	# Only runtime-solid obstacles (pillars/crates) inside the room count as
+	# collapsible internal obstacles; permanent WALL tiles (including octagon
+	# beveled corners inside _room_bounds.grow(-1)) are exterior room borders.
+	if not grid.is_cell_solid(check_cell):
 		return false
 	if _room_bounds.has_area():
-		return _room_bounds.grow(-1).has_point(check_cell)
-	return (
-		check_cell.x > 0
-		and check_cell.y > 0
-		and check_cell.x < grid.width - 1
-		and check_cell.y < grid.height - 1
-	)
+		return _room_bounds.has_point(check_cell)
+	return true
 
 
 func _compute_minion_summon_seed() -> int:
@@ -1152,11 +1148,13 @@ func _finish_room_charge(
 	_charge_cooldown = get_effective_charge_cooldown()
 	_move_cooldown = get_effective_move_interval()
 	if obstacle_cell != Vector2i(-1, -1) and is_alive():
-		if grid != null and grid.is_cell_solid(obstacle_cell):
-			grid.set_cell_solid(obstacle_cell, false)
 		_stun_ticks_remaining = BOSS_CHARGE_STUN_TICKS
 		_recovery_ticks_remaining = 0
 		charge_stunned.emit(cell, obstacle_cell, BOSS_CHARGE_STUN_TICKS)
+		# Main._on_boss_charge_stunned owns grid & visual collapse when connected;
+		# fall back to clearing the solid cell for standalone Boss usage.
+		if grid != null and grid.is_cell_solid(obstacle_cell):
+			grid.set_cell_solid(obstacle_cell, false)
 	else:
 		_start_recovery()
 	queue_redraw()
