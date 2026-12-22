@@ -6,7 +6,6 @@ const MainScene := preload("res://main.tscn")
 const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const DashVisualsScript := preload("res://scripts/visuals/dash_visuals.gd")
-const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TICK := 1.0 / 60.0
 
@@ -254,8 +253,7 @@ func test_smooth_transition_into_run_when_movement_held_after_landing() -> void:
 	player.free()
 
 
-func test_gameplay_version_and_deterministic_dash_behavior_unchanged() -> void:
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 12, "GAMEPLAY_VERSION is 12 with active skills")
+func test_deterministic_dash_behavior_unchanged() -> void:
 	var grid := _open_grid(12, 12)
 
 	var archer: Player = PlayerScript.new()

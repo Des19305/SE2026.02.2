@@ -2682,6 +2682,10 @@ func _on_boss_summon_minions_requested(
 		EnemyScript.Archetype.CRAWLER,
 		EnemyScript.Archetype.SPITTER,
 	]
+	# Roll the types before looking at the room, so they depend on the seed only.
+	var archetypes: Array[EnemyScript.Archetype] = []
+	for i in BossScript.BOSS_PHASE2_MINION_COUNT:
+		archetypes.append(minion_pool[rng.randi_range(0, minion_pool.size() - 1)])
 
 	var candidate_cells: Array[Vector2i] = []
 	for c in spawn_cells:
@@ -2689,27 +2693,9 @@ func _on_boss_summon_minions_requested(
 			candidate_cells.append(c)
 
 	if room_controller.has_variable_shapes or candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
-		var fallback_rect: Rect2i = room_controller.get_room_rect(boss_room_idx)
-		var extra: Array[Vector2i] = []
-		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
-			for x in range(maxi(fallback_rect.position.x, 0), mini(fallback_rect.end.x, dungeon_grid.width)):
-				var c := Vector2i(x, y)
-				if candidate_cells.has(c):
-					continue
-				if not dungeon_grid.is_walkable(c):
-					continue
-				if player != null and c == player.cell:
-					continue
-				if _get_attack_target_at_cell(c) != null:
-					continue
-				extra.append(c)
-		for i in range(extra.size() - 1, 0, -1):
-			var j: int = rng.randi_range(0, i)
-			var tmp: Vector2i = extra[i]
-			extra[i] = extra[j]
-			extra[j] = tmp
-		for c in extra:
-			candidate_cells.append(c)
+		# The spawn loop below skips blocked and repeated cells.
+		candidate_cells.append_array(SeedUtilsScript.shuffled_cells(
+			room_controller.get_room_rect(boss_room_idx), rng))
 
 	var spawned_count := 0
 	for spawn_cell in candidate_cells:
@@ -2725,7 +2711,7 @@ func _on_boss_summon_minions_requested(
 			continue
 		if _get_attack_target_at_cell(spawn_cell) != null:
 			continue
-		var archetype: EnemyScript.Archetype = minion_pool[rng.randi_range(0, minion_pool.size() - 1)]
+		var archetype: EnemyScript.Archetype = archetypes[spawned_count]
 		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
 		if current_floor > 1:
 			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
@@ -2848,46 +2834,28 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _wave_rng_seed(room_index, wave_number)
 	var count: int = rng.randi_range(2, 4)
-	var candidates: Array[Vector2i] = []
-	var usable_area := 0
-
-	for y in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var candidate := Vector2i(x, y)
-			if not dungeon_grid.is_walkable(candidate):
-				continue
-			usable_area += 1
-			if player != null and candidate == player.cell:
-				continue
-			if _floor_boss_cell != Vector2i(-1, -1) and candidate == _floor_boss_cell:
-				continue
-			if boss != null and is_instance_valid(boss) and candidate == boss.get_cell():
-				continue
-			if _get_attack_target_at_cell(candidate) != null:
-				continue
-			if room_controller.has_variable_shapes:
-				if _is_safe_room_spawn(candidate, room_index):
-					candidates.append(candidate)
-				continue
-			var excluded_by_door := false
-			for door in room_controller.room_doors[room_index]:
-				if abs(candidate.x - door.x) + abs(candidate.y - door.y) <= 3:
-					excluded_by_door = true
-					break
-			if not excluded_by_door:
-				candidates.append(candidate)
-
 	if room_controller.has_variable_shapes:
 		# Preserve the legacy roll but scale its population by usable floor area.
-		count = clampi(roundi(count * usable_area / 117.0), 2, count)
+		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), 2, count)
+	# Roll the types before looking at the room, so they depend on the seed only.
+	var archetypes: Array[EnemyScript.Archetype] = []
+	for i in count:
+		archetypes.append(_roll_enemy_archetype(rng))
+	var candidates: Array[Vector2i] = []
+	var near_doors: Array[Vector2i] = []
+	for cell in SeedUtilsScript.shuffled_cells(rect, rng):
+		if not _can_spawn_wave_enemy(cell, room_index):
+			continue
+		# Wave 1 starts while the player stands in a doorway. Keeping clear of
+		# every door, not just that one, gives the same cells from any of them.
+		if wave_number == 1 and room_controller.is_near_door(cell, room_index):
+			near_doors.append(cell)
+		else:
+			candidates.append(cell)
+	# Only for rooms too small to keep clear of all their doors.
+	candidates.append_array(near_doors)
 	if candidates.size() < 2:
 		return {"ok": false, "error": "not_enough_spawn_cells", "spawned": 0, "enemies": []}
-
-	for i in range(candidates.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var tmp: Vector2i = candidates[i]
-		candidates[i] = candidates[j]
-		candidates[j] = tmp
 
 	var spawned: Array = []
 	var spawn_count: int = mini(count, candidates.size())
@@ -2900,7 +2868,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	)
 
 	for idx in range(spawn_count):
-		var archetype: EnemyScript.Archetype = _roll_enemy_archetype(rng)
+		var archetype: EnemyScript.Archetype = archetypes[idx]
 		var initial_hp: int = _get_archetype_initial_hp(archetype, boss_adjacent)
 		if current_floor > 1:
 			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
@@ -2913,6 +2881,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		if not res.get("ok", false) or res.get("enemy") == null:
 			continue
 		var enemy: Node = res["enemy"]
+		enemy.loot_index = room_index * 8 + (wave_number - 1) * 4 + idx
 		if boss_adjacent:
 			enemy._damage_multiplier = 1.25
 			enemy._pool_damage_multiplier = 1.25
@@ -2938,6 +2907,42 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		"spawned": spawned.size(),
 		"enemies": spawned,
 	}
+
+
+## Floor cells of a room, not counting cells that started with an obstacle.
+## Breaking crates must not change it: the enemy count depends on it.
+func _room_floor_area(rect: Rect2i) -> int:
+	var area := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if dungeon_grid.is_floor(Vector2i(x, y)):
+				area += 1
+	for entry in room_obstacles:
+		if rect.has_point(entry["cell"]):
+			area -= 1
+	return area
+
+
+func _can_spawn_wave_enemy(cell: Vector2i, room_index: int) -> bool:
+	if not dungeon_grid.is_walkable(cell):
+		return false
+	# A broken crate must not open a new spawn cell.
+	if room_obstacles.any(func(entry: Dictionary) -> bool: return entry["cell"] == cell):
+		return false
+	if player != null and cell == player.cell:
+		return false
+	if cell == _floor_boss_cell:
+		return false
+	if boss != null and is_instance_valid(boss) and cell == boss.get_cell():
+		return false
+	if _get_attack_target_at_cell(cell) != null:
+		return false
+	if room_controller.has_variable_shapes:
+		return _is_safe_room_spawn(cell, room_index)
+	for door in room_controller.room_doors[room_index]:
+		if absi(cell.x - door.x) + absi(cell.y - door.y) <= 3:
+			return false
+	return true
 
 
 ## Leave two clear tiles around the player and keep the immediate door
@@ -3411,7 +3416,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if target is Enemy and room_reward_manager != null:
 		var player_kill: bool = _source == player or (_source is Projectile and _source.owner_actor == player)
 		var eligible: bool = player_kill and not _boss_minions.has(target)
-		room_reward_manager.drop_enemy_loot(current_cell, target.get_archetype(), eligible)
+		room_reward_manager.drop_enemy_loot(current_cell, target.get_archetype(), eligible, target.loot_index)
 	_remove_from_combat_group(target)
 	_boss_minions.erase(target)
 	var wave_room_index: int = _find_enemy_room_index(target)

@@ -33,9 +33,6 @@ var _run_seed := 0
 var _shop_rooms := false
 var _equipment := true
 var _spending_coins := false
-var _potion_event_index := 0
-var _enemy_event_index := 0
-var _crate_event_index := 0
 var _coin_rooms: Array[int] = []
 var _coin_flights: Array[Node2D] = []
 var _potion_bob_phase := 0.0
@@ -99,9 +96,6 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 	_run_seed = run_seed
 	_shop_rooms = shop_rooms
 	_equipment = equipment
-	_potion_event_index = 0
-	_enemy_event_index = 0
-	_crate_event_index = 0
 	_coin_rooms.clear()
 	for flight in _coin_flights:
 		if is_instance_valid(flight):
@@ -179,23 +173,21 @@ func drop_boss_coins(cell: Vector2i, last_floor: bool) -> void:
 	_queue_coin_room(_room_controller.room_at(cell))
 
 
-func drop_enemy_loot(cell: Vector2i, archetype: Enemy.Archetype, eligible: bool) -> void:
+## [param loot_index] is Enemy.loot_index.
+func drop_enemy_loot(cell: Vector2i, archetype: Enemy.Archetype, eligible: bool, loot_index: int) -> void:
 	if not _shop_rooms:
-		try_drop_potion(cell, RoomReward.ENEMY_POTION_CHANCE)
+		try_drop_potion(cell, RoomReward.ENEMY_POTION_CHANCE, loot_index)
 	elif eligible:
-		var drops := RoomReward.enemy_reward(_run_seed, _enemy_event_index, archetype)
-		_enemy_event_index += 1
-		for drop in drops:
+		for drop in RoomReward.enemy_reward(_run_seed, loot_index, archetype):
 			drop_loot(cell, drop)
 
 
 func try_drop_crate_potion(cell: Vector2i) -> void:
 	var chance := RoomReward.SHOP_CRATE_POTION_CHANCE if _shop_rooms else RoomReward.CRATE_POTION_CHANCE
-	var healing_dropped := try_drop_potion(cell, chance)
+	var crate_index := cell.y * _grid.width + cell.x
+	var healing_dropped := try_drop_potion(cell, chance, crate_index)
 	if not _shop_rooms:
 		return
-	var crate_index := _crate_event_index
-	_crate_event_index += 1
 	if not healing_dropped:
 		var item_id := RoomReward.roll_crate_flask(_run_seed, crate_index)
 		if not item_id.is_empty():
@@ -281,10 +273,8 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 	queue_redraw()
 
 
-## Each eligible death or crate break consumes one event index, even on a miss.
-func try_drop_potion(cell: Vector2i, chance: int) -> bool:
-	var event_index := _potion_event_index
-	_potion_event_index += 1
+## [param event_index] names the enemy or crate; see RoomReward.
+func try_drop_potion(cell: Vector2i, chance: int, event_index: int = 0) -> bool:
 	if not RoomReward.rolls_potion(_run_seed, event_index, chance):
 		return false
 	drop_loot(cell, {"kind": RoomReward.Kind.POTION, "amount": 1})

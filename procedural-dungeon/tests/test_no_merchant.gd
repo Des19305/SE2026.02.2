@@ -149,9 +149,8 @@ func test_enemy_coins_and_sweep_still_level_up() -> void:
 	main.player.moved.emit(cell)
 	var first_wave: Array = main._enemies_by_room[room].duplicate()
 	var expected_enemy_coins := 0
-	for index in first_wave.size():
-		var enemy: Enemy = first_wave[index]
-		for drop in RoomReward.enemy_reward(42, index, enemy.get_archetype()):
+	for enemy: Enemy in first_wave:
+		for drop in RoomReward.enemy_reward(42, enemy.loot_index, enemy.get_archetype()):
 			if drop["kind"] == RoomReward.Kind.COIN:
 				expected_enemy_coins += int(drop["amount"])
 		enemy.take_damage(99999, main.player)
