@@ -52,6 +52,8 @@ const NAMES: Array[String] = [
 	"boss_charge",
 	"boss_phase2",
 	"boss_summon",
+	"boss_burst_warning",
+	"boss_burst",
 	"enemy_spawn",
 	"enemy_aggro",
 	"crawler_death",
@@ -170,6 +172,10 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 125.0, 460.0, 0.28, 0.38], [Wave.SINE, 690.0, 520.0, 0.24, 0.28]]
 		"boss_summon":
 			segments = [[Wave.SINE, 330.0, 660.0, 0.18, 0.28], [Wave.TRIANGLE, 780.0, 440.0, 0.22, 0.32]]
+		"boss_burst_warning":
+			segments = [[Wave.SINE, 110.0, 330.0, 0.75, 0.34], [Wave.TRIANGLE, 620.0, 880.0, 0.16, 0.2]]
+		"boss_burst":
+			segments = [[Wave.SAW, 480.0, 120.0, 0.24, 0.38], [Wave.NOISE, 0.0, 0.0, 0.14, 0.25]]
 		"enemy_spawn":
 			segments = [[Wave.SINE, 250.0, 410.0, 0.09, 0.20], [Wave.TRIANGLE, 520.0, 620.0, 0.08, 0.16]]
 		"enemy_aggro":

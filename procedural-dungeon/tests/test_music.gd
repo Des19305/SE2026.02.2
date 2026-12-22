@@ -2,8 +2,10 @@ extends "res://tests/test_case.gd"
 ## Background music: synthesised loops, crossfade, volume/mute, room wiring.
 
 const MusicLibrary := preload("res://scripts/audio/music_library.gd")
+const MusicPlayerScript := preload("res://scripts/audio/music_player.gd")
 const SoundManager := preload("res://scripts/audio/sound_manager.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
 
 
 class FakeRooms extends RefCounted:
@@ -11,8 +13,8 @@ class FakeRooms extends RefCounted:
 	signal room_locked(room_index: int)
 	signal room_cleared(room_index: int)
 	enum State { UNVISITED, IN_COMBAT, CLEARED }
-	var room_types: Array = [RoomTypes.Type.START, RoomTypes.Type.COMBAT, RoomTypes.Type.BOSS]
-	var states: Array = [State.CLEARED, State.UNVISITED, State.UNVISITED]
+	var room_types: Array = [RoomTypes.Type.START, RoomTypes.Type.COMBAT, RoomTypes.Type.BOSS, RoomTypes.Type.SHOP]
+	var states: Array = [State.CLEARED, State.UNVISITED, State.UNVISITED, State.UNVISITED]
 
 	func get_state(room_index: int) -> int:
 		return states[room_index]
@@ -56,9 +58,13 @@ func test_every_track_is_a_seamless_loop() -> void:
 func test_tracks_differ_and_are_deterministic() -> void:
 	var explore := MusicLibrary.synthesize("explore")
 	var boss := MusicLibrary.synthesize("boss")
+	var phase_two := MusicLibrary.synthesize("boss_phase2")
+	var shop := MusicLibrary.synthesize("shop")
 	check(explore.data != boss.data, "boss music is its own track")
+	check(boss.data != phase_two.data, "phase two has more urgent music")
+	check(explore.data != shop.data, "shop music is its own track")
 	MusicLibrary._cache.clear()
-	check_eq(MusicLibrary.synthesize("boss").data, boss.data, "same bytes after a rebuild")
+	check_eq(MusicLibrary.synthesize("boss_phase2").data, phase_two.data, "same bytes after a rebuild")
 
 
 func test_crossfade_moves_from_one_track_to_the_other() -> void:
@@ -75,6 +81,20 @@ func test_crossfade_moves_from_one_track_to_the_other() -> void:
 	check(not music.is_fading(), "fade finished")
 	check(not music.play_track("disco"), "unknown track refused")
 	check_eq(music.current_track, "boss", "refused track changes nothing")
+
+
+func test_rapid_track_change_keeps_a_crossfade() -> void:
+	var music = sound.music
+	music.play_track("explore")
+	music._process(MusicPlayerScript.CROSSFADE_SECONDS * 0.5)
+	music.play_track("boss")
+	music._process(0.1)
+	music.play_track("boss_phase2")
+	check(music.get_weight("boss") > 0.0, "outgoing boss track remains audible during the switch")
+	check_eq(music.get_weight("boss_phase2"), 0.0, "new track starts silently during an interrupted fade")
+	music._process(0.05)
+	check(music.get_weight("boss") > 0.0 and music.get_weight("boss_phase2") > 0.0,
+		"interrupted switch crossfades instead of cutting")
 
 
 func test_same_track_does_not_restart() -> void:
@@ -100,6 +120,17 @@ func test_volume_and_mute_reach_the_music() -> void:
 	check(not music._players[music._active].stream_paused, "music resumes")
 
 
+func test_telegraph_ducks_music_and_restores_it() -> void:
+	var music = sound.music
+	music.play_track("boss")
+	music._process(10.0)
+	music.duck_for(1.0)
+	music._process(0.1)
+	check(music._duck_gain < 0.3, "music drops beneath boss telegraph audio")
+	music._process(1.0)
+	check_eq(music._duck_gain, 1.0, "music returns to its normal level after the warning")
+
+
 func test_boss_room_switches_music_until_cleared() -> void:
 	var rooms := FakeRooms.new()
 	sound.watch_rooms(rooms)
@@ -108,9 +139,18 @@ func test_boss_room_switches_music_until_cleared() -> void:
 	check_eq(sound.music.current_track, "explore", "combat room keeps normal music")
 	rooms.room_entered.emit(2)
 	check_eq(sound.music.current_track, "boss", "boss music in the boss room")
+	var boss := BossScript.new()
+	sound.add_child(boss)
+	sound.watch_boss(boss)
+	boss.phase_changed.emit(2)
+	check_eq(sound.music.current_track, "boss_phase2", "phase two crossfades to its own boss track")
+	rooms.room_entered.emit(2)
+	check_eq(sound.music.current_track, "boss_phase2", "re-entering the boss room keeps phase two music")
 	rooms.states[2] = FakeRooms.State.CLEARED
 	rooms.room_cleared.emit(2)
 	check_eq(sound.music.current_track, "explore", "normal music once the boss falls")
+	rooms.room_entered.emit(3)
+	check_eq(sound.music.current_track, "shop", "shop room has its own relaxed track")
 	rooms.room_entered.emit(1)
 	rooms.room_entered.emit(2)
 	check_eq(sound.music.current_track, "explore", "cleared boss room stays calm")

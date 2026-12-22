@@ -5,7 +5,7 @@ extends RefCounted
 
 const COMBO_LENGTH := 3
 ## Ticks after a swing in which the next one continues the combo.
-const COMBO_WINDOW_TICKS := 60
+const COMBO_WINDOW_TICKS := 90
 const FINISHER_DAMAGE_MULTIPLIER := 1.5
 
 ## The 8 neighbours in clockwise order.
@@ -17,14 +17,17 @@ const RING: Array[Vector2i] = [
 
 ## Cells hit by a swing from [param origin] towards the 8-way [param direction]:
 ## the cell in front, the one on each side of it, and the origin itself (a
-## Rusher can stand on the player). [param is_open] (Vector2i -> bool) tells
-## whether the blade can pass a cell; [param can_reach] (Vector2i -> bool)
-## filters the cells themselves (locked doors, other rooms).
+## Rusher can stand on the player). On the 3rd-hit finisher ([param combo_step]
+## == COMBO_LENGTH - 1), the thrust extends 1 extra tile straight forward when
+## unobstructed. [param is_open] (Vector2i -> bool) tells whether the blade can
+## pass a cell; [param can_reach] (Vector2i -> bool) filters the cells
+## themselves (locked doors, other rooms).
 static func arc_cells(
 	origin: Vector2i,
 	direction: Vector2i,
 	is_open: Callable,
-	can_reach: Callable
+	can_reach: Callable,
+	combo_step: int = 0
 ) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = [origin]
 	var front := RING.find(direction)
@@ -41,6 +44,25 @@ static func arc_cells(
 				and not is_open.call(origin + Vector2i(0, step.y)):
 			continue
 		cells.append(target)
+	if combo_step == COMBO_LENGTH - 1:
+		var step1 := origin + direction
+		var step2 := origin + direction * 2
+		var can_extend := (
+			bool(can_reach.call(step1))
+			and bool(is_open.call(step1))
+			and bool(can_reach.call(step2))
+			and bool(is_open.call(step2))
+		)
+		if can_extend and direction.x != 0 and direction.y != 0:
+			can_extend = (
+				bool(is_open.call(origin + Vector2i(direction.x, 0)))
+				or bool(is_open.call(origin + Vector2i(0, direction.y)))
+			) and (
+				bool(is_open.call(step1 + Vector2i(direction.x, 0)))
+				or bool(is_open.call(step1 + Vector2i(0, direction.y)))
+			)
+		if can_extend:
+			cells.append(step2)
 	return cells
 
 
