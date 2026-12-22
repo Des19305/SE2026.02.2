@@ -296,6 +296,7 @@ func is_reduced_motion_enabled() -> bool:
 func set_reduced_motion_enabled(enabled: bool, persist: bool = true) -> void:
 	var changed := _reduced_motion_enabled != enabled
 	_reduced_motion_enabled = enabled
+	_apply_to_player()
 	_refresh_ui()
 	if persist:
 		save_settings()
@@ -523,6 +524,8 @@ func _apply_to_player() -> void:
 	if _player != null and is_instance_valid(_player):
 		_player.set_auto_target_enabled(_auto_aim_enabled)
 		_player.set_aim_assist_mode(_aim_assist_mode)
+		if _player.has_method("set_reduced_motion"):
+			_player.set_reduced_motion(_reduced_motion_enabled)
 
 
 func _apply_to_sound_manager() -> void:
