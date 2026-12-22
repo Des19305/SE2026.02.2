@@ -22,6 +22,7 @@ signal melee_swung(direction: Vector2i, cells: Array[Vector2i], damage: int, com
 ## A melee character dashed from [param from_cell] through the enemies in [param cells].
 signal melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int)
 signal run_boons_changed()
+signal cores_changed()
 signal movement_speed_changed(speed_multiplier: float)
 signal active_skill_triggered(skill_id: StringName, aim_vector: Vector2)
 signal active_skills_changed()
@@ -109,6 +110,9 @@ var _invulnerability_timer: float = 0.0
 var _current_hp: int = _INITIAL_MAX_HP
 var _max_hp: int = _INITIAL_MAX_HP
 var _max_hp_effects: Dictionary = {}
+var cores_enabled := false
+var _core_levels: Dictionary = {}
+var _move_tick_fraction := 0.0
 ## Run-long boons picked in Treasure Rooms. Cleared by reset_hp() on a new run.
 var _attack_damage_bonus: int = 0
 var _attack_interval_multiplier: float = 1.0
@@ -301,15 +305,16 @@ func _throw_pending_flasks(aim: Vector2) -> void:
 	_pending_flasks.clear()
 
 
-func get_attack_damage() -> int:
+func get_attack_damage(include_cores: bool = true) -> int:
 	var equip_damage: int = int(_equipment_combat_stats.get("attack_damage", 0))
 	var equip_mult: float = maxf(float(_equipment_combat_stats.get("damage_multiplier", 1.0)), 0.0)
 	var total: float = float(int(_character["attack_damage"]) + _attack_damage_bonus + equip_damage) * equip_mult
-	return maxi(int(round(total)), 1)
+	var damage := maxi(roundi(total), 1)
+	return roundi(damage * (1.0 + 0.15 * get_core_level("power"))) if include_cores else damage
 
 
 ## Seconds between attacks, after equipment and Treasure Room boons, clamped to >= 1 fixed tick.
-func get_attack_interval() -> float:
+func get_attack_interval(include_cores: bool = true) -> float:
 	var equip_interval_mult: float = float(_equipment_combat_stats.get("attack_interval_multiplier", 1.0))
 	if equip_interval_mult <= 0.0:
 		equip_interval_mult = 1.0
@@ -332,25 +337,27 @@ func get_attack_interval() -> float:
 		* equip_interval_mult
 		* (1.0 - total_cdr)
 	) / total_fire_rate_mult
+	if include_cores:
+		interval /= 1.0 + 0.1 * get_core_level("haste")
 	return maxf(interval, MIN_ATTACK_INTERVAL)
 
 
 ## Number of projectiles spawned per shot (default 1, clamped >= 1).
 func get_projectile_count() -> int:
 	var equip_bonus: int = int(_equipment_combat_stats.get("projectile_count", 0))
-	return maxi(1 + _boon_projectile_count_bonus + equip_bonus, 1)
+	return maxi(1 + _boon_projectile_count_bonus + equip_bonus + 2 * get_core_level("multishot"), 1)
 
 
 ## Number of additional enemies a player projectile can pierce through (default 0, clamped >= 0).
 func get_projectile_pierce_count() -> int:
 	var equip_bonus: int = int(_equipment_combat_stats.get("pierce_count", 0))
-	return maxi(_boon_pierce_count_bonus + equip_bonus, 0)
+	return maxi(_boon_pierce_count_bonus + equip_bonus + get_core_level("pierce"), 0)
 
 
 ## Number of static wall bounces a player projectile can perform (default 0, clamped >= 0).
 func get_projectile_bounce_count() -> int:
 	var equip_bonus: int = int(_equipment_combat_stats.get("bounce_count", 0))
-	return maxi(_boon_bounce_count_bonus + equip_bonus, 0)
+	return maxi(_boon_bounce_count_bonus + equip_bonus + get_core_level("ricochet"), 0)
 
 
 ## Syncs aggregated combat stats from equipped items onto the player.
@@ -552,9 +559,49 @@ func add_run_boon(stat: String, value: float) -> Dictionary:
 	return {"ok": true, "error": ""}
 
 
+func get_core_level(id: String) -> int:
+	return int(_core_levels.get(id, 0)) if cores_enabled else 0
+
+
+func get_core_levels() -> Dictionary:
+	return _core_levels.duplicate() if cores_enabled else {}
+
+
+func can_gain_core(id: String) -> bool:
+	return cores_enabled and UpgradeCores.available(player_class, _core_levels).has(id)
+
+
+func gain_core(id: String) -> Dictionary:
+	if not cores_enabled:
+		return {"ok": false, "error": "cores_disabled"}
+	if not UpgradeCores.has(id):
+		return {"ok": false, "error": "unknown_core"}
+	if not can_gain_core(id):
+		return {"ok": false, "error": "core_maxed"}
+	var old_level := get_core_level(id)
+	_core_levels[id] = old_level + 1
+	if id == "vitality":
+		_max_hp += 20
+		_current_hp = mini(_current_hp + 20, _max_hp)
+		max_hp_changed.emit(_max_hp)
+		health_changed.emit(_current_hp, _max_hp)
+	if id == "focus":
+		for skill_id in ActiveSkillsScript.SKILL_ORDER:
+			_skill_cooldown_ticks[skill_id] = roundi(
+				get_skill_cooldown_ticks_remaining(skill_id) * (1.0 - 0.1 * (old_level + 1)) / (1.0 - 0.1 * old_level)
+			)
+	if id in ["focus", "fan_shot", "explosive_arrow"]:
+		active_skills_changed.emit()
+	cores_changed.emit()
+	run_boons_changed.emit()
+	return {"ok": true, "error": ""}
+
+
 func heal_after_room_clear() -> void:
-	if _boon_room_clear_heal > 0:
-		heal(_boon_room_clear_heal)
+	var core_level := get_core_level("respite")
+	var amount := maxi(_boon_room_clear_heal, 5 + 5 * core_level if core_level > 0 else 0)
+	if amount > 0:
+		heal(amount)
 
 
 func get_attack_range() -> int:
@@ -590,7 +637,12 @@ func get_base_max_hp() -> int:
 
 
 func has_poison_boon() -> bool:
-	return _boon_poison_arrows
+	return get_poison_damage() > 0
+
+
+func get_poison_damage() -> int:
+	var core_level := get_core_level("poison")
+	return 1 + 2 * core_level if core_level > 0 else (3 if _boon_poison_arrows else 0)
 
 
 func get_attack_cooldown() -> float:
@@ -1241,7 +1293,8 @@ func get_dash_cooldown_ticks() -> int:
 func get_active_skills() -> Array[Dictionary]:
 	var skills: Array[Dictionary] = []
 	for skill_id in ActiveSkillsScript.SKILL_ORDER:
-		skills.append(get_skill_definition(skill_id))
+		if not cores_enabled or get_core_level(String(skill_id)) > 0:
+			skills.append(get_skill_definition(skill_id))
 	return skills
 
 
@@ -1252,6 +1305,8 @@ func get_skill_definition(skill_id: Variant) -> Dictionary:
 		return {}
 	var def := ActiveSkillsScript.get_definition(id)
 	def["charges"] = get_skill_charges(id)
+	def["cooldown_ticks"] = roundi(int(def["cooldown_ticks"]) * (1.0 - 0.1 * get_core_level("focus")))
+	def["cooldown_seconds"] = float(def["cooldown_ticks"]) / ActiveSkillsScript.TICK_HZ
 	def.make_read_only()
 	return def
 
@@ -1271,7 +1326,7 @@ func get_skill_cooldown_ratio(skill_id: Variant) -> float:
 	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
 	if id == &"":
 		return 0.0
-	var def := ActiveSkillsScript.get_definition(id)
+	var def := get_skill_definition(id)
 	var total_ticks := int(def.get("cooldown_ticks", 0))
 	if total_ticks <= 0:
 		return 0.0
@@ -1295,7 +1350,7 @@ func get_skill_max_charges(skill_id: Variant) -> int:
 
 func is_skill_ready(skill_id: Variant) -> bool:
 	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
-	if id == &"" or not is_alive() or grid == null:
+	if id == &"" or not is_alive() or grid == null or (cores_enabled and get_core_level(String(id)) == 0):
 		return false
 	return get_skill_charges(id) > 0 and get_skill_cooldown_ticks_remaining(id) <= 0
 
@@ -1640,7 +1695,7 @@ func set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary:
 	)
 
 	_max_hp_effects = validated_effects
-	_max_hp = get_base_max_hp() + _get_max_hp_modifier(_max_hp_effects)
+	_max_hp = get_base_max_hp() + _get_max_hp_modifier(_max_hp_effects) + 20 * get_core_level("vitality")
 	_current_hp = min(_current_hp + newly_added_current_hp, _max_hp)
 
 	if _max_hp != previous_max_hp:
@@ -1675,6 +1730,9 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 		or _boon_pierce_count_bonus != 0
 		or _boon_bounce_count_bonus != 0
 	)
+	boons_changed = boons_changed or not _core_levels.is_empty()
+	_core_levels.clear()
+	_move_tick_fraction = 0.0
 	_max_hp_effects.clear()
 	_attack_damage_bonus = 0
 	_attack_interval_multiplier = 1.0
@@ -1700,9 +1758,11 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_manual_aim_direction = Vector2i.ZERO
 	_dash_active_ticks_remaining = 0
 	_dash_cooldown_ticks_remaining = 0
-	reset_active_skill_cooldowns()
 	if _dash_visuals != null and is_instance_valid(_dash_visuals):
 		_dash_visuals.reset()
+	reset_active_skill_cooldowns()
+	cores_changed.emit()
+	active_skills_changed.emit()
 	modulate.a = 1.0
 	_request_redraw()
 
@@ -1960,7 +2020,7 @@ func swing_melee() -> Dictionary:
 		_sprite_flip_h = direction.x < 0
 	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
 	var cells := MeleeAttackScript.arc_cells(
-		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step
+		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step, get_core_level("wide_slash")
 	)
 	attack_triggered.emit(direction)
 	_resolving_melee = true
@@ -2106,7 +2166,7 @@ func _spawn_projectile_spread(
 			}
 		projectile.explosion_radius_cells = explosion_radius
 		projectile.vfx_style = vfx_style
-		projectile.poisonous = _boon_poison_arrows
+		projectile.poisonous = has_poison_boon()
 		projectile.set_fixed_tick_managed(true)
 		if parent_node != null:
 			parent_node.add_child(projectile)
@@ -2142,6 +2202,8 @@ func use_active_skill(
 	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
 	if id == &"":
 		return {"ok": false, "error": "unknown_skill", "skill_id": id, "projectiles": []}
+	if cores_enabled and get_core_level(String(id)) == 0:
+		return {"ok": false, "error": "skill_locked", "skill_id": id, "projectiles": []}
 	if not is_alive():
 		return {"ok": false, "error": "player is defeated", "skill_id": id, "projectiles": []}
 	if grid == null:
@@ -2195,6 +2257,7 @@ func use_active_skill(
 			range_cells = PROJECTILE_RANGE
 			vfx_style = &"explosive_arrow"
 
+	dmg = roundi(dmg * (1.0 + 0.25 * maxi(get_core_level(String(id)) - 1, 0)))
 	var spawn_res := _spawn_projectile_spread(
 		fire_vector,
 		angles,
@@ -2217,7 +2280,7 @@ func use_active_skill(
 		}
 
 	var spawned: Array = spawn_res["projectiles"]
-	var def := ActiveSkillsScript.get_definition(id)
+	var def := get_skill_definition(id)
 	var remaining_charges := maxi(get_skill_charges(id) - 1, 0)
 	_skill_charges[id] = remaining_charges
 	if remaining_charges == 0:
@@ -2249,6 +2312,8 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not _fixed_tick_managed:
 		_cooldown = maxf(_cooldown - delta, 0.0)
+		if get_core_level("swiftness") > 0 and _cooldown < 0.000001:
+			_cooldown = 0.0
 		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 		if _attack_flash_timer > 0.0:
 			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
@@ -2288,7 +2353,20 @@ func _process(delta: float) -> void:
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
 			try_move(direction, true)
-			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+			_cooldown = _next_move_interval()
+			if get_core_level("swiftness") > 0:
+				_visual_move_duration = _cooldown
+
+
+func _next_move_interval() -> float:
+	var interval := MOVE_INTERVAL / get_movement_speed_multiplier()
+	var core_level := get_core_level("swiftness")
+	if core_level == 0:
+		return interval
+	var exact_ticks := ceilf(interval * 60.0) / (1.0 + 0.08 * core_level) + _move_tick_fraction
+	var ticks := floori(exact_ticks + 0.000001)
+	_move_tick_fraction = exact_ticks - ticks
+	return float(ticks) / 60.0
 
 
 func advance_visual_frame(delta: float, movement_delta: float) -> void:
@@ -2415,7 +2493,7 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 		# A Rusher can stand on the starting cell.
 		slashed_cells.append(from_cell)
 		_resolving_melee = true
-		melee_dashed.emit(from_cell, slashed_cells, get_attack_damage())
+		melee_dashed.emit(from_cell, slashed_cells, roundi(get_attack_damage() * (1.0 + 0.4 * get_core_level("dash_slash"))))
 		_resolving_melee = false
 	return true
 
@@ -2471,6 +2549,8 @@ func step_tick(
 	if aim_input != null:
 		set_explicit_aim_vector(aim_input)
 	_cooldown = maxf(_cooldown - delta, 0.0)
+	if get_core_level("swiftness") > 0 and _cooldown < 0.000001:
+		_cooldown = 0.0
 	_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 	var was_dashing := _dash_active_ticks_remaining > 0
 	if _dash_cooldown_ticks_remaining > 0:
@@ -2536,11 +2616,13 @@ func step_tick(
 		var move_result: Dictionary = try_move(direction, true)
 		did_move = bool(move_result.get("ok", false))
 		if did_move:
-			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+			_cooldown = _next_move_interval()
 			# Khớp phép trừ hồi bước của tick, kể cả sai số ở bội số của delta.
 			var remaining := _cooldown
 			var duration := 0.0
-			while remaining > 0.0:
+			# Có lõi Nhanh nhẹn, step_tick bỏ phần dư quá nhỏ của hồi bước.
+			var rest := 0.000001 if get_core_level("swiftness") > 0 else 0.0
+			while remaining > rest:
 				remaining -= delta
 				duration += delta
 			_visual_move_duration = duration

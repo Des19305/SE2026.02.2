@@ -18,6 +18,7 @@ signal pickup_collected(kind: int, amount: int)
 signal potion_pickup_blocked()
 signal potion_collected(item_id: String)
 signal coins_changed(coins: int)
+signal coins_earned(amount: int)
 ## A helmet or armour piece went into the Inventory.
 signal equipment_collected(item_id: String)
 
@@ -30,6 +31,7 @@ var is_cell_visible: Callable
 
 var _run_seed := 0
 var _shop_rooms := false
+var _equipment := true
 var _spending_coins := false
 var _coin_rooms: Array[int] = []
 var _coin_flights: Array[Node2D] = []
@@ -90,9 +92,10 @@ func _ready() -> void:
 
 ## Starts a new run. Call after Main builds the run's RoomController.
 ## [param keep_coins]: next floor of the same run (coins carry over).
-func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false) -> void:
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false, equipment: bool = true) -> void:
 	_run_seed = run_seed
 	_shop_rooms = shop_rooms
+	_equipment = equipment
 	_coin_rooms.clear()
 	for flight in _coin_flights:
 		if is_instance_valid(flight):
@@ -213,6 +216,7 @@ func collect_cleared_room_coins() -> void:
 		_fly_coin(cell)
 	if amount > 0:
 		add_coins(amount)
+		coins_earned.emit(amount)
 		pickup_collected.emit(RoomReward.Kind.COIN, amount)
 		_sync_drop_nodes()
 
@@ -254,6 +258,8 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
 	var drops: Array = RoomReward.room_reward(_run_seed, room_index, _shop_rooms)
+	if not _equipment:
+		drops = drops.filter(func(drop: Dictionary) -> bool: return drop["kind"] != RoomReward.Kind.EQUIPMENT)
 	var cells := RoomReward.drop_cells(
 		_room_controller.get_room_rect(room_index), drops.size(), _is_free_drop_cell)
 	var placed: Array = []
@@ -310,6 +316,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if kind == RoomReward.Kind.COIN:
 		coins += amount
 		coins_changed.emit(coins)
+		coins_earned.emit(amount)
 	elif kind == RoomReward.Kind.EQUIPMENT:
 		# A full Inventory leaves the piece on the floor to come back for.
 		var item_id: String = drop["item_id"]

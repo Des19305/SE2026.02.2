@@ -378,7 +378,7 @@ Requests dungeon generation and validation. Run starts and replay validation use
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 11 records and checkpoints are rejected.
+Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 13 adds the active skills (Q, E). Version 14 changes the boss encounter, the room layout, the enlarged boss hurtbox and the Warrior swing. Records and checkpoints of older versions are rejected.
 
 Completed run records contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
@@ -393,7 +393,7 @@ with a clear validation error. Replay does not validate or migrate legacy record
 for absent Dash/Aim fields and does not rewrite those fields on disk.
 Invalid replay metadata or input entries must reject replay without starting or resetting a run.
 
-`RunRecordRepository` converts whole JSON numbers in integer fields back to integers on load. `actions` records chest choices and transfers, item use and drops, equip and unequip operations, and hotbar assignments and uses. Queued consumables record both the request that consumes the item and the later flush that applies the effect. `Main` applies actions in recorded order before movement and attack for their tick, using the same timeline on every floor. Replay ignores live gameplay input.
+`RunRecordRepository` converts whole JSON numbers in integer fields back to integers on load. `actions` records core choices, chest choices and transfers, item use and drops, equip and unequip operations, and hotbar assignments and uses. Queued consumables record both the request that consumes the item and the later flush that applies the effect. `Main` applies actions in recorded order before movement and attack for their tick, using the same timeline on every floor. Replay ignores live gameplay input.
 
 Once a run completes, `last_run.json` keeps that completed record across new starts, abandoned runs, and restarts. Each successful `end_run()` replaces it and trims copied inputs and actions at or beyond the completed record's `tick_count`.
 
@@ -940,3 +940,37 @@ The project follows the following architectural principles:
 7. **Incremental Development:** The architecture should support implementation and testing in small steps. Changes should be based on evolving requirements, test results, and implementation evidence.
 
 8. **Traceability:** Architectural decisions and module responsibilities should remain consistent with the project requirements, MVP scope, and acceptance criteria.
+
+## Upgrade cores and level progress
+
+The optional boolean run config key `upgrade_cores` enables the progression rules
+for new games from the menu. Configurations without the key or with false keep
+the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is
+14, see section 6.
+
+- `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
+  Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.
+  RoomRewardManager emits coins_earned for floor pickups and cleared-room sweeps;
+  spending coins, chest pouches and the fallback heal card do not change XP.
+- `scripts/progression/upgrade_cores.gd` defines the 14 cores, caps, character
+  restrictions, fallback cards and localized effects. Its independent RNG uses
+  the original run seed and the pending level (level − pending + 1).
+- Player owns core levels and derives combat, HP, movement and active skill
+  statistics from them. PlayerRunReset clears levels for new runs. LevelProgress,
+  player cores and coin balance carry over across floors.
+- Main opens LevelUpUI after completing the fixed tick and pauses gameplay.
+  A successful selection records `{"type": "core", "index": n}` at the next tick
+  (index 0–2). Replay recomputes the cards and applies the action before that
+  tick's movement and attacks. Continue reconstructs progression by replaying
+  the saved inputs and actions, then opens the modal for any pending choices.
+- Chest and merchant combat offers map to the corresponding core when enabled.
+  A capped core grant fails atomically, preserving both coins and stock.
+- New games also set `merchants: false` and `equipment: false`; a missing key means
+  true, so older records keep shops, gear and item chests. `shop_rooms` stays true
+  because it also controls enemy drops and the coin sweep. Without merchants the
+  shop room stays a combat room and the other room types do not change. Without
+  equipment, rooms drop no gear, the bag hides its slots and holds flasks only.
+- With cores on and equipment off, a treasure chest gives one core through the same
+  LevelUpUI. Its cards use their own RNG stream (run seed, room, floor) and the cores
+  owned when the chest is opened. The choice is recorded as the existing `offer`
+  action, so replay and Continue need no new action type.

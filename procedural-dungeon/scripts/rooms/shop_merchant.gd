@@ -41,6 +41,10 @@ func buy(index: int, player: Node, inventory: InventoryManager, rewards: Node) -
 	var entry := goods[index]
 	if entry["stock"] <= 0:
 		return {"ok": false, "error": "sold_out"}
+	var core_id := UpgradeCores.core_for_offer(entry["id"]) if entry.get("offer", false) else ""
+	var uses_core: bool = player is Player and player.cores_enabled and not core_id.is_empty()
+	if uses_core and not player.can_gain_core(core_id):
+		return {"ok": false, "error": "boon_full"}
 	var price: int = entry["price"]
 	if rewards == null or rewards.coins < price:
 		return {"ok": false, "error": "not_enough_coins"}
@@ -49,7 +53,7 @@ func buy(index: int, player: Node, inventory: InventoryManager, rewards: Node) -
 	rewards.spend_coins(price, func() -> bool:
 		if entry.get("offer", false):
 			var offer := TreasureChoice.get_offer(entry["id"])
-			if not player.can_gain_run_boon(offer.get("boon", ""), float(offer.get("value", 0))):
+			if not uses_core and not player.can_gain_run_boon(offer.get("boon", ""), float(offer.get("value", 0))):
 				result["error"] = "boon_full"
 				return false
 			result.merge(TreasureChoice.apply_offer(entry["id"], {"player": player, "inventory_manager": inventory}), true)

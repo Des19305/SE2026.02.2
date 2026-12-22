@@ -38,7 +38,7 @@ static func type_name(type: int) -> String:
 ## Exactly one START (room holding start_cell) and one BOSS (room holding
 ## boss_cell); one TREASURE when at least three rooms exist, preferring dead
 ## ends off the start-to-boss path. Optional shops replace one remaining combat room.
-static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator, shop_enabled: bool = false) -> Array:
+static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator, shop_enabled: bool = false, merchants: bool = true) -> Array:
 	var rooms: Array = dungeon.get("rooms", [])
 	var types: Array = []
 	types.resize(rooms.size())
@@ -68,7 +68,7 @@ static func assign_room_types(dungeon: Dictionary, rng: RandomNumberGenerator, s
 			candidates = off_path
 
 	types[candidates[rng.randi_range(0, candidates.size() - 1)]] = Type.TREASURE
-	if shop_enabled or dungeon.get("shop_rooms", false):
+	if merchants and dungeon.get("merchants", true) and (shop_enabled or dungeon.get("shop_rooms", false)):
 		_assign_shop(types, neighbors, start_room, boss_room, rng.seed)
 	return types
 

@@ -315,6 +315,9 @@ static func _is_valid_action(action: Variant, tick_count: int) -> bool:
 	var has_equipment_slot: bool = slot is String and not slot.is_empty()
 	var has_hotbar_slot: bool = _is_whole_number(slot) and slot >= 0 and slot < HotbarUI.SLOT_COUNT
 	match type:
+		"core":
+			var index: Variant = action.get("index")
+			return _is_whole_number(index) and index >= 0 and index < UpgradeCores.OFFERS_PER_LEVEL
 		"buy":
 			var shop: Variant = action.get("shop")
 			var index: Variant = action.get("index")

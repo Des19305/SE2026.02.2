@@ -12,6 +12,7 @@ extends RefCounted
 ## - "boon": grants an immediate reward or a combat effect for the run.
 
 const OFFERS_PER_CHEST := 3
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 ## offer_id -> definition. Keys of an "item" offer: item_id, amount.
 ## Keys of a "boon" offer: boon, value.
@@ -177,6 +178,10 @@ static func apply_offer(offer_id: String, context: Dictionary) -> Dictionary:
 		return _result(false, "invalid_offer", offer_id)
 	var offer: Dictionary = OFFERS[offer_id]
 	var player: Node = context.get("player")
+	var core_id := UpgradeCores.core_for_offer(offer_id)
+	if player is Player and player.cores_enabled and not core_id.is_empty():
+		var result: Dictionary = player.gain_core(core_id)
+		return _result(result["ok"], result["error"], offer_id)
 	if str(offer["kind"]) == "item":
 		var inventory: InventoryManager = context.get("inventory_manager")
 		if inventory == null:
@@ -207,6 +212,16 @@ static func apply_offer(offer_id: String, context: Dictionary) -> Dictionary:
 			if not bool(res.get("ok", false)):
 				return _result(false, str(res.get("error", "boon_failed")), offer_id)
 	return _result(true, "", offer_id)
+
+
+static func display_info(offer_id: String, player: Node, received: bool = false) -> Array:
+	var id := UpgradeCores.core_for_offer(offer_id)
+	if player is Player and player.cores_enabled and not id.is_empty():
+		var level: int = player.get_core_level(id)
+		if not received and level >= UpgradeCores.max_level(id):
+			return [UpgradeCores.name_of(id), L10nScript.t("shop.err_boon_full")]
+		return [UpgradeCores.name_of(id), UpgradeCores.describe(id, level if received else level + 1)]
+	return HudIcons.item_info(offer_id)
 
 
 static func _result(ok: bool, error: String, offer_id: String) -> Dictionary:

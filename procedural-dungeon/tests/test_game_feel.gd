@@ -136,6 +136,8 @@ func _queue_blocked_actions() -> void:
 	_tap_dash()
 	main.advance_fixed_tick()
 	_tap_move(_clear_direction())
+	_tap_key(KEY_Q)
+	check(not main._skills_pressed_pending.is_empty(), "fixture has a pending skill")
 	check(main._melee_buffer_ticks > 0 and main._dash_buffer_ticks > 0, "fixture has pending actions")
 	check(main._movement_pressed_pending != Vector2i.ZERO, "fixture has pending movement")
 
@@ -144,6 +146,7 @@ func _check_buffers_empty(message: String) -> void:
 	check_eq(main._movement_pressed_pending, Vector2i.ZERO, message + " movement")
 	check_eq(main._melee_buffer_ticks, 0, message + " melee")
 	check_eq(main._dash_buffer_ticks, 0, message + " dash")
+	check(main._skills_pressed_pending.is_empty(), message + " skills")
 	check(not main._attack_pressed_pending and not main._dash_pressed_pending, message + " edges")
 
 
@@ -182,6 +185,26 @@ func test_pause_inventory_focus_room_floor_death_and_new_run_clear_pending_input
 	_queue_blocked_actions()
 	_start(PlayerCharacters.WARRIOR)
 	_check_buffers_empty("new run clears")
+
+
+func test_walk_duration_matches_actual_ticks_with_swiftness_core() -> void:
+	main.player.cores_enabled = true
+	for level in range(1, 4):
+		main.player.gain_core("swiftness")
+		var direction := _clear_direction(2)
+		var start := main.player.cell
+		main.set_tick_input(direction)
+		main.advance_fixed_tick()
+		var duration := main.player._visual_move_duration
+		var ticks := 0
+		while main.player.cell == start + direction and ticks < 60:
+			main.player._update_visual_move(TICK)
+			main.advance_fixed_tick()
+			ticks += 1
+		check_eq(main.player.cell, start + direction * 2, "second step at swiftness %d" % level)
+		check(is_equal_approx(duration, ticks * TICK), "interpolation matches %d ticks at swiftness %d" % [ticks, level])
+		main.set_tick_input(Vector2i.ZERO)
+		main.advance_fixed_ticks(16)
 
 
 func test_walk_duration_matches_actual_ticks_for_normal_slow_and_boosted_steps() -> void:

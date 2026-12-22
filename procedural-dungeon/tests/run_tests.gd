@@ -86,7 +86,7 @@ func _run_tests() -> void:
                         test_result = await suite.call(test_name)
 
                         if suite.has_method("after_each"):
-                                suite.call("after_each")
+                                await suite.call("after_each")
 
                         var problems: Array[String] = []
 

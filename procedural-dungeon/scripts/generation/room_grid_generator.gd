@@ -94,6 +94,8 @@ static func generate_dungeon(dungeon_seed: int, config: Dictionary) -> Dictionar
 			dungeon["attempts"] = attempt + 1
 			if config.get("shop_rooms", false):
 				dungeon["shop_rooms"] = true
+			if config.has("merchants"):
+				dungeon["merchants"] = config["merchants"]
 			return dungeon
 		attempt_errors.append("attempt %d: %s" % [attempt, "; ".join(check["errors"])])
 	return _failure(dungeon_seed, ERR_GENERATION_FAILED,
@@ -138,6 +140,8 @@ static func check_config(config: Dictionary) -> String:
 		return "variable_room_shapes must be a boolean"
 	if config.has("shop_rooms") and typeof(config["shop_rooms"]) != TYPE_BOOL:
 		return "shop_rooms must be a boolean"
+	if config.has("merchants") and typeof(config["merchants"]) != TYPE_BOOL:
+		return "merchants must be a boolean"
 	if config.get(SHAPE_CONFIG_KEY, false):
 		if config["room_width"] != 13 or config["room_height"] != 9:
 			return "variable_room_shapes requires a 13x9 boss room size"

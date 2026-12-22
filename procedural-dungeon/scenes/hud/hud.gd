@@ -27,12 +27,14 @@ const ICON_TOOLTIPS := {
 }
 const ICON_TOOLTIP_KEYS := {
 	"MarginContainer/VBoxContainer/HPRow/HeartIcon": "hud.tooltip_heart",
+	"MarginContainer/VBoxContainer/LevelRow/XPCoinIcon": "hud.tooltip_level_coin",
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "hud.tooltip_coin",
 	"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "hud.tooltip_floor",
 	"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "hud.tooltip_buff",
 }
 
 var _player: Player
+var _level_progress: LevelProgress
 var _equipment_manager: EquipmentManager
 var _inventory_manager: InventoryManager
 var _run_manager: Node
@@ -99,6 +101,7 @@ func _exit_tree() -> void:
 
 
 func _on_locale_changed(_new_locale: String) -> void:
+	_refresh_core_hud()
 	_apply_icons()
 	_refresh_ui()
 
@@ -111,11 +114,11 @@ func _process(delta: float) -> void:
 		if not is_equal_approx(speed_multiplier, _speed_multiplier):
 			_speed_multiplier = speed_multiplier
 			stats_dirty = true
-		var damage_bonus: int = _player.get_attack_damage() - Player.BASE_ATTACK_DAMAGE
+		var damage_bonus: int = _player.get_attack_damage(false) - Player.BASE_ATTACK_DAMAGE
 		if damage_bonus != _attack_damage_bonus:
 			_attack_damage_bonus = damage_bonus
 			stats_dirty = true
-		var interval_mult: float = _player.get_attack_interval() / Player.ATTACK_INTERVAL
+		var interval_mult: float = _player.get_attack_interval(false) / Player.ATTACK_INTERVAL
 		if not is_equal_approx(interval_mult, _attack_interval_multiplier):
 			_attack_interval_multiplier = interval_mult
 			stats_dirty = true
@@ -192,6 +195,33 @@ func setup(
 	_refresh_initial_state()
 
 
+func bind_level_progress(progress: LevelProgress) -> void:
+	_level_progress = progress
+	progress.changed.connect(_refresh_core_hud)
+	_player.cores_changed.connect(_refresh_core_hud)
+	_refresh_core_hud()
+
+
+func _refresh_core_hud() -> void:
+	if _level_progress == null or _player == null or not has_node("%LevelRow"):
+		return
+	%LevelRow.visible = _player.cores_enabled
+	%CoreIcons.visible = _player.cores_enabled
+	%LevelLabel.text = L10nScript.t("core.level", [_level_progress.level])
+	var cost := LevelProgress.cost(_level_progress.level)
+	%XPBar.max_value = cost
+	%XPBar.value = _level_progress.xp
+	%XPLabel.text = "%d/%d" % [_level_progress.xp, cost]
+	for child in %CoreIcons.get_children():
+		%CoreIcons.remove_child(child)
+		child.queue_free()
+	for id in UpgradeCores.CORE_IDS:
+		var level := _player.get_core_level(id)
+		if level > 0:
+			%CoreIcons.add_child(HudIconsScript.core_badge(id, level))
+	_enforce_layout_bounds()
+
+
 func get_skill_bar() -> Node:
 	return get_node_or_null("SkillBarUI")
 
@@ -243,16 +273,18 @@ func get_active_buffs() -> Array[String]:
 	elif _speed_multiplier < 0.999:
 		buffs.append("Slow -%d%%" % roundi((1.0 - _speed_multiplier) * 100.0))
 	var max_hp_bonus: int = _max_hp - (_player.get_base_max_hp() if _player is Player else Player._INITIAL_MAX_HP)
+	if _player != null:
+		max_hp_bonus -= 20 * _player.get_core_level("vitality")
 	if max_hp_bonus > 0:
 		buffs.append("Max HP +%d" % max_hp_bonus)
 	if _player != null and is_instance_valid(_player):
-		var multi_shot := _player.get_projectile_count() - 1
+		var multi_shot := _player.get_projectile_count() - 1 - 2 * _player.get_core_level("multishot")
 		if multi_shot > 0:
 			buffs.append("Multi-Shot +%d" % multi_shot)
-		var pierce := _player.get_projectile_pierce_count()
+		var pierce := _player.get_projectile_pierce_count() - _player.get_core_level("pierce")
 		if pierce > 0:
 			buffs.append("Pierce +%d" % pierce)
-		var bounce := _player.get_projectile_bounce_count()
+		var bounce := _player.get_projectile_bounce_count() - _player.get_core_level("ricochet")
 		if bounce > 0:
 			buffs.append("Bounce +%d" % bounce)
 	return buffs
@@ -397,8 +429,8 @@ func _refresh_initial_state() -> void:
 	_current_hp = _player.get_current_hp()
 	_max_hp = _player.get_max_hp()
 	_speed_multiplier = _player.get_movement_speed_multiplier()
-	_attack_damage_bonus = _player.get_attack_damage() - Player.BASE_ATTACK_DAMAGE
-	_attack_interval_multiplier = _player.get_attack_interval() / Player.ATTACK_INTERVAL
+	_attack_damage_bonus = _player.get_attack_damage(false) - Player.BASE_ATTACK_DAMAGE
+	_attack_interval_multiplier = _player.get_attack_interval(false) / Player.ATTACK_INTERVAL
 	if _reward_manager != null and is_instance_valid(_reward_manager):
 		var raw_coins: Variant = _reward_manager.get("coins")
 		_coins = int(raw_coins) if raw_coins != null else 0
@@ -421,8 +453,8 @@ func _refresh_max_hp(max_hp: int) -> void:
 
 func _refresh_boons() -> void:
 	if _player != null and is_instance_valid(_player):
-		_attack_damage_bonus = _player.get_attack_damage() - Player.BASE_ATTACK_DAMAGE
-		_attack_interval_multiplier = _player.get_attack_interval() / Player.ATTACK_INTERVAL
+		_attack_damage_bonus = _player.get_attack_damage(false) - Player.BASE_ATTACK_DAMAGE
+		_attack_interval_multiplier = _player.get_attack_interval(false) / Player.ATTACK_INTERVAL
 		_speed_multiplier = _player.get_movement_speed_multiplier()
 	_refresh_ui()
 
@@ -451,6 +483,9 @@ func _refresh_inventory(_items: Array) -> void:
 
 func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_seed = str(run_seed)
+	var coin_group := get_node_or_null("MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup") as Control
+	if coin_group != null:
+		coin_group.visible = bool(_run_manager.current_run.get("config", {}).get("merchants", true))
 	_attack_status = ""
 	_attack_status_timer = 0.0
 	_interaction_prompt = ""
@@ -569,6 +604,7 @@ func _ensure_boss_bar_fill_style(boss_hp_bar: ProgressBar) -> StyleBoxFlat:
 func _apply_icons() -> void:
 	var icon_bindings := {
 		"MarginContainer/VBoxContainer/HPRow/HeartIcon": "heart",
+		"MarginContainer/VBoxContainer/LevelRow/XPCoinIcon": "coin",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/CoinGroup/CoinIcon": "coin",
 		"MarginContainer/VBoxContainer/CoinsSpeedRow/FloorGroup/FloorIcon": "stairs",
 		"MarginContainer/VBoxContainer/BuffsRow/BuffIcon": "buff",

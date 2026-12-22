@@ -49,6 +49,7 @@ var _wired_equipment: EquipmentManager = null
 var _wired_player: Player = null
 var _inventory_open := false
 var _equipment_focused := false
+var _equipment_shown := true
 var _paused_before_open := false
 var _hotbar_ui
 var _can_open_checker: Callable = Callable()
@@ -643,6 +644,15 @@ func _refresh_details() -> void:
 	actions.get_node("UnequipButton").visible = not in_combat and _equipment_focused and not equipped_id.is_empty() and inventory_manager.preflight_transfer_batch({}, {equipped_id: 1})["ok"]
 
 
+## Runs without gear hide the slots, the bag then only holds flasks.
+func set_equipment_shown(shown: bool) -> void:
+	_equipment_shown = shown
+	if not shown:
+		_selected_slot_id = ""
+		_equipment_focused = false
+	_refresh_equipment()
+
+
 func _refresh_equipment() -> void:
 	var equipment_section := get_node_or_null(
 		"MarginContainer/VBoxContainer/EquipmentSection"
@@ -650,7 +660,7 @@ func _refresh_equipment() -> void:
 	var slots_grid := get_node_or_null(
 		"MarginContainer/VBoxContainer/EquipmentSection/EquipmentScrollContainer/EquipmentSlotsGrid"
 	)
-	if not is_instance_valid(equipment_manager):
+	if not is_instance_valid(equipment_manager) or not _equipment_shown:
 		if equipment_section != null:
 			equipment_section.visible = false
 		if slots_grid != null:

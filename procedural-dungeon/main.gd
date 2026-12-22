@@ -85,6 +85,10 @@ var hotbar_ui
 var result_popup
 var chest_loot_ui
 var shop_ui: ShopUI
+var level_progress := LevelProgress.new()
+var level_up_ui: LevelUpUI
+## Treasure chest whose cards LevelUpUI is showing, null during a level up.
+var _open_core_chest: TreasureChest = null
 var shop_merchant: ShopMerchant
 var pause_menu
 var settings_ui: SettingsUIScript
@@ -159,7 +163,6 @@ const FIXED_TICK_HZ: float = 60.0
 const FIXED_TICK_SECONDS: float = 1.0 / FIXED_TICK_HZ
 const ARROW_POISON_INTERVAL_TICKS := 30
 const ARROW_POISON_TICKS := 3
-const ARROW_POISON_DAMAGE := 3
 const MAX_FIXED_STEPS_PER_FRAME: int = 10
 const ACTION_BUFFER_TICKS: int = 8
 
@@ -193,9 +196,9 @@ var _live_input_override_has_aim: bool = false
 var _live_input_override_aim_vec: Vector2 = Vector2.ZERO
 var _live_input_override_skills: Array[StringName] = []
 
-## Config of the run started when the game opens: the room-by-room floor of
-## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
-## bosses of floors 1 and 2 open stairs down, the boss of floor 3 wins the run.
+## Base room-grid configuration for explicit starts and the menu.
+## Bosses on floors 1 and 2 open stairs down; the boss on floor 3 wins the run.
+## New menu runs merge NEW_RUN_OPTIONS; explicit legacy starts keep this base.
 const DEFAULT_RUN_CONFIG := {
 	"layout": RoomGridGeneratorScript.LAYOUT,
 	"grid_cols": 5,
@@ -211,6 +214,10 @@ const DEFAULT_RUN_CONFIG := {
 	"shop_rooms": true,
 	"floors": 3,
 }
+## Opt-in gameplay options for new games started through the menu.
+## Upgrade cores replace shops and gear: "shop_rooms" stays on because it also
+## controls enemy drops and the coin sweep that feed the level bar.
+const NEW_RUN_OPTIONS := {"shop_rooms": true, "upgrade_cores": true, "merchants": false, "equipment": false}
 ## Difficulty added per floor after the first (floor 1 is unchanged).
 const FLOOR_ENEMY_HP_STEP := 0.4
 const FLOOR_ENEMY_DAMAGE_STEP := 0.25
@@ -439,6 +446,7 @@ func _ready() -> void:
 	dungeon_renderer.add_child(room_reward_manager)
 	dungeon_renderer.move_child(room_reward_manager, 0)  # drops under the player
 	room_reward_manager.pickup_collected.connect(_on_reward_collected)
+	room_reward_manager.coins_earned.connect(_on_coins_earned)
 	room_reward_manager.potion_pickup_blocked.connect(_on_potion_pickup_blocked)
 	room_reward_manager.potion_collected.connect(_on_potion_collected)
 	room_reward_manager.is_cell_visible = dungeon_renderer.is_cell_visible_in_fog
@@ -463,6 +471,11 @@ func _ready() -> void:
 	chest_loot_ui.action_done.connect(_on_run_action_done)
 	UISoundControllerScript.bind_root(chest_loot_ui, sound_manager)
 	_setup_shop_ui(chest_ui_layer)
+	level_up_ui = preload("res://scenes/ui/level_up_ui.tscn").instantiate()
+	chest_ui_layer.add_child(level_up_ui)
+	level_up_ui.choice_selected.connect(_on_core_card_selected)
+	UISoundControllerScript.bind_root(level_up_ui, sound_manager)
+	hud.bind_level_progress(level_progress)
 
 	if has_queued_continue():
 		var override_dir := _queued_continue_records_dir
@@ -476,13 +489,13 @@ func _ready() -> void:
 			hud.show_loot_status(str(continue_result.get("error", "Unable to continue run")))
 	elif has_queued_start_seed():
 		var queued_character := _queued_character
-		start_run_with_seed(take_queued_start_seed(), queued_character)
+		start_run_with_seed(take_queued_start_seed(), queued_character, true)
 	elif auto_start_run:
 		start_run(DEFAULT_START_SEED, DEFAULT_RUN_CONFIG)
 
 
 func _input(event: InputEvent) -> void:
-	if _is_help_panel_open():
+	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.visible):
 		return
 	if _result_reveal_pending:
 		get_viewport().set_input_as_handled()
@@ -519,7 +532,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_close_help_panel()
 			get_viewport().set_input_as_handled()
 		return
-	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
+	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active or _loot_modal_open():
 		return
 	if event is InputEventMouseButton:
 		var mouse_event := event as InputEventMouseButton
@@ -623,6 +636,11 @@ func _on_hotbar_use_failed(error: String) -> void:
 		hud.show_loot_status(L10nScript.t(message_keys[error]))
 
 
+func _on_coins_earned(amount: int) -> void:
+	if player.cores_enabled:
+		level_progress.add(amount)
+
+
 func _on_reward_collected(kind: int, _amount: int) -> void:
 	if sound_manager != null:
 		var heals: bool = kind in [RoomRewardManagerScript.RoomReward.Kind.HEART, RoomRewardManagerScript.RoomReward.Kind.POTION]
@@ -691,7 +709,7 @@ func _process(delta: float) -> void:
 		advance_fixed_tick()
 		steps_this_frame += 1
 		# Let the entry tick finish, then freeze the timeline until the pan ends.
-		if camera_director.intro_active:
+		if camera_director.intro_active or get_tree().paused:
 			_tick_accumulator = 0.0
 			break
 	_tick_lagging = hit_budget
@@ -910,6 +928,7 @@ func advance_fixed_tick() -> void:
 			player.step_speed_boost_tick()
 			tick_counter += 1
 			current_tick = tick_counter
+			_maybe_open_level_up()
 			return
 		if hitstop_controller.has_buffered_input():
 			var buffered: Dictionary = hitstop_controller.consume_buffered_input()
@@ -1010,6 +1029,7 @@ func advance_fixed_tick() -> void:
 	_retry_pending_room_waves()
 	tick_counter += 1
 	current_tick = tick_counter
+	_maybe_open_level_up()
 
 
 ## Compatibility aliases for fixed-tick callers and tests.
@@ -1111,7 +1131,6 @@ func clear_tick_input() -> void:
 	_live_input_override_has_aim = false
 	_live_input_override_aim_vec = Vector2.ZERO
 	_live_input_override_aim = Vector2i.ZERO
-	_live_input_override_skills.clear()
 	if player != null and is_instance_valid(player):
 		player.clear_explicit_aim_vector()
 
@@ -1146,6 +1165,10 @@ func advance_combat_timer(delta: float) -> void:
 
 
 func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
+	if is_instance_valid(level_up_ui):
+		level_up_ui.close_choices()
+	_open_core_chest = null
+	level_progress.reset()
 	_pending_run_result.clear()
 	_result_reveal_pending = false
 	clear_tick_input()
@@ -1381,7 +1404,8 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	_enemies_by_room.clear()
 	_wave_run_seed = run_seed
 	_room_grid_run = dungeon.get("layout", "") == RoomGridGeneratorScript.LAYOUT
-	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed), _shops_enabled())
+	room_types = RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed),
+		_shops_enabled(), _merchants_enabled())
 	room_controller = RoomControllerScript.new()
 	room_controller.setup(dungeon, grid, room_types)
 	camera_director.frame_shaped_rooms = room_controller.has_variable_shapes
@@ -1402,7 +1426,8 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if sound_manager != null:
 		sound_manager.watch_rooms(room_controller)
 	if room_reward_manager != null:
-		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins, _shops_enabled())
+		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins, _shops_enabled(), _equipment_enabled())
+		inventory_ui.set_equipment_shown(_equipment_enabled())
 
 
 func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
@@ -1581,9 +1606,9 @@ func _step_arrow_poison() -> void:
 			_arrow_poison_by_target.erase(target)
 		_applying_poison_damage = true
 		if target.has_method("take_damage_over_time"):
-			target.take_damage_over_time(ARROW_POISON_DAMAGE, player)
+			target.take_damage_over_time(player.get_poison_damage(), player)
 		else:
-			target.take_damage(ARROW_POISON_DAMAGE, player)
+			target.take_damage(player.get_poison_damage(), player)
 		_applying_poison_damage = false
 
 
@@ -1890,7 +1915,6 @@ func _finish_boss_intro() -> void:
 	if camera_director.intro_active:
 		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
 	_clear_input_buffers()
-	_live_input_override_skills.clear()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	if _overview_held:
 		_camera_room = -1
@@ -1949,6 +1973,9 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 
 func _on_run_ended(won: bool, reason: String) -> void:
 	_clear_input_buffers()
+	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+		level_up_ui.close_choices()
+	_open_core_chest = null
 	if camera_director.intro_active:
 		_finish_boss_intro()
 	if not won or get_tree().paused:
@@ -2206,7 +2233,7 @@ func _on_pause_replay_requested() -> void:
 		return
 
 	close_pause_menu()
-	var replay_result: Dictionary = start_run_with_seed(replay_seed)
+	var replay_result: Dictionary = start_run_with_seed(replay_seed, "", true)
 	if not bool(replay_result.get("ok", false)):
 		open_pause_menu()
 		pause_menu.set_error(str(replay_result.get("error", "Replay failed")))
@@ -2245,9 +2272,10 @@ func _leave_run_to_main_menu() -> Dictionary:
 ## negative value) picks a random seed. A run already in progress is abandoned
 ## first (no result popup, last_run untouched), so "New game" works mid-run.
 ## An empty [param character] keeps the one of the current run.
+## Menu callers enable upgrade cores; explicit seed callers can retain legacy rules.
 ## Returns {"ok", "error", "seed", "dungeon"} like start_run(); on failure the
 ## current run, if any, keeps going.
-func start_run_with_seed(run_seed: int = RANDOM_SEED, character: String = "") -> Dictionary:
+func start_run_with_seed(run_seed: int = RANDOM_SEED, character: String = "", enable_upgrade_cores: bool = false) -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready", "seed": run_seed, "dungeon": {}}
 	if not _pending_run_result.is_empty():
@@ -2265,7 +2293,8 @@ func start_run_with_seed(run_seed: int = RANDOM_SEED, character: String = "") ->
 			return {"ok": false, "error": abandon.get("error", "Cannot abandon run"), "seed": run_seed, "dungeon": {}}
 	if is_inside_tree() and get_tree().paused:
 		get_tree().paused = false
-	var result := start_run(run_seed, PlayerCharacters.with_character(DEFAULT_RUN_CONFIG, character))
+	var config := DEFAULT_RUN_CONFIG.merged(NEW_RUN_OPTIONS, true) if enable_upgrade_cores else DEFAULT_RUN_CONFIG
+	var result := start_run(run_seed, PlayerCharacters.with_character(config, character))
 	if not bool(result.get("ok", false)) and not previous_run.is_empty():
 		run_manager.restore_abandoned_run(previous_run)
 	return result
@@ -2276,11 +2305,11 @@ func start_run_with_seed(run_seed: int = RANDOM_SEED, character: String = "") ->
 ## SeedUtils' error message and leaves the current run alone.
 func start_run_from_seed_text(text: String) -> Dictionary:
 	if text.strip_edges().is_empty():
-		return start_run_with_seed(RANDOM_SEED)
+		return start_run_with_seed(RANDOM_SEED, "", true)
 	var parsed: Dictionary = SeedUtilsScript.parse_seed(text)
 	if not bool(parsed["ok"]):
 		return {"ok": false, "error": parsed["error"], "seed": 0, "dungeon": {}}
-	return start_run_with_seed(int(parsed["seed"]))
+	return start_run_with_seed(int(parsed["seed"]), "", true)
 
 
 ## Seed of the run in progress, or -1 when none is running.
@@ -2411,6 +2440,7 @@ func _finish_continue_replay_to_live() -> void:
 	_exit_replay_mode_safely()
 	if run_manager != null and run_manager.current_run.get("status", "") == "in_progress":
 		run_manager.current_run["tick_count"] = current_tick
+	_maybe_open_level_up()
 
 
 func _exit_replay_mode_safely() -> void:
@@ -2424,11 +2454,6 @@ func _exit_replay_mode_safely() -> void:
 		# Replay metadata is only needed for verification; exiting replay returns to Live.
 		if run_manager.current_run.get("status", "") == "in_progress":
 			run_manager.current_run["replay_source_run_id"] = ""
-	_attack_pressed_pending = false
-	_dash_pressed_pending = false
-	_live_input_override_dash = false
-	_skills_pressed_pending.clear()
-	_live_input_override_skills.clear()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	clear_tick_input()
 	if player != null and is_instance_valid(player):
@@ -2465,7 +2490,7 @@ func _on_result_popup_new_run_requested() -> void:
 		return
 	var discard_current := not _pending_run_result.is_empty()
 	var new_run_result: Dictionary = run_manager.start_new_run(play_again_seed,
-		PlayerCharacters.with_character(DEFAULT_RUN_CONFIG, PlayerCharacters.from_config(finished_run.get("config", {}))),
+		PlayerCharacters.with_character(DEFAULT_RUN_CONFIG.merged(NEW_RUN_OPTIONS, true), PlayerCharacters.from_config(finished_run.get("config", {}))),
 		discard_current)
 	if not bool(new_run_result.get("ok", false)):
 		result_popup.set_error(String(new_run_result.get("error", "Could not start Play Again")))
@@ -3840,6 +3865,8 @@ func _spawn_treasure_chests(
 		dungeon_renderer.add_child(chest)
 		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset, include_combat_boons,
 			PlayerCharacters.find(player.player_class)["excluded_offers"])
+		if _core_chests_enabled():
+			chest.hold_core()
 		if is_room_grid_run() and not room_controller.has_visited_room(room_index):
 			chest.hide()
 		dungeon_renderer.managed_chest_cells[chest_cell] = true
@@ -3882,6 +3909,9 @@ func try_interact_with_chest() -> Dictionary:
 	var chest := get_adjacent_chest()
 	if chest == null:
 		return {"ok": false, "error": "no_chest_in_range", "items": []}
+
+	if chest.holds_core:
+		return _open_core_chest_cards(chest)
 
 	var result: Dictionary = chest.open_chest(player.cell)
 	if bool(result.get("ok", false)):
@@ -3929,6 +3959,8 @@ func _apply_replay_action(action: Dictionary) -> void:
 			hotbar_ui.use_slot(int(action["slot"]), action["deferred"])
 		"buy":
 			apply_shop_action(action)
+		"core":
+			apply_core_action(action)
 		_:
 			apply_chest_action(action)
 
@@ -3943,6 +3975,8 @@ func apply_chest_action(action: Dictionary) -> Dictionary:
 			break
 	if chest == null:
 		return {"ok": false, "error": "no_chest"}
+	if chest.holds_core:
+		return _take_chest_core(chest, action)
 	if player != null and is_instance_valid(player):
 		chest.open_chest(player.cell)
 	var index := int(action.get("index", -1))
@@ -3995,19 +4029,144 @@ func _update_chest_prompt() -> void:
 		hud.set_interaction_prompt("")
 
 
+## Legacy economy flag: controls drops, coin sweeps and hotbar auto-assignment.
 func _shops_enabled() -> bool:
 	return bool(run_manager.current_run.get("config", {}).get("shop_rooms", false))
 
 
+func _merchants_enabled() -> bool:
+	return bool(run_manager.current_run.get("config", {}).get("merchants", true))
+
+
+func _equipment_enabled() -> bool:
+	return bool(run_manager.current_run.get("config", {}).get("equipment", true))
+
+
+## Without gear a treasure chest is one free core instead of an item.
+func _core_chests_enabled() -> bool:
+	return player.cores_enabled and not _equipment_enabled()
+
+
 func _loot_modal_open() -> bool:
 	return (is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open()) \
-		or (is_instance_valid(shop_ui) and shop_ui.is_shop_open())
+		or (is_instance_valid(shop_ui) and shop_ui.is_shop_open()) \
+		or (is_instance_valid(level_up_ui) and level_up_ui.visible)
+
+
+func _can_choose_core() -> bool:
+	return player.cores_enabled and player.is_alive() and level_progress.pending > 0 \
+		and not _player_defeat_handled and not _boss_victory_recorded \
+		and _pending_run_result.is_empty() and run_manager.current_run.get("status", "") == "in_progress"
+
+
+func _core_offers() -> Array[String]:
+	return UpgradeCores.roll(get_current_seed(), level_progress.level - level_progress.pending + 1,
+		player.player_class, player.get_core_levels())
+
+
+func _maybe_open_level_up() -> void:
+	if _replay_mode or not _can_choose_core() or not is_instance_valid(level_up_ui):
+		return
+	if not level_up_ui.visible:
+		if sound_manager != null:
+			sound_manager.play("level_up")
+		level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,
+			_core_offers(), player.get_core_levels())
+
+
+func apply_core_action(action: Dictionary) -> Dictionary:
+	if not _can_choose_core():
+		return {"ok": false, "error": "no_pending_core"}
+	var raw_index: Variant = action.get("index")
+	if not RunManagerScript._is_whole_number(raw_index):
+		return {"ok": false, "error": "invalid_index"}
+	var offers := _core_offers()
+	var index := int(raw_index)
+	if index < 0 or index >= offers.size():
+		return {"ok": false, "error": "invalid_index"}
+	var result := _apply_core_card(offers[index])
+	if not result["ok"]:
+		return result
+	level_progress.consume_pending()
+	_on_run_action_done({"type": "core", "index": index})
+	if not _replay_mode:
+		_attack_blocked_until_release = true
+		_attack_pressed_pending = false
+		if level_progress.pending > 0:
+			if sound_manager != null:
+				sound_manager.play("level_up")
+			level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,
+				_core_offers(), player.get_core_levels())
+		else:
+			level_up_ui.close_choices()
+	return {"ok": true, "error": ""}
+
+
+func _apply_core_card(id: String) -> Dictionary:
+	if id == UpgradeCores.HEAL_CARD:
+		player.heal(UpgradeCores.HEAL_CARD_HP)
+		return {"ok": true, "error": ""}
+	return player.gain_core(id)
+
+
+func _on_core_card_selected(index: int) -> void:
+	if not is_instance_valid(_open_core_chest):
+		apply_core_action({"type": "core", "index": index})
+		return
+	var action := {"type": "offer", "chest": _open_core_chest.room_index, "index": index}
+	if not apply_chest_action(action)["ok"]:
+		return
+	_on_run_action_done(action)
+	_open_core_chest = null
+	_attack_blocked_until_release = true
+	_attack_pressed_pending = false
+	level_up_ui.close_choices()
+
+
+## Cards of a core chest. They depend only on the run seed, the floor, the room
+## and the cores owned right now, so a replay rolls the same ones when it
+## reaches the recorded choice.
+func _chest_core_offers(chest: TreasureChest) -> Array[String]:
+	return UpgradeCores.roll(get_current_seed(), chest.room_index, player.player_class,
+		player.get_core_levels(), "treasure_chest_%d" % current_floor)
+
+
+func _open_core_chest_cards(chest: TreasureChest) -> Dictionary:
+	if not chest.get_chosen_offer_id().is_empty():
+		return {"ok": false, "error": "already_chosen", "items": []}
+	var result: Dictionary = chest.open_chest(player.cell)
+	if result["ok"]:
+		_open_core_chest = chest
+		if sound_manager != null:
+			sound_manager.play("level_up")
+		level_up_ui.open_choices(0, _chest_core_offers(chest), player.get_core_levels(), "core.chest")
+	return result
+
+
+func _take_chest_core(chest: TreasureChest, action: Dictionary) -> Dictionary:
+	if str(action.get("type", "")) != "offer":
+		return {"ok": false, "error": "choose_one"}
+	if not chest.get_chosen_offer_id().is_empty():
+		return {"ok": false, "error": "already_chosen"}
+	if not chest.can_interact(player.cell):
+		return {"ok": false, "error": "out_of_range"}
+	var offers := _chest_core_offers(chest)
+	var index := int(action.get("index", -1))
+	if index < 0 or index >= offers.size():
+		return {"ok": false, "error": "invalid_index"}
+	var result := _apply_core_card(offers[index])
+	if result["ok"]:
+		chest.open_chest(player.cell)
+		chest.take_core(offers[index])
+		_update_chest_prompt()
+	return result
 
 
 func _setup_shop_ui(layer: CanvasLayer) -> void:
 	shop_ui = ShopUIScene.instantiate()
 	layer.add_child(shop_ui)
 	shop_ui.reward_manager = room_reward_manager
+	shop_ui.player = player
 	shop_ui.purchase = apply_shop_action
 	shop_ui.action_done.connect(_on_run_action_done)
 	shop_ui.closed_ui.connect(_update_chest_prompt)
@@ -4093,7 +4252,8 @@ func _on_chest_offer_taken(offer_id: String) -> void:
 	if sound_manager != null:
 		sound_manager.play("heal" if str(offer.get("boon", "")) == "full_heal" else "coin")
 	if str(offer.get("kind", "")) == "boon" and hud != null and hud.has_method("show_loot_status"):
-		hud.show_loot_status("%s · %s" % [HudIcons.item_info(offer_id)[0], HudIcons.item_info(offer_id)[1]])
+		var info := TreasureChoiceScript.display_info(offer_id, player, true)
+		hud.show_loot_status("%s · %s" % [info[0], info[1]])
 
 
 func _format_loot_status(items: Array) -> String:

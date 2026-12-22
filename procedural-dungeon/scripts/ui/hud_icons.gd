@@ -359,6 +359,24 @@ const GRIDS := {
 		".OGYO...........",
 		"OOO.............",
 	],
+	"dash_slash": [
+		"................",
+		"............OOO.",
+		"..OOOOO....OSWO.",
+		".OCCCCO...OSSMO.",
+		"..OOOO...OSSMO..",
+		"........OSSMO...",
+		".OOOO..OSSMO....",
+		"OCCTO.OSSMO.....",
+		".OOO.OSSMO......",
+		"....OSSMO.......",
+		"..OOGGMO........",
+		"...OBBOGO.......",
+		"..OBBO.OO.......",
+		".OBBO...........",
+		"..OO............",
+		"................",
+	],
 	"potion_pack": [
 		"...OO.....OO....",
 		"...OBO....OBO...",
@@ -409,6 +427,43 @@ const GRIDS := {
 }
 
 static var _cache: Dictionary = {}
+
+
+const CORE_SYMBOLS := {
+	"vitality": "heart", "power": "sharp", "haste": "swift", "swiftness": "speed",
+	"respite": "revive", "focus": "charm", "poison": "poison_arrow",
+	"multishot": "triple", "pierce": "pierce", "ricochet": "ricochet",
+	"dash_slash": "dash_slash",
+	"fan_shot": "fan_shot", "explosive_arrow": "explosive_arrow",
+	"heal": "heart",
+}
+
+
+static func core_icon(id: String) -> Texture2D:
+	if id == "wide_slash":
+		return item_icon("sword")
+	return get_icon(CORE_SYMBOLS.get(id, "charm"))
+
+
+static func core_badge(id: String, level: int) -> Control:
+	var badge := HBoxContainer.new()
+	badge.add_theme_constant_override("separation", 1)
+	badge.tooltip_text = "%s · %s\n%s" % [UpgradeCores.name_of(id),
+		L10nScript.t("core.level", [level]), UpgradeCores.describe(id, level)]
+	badge.mouse_filter = Control.MOUSE_FILTER_PASS
+	var icon := TextureRect.new()
+	icon.texture = core_icon(id)
+	icon.custom_minimum_size = Vector2(16, 16)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(icon)
+	var label := Label.new()
+	label.text = str(level)
+	label.add_theme_font_size_override("font_size", 14)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(label)
+	return badge
 
 
 static func get_icon(icon_name: String) -> ImageTexture:
