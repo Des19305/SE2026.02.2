@@ -2670,8 +2670,8 @@ static func combine_direction_inputs(
 func _ready() -> void:
 	ensure_attack_input_action()
 	ensure_dash_input_action()
-	_ensure_dash_visuals()
 	ensure_skill_input_actions()
+	_ensure_dash_visuals()
 	_refresh_sprite_texture()
 	_ensure_crosshair_node()
 	_update_crosshair_visual()
