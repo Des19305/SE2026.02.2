@@ -178,7 +178,28 @@ func setup(
 	if reward_manager != null:
 		bind_reward_manager(reward_manager)
 
+	var skill_bar := get_skill_bar()
+	if skill_bar != null and skill_bar.has_method("setup"):
+		skill_bar.setup(_player)
+	var help_panel := get_help_panel()
+	if help_panel != null and help_panel.has_method("setup"):
+		help_panel.setup(_player, _inventory_manager)
+
 	_refresh_initial_state()
+
+
+func get_skill_bar() -> Node:
+	return get_node_or_null("SkillBarUI")
+
+
+func get_help_panel() -> Node:
+	return get_node_or_null("HudHelpPanel")
+
+
+func bind_hotbar_ui(hotbar_ui_instance: Node) -> void:
+	var help_panel := get_help_panel()
+	if help_panel != null and help_panel.has_method("bind_hotbar_ui"):
+		help_panel.bind_hotbar_ui(hotbar_ui_instance)
 
 
 func bind_reward_manager(reward_manager: Node) -> void:

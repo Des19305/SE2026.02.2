@@ -349,6 +349,8 @@ func _ready() -> void:
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
+	if is_instance_valid(hud) and hud.has_method("bind_hotbar_ui"):
+		hud.bind_hotbar_ui(hotbar_ui)
 	hotbar_ui.can_use_checker = func() -> bool:
 		return inventory_manager.can_change_items() and not _loot_modal_open() \
 			and not result_popup.visible and not _result_reveal_pending and not camera_director.intro_active
