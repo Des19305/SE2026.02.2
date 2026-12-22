@@ -33,6 +33,9 @@ const BOSS_SLAM_IMPACT_FLASH_DURATION: float = 0.25
 const BOSS_CHARGE_TELEGRAPH_TICKS: int = 30
 const BOSS_CHARGE_TELEGRAPH_DURATION: float = float(BOSS_CHARGE_TELEGRAPH_TICKS) / 60.0
 const BOSS_CHARGE_STEP_INTERVAL: float = 2.0 / 60.0
+const BOSS_CHARGE_SPEED_PX_PER_SEC: float = float(DungeonGrid.CELL_SIZE) * 30.0
+const BOSS_CHARGE_SUBSTEP_PX: float = 2.0
+const BOSS_CHARGE_HIT_RADIUS_PX: float = float(DungeonGrid.CELL_SIZE) * 0.45
 const BOSS_CHARGE_COOLDOWN: float = 5.5
 const BOSS_CHARGE_INITIAL_COOLDOWN: float = 2.5
 const BOSS_CHARGE_MIN_RANGE: int = 2
@@ -74,6 +77,10 @@ var _charge_cooldown: float = 0.0
 var _charge_telegraph_timer: float = 0.0
 var _charge_telegraph_ticks_remaining: int = 0
 var _charge_direction: Vector2i = Vector2i.ZERO
+var _charge_vector: Vector2 = Vector2.ZERO
+var _charge_world_pos: Vector2 = Vector2.ZERO
+var _charge_last_open_cell: Vector2i = Vector2i.ZERO
+var _charge_traveled_px: float = 0.0
 var _is_telegraphing_charge: bool = false
 var _is_charging: bool = false
 var _charge_hit_player: bool = false
@@ -115,6 +122,10 @@ func setup(
 		_charge_telegraph_timer = 0.0
 		_charge_telegraph_ticks_remaining = 0
 		_charge_direction = Vector2i.ZERO
+		_charge_vector = Vector2.ZERO
+		_charge_world_pos = Vector2.ZERO
+		_charge_last_open_cell = cell
+		_charge_traveled_px = 0.0
 		_is_telegraphing_charge = false
 		_is_charging = false
 		_charge_hit_player = false
@@ -279,6 +290,10 @@ func get_melee_telegraph_ticks_remaining() -> int:
 
 func get_charge_direction() -> Vector2i:
 	return _charge_direction
+
+
+func get_charge_vector() -> Vector2:
+	return _charge_vector
 
 
 func get_charge_cooldown() -> float:
@@ -537,13 +552,17 @@ func step_ai(
 			_is_telegraphing_charge = false
 			_is_charging = true
 			_charge_hit_player = false
+			_charge_world_pos = _read_entity_local_position(self)
+			_charge_last_open_cell = cell
+			_charge_traveled_px = 0.0
 			_move_cooldown = 0.0
 			charge_started.emit(_charge_direction)
 			queue_redraw()
 		return
 
 	if _is_charging:
-		_step_room_charge(target_player, combat_manager_override, occupancy_override)
+		var step_delta: float = (1.0 / 60.0) if _fixed_tick_managed else delta
+		_step_room_charge(step_delta, target_player, combat_manager_override, occupancy_override)
 		return
 
 	if _is_telegraphing_ranged:
@@ -565,13 +584,15 @@ func step_ai(
 		return
 
 	var phase_two := is_phase_two()
+	var player_world_pos := _read_entity_local_position(target_player)
 	if (
 		phase_two
 		and chebyshev_distance >= 3
 		and _charge_cooldown <= TICK_TIMER_EPSILON
-		and _can_trigger_room_charge_toward(player_cell)
+		and _can_trigger_room_charge_toward(player_world_pos)
 	):
-		if start_room_charge(_direction_toward(player_cell)):
+		var aim_vec := (player_world_pos - _read_entity_local_position(self)).normalized()
+		if start_room_charge(Vector2i.ZERO, aim_vec):
 			return
 
 	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= TICK_TIMER_EPSILON:
@@ -592,9 +613,10 @@ func step_ai(
 		phase_two
 		and chebyshev_distance >= BOSS_CHARGE_MIN_RANGE
 		and _charge_cooldown <= TICK_TIMER_EPSILON
-		and _can_trigger_room_charge_toward(player_cell)
+		and _can_trigger_room_charge_toward(player_world_pos)
 	):
-		if start_room_charge(_direction_toward(player_cell)):
+		var fallback_aim_vec := (player_world_pos - _read_entity_local_position(self)).normalized()
+		if start_room_charge(Vector2i.ZERO, fallback_aim_vec):
 			return
 
 	if (
@@ -662,6 +684,8 @@ func start_ground_slam(target_cell: Vector2i) -> bool:
 	_is_telegraphing_charge = false
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO
+	_charge_vector = Vector2.ZERO
+	_charge_traveled_px = 0.0
 	_charge_hit_player = false
 	_recovery_ticks_remaining = 0
 	_stun_ticks_remaining = 0
@@ -715,27 +739,78 @@ func _execute_ground_slam(
 	ground_slam_impacted.emit(_slam_target_cell, hit_player, dealt_damage)
 
 
-func _can_trigger_room_charge_toward(player_cell: Vector2i) -> bool:
+static func _world_to_cell(world_pos: Vector2) -> Vector2i:
+	return Vector2i(
+		int(floor(world_pos.x / float(DungeonGrid.CELL_SIZE))),
+		int(floor(world_pos.y / float(DungeonGrid.CELL_SIZE)))
+	)
+
+
+func _read_entity_local_position(entity: Node) -> Vector2:
+	if entity == null or not is_instance_valid(entity):
+		return Vector2.ZERO
+	if grid == null:
+		return (entity as Node2D).position if entity is Node2D else Vector2.ZERO
+	var fallback_cell: Vector2i = cell if entity == self else _read_entity_cell(entity)
+	var cell_pos: Vector2 = grid.cell_center(fallback_cell)
+	if entity is Node2D:
+		var node2d := entity as Node2D
+		var local_pos := node2d.position
+		if is_inside_tree() and node2d.is_inside_tree():
+			var parent_node := get_parent()
+			if parent_node is Node2D:
+				local_pos = (parent_node as Node2D).to_local(node2d.global_position)
+		if local_pos.distance_to(cell_pos) <= float(DungeonGrid.CELL_SIZE) * 0.5:
+			return local_pos
+	return cell_pos
+
+
+static func _quantize_charge_direction(vec: Vector2) -> Vector2i:
+	if vec.length_squared() <= 0.0001:
+		return Vector2i.ZERO
+	if absf(vec.x) >= absf(vec.y):
+		return Vector2i(1 if vec.x >= 0.0 else -1, 0)
+	return Vector2i(0, 1 if vec.y >= 0.0 else -1)
+
+
+func _is_room_interior_floor(check_cell: Vector2i) -> bool:
+	if grid == null or not grid.in_bounds(check_cell) or not grid.is_floor(check_cell):
+		return false
+	if _room_bounds.size != Vector2i.ZERO and not _room_bounds.has_point(check_cell):
+		return false
+	return true
+
+
+func _can_trigger_room_charge_toward(player_world_pos: Vector2) -> bool:
 	if grid == null:
 		return false
-	var dx: int = player_cell.x - cell.x
-	var dy: int = player_cell.y - cell.y
-	if mini(absi(dx), absi(dy)) > 1:
+	var boss_pos := _read_entity_local_position(self)
+	var delta_pos := player_world_pos - boss_pos
+	var player_dist := delta_pos.length()
+	if player_dist <= 0.0001:
 		return false
-	var dir := _direction_toward(player_cell)
-	if dir == Vector2i.ZERO:
-		return false
-	# Internal obstacles (pillars/crates) along the charge line must NOT block
-	# Room Charge from triggering — standing behind a pillar is a core bait.
-	# Permanent walls/borders between Boss and player still block it.
-	var steps: int = maxi(absi(dx), absi(dy))
-	for step_idx in range(1, steps + 1):
-		var check_cell: Vector2i = cell + dir * step_idx
-		if not grid.in_bounds(check_cell) or not grid.is_floor(check_cell):
-			return false
-		if _room_bounds.size != Vector2i.ZERO and not _room_bounds.has_point(check_cell):
-			return false
-	return true
+	var dir_vec := delta_pos / player_dist
+	# Internal pillars/crates along the ray must NOT block Room Charge from
+	# triggering (baiting behind a pillar is intended). Permanent room walls
+	# or out-of-bounds cells between Boss and player still block it.
+	var prev_cell := _world_to_cell(boss_pos)
+	var traveled := 0.0
+	while traveled < player_dist - 0.0001:
+		traveled = minf(traveled + BOSS_CHARGE_SUBSTEP_PX, player_dist)
+		var sample_cell := _world_to_cell(boss_pos + dir_vec * traveled)
+		if sample_cell != prev_cell:
+			if sample_cell.x != prev_cell.x and sample_cell.y != prev_cell.y:
+				for corner in [
+					Vector2i(sample_cell.x, prev_cell.y),
+					Vector2i(prev_cell.x, sample_cell.y),
+				]:
+					if not _is_room_interior_floor(corner):
+						return false
+			if not _is_room_interior_floor(sample_cell):
+				return false
+			prev_cell = sample_cell
+	var trace := _trace_charge_ray(boss_pos, dir_vec, _occupancy_checker)
+	return not (trace["path"] as Array).is_empty()
 
 
 func _is_charge_cell_passable(check_cell: Vector2i) -> bool:
@@ -746,26 +821,151 @@ func _is_charge_cell_passable(check_cell: Vector2i) -> bool:
 	return true
 
 
-## Starts an across-room charge telegraph along a cardinal direction.
-func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
+func _sweep_charge_segment(
+	start_pos: Vector2,
+	dir_vec: Vector2,
+	max_distance_px: float,
+	occ_checker: Callable,
+	initial_open_cell: Vector2i,
+	target_player: Node = null,
+	player_cell: Vector2i = Vector2i(-999, -999),
+	player_pos: Vector2 = Vector2.ZERO,
+	allow_player_hit: bool = false
+) -> Dictionary:
+	var visited_cells: Array[Vector2i] = []
+	var visited_map := {}
+	var prev_sample_cell := _world_to_cell(start_pos)
+	var last_open_cell := initial_open_cell
+	var last_open_pos := start_pos
+	var blocker_cell := Vector2i(-1, -1)
+	var blocker_pos := start_pos + dir_vec * max_distance_px
+	var blocked := false
+	var blocked_by_occupant := false
+	var hit_player := false
+	if allow_player_hit and target_player != null:
+		if prev_sample_cell == player_cell or start_pos.distance_to(player_pos) <= BOSS_CHARGE_HIT_RADIUS_PX:
+			hit_player = true
+	var end_pos := start_pos
+	var traveled := 0.0
+
+	while traveled < max_distance_px - 0.0001:
+		traveled = minf(traveled + BOSS_CHARGE_SUBSTEP_PX, max_distance_px)
+		var sample_pos := start_pos + dir_vec * traveled
+		var sample_cell := _world_to_cell(sample_pos)
+
+		if sample_cell != prev_sample_cell:
+			var corner_blocker := Vector2i(-1, -1)
+			var corner_occ := false
+			if sample_cell.x != prev_sample_cell.x and sample_cell.y != prev_sample_cell.y:
+				for corner in [
+					Vector2i(sample_cell.x, prev_sample_cell.y),
+					Vector2i(prev_sample_cell.x, sample_cell.y),
+				]:
+					var occ_c := _is_cell_occupied(corner, occ_checker)
+					if not _is_charge_cell_passable(corner) or occ_c:
+						corner_blocker = corner
+						corner_occ = occ_c
+						break
+			if corner_blocker != Vector2i(-1, -1):
+				blocked = true
+				blocker_cell = corner_blocker
+				blocker_pos = sample_pos
+				blocked_by_occupant = corner_occ
+				break
+
+			var occ_hit := _is_cell_occupied(sample_cell, occ_checker)
+			if not _is_charge_cell_passable(sample_cell) or occ_hit:
+				blocked = true
+				blocker_cell = sample_cell
+				blocker_pos = sample_pos
+				blocked_by_occupant = occ_hit
+				break
+
+			if sample_cell != initial_open_cell and not visited_map.has(sample_cell):
+				visited_map[sample_cell] = true
+				visited_cells.append(sample_cell)
+			prev_sample_cell = sample_cell
+			last_open_cell = sample_cell
+
+		if allow_player_hit and not hit_player and target_player != null:
+			if sample_cell == player_cell or sample_pos.distance_to(player_pos) <= BOSS_CHARGE_HIT_RADIUS_PX:
+				hit_player = true
+
+		end_pos = sample_pos
+		last_open_pos = sample_pos
+
+	return {
+		"visited_cells": visited_cells,
+		"last_open_cell": last_open_cell,
+		"last_open_pos": last_open_pos,
+		"end_pos": end_pos,
+		"blocked": blocked,
+		"blocker_cell": blocker_cell,
+		"blocker_pos": blocker_pos,
+		"blocked_by_occupant": blocked_by_occupant,
+		"hit_player": hit_player,
+	}
+
+
+func _trace_charge_ray(start_pos: Vector2, dir_vec: Vector2, occ_checker: Callable) -> Dictionary:
+	var max_dist_px: float = float(BOSS_CHARGE_MAX_CELLS * DungeonGrid.CELL_SIZE)
+	var sweep := _sweep_charge_segment(
+		start_pos,
+		dir_vec,
+		max_dist_px,
+		occ_checker,
+		_world_to_cell(start_pos)
+	)
+	return {
+		"path": sweep["visited_cells"],
+		"stop_cell": sweep["last_open_cell"],
+		"stop_pos": sweep["last_open_pos"],
+		"blocker_cell": sweep["blocker_cell"],
+		"blocker_pos": sweep["blocker_pos"],
+		"blocked": sweep["blocked"],
+		"blocked_by_occupant": sweep["blocked_by_occupant"],
+	}
+
+
+## Starts an across-room charge telegraph along a locked vector (or cardinal override).
+func start_room_charge(
+	direction: Vector2i = Vector2i.ZERO,
+	aim_vector: Vector2 = Vector2.ZERO
+) -> bool:
 	if not is_alive() or grid == null:
 		return false
-	var dir := direction
-	if dir == Vector2i.ZERO:
-		if _player != null and is_instance_valid(_player):
-			dir = _direction_toward(_read_entity_cell(_player))
-		else:
-			dir = facing_direction
-	if absi(dir.x) + absi(dir.y) != 1:
-		dir = _direction_toward(cell + dir)
-	if absi(dir.x) + absi(dir.y) != 1:
+	var start_pos := _read_entity_local_position(self)
+	var vec := Vector2.ZERO
+	if aim_vector.length_squared() > 0.0001:
+		vec = aim_vector.normalized()
+	elif direction != Vector2i.ZERO:
+		vec = Vector2(direction).normalized()
+	elif _player != null and is_instance_valid(_player):
+		var delta_pos := _read_entity_local_position(_player) - start_pos
+		if delta_pos.length_squared() > 0.0001:
+			vec = delta_pos.normalized()
+	if vec.length_squared() <= 0.0001:
+		var fallback := Vector2(facing_direction)
+		if fallback.length_squared() <= 0.0001:
+			return false
+		vec = fallback.normalized()
+
+	var trace := _trace_charge_ray(start_pos, vec, _occupancy_checker)
+	var path: Array[Vector2i] = trace["path"]
+	if path.is_empty():
 		return false
-	if not _is_charge_cell_passable(cell + dir) or _is_cell_occupied(cell + dir, _occupancy_checker):
-		return false
+	var cardinal_dir: Vector2i = (
+		direction if absi(direction.x) + absi(direction.y) == 1 and aim_vector.length_squared() <= 0.0001
+		else _quantize_charge_direction(vec)
+	)
 	if _state == State.IDLE:
 		_state = State.AGGRO
 		aggro_entered.emit(self)
-	_charge_direction = dir
+	_charge_vector = vec
+	_charge_direction = cardinal_dir
+	_charge_world_pos = start_pos
+	_charge_last_open_cell = cell
+	_charge_traveled_px = 0.0
 	_charge_telegraph_ticks_remaining = BOSS_CHARGE_TELEGRAPH_TICKS
 	_charge_telegraph_timer = BOSS_CHARGE_TELEGRAPH_DURATION
 	_is_telegraphing_charge = true
@@ -777,57 +977,83 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 	_charge_hit_player = false
 	_recovery_ticks_remaining = 0
 	_stun_ticks_remaining = 0
-	_set_facing(dir)
+	_set_facing(cardinal_dir)
 	queue_redraw()
-	charge_telegraph_started.emit(dir, get_charge_telegraph_path())
+	charge_telegraph_started.emit(cardinal_dir, path)
 	return true
 
 
-## Returns all walkable cells from the Boss along its current charge direction up to a wall/locked door/room bound/occupied enemy.
+## Returns all walkable cells along the Boss's current locked charge vector up to the first blocker.
 func get_charge_telegraph_path() -> Array[Vector2i]:
 	var path: Array[Vector2i] = []
-	if grid == null or _charge_direction == Vector2i.ZERO:
+	if grid == null or _charge_vector.length_squared() <= 0.0001:
 		return path
-	var next_cell: Vector2i = cell + _charge_direction
-	while path.size() < BOSS_CHARGE_MAX_CELLS:
-		if not _is_charge_cell_passable(next_cell) or _is_cell_occupied(next_cell, _occupancy_checker):
-			break
-		path.append(next_cell)
-		next_cell += _charge_direction
-	return path
+	var trace := _trace_charge_ray(_read_entity_local_position(self), _charge_vector, _occupancy_checker)
+	return trace["path"]
 
 
 func _step_room_charge(
+	step_delta: float,
 	target_player: Node,
 	combat_manager_override: Node,
 	occupancy_override: Callable
 ) -> void:
-	if _move_cooldown > TICK_TIMER_EPSILON:
-		return
 	var occ_checker: Callable = (
 		occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 	)
-	if grid == null or _charge_direction == Vector2i.ZERO:
+	if grid == null or _charge_vector.length_squared() <= 0.0001:
 		_finish_room_charge(target_player, occ_checker)
 		return
 
-	var next_cell: Vector2i = cell + _charge_direction
+	var max_range_px: float = float(BOSS_CHARGE_MAX_CELLS * DungeonGrid.CELL_SIZE)
+	var remaining_px: float = maxf(max_range_px - _charge_traveled_px, 0.0)
+	if remaining_px <= 0.0001:
+		_finish_room_charge(target_player, occ_checker)
+		return
+
+	var step_distance: float = minf(BOSS_CHARGE_SPEED_PX_PER_SEC * step_delta, remaining_px)
 	var has_player := target_player != null and is_instance_valid(target_player)
 	var player_cell := _read_entity_cell(target_player) if has_player else Vector2i(-999, -999)
+	var player_pos := _read_entity_local_position(target_player) if has_player else Vector2.ZERO
+	var sweep := _sweep_charge_segment(
+		_charge_world_pos,
+		_charge_vector,
+		step_distance,
+		occ_checker,
+		_charge_last_open_cell,
+		target_player,
+		player_cell,
+		player_pos,
+		has_player and not _charge_hit_player
+	)
 
-	if has_player and not _charge_hit_player and (next_cell == player_cell or cell == player_cell):
+	var visited_cells: Array[Vector2i] = sweep["visited_cells"]
+	for step_cell in visited_cells:
+		if step_cell != cell:
+			var old_step_cell := cell
+			cell = step_cell
+			moved.emit(old_step_cell, cell)
+
+	if sweep["hit_player"] and not _charge_hit_player:
 		_try_deal_charge_contact_damage(target_player, combat_manager_override)
 
-	var occ_blocked := _is_cell_occupied(next_cell, occ_checker)
-	if not _is_charge_cell_passable(next_cell) or occ_blocked:
+	_charge_last_open_cell = sweep["last_open_cell"]
+
+	if sweep["blocked"]:
+		var snap_cell: Vector2i = sweep["last_open_cell"]
+		if snap_cell != cell:
+			var old_snap_cell := cell
+			cell = snap_cell
+			moved.emit(old_snap_cell, cell)
+		var blocker_cell: Vector2i = sweep["blocker_cell"]
 		var obstacle_cell := Vector2i(-1, -1)
-		if not occ_blocked and _is_internal_charge_obstacle(next_cell):
-			obstacle_cell = next_cell
+		if not sweep["blocked_by_occupant"] and _is_internal_charge_obstacle(blocker_cell):
+			obstacle_cell = blocker_cell
 		_finish_room_charge(target_player, occ_checker, obstacle_cell)
 		return
 
-	var old_cell := cell
-	cell = next_cell
+	_charge_world_pos = sweep["end_pos"]
+	_charge_traveled_px += step_distance
 	_set_facing(_charge_direction)
 	var from_visual_world := _get_rendered_movement_world_position()
 	var effect_parent := get_parent()
@@ -839,14 +1065,14 @@ func _step_room_charge(
 		effect_parent,
 		&"charge_trail",
 		trail_world_position,
-		Vector2(_charge_direction),
+		_charge_vector,
 		1.5
 	)
-	position = grid.cell_center(cell)
-	_start_visual_move(from_visual_world, position, BOSS_CHARGE_STEP_INTERVAL)
-	_move_cooldown = BOSS_CHARGE_STEP_INTERVAL
+	position = _charge_world_pos
+	_start_visual_move(from_visual_world, position, maxf(step_delta, 1.0 / 60.0))
 	queue_redraw()
-	moved.emit(old_cell, cell)
+	if _charge_traveled_px >= max_range_px - 0.0001:
+		_finish_room_charge(target_player, occ_checker)
 
 
 func _try_deal_charge_contact_damage(
@@ -871,7 +1097,7 @@ func _finish_room_charge(
 	occ_checker: Callable,
 	obstacle_cell: Vector2i = Vector2i(-1, -1)
 ) -> void:
-	if grid != null and _charge_direction != Vector2i.ZERO:
+	if grid != null and _charge_vector.length_squared() > 0.0001:
 		var has_player := (
 			target_player != null
 			and is_instance_valid(target_player)
@@ -882,34 +1108,47 @@ func _finish_room_charge(
 			(has_player and cell == player_cell)
 			or _is_cell_occupied(cell, occ_checker)
 		)
+		var settled_cell := cell
 		if overlapping_at_stop:
-			var back: Vector2i = -_charge_direction
-			var candidate: Vector2i = cell + back
-			for _step in BOSS_CHARGE_MAX_CELLS:
+			var back_vec := -_charge_vector
+			var start_back_pos := grid.cell_center(cell)
+			var back_dist := float(DungeonGrid.CELL_SIZE) * 0.25
+			var max_back_dist := float(BOSS_CHARGE_MAX_CELLS * DungeonGrid.CELL_SIZE)
+			var seen_back := {cell: true}
+			var traveled := back_dist
+			while traveled <= max_back_dist:
+				var candidate := _world_to_cell(start_back_pos + back_vec * traveled)
+				traveled += back_dist
+				if seen_back.has(candidate):
+					continue
+				seen_back[candidate] = true
 				if not _is_charge_cell_passable(candidate):
 					break
 				if (not has_player or candidate != player_cell) and not _is_cell_occupied(candidate, occ_checker):
-					var old_cell := cell
-					cell = candidate
-					position = grid.cell_center(cell)
-					_visual_world_position = position
-					_visual_move_active = false
-					_visual_move_elapsed = 0.0
-					_visual_move_duration = 0.0
-					_visual_bob_time = 0.0
-					_update_visual_sprite()
-					moved.emit(old_cell, cell)
+					settled_cell = candidate
 					break
-				candidate += back
+		var prev_cell := cell
+		cell = settled_cell
+		position = grid.cell_center(cell)
+		_visual_world_position = position
+		_visual_move_active = false
+		_visual_move_elapsed = 0.0
+		_visual_move_duration = 0.0
+		_visual_bob_time = 0.0
+		_update_visual_sprite()
+		if cell != prev_cell:
+			moved.emit(prev_cell, cell)
 		CombatVfxScript.spawn(
 			get_parent(),
 			&"charge_impact",
 			_grid_cell_world_position(cell),
-			Vector2(_charge_direction),
+			_charge_vector,
 			1.4
 		)
 	_is_charging = false
 	_charge_direction = Vector2i.ZERO
+	_charge_vector = Vector2.ZERO
+	_charge_traveled_px = 0.0
 	_charge_cooldown = get_effective_charge_cooldown()
 	_move_cooldown = get_effective_move_interval()
 	if obstacle_cell != Vector2i(-1, -1) and is_alive():
@@ -1050,29 +1289,36 @@ func _draw_slam_impact_flash() -> void:
 
 
 func _draw_charge_telegraph() -> void:
-	var path: Array[Vector2i] = get_charge_telegraph_path()
+	if grid == null or _charge_vector.length_squared() <= 0.0001:
+		return
+	var start_world := _read_entity_local_position(self)
+	var trace := _trace_charge_ray(start_world, _charge_vector, _occupancy_checker)
+	var path: Array[Vector2i] = trace["path"]
 	if path.is_empty():
 		return
 	var progress: float = 1.0 - clampf(_charge_telegraph_timer / BOSS_CHARGE_TELEGRAPH_DURATION, 0.0, 1.0)
 	var alpha: float = lerpf(0.35, 0.95, progress)
 	var cell_size := float(DungeonGrid.CELL_SIZE)
-	var direction := Vector2(_charge_direction)
+	var direction := _charge_vector
 	var perpendicular := Vector2(-direction.y, direction.x)
 	var lane_color := Color(1.0, 0.52, 0.28, alpha * 0.7)
 	var start := direction * (cell_size * 0.4)
-	for path_cell in path:
-		var center := Vector2(path_cell - cell) * cell_size
-		var travel := direction.dot(center - start)
+	var ray_end_local: Vector2 = (trace["blocker_pos"] if trace["blocked"] else trace["stop_pos"]) - start_world
+	var ray_length: float = direction.dot(ray_end_local)
+	var step_px: float = cell_size * 0.75
+	var travel := step_px
+	while travel < ray_length:
+		var marker_center := direction * travel
 		var wave := sin(travel * 0.11 - _charge_telegraph_timer * 22.0)
-		var wave_center := center + perpendicular * wave * 3.0
+		var wave_center := marker_center + perpendicular * wave * 3.0
 		draw_circle(wave_center, 2.5 + progress * 1.5, lane_color)
 		draw_line(wave_center - perpendicular * 5.0, wave_center + perpendicular * 5.0, Color(lane_color, 0.75), 1.3)
+		travel += step_px
 	var line_color := Color(1.0, 0.76, 0.4, alpha)
-	var tip := Vector2(path[path.size() - 1] - cell) * cell_size
-	draw_line(start, tip, Color(line_color, 0.38), 1.2)
-	var blocker_cell: Vector2i = path[path.size() - 1] + _charge_direction
-	if _is_internal_charge_obstacle(blocker_cell):
-		var blocker_offset := Vector2(blocker_cell - cell) * cell_size
+	draw_line(start, ray_end_local, Color(line_color, 0.45), 1.4)
+	var blocker_cell: Vector2i = trace["blocker_cell"]
+	if not trace["blocked_by_occupant"] and _is_internal_charge_obstacle(blocker_cell):
+		var blocker_offset := grid.cell_center(blocker_cell) - start_world
 		draw_arc(blocker_offset, cell_size * 0.46, 0.0, TAU, 24, Color(STUN_COLOR, alpha), 2.0)
 	draw_arc(Vector2.ZERO, 9.0 + progress * 8.0, 0.0, TAU, 24, line_color, 2.2)
 

@@ -1701,8 +1701,8 @@ func test_boss_phase_two_charge_bait_behind_pillar_and_telegraph_lock() -> void:
 	var pillar := Vector2i(4, 4)
 	grid.set_cell_solid(pillar, true)
 
-	# 1) Player stands behind pillar (slightly off-axis by 1 tile): Boss still triggers Room Charge LEFT and stuns on pillar.
-	player.cell = Vector2i(2, 5)
+	# 1) Player stands directly behind pillar: Boss still triggers Room Charge LEFT and stuns on pillar.
+	player.cell = Vector2i(2, 4)
 	player.position = grid.cell_center(player.cell)
 	boss_actor._slam_cooldown = 0.0
 	boss_actor._ranged_cooldown = 0.0
@@ -1757,6 +1757,106 @@ func test_boss_phase_two_charge_bait_behind_pillar_and_telegraph_lock() -> void:
 	check(boss_actor.is_stunned(), "Locked charge hitting pillar triggers 120-tick stun")
 	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Stun is 120 ticks")
 	check_eq(player.get_current_hp(), hp_b, "Sidestepping player avoids charge damage")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_free_angle_diagonal_charge_hits_pillar() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(17, 13, Vector2i(2, 5), Vector2i(1, 1))
+	var room_bounds := Rect2i(1, 1, 15, 11)
+	var room_origin := room_bounds.position
+	var boss_cell := room_origin + Vector2i(0, 0)
+	var player_cell := room_origin + Vector2i(1, 4)
+	var pillar := room_origin + Vector2i(1, 6)
+	grid.set_cell_solid(pillar, true)
+
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, boss_cell, BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	boss_actor.set_room_bounds(room_bounds)
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
+
+	var stunned_events: Array = []
+	boss_actor.charge_stunned.connect(
+		func(stop_c: Vector2i, obs_c: Vector2i, ticks: int) -> void:
+			stunned_events.append([stop_c, obs_c, ticks])
+	)
+
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 10.0
+	boss_actor._charge_cooldown = 0.0
+
+	var expected_vec: Vector2 = (grid.cell_center(player_cell) - grid.cell_center(boss_cell)).normalized()
+	var hp_before: int = player.get_current_hp()
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_charge_telegraphing(), "Phase 2 diagonal charge must trigger at relative (0, 0) -> (1, 4)")
+	check(
+		boss_actor.get_charge_vector().distance_to(expected_vec) < 0.001,
+		"Charge must lock free-angle unit vector toward player world position"
+	)
+
+	# Player steps aside after 10 ticks; Boss must keep locked vector (no homing).
+	var telegraph_ticks: int = BossScript.BOSS_CHARGE_TELEGRAPH_TICKS
+	for _i in range(10):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	player.cell = room_origin + Vector2i(4, 4)
+	player.position = grid.cell_center(player.cell)
+	for _i in range(telegraph_ticks - 10):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(
+		boss_actor.get_charge_vector().distance_to(expected_vec) < 0.001,
+		"Charge vector must stay locked after player steps aside during telegraph"
+	)
+
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Diagonal charge must stop cleanly upon pillar impact")
+	check_eq(boss_actor.get_cell(), room_origin + Vector2i(1, 5), "Boss must snap to open cell (1, 5) before pillar (1, 6)")
+	check(grid.is_walkable(boss_actor.get_cell()), "Snapped Boss cell must be walkable")
+	check_eq(boss_actor.position, grid.cell_center(boss_actor.get_cell()), "Snapped Boss world position must match cell center")
+	check(boss_actor.is_stunned(), "Diagonal charge into internal pillar must stun Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Internal pillar stun must last 120 ticks")
+	check_eq(stunned_events, [[room_origin + Vector2i(1, 5), pillar, 120]], "charge_stunned must report pillar impact")
+	check_eq(player.get_current_hp(), hp_before, "Player who stepped aside takes 0 damage")
+
+	# Clear stun and verify diagonal charge across player deals swept damage once and recovers without stun on border.
+	for _i in range(120):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_stunned(), "Stun clears after 120 ticks")
+	boss_actor.cell = room_origin + Vector2i(1, 1)
+	boss_actor.position = grid.cell_center(boss_actor.cell)
+	player.cell = room_origin + Vector2i(5, 3)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 10.0
+	boss_actor._charge_cooldown = 0.0
+	var hp_sweep_before: int = player.get_current_hp()
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_charge_telegraphing(), "Second diagonal charge must start")
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	safety = 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(not boss_actor.is_charging(), "Border diagonal charge must finish")
+	check(room_bounds.has_point(boss_actor.get_cell()) and grid.is_walkable(boss_actor.get_cell()), "Boss must snap inside open room cell at border")
+	check(not boss_actor.is_stunned(), "Diagonal charge hitting room border must NOT stun")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Border hit enters 30-tick recovery")
+	check_eq(player.get_current_hp(), hp_sweep_before - BossScript.BOSS_CHARGE_DAMAGE, "Swept charge deals damage once to player in path")
 
 	boss_actor.free()
 	player.free()
