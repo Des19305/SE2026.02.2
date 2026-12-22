@@ -132,7 +132,7 @@ const CATALOG := {
 		"result.back_to_menu": "Về menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Túi đồ [E]",
+		"inventory.title": "Túi đồ [R]",
 		"inventory.bag_header": "Túi (%d/%d)",
 		"inventory.equipment_header": "Trang bị",
 		"inventory.empty_slot_tooltip": "Ô túi trống",
@@ -193,6 +193,14 @@ const CATALOG := {
 		"shop.err_out_of_range": "Bạn ở quá xa người bán.",
 		"shop.err_boon_full": "Hiệu ứng này đã đạt tối đa.",
 		"shop.err_generic": "Không thể mua món này.",
+
+		# Active Skills
+		"skill.fan_shot.name": "Bắn quạt 3 tia",
+		"skill.fan_shot.short": "Hồi chiêu 3 giây",
+		"skill.fan_shot.description": "Bắn 3 tia theo hình quạt về hướng ngắm. Cộng dồn thành 5 tia khi có Bắn ba.",
+		"skill.explosive_arrow.name": "Tên nổ",
+		"skill.explosive_arrow.short": "Hồi chiêu 6 giây",
+		"skill.explosive_arrow.description": "Bắn mũi tên phát nổ khi trúng địch hoặc tường, gây sát thương diện rộng trong bán kính 1,5 ô.",
 	},
 	"en": {
 		# Main Menu
@@ -321,7 +329,7 @@ const CATALOG := {
 		"result.back_to_menu": "Back to Menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Inventory [E]",
+		"inventory.title": "Inventory [R]",
 		"inventory.bag_header": "Bag (%d/%d)",
 		"inventory.equipment_header": "Equipment",
 		"inventory.empty_slot_tooltip": "Empty bag slot",
@@ -382,6 +390,14 @@ const CATALOG := {
 		"shop.err_out_of_range": "You are too far from the merchant.",
 		"shop.err_boon_full": "This effect is already maxed out.",
 		"shop.err_generic": "Unable to buy this item.",
+
+		# Active Skills
+		"skill.fan_shot.name": "3-Way Fan Shot",
+		"skill.fan_shot.short": "3s cooldown",
+		"skill.fan_shot.description": "Fires 3 projectiles in a cone toward your aim direction. Stacks to a 5-way fan with Triple Shot.",
+		"skill.explosive_arrow.name": "Explosive Arrow",
+		"skill.explosive_arrow.short": "6s cooldown",
+		"skill.explosive_arrow.description": "Fires a high-impact shot that detonates on hitting an enemy, boss, or wall for 1.5-tile AoE damage.",
 	},
 }
 

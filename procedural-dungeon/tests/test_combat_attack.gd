@@ -108,8 +108,8 @@ func test_attack_input_action_configured_with_space() -> String:
 
 	if not has_left_click:
 		return "'attack' action must be bound to Left Mouse Button"
-	if not has_j_key:
-		return "'attack' action must include KEY_J fallback"
+	if has_j_key:
+		return "'attack' action must not include KEY_J"
 	if not has_space_key:
 		return "'attack' action must include KEY_SPACE"
 	return ""
