@@ -108,6 +108,8 @@ const CATALOG := {
 		"hud.prompt_shop": "[F] Mua đồ",
 		"hud.prompt_stairs": "[F] Xuống tầng tiếp theo",
 		"hud.floor_banner": "Tầng %d / %d",
+		"hud.room_wave": "Đợt %d/%d",
+		"hud.room_cleared": "Đã dọn sạch",
 		"hud.stairs_unlocked": "Đã mở cầu thang xuống tầng %d",
 		"hud.hotbar_empty_tooltip": "Ô nhanh %d\nChọn vật phẩm trong túi để gán.",
 
@@ -294,6 +296,8 @@ const CATALOG := {
 		"hud.prompt_shop": "[F] Open Shop",
 		"hud.prompt_stairs": "[F] Descend Stairs",
 		"hud.floor_banner": "Floor %d / %d",
+		"hud.room_wave": "Wave %d/%d",
+		"hud.room_cleared": "Room cleared",
 		"hud.stairs_unlocked": "Stairs to floor %d unlocked",
 		"hud.hotbar_empty_tooltip": "Hotbar Slot %d\nSelect an item in your bag to assign.",
 

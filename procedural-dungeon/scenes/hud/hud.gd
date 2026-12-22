@@ -55,6 +55,9 @@ var _attack_status_timer: float = 0.0
 var _interaction_prompt: String = ""
 var _loot_status: String = ""
 var _loot_status_timer: float = 0.0
+var _room_status_key: String = ""
+var _room_status_args: Array = []
+var _room_status_timer: float = 0.0
 var _wired := false
 var _boss: Node = null
 var _boss_visible: bool = false
@@ -131,6 +134,10 @@ func _process(delta: float) -> void:
 		if _loot_status_timer == 0.0:
 			_loot_status = ""
 			status_dirty = true
+	if _room_status_timer > 0.0:
+		_room_status_timer = maxf(_room_status_timer - delta, 0.0)
+		if _room_status_timer == 0.0:
+			clear_room_status()
 	if status_dirty:
 		_refresh_ui()
 	if is_inside_tree() and get_viewport() != null:
@@ -427,6 +434,7 @@ func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_interaction_prompt = ""
 	_loot_status = ""
 	_loot_status_timer = 0.0
+	clear_room_status()
 	_disconnect_boss_signals()
 	_boss = null
 	_boss_visible = false
@@ -465,6 +473,27 @@ func show_loot_status(status_text: String) -> void:
 
 func get_loot_status() -> String:
 	return _loot_status
+
+
+func show_room_status(key: String, args: Array, duration: float) -> void:
+	_room_status_key = key
+	_room_status_args = args
+	_room_status_timer = duration
+	_refresh_room_status()
+
+
+func clear_room_status() -> void:
+	_room_status_key = ""
+	_room_status_args = []
+	_room_status_timer = 0.0
+	_refresh_room_status()
+
+
+func _refresh_room_status() -> void:
+	var label := get_node_or_null("RoomStatusLabel") as Label
+	if label != null:
+		label.visible = not _room_status_key.is_empty()
+		label.text = L10nScript.t(_room_status_key, _room_status_args) if label.visible else ""
 
 
 func _on_attack_triggered(_direction: Vector2i) -> void:
@@ -578,6 +607,7 @@ func get_icon_tooltip_state() -> Dictionary:
 
 
 func _refresh_ui() -> void:
+	_refresh_room_status()
 	var hp_label := get_node_or_null("MarginContainer/VBoxContainer/HPRow/HPLabel")
 	if hp_label != null:
 		hp_label.text = "%d / %d" % [_current_hp, _max_hp]
