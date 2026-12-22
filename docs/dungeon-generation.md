@@ -242,7 +242,7 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 
 The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 67–75 tiles wide and 55–63 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid stays at `GENERATOR_VERSION = 1` and RunManager stays at `GAMEPLAY_VERSION = 11`. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement, spawn rules and reward drops. Existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
+Room-grid stays at `GENERATOR_VERSION = 1` and RunManager uses `GAMEPLAY_VERSION = 12`. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement, spawn rules and reward drops. Existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
@@ -333,7 +333,7 @@ Coin balance carries to the next floor. A merchant offers two healing potions,
 two units of either explosive or speed flask, one equipment piece and one
 combat offer from the floor seed, room index and catalogue salt. Each price
 increases by three coins per floor.
-Coin pouches remain exclusive to treasure chests.
+Coin pouches remain exclusive to treasure chests. With `upgrade_cores: true`, only floor coin pickups and cleared-room coin sweeps (including Boss coins) advance level progress. Coin pouches and fallback coin cards credit the balance without advancing the level. The flag does not change generation or reward RNG.
 Purchases check stock, adjacency, available money and whether the effect can be
 granted. The catalogue is in `scripts/loot/shop_catalog.gd`.
 

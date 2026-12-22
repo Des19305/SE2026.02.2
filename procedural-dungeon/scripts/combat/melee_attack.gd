@@ -24,13 +24,19 @@ static func arc_cells(
 	origin: Vector2i,
 	direction: Vector2i,
 	is_open: Callable,
-	can_reach: Callable
+	can_reach: Callable,
+	wide_level: int = 0
 ) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = [origin]
 	var front := RING.find(direction)
 	if front < 0:
 		return cells
-	for turn in [0, -1, 1]:
+	var turns: Array[int] = [0, -1, 1]
+	if wide_level >= 1:
+		turns.append_array([-2, 2])
+	if wide_level >= 2:
+		turns.append_array([-3, 3, 4])
+	for turn in turns:
 		var step: Vector2i = RING[posmod(front + turn, RING.size())]
 		var target := origin + step
 		if not can_reach.call(target):

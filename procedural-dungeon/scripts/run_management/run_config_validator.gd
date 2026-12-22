@@ -20,6 +20,8 @@ static func validate(run_seed: int, config: Dictionary) -> String:
 	var seed_error := validate_seed(run_seed)
 	if seed_error != "":
 		return seed_error
+	if config.has("upgrade_cores") and typeof(config["upgrade_cores"]) != TYPE_BOOL:
+		return "Config key upgrade_cores must be a boolean"
 	if config.has("shop_rooms") and typeof(config["shop_rooms"]) != TYPE_BOOL:
 		return "Config key shop_rooms must be a boolean"
 	if config.has(PlayerCharacters.CONFIG_KEY) and not PlayerCharacters.has(config[PlayerCharacters.CONFIG_KEY]):

@@ -108,6 +108,8 @@ func play(sound_name: String) -> bool:
 		return true
 	var variation_index := int(_sound_play_counts.get(sound_name, 0)) % VARIATION_PITCHES.size()
 	_sound_play_counts[sound_name] = int(_sound_play_counts.get(sound_name, 0)) + 1
+	# Level-up plays while its selection modal has paused the tree.
+	audio_player.process_mode = Node.PROCESS_MODE_ALWAYS if sound_name == "level_up" else Node.PROCESS_MODE_INHERIT
 	audio_player.pitch_scale = VARIATION_PITCHES[variation_index]
 	audio_player.stream = _streams[sound_name]
 	audio_player.play()
@@ -117,6 +119,8 @@ func play(sound_name: String) -> bool:
 
 
 func _priority_for(sound_name: String) -> int:
+	if sound_name == "level_up":
+		return 110
 	if sound_name == "shoot":
 		return 100
 	if sound_name == "player_hurt":

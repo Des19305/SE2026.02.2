@@ -30,6 +30,7 @@ const NAMES: Array[String] = [
 	"door_open",
 	"coin",
 	"heal",
+	"level_up",
 	"boss_death",
 	"victory",
 	"defeat",
@@ -107,6 +108,8 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.TRIANGLE, 300.0, 620.0, 0.16, 0.5]]
 		"coin":
 			segments = [[Wave.SQUARE, 988.0, 988.0, 0.06, 0.3], [Wave.SQUARE, 1319.0, 1319.0, 0.12, 0.3]]
+		"level_up":
+			segments = [[Wave.TRIANGLE, 523.0, 523.0, 0.08, 0.4], [Wave.TRIANGLE, 784.0, 784.0, 0.08, 0.4], [Wave.SINE, 1047.0, 1047.0, 0.16, 0.4]]
 		"heal":
 			segments = [
 				[Wave.SINE, 523.0, 523.0, 0.08, 0.5],

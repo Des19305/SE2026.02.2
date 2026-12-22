@@ -296,7 +296,7 @@ Generated layouts expose `generator_version`. A saved run stores the correspondi
 
 The optional boolean `variable_room_shapes` follows the same compatibility rule. New room-grid runs save it as true. Missing or false keeps the original room, placement and combat rules, so generator version 1 and gameplay version 11 remain valid for existing records. The dimension and shape RNG is separate from the room-graph RNG.
 
-The optional boolean `shop_rooms` defaults to true for new room-grid runs. Missing or false preserves the original room types, drop rolls, manual pickup rules and explicit hotbar assignments. Existing version 11 records without the flag retain the same gameplay, so `GAMEPLAY_VERSION` remains 11 and the room-grid generator stays at version 1. Shop assignment, stock and enemy drops use independent seed streams.
+The optional boolean `shop_rooms` defaults to true for new room-grid runs. Missing or false preserves the original room types, drop rolls, manual pickup rules and explicit hotbar assignments. Current version 12 records without the flag retain the corresponding legacy rules. The room-grid generator stays at version 1. Shop assignment, stock and enemy drops use independent seed streams.
 
 ### 6.4. Random Number Generation and Retry Behavior
 
@@ -393,7 +393,7 @@ with a clear validation error. Replay does not validate or migrate legacy record
 for absent Dash/Aim fields and does not rewrite those fields on disk.
 Invalid replay metadata or input entries must reject replay without starting or resetting a run.
 
-`RunRecordRepository` converts whole JSON numbers in integer fields back to integers on load. `actions` records chest choices and transfers, item use and drops, equip and unequip operations, and hotbar assignments and uses. Queued consumables record both the request that consumes the item and the later flush that applies the effect. `Main` applies actions in recorded order before movement and attack for their tick, using the same timeline on every floor. Replay ignores live gameplay input.
+`RunRecordRepository` converts whole JSON numbers in integer fields back to integers on load. `actions` records core choices, chest choices and transfers, item use and drops, equip and unequip operations, and hotbar assignments and uses. Queued consumables record both the request that consumes the item and the later flush that applies the effect. `Main` applies actions in recorded order before movement and attack for their tick, using the same timeline on every floor. Replay ignores live gameplay input.
 
 Once a run completes, `last_run.json` keeps that completed record across new starts, abandoned runs, and restarts. Each successful `end_run()` replaces it and trims copied inputs and actions at or beyond the completed record's `tick_count`.
 
@@ -940,3 +940,28 @@ The project follows the following architectural principles:
 7. **Incremental Development:** The architecture should support implementation and testing in small steps. Changes should be based on evolving requirements, test results, and implementation evidence.
 
 8. **Traceability:** Architectural decisions and module responsibilities should remain consistent with the project requirements, MVP scope, and acceptance criteria.
+
+## Upgrade cores and level progress
+
+The optional boolean run config key `upgrade_cores` enables the progression rules
+for new games from the menu. Configurations without the key or with false keep
+the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION
+remains 12.
+
+- `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
+  Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.
+  RoomRewardManager emits coins_earned for floor pickups and cleared-room sweeps;
+  spending coins, chest pouches and fallback cards do not change XP.
+- `scripts/progression/upgrade_cores.gd` defines the 14 cores, caps, character
+  restrictions, fallback cards and localized effects. Its independent RNG uses
+  the original run seed and the pending level (level − pending + 1).
+- Player owns core levels and derives combat, HP, movement and active skill
+  statistics from them. PlayerRunReset clears levels for new runs. LevelProgress,
+  player cores and coin balance carry over across floors.
+- Main opens LevelUpUI after completing the fixed tick and pauses gameplay.
+  A successful selection records `{"type": "core", "index": n}` at the next tick
+  (index 0–2). Replay recomputes the cards and applies the action before that
+  tick's movement and attacks. Continue reconstructs progression by replaying
+  the saved inputs and actions, then opens the modal for any pending choices.
+- Chest and merchant combat offers map to the corresponding core when enabled.
+  A capped core grant fails atomically, preserving both coins and stock.

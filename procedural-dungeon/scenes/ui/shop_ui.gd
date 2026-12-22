@@ -8,6 +8,7 @@ signal closed_ui()
 signal action_done(action: Dictionary)
 
 var merchant: ShopMerchant
+var player: Player
 var reward_manager: Node
 var purchase: Callable
 var _paused_before_open := false
@@ -87,7 +88,7 @@ func buy_at(index: int) -> Dictionary:
 	var action := {"type": "buy", "shop": merchant.room_index, "index": index}
 	var result: Dictionary = purchase.call(action)
 	if result.get("ok", false):
-		%Status.text = L10nScript.t("shop.bought", [HudIcons.item_info(merchant.goods[index]["id"])[0]])
+		%Status.text = L10nScript.t("shop.bought", [TreasureChoice.display_info(merchant.goods[index]["id"], player, true)[0]])
 		%Status.modulate = Color("#a9e4ad")
 		action_done.emit(action)
 	else:
@@ -132,11 +133,11 @@ func _build_rows() -> void:
 		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(info)
 		var title := Label.new()
-		title.text = HudIcons.item_info(entry["id"])[0]
+		title.text = TreasureChoice.display_info(entry["id"], player)[0]
 		title.add_theme_font_size_override("font_size", 26)
 		info.add_child(title)
 		var description := Label.new()
-		description.text = HudIcons.item_info(entry["id"])[1]
+		description.text = TreasureChoice.display_info(entry["id"], player)[1]
 		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		description.theme_type_variation = &"PixelSubtleLabel"
 		description.add_theme_font_size_override("font_size", 20)
@@ -170,7 +171,7 @@ func _build_rows() -> void:
 		button.add_theme_font_size_override("font_size", 24)
 		button.pressed.connect(buy_at.bind(i))
 		row.add_child(button)
-		_rows.append({"price": price, "stock": stock, "button": button})
+		_rows.append({"price": price, "stock": stock, "button": button, "icon": icon, "title": title, "description": description})
 
 
 func _refresh() -> void:
@@ -183,4 +184,9 @@ func _refresh() -> void:
 		row["price"].text = "%d" % entry["price"]
 		row["price"].add_theme_color_override("font_color", Color("#f7d565") if affordable else Color("#ef7774"))
 		row["stock"].text = L10nScript.t("shop.sold_out_badge") if sold else "×%d" % entry["stock"]
+		var info := TreasureChoice.display_info(entry["id"], player)
+		row["title"].text = info[0]
+		row["description"].text = info[1]
+		row["button"].tooltip_text = "%s\n%s" % info if info.size() == 2 else HudIcons.tooltip(entry["id"])
+		row["icon"].tooltip_text = row["button"].tooltip_text
 		row["button"].disabled = sold or not affordable

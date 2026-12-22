@@ -173,6 +173,8 @@ func choose_offer_at(index: int) -> Dictionary:
 		match str(res.get("error", "")):
 			"inventory_full":
 				_status_message = L10nScript.t("chest.bag_full")
+			"core_maxed":
+				_status_message = L10nScript.t("shop.err_boon_full")
 			"hp_full":
 				_status_message = L10nScript.t("chest.hp_full")
 			"already_chosen":
@@ -309,11 +311,11 @@ func _definition(id: String) -> ItemData:
 
 
 func _make_card(id: String, definition: ItemData, amount: int) -> Button:
-	var info := Icons.item_info(id, definition)
+	var info: Array = TreasureChoiceScript.display_info(id, player) if amount < 0 else Icons.item_info(id, definition)
 	var card := Button.new()
 	card.theme_type_variation = &"PixelItemSlotButton"
 	card.custom_minimum_size = Vector2(146, 150)
-	card.tooltip_text = Icons.tooltip(id, definition)
+	card.tooltip_text = "%s\n%s" % info if info.size() == 2 else Icons.tooltip(id, definition)
 	var content := VBoxContainer.new()
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -342,7 +344,7 @@ func _make_card(id: String, definition: ItemData, amount: int) -> Button:
 
 
 func _offer_name(offer_id: String) -> String:
-	return Icons.item_info(offer_id)[0]
+	return TreasureChoiceScript.display_info(offer_id, player)[0]
 
 
 func _display_name(item_id: String) -> String:

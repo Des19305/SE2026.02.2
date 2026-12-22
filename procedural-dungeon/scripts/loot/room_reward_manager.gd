@@ -18,6 +18,7 @@ signal pickup_collected(kind: int, amount: int)
 signal potion_pickup_blocked()
 signal potion_collected(item_id: String)
 signal coins_changed(coins: int)
+signal coins_earned(amount: int)
 ## A helmet or armour piece went into the Inventory.
 signal equipment_collected(item_id: String)
 
@@ -221,6 +222,7 @@ func collect_cleared_room_coins() -> void:
 		_fly_coin(cell)
 	if amount > 0:
 		add_coins(amount)
+		coins_earned.emit(amount)
 		pickup_collected.emit(RoomReward.Kind.COIN, amount)
 		_sync_drop_nodes()
 
@@ -320,6 +322,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if kind == RoomReward.Kind.COIN:
 		coins += amount
 		coins_changed.emit(coins)
+		coins_earned.emit(amount)
 	elif kind == RoomReward.Kind.EQUIPMENT:
 		# A full Inventory leaves the piece on the floor to come back for.
 		var item_id: String = drop["item_id"]
