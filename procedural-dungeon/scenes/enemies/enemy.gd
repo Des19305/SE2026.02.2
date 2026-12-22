@@ -1321,7 +1321,11 @@ func _draw_explosion_warning() -> void:
 		draw_line(start, end, Color(1.0, 0.55, 0.2, 0.7), 1.5)
 func _get_archetype_frames() -> Array[Rect2]:
 	var moving := _state == State.AGGRO or _state == State.CHARGING
-	match _archetype:
+	return get_archetype_frames(_archetype, moving)
+
+
+static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> Array[Rect2]:
+	match archetype:
 		Archetype.SPITTER:
 			return Atlas.NECROMANCER_FRAMES
 		Archetype.RUSHER:

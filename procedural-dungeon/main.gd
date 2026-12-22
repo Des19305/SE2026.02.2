@@ -16,6 +16,7 @@ const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
 )
 const HUDScene := preload("res://scenes/hud/hud.tscn")
+const RoomEnemyCounter := preload("res://scripts/ui/room_enemy_counter.gd")
 const MinimapScript := preload("res://scenes/ui/minimap.gd")
 const DungeonGridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const DungeonRendererScript := preload(
@@ -27,7 +28,6 @@ const RoomGridGeneratorScript := preload(
 const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
-const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
@@ -75,6 +75,7 @@ var inventory_manager: InventoryManager
 var equipment_manager: EquipmentManager
 var player_run_reset: PlayerRunReset
 var hud
+var room_enemy_counter: RoomEnemyCounter
 var dungeon_grid: DungeonGrid
 var dungeon_renderer: DungeonRenderer
 var dungeon_camera: Camera2D
@@ -117,7 +118,6 @@ var _counted_enemy_death_ids: Dictionary = {}
 ## Room & Map state of the current run (rebuilt on every run start).
 var room_controller = null
 var room_types: Array = []
-var room_decor: Array = []
 var treasure_chests: Array[TreasureChest] = []
 ## RoomObstacles.build() entries; crates get "broken": true when destroyed.
 var room_obstacles: Array = []
@@ -320,6 +320,7 @@ func _ready() -> void:
 	player.died.connect(_on_player_died)
 	player.damaged.connect(_on_player_damaged)
 	player.moved.connect(_on_player_moved)
+	player.locked_door_bumped.connect(_on_locked_door_bumped)
 	player.projectile_fired.connect(_on_player_projectile_fired)
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
@@ -332,6 +333,10 @@ func _ready() -> void:
 	minimap = MinimapScript.new()
 	minimap.name = "Minimap"
 	ui_layer.add_child(minimap)
+	room_enemy_counter = RoomEnemyCounter.new()
+	room_enemy_counter.name = "RoomEnemyCounter"
+	hud.add_child(room_enemy_counter)
+	room_enemy_counter.setup(hud.get_node("MarginContainer"), minimap)
 
 	inventory_ui = InventoryUIScene.instantiate()
 	ui_layer.add_child(inventory_ui)
@@ -1047,7 +1052,7 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 
 
 ## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
-## seeded system of the floor (rooms, decor, obstacles, chests, rewards,
+## seeded system of the floor (rooms, obstacles, chests, rewards,
 ## enemies) uses the floor seed, so each floor is reproducible on its own.
 func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) -> void:
 	_descend_pending = false
@@ -1074,7 +1079,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_reset_hit_effects(run_seed)
 	_attack_blocked_until_release = false
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
-	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
+	dungeon_renderer.setup(new_grid, room_controller, room_obstacles)
 	_place_floor_tutorial()
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_spawn_shop(run_seed, new_grid)
@@ -1230,13 +1235,10 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
-	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
 	room_controller.room_entered.connect(_on_room_entered)
 	room_controller.room_locked.connect(_on_room_locked)
-	if dungeon_renderer != null:
-		room_controller.doors_changed.connect(dungeon_renderer.queue_redraw)
 	room_controller.room_cleared.connect(_on_room_cleared)
 	room_controller.combat_room_cleared.connect(_on_combat_room_cleared)
 	if minimap != null:
@@ -1257,18 +1259,11 @@ func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> 
 	for entry in room_obstacles:
 		grid.set_cell_solid(entry["cell"], true)
 		_obstacle_at[entry["cell"]] = entry
-	# Decor never sits under an obstacle.
-	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not _obstacle_at.has(item["cell"]))
 
 
 func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 	var traps: Array = SpikeTrapsScript.build(dungeon, room_types, room_obstacles,
 		SpikeTrapsScript.trap_rng(run_seed))
-	var trap_cells := {}
-	for entry in traps:
-		trap_cells[entry["cell"]] = true
-	# Decor never sits on a trap.
-	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not trap_cells.has(item["cell"]))
 	if spike_traps != null:
 		spike_traps.setup(traps)
 		spike_traps.visual_room_controller = room_controller if is_room_grid_run() else null
@@ -1498,6 +1493,9 @@ func _on_player_moved(cell: Vector2i) -> void:
 
 
 func _on_room_entered(room_index: int) -> void:
+	if room_enemy_counter != null and (room_types[room_index] == RoomTypesScript.Type.BOSS \
+			or (room_enemy_counter.room_index != -1 and room_enemy_counter.room_index != room_index)):
+		room_enemy_counter.reset()
 	# RoomController emits room_entered before it evaluates living enemy count.
 	# Hold and spawn Wave 1 here, so the room cannot be marked CLEARED in the
 	# same synchronous on_player_moved() call.
@@ -1541,6 +1539,10 @@ func _on_room_entered(room_index: int) -> void:
 
 
 func _on_room_cleared(_room_index: int) -> void:
+	if room_enemy_counter != null and room_enemy_counter.room_index == _room_index:
+		room_enemy_counter.room_cleared()
+	if hud != null and room_controller.get_current_room() == _room_index:
+		hud.clear_locked_door_hint()
 	_set_room_lock_aggro(_room_index, false, false)
 	if dungeon_renderer != null:
 		dungeon_renderer.refresh_obstacles()
@@ -1555,6 +1557,8 @@ func _on_combat_room_cleared(_room_index: int) -> void:
 
 
 func _on_room_locked(room_index: int) -> void:
+	if room_enemy_counter != null and room_types[room_index] == RoomTypesScript.Type.COMBAT:
+		room_enemy_counter.start_room(room_index, _enemies_by_room.get(room_index, []))
 	if player == null or not is_instance_valid(player):
 		return
 	var player_room: int = (
@@ -1565,6 +1569,15 @@ func _on_room_locked(room_index: int) -> void:
 		true,
 		player_room == room_index
 	)
+
+
+func _on_locked_door_bumped(cell: Vector2i) -> void:
+	if hud == null or not hud.show_locked_door_hint():
+		return
+	if dungeon_renderer != null:
+		dungeon_renderer.rattle_gate(cell)
+	if sound_manager != null:
+		sound_manager.play("door_close")
 
 
 func _set_room_lock_aggro(
@@ -1861,6 +1874,10 @@ func _finish_run(won: bool, reason: String) -> void:
 	if run_manager == null or run_manager.current_run.is_empty() or not _pending_run_result.is_empty():
 		return
 	_pending_run_result = {"won": won, "reason": reason}
+	if room_enemy_counter != null:
+		room_enemy_counter.reset()
+	if hud != null:
+		hud.clear_locked_door_hint()
 	_save_pending_run_result()
 
 
@@ -2435,6 +2452,8 @@ func _register_room_enemy(enemy: Enemy, room_index: int = -1) -> void:
 	if not _enemies_by_room.has(room_index):
 		_enemies_by_room[room_index] = []
 	_enemies_by_room[room_index].append(enemy)
+	if room_enemy_counter != null and room_enemy_counter.room_index == room_index and not enemy is BossScript:
+		room_enemy_counter.add_enemy(enemy)
 	if is_room_grid_run() and room_controller.get_state(room_index) == RoomControllerScript.State.UNVISITED:
 		enemy.hide()
 		enemy.process_mode = Node.PROCESS_MODE_DISABLED
@@ -2786,6 +2805,8 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 			"enemies": [],
 		}
 
+	if room_enemy_counter != null and room_enemy_counter.room_index == room_index:
+		room_enemy_counter.set_wave(wave_number, _enemies_by_room.get(room_index, []))
 	return {
 		"ok": true,
 		"error": "",
@@ -2806,6 +2827,8 @@ func _abort_partial_wave_spawn(spawned: Array, room_index: int) -> void:
 	for enemy in spawned:
 		if not is_instance_valid(enemy):
 			continue
+		if room_enemy_counter != null and room_enemy_counter.room_index == room_index:
+			room_enemy_counter.discard_enemy(enemy.get_instance_id())
 		if enemy.has_method("get_cell"):
 			var enemy_cell: Vector2i = enemy.get_cell()
 			if _combat_targets_by_cell.get(enemy_cell, null) == enemy:
@@ -3267,6 +3290,8 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	_remove_from_combat_group(target)
 	_boss_minions.erase(target)
 	var wave_room_index: int = _find_enemy_room_index(target)
+	if room_enemy_counter != null and room_enemy_counter.room_index == wave_room_index and target != null:
+		room_enemy_counter.mark_removed(target.get_instance_id())
 	if room_controller != null and target != null:
 		room_controller.on_enemy_died(target.get_instance_id())
 	if wave_room_index != -1:
@@ -3320,12 +3345,18 @@ func _defer_unregistered_enemy(target: Node, room_index: int = -1) -> void:
 
 func _on_room_enemy_removed(enemy_id: int, controller_id: int, room_index: int) -> void:
 	if is_inside_tree() and room_controller != null and room_controller.get_instance_id() == controller_id:
+		if room_enemy_counter != null and room_enemy_counter.room_index == room_index:
+			room_enemy_counter.mark_removed(enemy_id)
 		room_controller.on_enemy_died(enemy_id)
 		if room_index != -1:
 			_advance_room_wave(room_index, enemy_id)
 
 
 func _reset_combat_state() -> void:
+	if room_enemy_counter != null:
+		room_enemy_counter.reset()
+	if hud != null:
+		hud.clear_locked_door_hint()
 	if hitstop_controller != null:
 		hitstop_controller.reset()
 	_clear_combat_targets()

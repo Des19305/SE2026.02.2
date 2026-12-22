@@ -218,8 +218,6 @@ func test_main_run_places_obstacles_and_crates_break() -> void:
 	for entry in main.room_obstacles:
 		check(main.dungeon_grid.is_cell_solid(entry["cell"]), "obstacle cell %s is solid" % entry["cell"])
 		check(main._get_attack_target_at_cell(entry["cell"]) == null, "no enemy spawned in an obstacle")
-		for item in main.room_decor:
-			check(item["cell"] != entry["cell"], "no decor under an obstacle")
 
 	var crate: Dictionary = {}
 	var pillar: Dictionary = {}

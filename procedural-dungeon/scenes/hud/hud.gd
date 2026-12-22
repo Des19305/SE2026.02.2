@@ -55,6 +55,7 @@ var _attack_status_timer: float = 0.0
 var _interaction_prompt: String = ""
 var _loot_status: String = ""
 var _loot_status_timer: float = 0.0
+var _locked_door_hint_timer := 0.0
 var _wired := false
 var _boss: Node = null
 var _boss_visible: bool = false
@@ -121,6 +122,9 @@ func _process(delta: float) -> void:
 		if stats_dirty:
 			_refresh_ui()
 	var status_dirty := false
+	if _locked_door_hint_timer > 0.0:
+		_locked_door_hint_timer = maxf(_locked_door_hint_timer - delta, 0.0)
+		status_dirty = _locked_door_hint_timer == 0.0
 	if _attack_status_timer > 0.0:
 		_attack_status_timer = maxf(_attack_status_timer - delta, 0.0)
 		if _attack_status_timer == 0.0:
@@ -427,6 +431,7 @@ func _on_run_started(run_seed: int, _dungeon: Dictionary) -> void:
 	_interaction_prompt = ""
 	_loot_status = ""
 	_loot_status_timer = 0.0
+	_locked_door_hint_timer = 0.0
 	_disconnect_boss_signals()
 	_boss = null
 	_boss_visible = false
@@ -464,7 +469,21 @@ func show_loot_status(status_text: String) -> void:
 
 
 func get_loot_status() -> String:
-	return _loot_status
+	return L10nScript.t("hud.locked_door") if _locked_door_hint_timer > 0.0 else _loot_status
+
+
+func show_locked_door_hint() -> bool:
+	if _locked_door_hint_timer > 0.0:
+		return false
+	_locked_door_hint_timer = 1.5
+	_refresh_ui()
+	return true
+
+
+func clear_locked_door_hint() -> void:
+	if _locked_door_hint_timer > 0.0:
+		_locked_door_hint_timer = 0.0
+		_refresh_ui()
 
 
 func _on_attack_triggered(_direction: Vector2i) -> void:
@@ -637,8 +656,8 @@ func _refresh_ui() -> void:
 		"MarginContainer/VBoxContainer/LootLabel"
 	)
 	if loot_label != null:
-		loot_label.visible = not _loot_status.is_empty()
-		loot_label.text = _loot_status
+		loot_label.text = get_loot_status()
+		loot_label.visible = not loot_label.text.is_empty()
 
 	var boss_banner := get_node_or_null("BossHealthBanner")
 	if boss_banner != null:

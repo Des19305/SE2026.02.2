@@ -4,6 +4,7 @@ extends Node2D
 ## Add the player as a child of the DungeonRenderer so both share the same local space.
 
 signal moved(cell: Vector2i)
+signal locked_door_bumped(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
 ## Emitted when the Player loses HP.
@@ -1564,14 +1565,27 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	_request_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
+		_notify_locked_door_bump(direction)
 		return {"ok": false, "cell": cell, "error": "blocked"}
 	if direction.x != 0 and direction.y != 0:
 		var side_x := cell + Vector2i(direction.x, 0)
 		var side_y := cell + Vector2i(0, direction.y)
 		if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+			_notify_locked_door_bump(direction)
 			return {"ok": false, "cell": cell, "error": "blocked"}
 	_enter_cell(target)
 	return {"ok": true, "cell": cell, "error": ""}
+
+
+func _notify_locked_door_bump(direction: Vector2i) -> void:
+	var candidates: Array[Vector2i] = [cell + direction]
+	if direction.x != 0 and direction.y != 0:
+		candidates.append(cell + Vector2i(direction.x, 0))
+		candidates.append(cell + Vector2i(0, direction.y))
+	for candidate in candidates:
+		if grid.is_cell_locked(candidate) or _locked_doors.has(candidate):
+			locked_door_bumped.emit(candidate)
+			return
 
 
 ## Puts the player on [param target], which the caller already checked.
