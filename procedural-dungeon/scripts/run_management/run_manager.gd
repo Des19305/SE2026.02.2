@@ -31,7 +31,7 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## the original spawn, obstacle and reward rules with this version.
 ## 12: enemy types and counts depend on the seed only, not on player position.
 ## 13: active skills (fan_shot, explosive_arrow) and updated inventory/attack bindings.
-## 14: boss encounter, room layout and Warrior combat changes.
+## 14: boss encounter, room layout, burst, enlarged hurtbox and Warrior combat changes.
 const GAMEPLAY_VERSION := 14
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so

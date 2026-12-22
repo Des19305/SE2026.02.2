@@ -1632,7 +1632,7 @@ func _is_node_living_occupant(node: Variant) -> bool:
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
 		return true
-	return _get_attack_target_at_cell(target_cell) != null
+	return _get_grid_occupant_at_cell(target_cell) != null
 
 
 ## True when the current run uses the room-by-room layout.
@@ -2018,7 +2018,7 @@ func _on_boss_died(_source: Node) -> void:
 				&"boss_victory",
 				boss.global_position,
 				Vector2.UP,
-				1.5
+				BossScript.BOSS_VISUAL_SIZE_CELLS
 			)
 		enemies_defeated += 1
 		if room_controller != null and boss != null:
@@ -2485,20 +2485,32 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 	return item_database.register_definition(definition)
 
 
-func _target_occupies_cell(target: Variant, target_cell: Vector2i) -> bool:
+func _target_covers_cell(target: Variant, target_cell: Vector2i) -> bool:
 	if not _is_node_living_occupant(target):
 		return false
 	return Projectile.target_cells(target as Node).has(target_cell)
 
 
 func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	var occupant := _get_grid_occupant_at_cell(target_cell)
+	if occupant != null:
+		return occupant
+	if _target_covers_cell(boss, target_cell):
+		return boss
+	for fighter in _combat_group:
+		if _target_covers_cell(fighter, target_cell):
+			return fighter
+	return null
+
+
+func _get_grid_occupant_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
 	if _is_node_living_occupant(target):
 		return target
-	if _target_occupies_cell(boss, target_cell):
+	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
 		return boss
 	for fighter in _combat_group:
-		if _target_occupies_cell(fighter, target_cell):
+		if _is_node_living_occupant(fighter) and fighter.get_cell() == target_cell:
 			return fighter
 	return null
 
@@ -2579,7 +2591,7 @@ func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 		return true
 	if player != null and target_cell == player.cell:
 		return true
-	return _get_attack_target_at_cell(target_cell) != null
+	return _get_grid_occupant_at_cell(target_cell) != null
 
 
 func _is_cell_occupied_for_boss(target_cell: Vector2i) -> bool:
@@ -2614,7 +2626,7 @@ func _spawn_enemy_for_archetype(
 			"error": "cell_occupied_by_player",
 			"enemy": null,
 		}
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return {
 			"ok": false,
 			"error": "cell_already_occupied",
@@ -2707,7 +2719,7 @@ func spawn_boss(
 			"error": "cell_occupied_by_player",
 			"boss": null,
 		}
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return {
 			"ok": false,
 			"error": "cell_already_occupied",
@@ -2810,7 +2822,7 @@ func _on_boss_summon_minions_requested(
 			continue
 		if room_controller.has_variable_shapes and not _is_safe_room_spawn(spawn_cell, boss_room_idx):
 			continue
-		if _get_attack_target_at_cell(spawn_cell) != null:
+		if _get_grid_occupant_at_cell(spawn_cell) != null:
 			continue
 		var archetype: EnemyScript.Archetype = archetypes[spawned_count]
 		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
@@ -3036,7 +3048,7 @@ func _can_spawn_wave_enemy(cell: Vector2i, room_index: int) -> bool:
 		return false
 	if boss != null and is_instance_valid(boss) and cell == boss.get_cell():
 		return false
-	if _get_attack_target_at_cell(cell) != null:
+	if _get_grid_occupant_at_cell(cell) != null:
 		return false
 	if room_controller.has_variable_shapes:
 		return _is_safe_room_spawn(cell, room_index)
@@ -3372,7 +3384,7 @@ func _get_archetype_initial_hp(
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 	if dungeon_grid == null or not dungeon_grid.is_walkable(target_cell):
 		return null
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return null
 	var dummy := CombatDummyScript.new()
 	dungeon_renderer.add_child(dummy)
@@ -3387,7 +3399,7 @@ func toggle_test_target_in_front() -> Node:
 	if not _can_toggle_test_target() or not is_instance_valid(player):
 		return null
 	var target_cell: Vector2i = player.cell + player.facing_direction
-	var existing: Node = _get_attack_target_at_cell(target_cell)
+	var existing: Node = _get_grid_occupant_at_cell(target_cell)
 	if existing is CombatDummy:
 		_combat_targets_by_cell.erase(target_cell)
 		existing.queue_free()

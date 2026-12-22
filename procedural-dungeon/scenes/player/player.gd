@@ -566,8 +566,11 @@ func get_attack_range() -> int:
 func is_attack_target_in_range(target: Node) -> bool:
 	if _resolving_melee:
 		return true
-	var offset := (_read_node_cell(target) - cell).abs()
-	return offset.x + offset.y <= ATTACK_RANGE
+	for target_cell in ProjectileScript.target_cells(target):
+		var offset := (target_cell - cell).abs()
+		if offset.x + offset.y <= ATTACK_RANGE:
+			return true
+	return false
 
 
 ## Applies the stats and look of [param id]. Called when a run starts, before
@@ -1145,7 +1148,7 @@ func has_lock_on_reticle() -> bool:
 		return false
 	if not _is_target_eligible(_locked_target):
 		return false
-	var target_cell := _read_node_cell(_locked_target)
+	var target_cell := _aim_target_cell(_locked_target)
 	return target_cell != Vector2i(-1, -1) and (
 		not _reticle_visibility_checker.is_valid() or bool(_reticle_visibility_checker.call(target_cell))
 	)
@@ -1154,7 +1157,7 @@ func has_lock_on_reticle() -> bool:
 func get_lock_on_reticle_cell() -> Vector2i:
 	if not has_lock_on_reticle():
 		return Vector2i(-1, -1)
-	return _read_node_cell(_locked_target)
+	return _aim_target_cell(_locked_target)
 
 
 static func ensure_attack_input_action() -> void:
@@ -1378,22 +1381,39 @@ func _is_shot_path_passable(from_cell: Vector2i, target_cell: Vector2i, check_bo
 	)
 
 
-func _is_candidate_aim_target_valid(target: Node) -> Dictionary:
+func _is_candidate_aim_target_valid(
+	target: Node,
+	raw_dir: Vector2 = Vector2.ZERO,
+	cone_rad: float = PI
+) -> Dictionary:
 	if target == null or not is_instance_valid(target) or target == self:
 		return {"ok": false}
 	if target.has_method("is_alive") and not bool(target.is_alive()):
 		return {"ok": false}
-	var target_cell := _read_node_cell(target)
-	if target_cell == Vector2i(-1, -1) or target_cell == cell:
-		return {"ok": false}
-	var dist_sq := Vector2(target_cell - cell).length_squared()
-	if dist_sq > PROJECTILE_RANGE * PROJECTILE_RANGE:
-		return {"ok": false}
 	if not _is_target_eligible(target):
 		return {"ok": false}
-	if not _has_line_of_sight(cell, target_cell, true):
-		return {"ok": false}
-	return {"ok": true, "cell": target_cell, "dist_sq": dist_sq}
+	var best := {"ok": false, "cell": Vector2i(-1, -1), "dist_sq": INF, "angle": INF}
+	for target_cell in ProjectileScript.target_cells(target):
+		if target_cell == cell or not grid.is_walkable(target_cell):
+			continue
+		var dist_sq := Vector2(target_cell - cell).length_squared()
+		if dist_sq > PROJECTILE_RANGE * PROJECTILE_RANGE or not _has_line_of_sight(cell, target_cell, true):
+			continue
+		var angle := 0.0
+		if not raw_dir.is_zero_approx():
+			var target_delta := grid.cell_center(target_cell) - position
+			if target_delta.is_zero_approx():
+				continue
+			angle = absf(raw_dir.angle_to(target_delta.normalized()))
+			if angle > cone_rad + 0.0001:
+				continue
+		if dist_sq < best["dist_sq"] or (is_equal_approx(dist_sq, best["dist_sq"]) and angle < best["angle"]):
+			best = {"ok": true, "cell": target_cell, "dist_sq": dist_sq, "angle": angle}
+	return best
+
+
+func _aim_target_cell(target: Node) -> Vector2i:
+	return _is_candidate_aim_target_valid(target).get("cell", Vector2i(-1, -1))
 
 
 func find_nearest_valid_target() -> Node:
@@ -1440,16 +1460,10 @@ func find_aim_assist_target(raw_aim_vector: Vector2) -> Node:
 		if not (candidate is Node):
 			continue
 		var target := candidate as Node
-		var check_res := _is_candidate_aim_target_valid(target)
+		var check_res := _is_candidate_aim_target_valid(target, raw_dir, cone_rad)
 		if not bool(check_res.get("ok", false)):
 			continue
-		var target_cell: Vector2i = check_res["cell"]
-		var target_delta := grid.cell_center(target_cell) - position
-		if target_delta.is_zero_approx():
-			continue
-		var angle := absf(raw_dir.angle_to(target_delta.normalized()))
-		if angle > cone_rad + 0.0001:
-			continue
+		var angle := float(check_res["angle"])
 		var dist_sq := float(check_res["dist_sq"])
 		if dist_sq < best_dist_sq or (is_equal_approx(dist_sq, best_dist_sq) and angle < best_angle):
 			best_dist_sq = dist_sq
@@ -1468,7 +1482,7 @@ func resolve_aim_assist_vector(raw_aim_vector: Vector2) -> Vector2:
 	var target := find_aim_assist_target(raw_dir)
 	if target == null:
 		return raw_dir
-	var target_cell := _read_node_cell(target)
+	var target_cell: Vector2i = _is_candidate_aim_target_valid(target, raw_dir, get_aim_assist_cone_radians())["cell"]
 	var target_delta := grid.cell_center(target_cell) - position
 	if target_delta.is_zero_approx():
 		return raw_dir
@@ -1504,7 +1518,7 @@ func update_aim() -> Vector2i:
 		if _locked_target != null and not _is_target_visible_in_fog(_locked_target):
 			_locked_target = null
 		if _locked_target != null:
-			var target_cell := _read_node_cell(_locked_target)
+			var target_cell := _aim_target_cell(_locked_target)
 			if target_cell != Vector2i(-1, -1) and target_cell != cell and grid != null:
 				var delta := grid.cell_center(target_cell) - grid.cell_center(cell)
 				if not delta.is_zero_approx():
@@ -2006,7 +2020,7 @@ func fire_projectile(
 	)
 	# Aim at the locked target's cell centre so off-axis shots do not graze past it.
 	if is_instance_valid(_locked_target):
-		var aim_offset: Vector2i = _read_node_cell(_locked_target) - cell
+		var aim_offset: Vector2i = _aim_target_cell(_locked_target) - cell
 		if aim_offset != Vector2i.ZERO:
 			fire_vector = Vector2(aim_offset).normalized()
 	var count: int = get_projectile_count()
@@ -2106,7 +2120,7 @@ func _resolve_skill_aim() -> Dictionary:
 		return {"ok": false, "dir": Vector2i.ZERO, "vec": Vector2.ZERO}
 	var fire_vector := get_aim_vector()
 	if is_instance_valid(_locked_target):
-		var aim_offset: Vector2i = _read_node_cell(_locked_target) - cell
+		var aim_offset: Vector2i = _aim_target_cell(_locked_target) - cell
 		if aim_offset != Vector2i.ZERO:
 			fire_vector = Vector2(aim_offset).normalized()
 	if fire_vector.is_zero_approx():
@@ -2424,11 +2438,15 @@ func _dash_through_enemies(direction: Vector2i) -> Array[Vector2i]:
 			or not _is_cell_los_passable(at + Vector2i(0, direction.y))
 		):
 			break
-		if _attack_target_provider.is_valid() and _attack_target_provider.call(next) != null:
+		var target: Node = _attack_target_provider.call(next) if _attack_target_provider.is_valid() else null
+		if target != null:
 			crossed.append(next)
-		elif is_cell_passable(next):
+			if not target.has_method("get_hurtbox_cells") or _read_node_cell(target) == next:
+				at = next
+				continue
+		if is_cell_passable(next):
 			_enter_cell(next)
-		else:
+		elif target == null:
 			break
 		at = next
 	return crossed

@@ -12,6 +12,8 @@ signal charge_telegraph_started(direction: Vector2i, path: Array[Vector2i])
 signal charge_started(direction: Vector2i)
 signal charge_finished(stop_cell: Vector2i)
 signal charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, stun_ticks: int)
+signal burst_telegraph_started(gap_direction: Vector2i)
+signal burst_attack_fired(projectiles: Array)
 signal summon_minions_requested(spawn_cells: Array[Vector2i], seed_value: int)
 
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
@@ -47,9 +49,25 @@ const BOSS_PHASE1_RECOVERY_TICKS: int = 45
 const BOSS_PHASE2_RECOVERY_TICKS: int = 21
 const BOSS_MELEE_TELEGRAPH_TICKS: int = 18
 const BOSS_CHARGE_STUN_TICKS: int = 90
+const BOSS_BURST_TELEGRAPH_DURATION: float = 1.0
+const BOSS_BURST_COOLDOWN: float = 7.0
+const BOSS_BURST_INITIAL_COOLDOWN: float = 2.0
+const BOSS_BURST_DAMAGE: int = 14
+const BOSS_BURST_PROJECTILE_RANGE: float = 7.5
 const BOSS_PHASE2_MINION_COUNT: int = 2
 const BOSS_MINION_RNG_SALT: int = 0x517CC1B7
 const TICK_TIMER_EPSILON: float = 0.0001
+const BOSS_VISUAL_SIZE_CELLS: float = 2.25
+const BURST_DIRECTIONS: Array[Vector2i] = [
+	Vector2i.UP,
+	Vector2i.UP + Vector2i.RIGHT,
+	Vector2i.RIGHT,
+	Vector2i.DOWN + Vector2i.RIGHT,
+	Vector2i.DOWN,
+	Vector2i.DOWN + Vector2i.LEFT,
+	Vector2i.LEFT,
+	Vector2i.UP + Vector2i.LEFT,
+]
 
 const BOSS_BODY_COLOR := Color("#ebcb8b")
 const BOSS_AGGRO_COLOR := Color("#bf616a")
@@ -91,10 +109,26 @@ var _stun_ticks_remaining: int = 0
 var _is_telegraphing_melee: bool = false
 var _melee_telegraph_ticks_remaining: int = 0
 var _melee_target_cell: Vector2i = Vector2i(-1, -1)
+var _burst_cooldown: float = BOSS_BURST_INITIAL_COOLDOWN
+var _burst_telegraph_timer: float = 0.0
+var _burst_rotation_index: int = 0
+var _is_telegraphing_burst: bool = false
 
 
 func _init() -> void:
 	_attack_damage = BOSS_ATTACK_DAMAGE
+
+
+func _ready() -> void:
+	super._ready()
+	if _initialized:
+		CombatVfxScript.spawn(
+			get_parent(),
+			&"phase_burst",
+			global_position,
+			Vector2.UP,
+			BOSS_VISUAL_SIZE_CELLS
+		)
 
 
 func setup(
@@ -136,6 +170,10 @@ func setup(
 		_is_telegraphing_melee = false
 		_melee_telegraph_ticks_remaining = 0
 		_melee_target_cell = Vector2i(-1, -1)
+		_burst_cooldown = BOSS_BURST_INITIAL_COOLDOWN
+		_burst_telegraph_timer = 0.0
+		_burst_rotation_index = 0
+		_is_telegraphing_burst = false
 		if _current_hp > 0 and _current_hp * 2 < _max_hp:
 			_phase_two = true
 	return result
@@ -207,7 +245,7 @@ func _update_visual_sprite() -> void:
 		return
 	var frames := _get_archetype_frames()
 	var region: Rect2 = frames[_anim_frame % frames.size()]
-	var side := DungeonGrid.CELL_SIZE * 0.85
+	var side := DungeonGrid.CELL_SIZE * BOSS_VISUAL_SIZE_CELLS
 	var draw_size := region.size * (side / maxf(region.size.x, region.size.y))
 	_visual_sprite.region_enabled = true
 	_visual_sprite.region_rect = region
@@ -259,6 +297,39 @@ func get_slam_cooldown() -> float:
 
 func is_charge_telegraphing() -> bool:
 	return _is_telegraphing_charge
+
+
+func is_burst_telegraphing() -> bool:
+	return _is_telegraphing_burst
+
+
+func covers_target_cell(target_cell: Vector2i) -> bool:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var frame_size: Vector2 = _get_archetype_frames()[0].size
+	var draw_size := frame_size * (
+		cell_size * BOSS_VISUAL_SIZE_CELLS / maxf(frame_size.x, frame_size.y)
+	)
+	var visual_center_y := cell_size * 0.45 - draw_size.y * 0.5
+	var boss_bounds := Rect2(
+		Vector2(-draw_size.x * 0.5, visual_center_y - draw_size.y * 0.5),
+		draw_size
+	)
+	var target_cell_center := Vector2(target_cell - cell) * cell_size
+	var target_bounds := Rect2(target_cell_center - Vector2.ONE * (cell_size * 0.5), Vector2.ONE * cell_size)
+	return boss_bounds.intersects(target_bounds)
+
+
+## The rendered body is a hurtbox; movement still uses only get_cell().
+func get_hurtbox_cells() -> Array[Vector2i]:
+	# Prefer the foot cell when equally close, so an adjacent target keeps its aim.
+	var cells: Array[Vector2i] = [cell]
+	var extent := ceili(BOSS_VISUAL_SIZE_CELLS)
+	for y in range(-extent, 1 + extent):
+		for x in range(-extent, 1 + extent):
+			var candidate := cell + Vector2i(x, y)
+			if candidate != cell and covers_target_cell(candidate):
+				cells.append(candidate)
+	return cells
 
 
 func is_charging() -> bool:
@@ -337,6 +408,10 @@ func get_charge_damage() -> int:
 	return int(floor(float(BOSS_CHARGE_DAMAGE) * _damage_multiplier))
 
 
+func get_burst_damage() -> int:
+	return int(floor(float(BOSS_BURST_DAMAGE) * _damage_multiplier))
+
+
 func is_attack_target_in_range(target: Node) -> bool:
 	if _resolving_ability_hit:
 		return target != null and is_instance_valid(target)
@@ -368,7 +443,13 @@ func _update_phase_after_damage(result: Dictionary) -> void:
 			phase_changed.emit(2)
 			if not _phase2_summoned:
 				_request_phase2_minions()
-			CombatVfxScript.spawn(get_parent(), &"phase_burst", global_position, Vector2.UP, 1.2)
+			CombatVfxScript.spawn(
+				get_parent(),
+				&"phase_burst",
+				global_position,
+				Vector2.UP,
+				BOSS_VISUAL_SIZE_CELLS * 0.8
+			)
 			queue_redraw()
 
 
@@ -392,10 +473,7 @@ func _is_internal_charge_obstacle(check_cell: Vector2i) -> bool:
 
 
 func _compute_minion_summon_seed() -> int:
-	var base_seed: int = _encounter_seed
-	if base_seed == 0:
-		base_seed = absi(cell.x * 73856093 ^ cell.y * 19349663 ^ _max_hp)
-	return (base_seed ^ BOSS_MINION_RNG_SALT) & 0x7FFFFFFF
+	return (_encounter_seed ^ BOSS_MINION_RNG_SALT) & 0x7FFFFFFF
 
 
 func _select_minion_spawn_cells(count: int, seed_value: int) -> Array[Vector2i]:
@@ -484,6 +562,7 @@ func step_ai(
 	_ranged_cooldown = maxf(_ranged_cooldown - delta, 0.0)
 	_slam_cooldown = maxf(_slam_cooldown - delta, 0.0)
 	_charge_cooldown = maxf(_charge_cooldown - delta, 0.0)
+	_burst_cooldown = maxf(_burst_cooldown - delta, 0.0)
 	if _slam_impact_flash_timer > 0.0:
 		_slam_impact_flash_timer = maxf(_slam_impact_flash_timer - delta, 0.0)
 		queue_redraw()
@@ -564,6 +643,13 @@ func step_ai(
 			_execute_melee_attack(target_player, combat_manager_override)
 		return
 
+	if _is_telegraphing_burst:
+		_burst_telegraph_timer = maxf(_burst_telegraph_timer - delta, 0.0)
+		queue_redraw()
+		if _burst_telegraph_timer <= TICK_TIMER_EPSILON:
+			_fire_energy_burst(target_player, combat_manager_override)
+		return
+
 	var phase_two := is_phase_two()
 	var player_world_pos := _read_entity_local_position(target_player)
 	if (
@@ -578,6 +664,10 @@ func step_ai(
 
 	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= TICK_TIMER_EPSILON:
 		if start_ground_slam(player_cell):
+			return
+
+	if phase_two and _burst_cooldown <= TICK_TIMER_EPSILON and chebyshev_distance >= 3:
+		if start_energy_burst():
 			return
 
 	if phase_two and manhattan_distance == ATTACK_RANGE:
@@ -651,7 +741,7 @@ func _execute_melee_attack(
 
 ## Starts a 42-tick (0.7s) 3x3 Ground Slam telegraph centered on [param target_cell].
 func start_ground_slam(target_cell: Vector2i) -> bool:
-	if not is_alive() or grid == null:
+	if not is_alive() or grid == null or _is_telegraphing_burst:
 		return false
 	if _state == State.IDLE:
 		_state = State.AGGRO
@@ -676,6 +766,83 @@ func start_ground_slam(target_cell: Vector2i) -> bool:
 	return true
 
 
+func start_energy_burst() -> bool:
+	if not is_alive() or not is_phase_two() or grid == null:
+		return false
+	if is_recovering() or is_stunned() or _burst_cooldown > TICK_TIMER_EPSILON \
+			or _is_telegraphing_slam or _is_telegraphing_charge or _is_telegraphing_ranged \
+			or _is_telegraphing_melee or _is_telegraphing_burst or _is_charging:
+		return false
+	if _state == State.IDLE:
+		_state = State.AGGRO
+		aggro_entered.emit(self)
+	_is_telegraphing_burst = true
+	_burst_telegraph_timer = BOSS_BURST_TELEGRAPH_DURATION
+	queue_redraw()
+	var gap_direction: Vector2i = BURST_DIRECTIONS[_burst_gap_start()]
+	burst_telegraph_started.emit(gap_direction)
+	return true
+
+
+func _burst_gap_start() -> int:
+	return posmod(_encounter_seed + _burst_rotation_index * 3, BURST_DIRECTIONS.size())
+
+
+func get_burst_danger_directions() -> Array[Vector2i]:
+	var gap_start := _burst_gap_start()
+	var directions: Array[Vector2i] = []
+	for i in BURST_DIRECTIONS.size():
+		if i == gap_start or i == (gap_start + 1) % BURST_DIRECTIONS.size():
+			continue
+		directions.append(BURST_DIRECTIONS[i])
+	return directions
+
+
+func _fire_energy_burst(target_player: Node, combat_manager_override: Node) -> void:
+	_is_telegraphing_burst = false
+	_burst_telegraph_timer = 0.0
+	_burst_cooldown = BOSS_BURST_COOLDOWN * _cooldown_scale()
+	var danger_directions := get_burst_danger_directions()
+	_burst_rotation_index += 1
+	var spawned: Array = []
+	var active_combat: Node = (
+		combat_manager_override if combat_manager_override != null else _combat_manager
+	)
+	var target_provider := func(check_cell: Vector2i) -> Node:
+		if target_player == null or not is_instance_valid(target_player):
+			return null
+		if target_player.has_method("is_alive") and not bool(target_player.is_alive()):
+			return null
+		return target_player if _read_entity_cell(target_player) == check_cell else null
+	var passable_checker := func(check_cell: Vector2i) -> bool:
+		return grid != null and grid.is_walkable(check_cell)
+	var parent_node := get_parent()
+	for direction in danger_directions:
+		var projectile := ProjectileScript.new()
+		projectile.is_enemy_projectile = true
+		projectile.vfx_style = &"boss"
+		projectile.set_fixed_tick_managed(_fixed_tick_managed)
+		var setup_result: Dictionary = projectile.setup(
+			self,
+			direction,
+			grid,
+			active_combat,
+			get_burst_damage(),
+			BOSS_BURST_PROJECTILE_RANGE,
+			target_provider,
+			passable_checker
+		)
+		if not setup_result.get("ok", false):
+			projectile.free()
+			continue
+		if parent_node != null:
+			parent_node.add_child(projectile)
+		spawned.append(projectile)
+	_start_recovery()
+	burst_attack_fired.emit(spawned)
+	queue_redraw()
+
+
 func _execute_ground_slam(
 	target_player: Node,
 	combat_manager_override: Node
@@ -691,7 +858,7 @@ func _execute_ground_slam(
 			&"slam",
 			_grid_cell_world_position(_slam_target_cell),
 			Vector2(_slam_target_cell - cell),
-			1.2
+			1.6
 		)
 
 	var hit_player := false
@@ -913,7 +1080,7 @@ func start_room_charge(
 	direction: Vector2i = Vector2i.ZERO,
 	aim_vector: Vector2 = Vector2.ZERO
 ) -> bool:
-	if not is_alive() or grid == null:
+	if not is_alive() or grid == null or _is_telegraphing_burst:
 		return false
 	var start_pos := _read_entity_local_position(self)
 	var vec := Vector2.ZERO
@@ -1047,7 +1214,7 @@ func _step_room_charge(
 		&"charge_trail",
 		trail_world_position,
 		_charge_vector,
-		1.5
+		1.8
 	)
 	position = _charge_world_pos
 	_start_visual_move(from_visual_world, position, maxf(step_delta, 1.0 / 60.0))
@@ -1333,6 +1500,33 @@ func _draw_melee_telegraph() -> void:
 	draw_arc(target_offset, cell_size * (0.22 + 0.2 * progress), 0.0, TAU, 20, warn_color, 1.8)
 
 
+func _draw_burst_telegraph() -> void:
+	var progress := 1.0 - clampf(_burst_telegraph_timer / BOSS_BURST_TELEGRAPH_DURATION, 0.0, 1.0)
+	var distance := BOSS_BURST_PROJECTILE_RANGE * float(DungeonGrid.CELL_SIZE)
+	var origin := Vector2.ZERO
+	for direction in get_burst_danger_directions():
+		var ray := Vector2(direction).normalized()
+		draw_line(
+			origin + ray * 7.0,
+			origin + ray * distance,
+			Color(1.0, 0.3, 0.18, lerpf(0.28, 0.88, progress)),
+			lerpf(1.2, 2.6, progress),
+			true
+		)
+	var gap_start := _burst_gap_start()
+	for gap_offset in 2:
+		var gap_direction: Vector2 = Vector2(BURST_DIRECTIONS[(gap_start + gap_offset) % BURST_DIRECTIONS.size()]).normalized()
+		draw_line(
+			origin + gap_direction * 7.0,
+			origin + gap_direction * distance,
+			Color(0.45, 0.95, 0.72, lerpf(0.5, 0.95, progress)),
+			2.0,
+			true
+		)
+	var ring_radius := float(DungeonGrid.CELL_SIZE) * (0.65 + progress * 0.35)
+	draw_arc(origin, ring_radius, 0.0, TAU, 32, Color(1.0, 0.74, 0.38, 0.9), 2.0, true)
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -1340,7 +1534,7 @@ func _draw() -> void:
 		0.0,
 		DungeonGrid.CELL_SIZE * 0.34 + _get_visual_bob_offset()
 	)
-	CombatVfxScript.draw_shadow(self, shadow_center, DungeonGrid.CELL_SIZE * 0.72, 10.0)
+	CombatVfxScript.draw_shadow(self, shadow_center, DungeonGrid.CELL_SIZE * 1.9, 16.0)
 	if _is_telegraphing_slam:
 		_draw_ground_slam_telegraph()
 	if _slam_impact_flash_timer > 0.0:
@@ -1349,12 +1543,14 @@ func _draw() -> void:
 		_draw_charge_telegraph()
 	if _is_telegraphing_melee:
 		_draw_melee_telegraph()
-	var side := DungeonGrid.CELL_SIZE * 0.85
+	if _is_telegraphing_burst:
+		_draw_burst_telegraph()
+	var side := DungeonGrid.CELL_SIZE * BOSS_VISUAL_SIZE_CELLS
 	var visual_offset := Vector2.ZERO
 	if _visual_sprite != null:
 		visual_offset = _get_visual_health_bar_offset()
 	if is_phase_two():
-		var aura_radius := side * (0.66 + 0.05 * sin(_anim_time * 7.0))
+		var aura_radius := side * (0.62 + 0.04 * sin(_anim_time * 7.0))
 		draw_arc(visual_offset + Vector2(0.0, side * 0.05), aura_radius, 0.0, TAU, 36,
 			BOSS_PHASE2_AURA_COLOR, 2.2, true)
 		draw_arc(visual_offset + Vector2(0.0, side * 0.05), aura_radius * 0.82, 0.3, TAU - 0.3,
@@ -1363,7 +1559,7 @@ func _draw() -> void:
 		var charge_progress := 1.0 - clampf(_ranged_telegraph_timer / BOSS_RANGED_TELEGRAPH_DURATION, 0.0, 1.0)
 		for i in 5:
 			var angle := TAU * float(i) / 5.0 + _anim_time * 2.0
-			var orbit := Vector2.from_angle(angle) * (22.0 - charge_progress * 12.0)
+			var orbit := Vector2.from_angle(angle) * (side * 0.48 - charge_progress * side * 0.24)
 			draw_circle(visual_offset + orbit, 1.5 + charge_progress * 1.2, Color(1.0, 0.89, 0.48, 0.9))
 
 	if _sprite_sheet != null:

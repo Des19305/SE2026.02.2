@@ -693,7 +693,7 @@ func test_legacy_config_replays_from_disk_without_shop() -> void:
 	main.queue_free()
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	await _load_main()
-	check(main.replay_last_run()["ok"], "record without shop key still loads")
+	check(main.replay_last_run()["ok"], "current-version record without shop key still loads")
 	main.advance_fixed_ticks(20)
 	check_eq(main.player.cell, position_before, "legacy movement identical")
 	check_eq(main.room_reward_manager.coins, balance, "legacy coins identical")

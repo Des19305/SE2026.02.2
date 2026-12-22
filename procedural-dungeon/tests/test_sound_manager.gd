@@ -166,6 +166,8 @@ func test_boss_telegraphs_attacks_phase_and_summons_have_distinct_cues() -> void
 	boss.charge_telegraph_started.emit(Vector2i.RIGHT, charge_path)
 	boss.charge_started.emit(Vector2i.RIGHT)
 	boss.phase_changed.emit(2)
+	boss.burst_telegraph_started.emit(Vector2i.UP)
+	boss.burst_attack_fired.emit([])
 	var spawn_cells: Array[Vector2i] = []
 	boss.summon_minions_requested.emit(spawn_cells, 42)
 
@@ -177,8 +179,11 @@ func test_boss_telegraphs_attacks_phase_and_summons_have_distinct_cues() -> void
 		"boss_charge_warning",
 		"boss_charge",
 		"boss_phase2",
+		"boss_burst_warning",
+		"boss_burst",
 		"boss_summon",
 	] as Array[String], "boss cues map one-to-one to attack signal stages")
+	check(sound.music._duck_remaining >= 1.0, "burst warning ducks background music")
 	boss.free()
 
 

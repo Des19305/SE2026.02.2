@@ -6,6 +6,8 @@ const GridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 
 const TEST_CONFIG_30X30 := {
 	"width": 30,
@@ -89,13 +91,13 @@ func test_boss_visual_sprite_reuses_enemy_interpolation_and_bobbing() -> void:
 	check(boss._visual_sprite.flip_h,
 		"Boss VisualSprite should preserve left-facing")
 
-	var side: float = DungeonGrid.CELL_SIZE * 0.85
+	var side: float = DungeonGrid.CELL_SIZE * BossScript.BOSS_VISUAL_SIZE_CELLS
 	var region: Rect2 = boss._visual_sprite.region_rect
 	var expected_draw_size := region.size * (side / maxf(region.size.x, region.size.y))
 	check(
 		absf(boss._visual_sprite.scale.x - expected_draw_size.x / region.size.x) < 0.001
 			and absf(boss._visual_sprite.scale.y - expected_draw_size.y / region.size.y) < 0.001,
-		"Boss VisualSprite should preserve its existing 0.85-cell proportional size"
+		"Boss VisualSprite should scale proportionally to 2.25 cells"
 	)
 
 	var gameplay_position: Vector2 = grid.cell_center(Vector2i(6, 4))
@@ -141,6 +143,81 @@ func test_boss_visual_sprite_reuses_enemy_interpolation_and_bobbing() -> void:
 	boss.free()
 
 
+func test_boss_hitbox_tracks_enlarged_sprite_and_accepts_edge_hits() -> void:
+	var grid := _create_open_boss_test_grid(
+		12,
+		9,
+		Vector2i(1, 4),
+		Vector2i(8, 4)
+	)
+	var boss := BossScript.new()
+	check(boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP).get("ok", false),
+		"Boss hitbox fixture initializes")
+	check(boss.covers_target_cell(boss.cell + Vector2i.UP * 2),
+		"top edge of enlarged boss is targetable")
+	check(boss.covers_target_cell(boss.cell + Vector2i.RIGHT),
+		"side of enlarged boss is targetable")
+	check(not boss.covers_target_cell(boss.cell + Vector2i.RIGHT * 2),
+		"cells beyond the rendered body are not targetable")
+	check(not boss.covers_target_cell(boss.cell + Vector2i.DOWN * 2),
+		"cells below the rendered body are not targetable")
+
+	var projectile := ProjectileScript.new()
+	check(projectile.setup(null, Vector2i.RIGHT, grid).get("ok", false),
+		"edge-hit projectile initializes")
+	projectile.cell = boss.cell + Vector2i.UP * 2
+	var combat := CombatManagerScript.new()
+	var hp_before: int = boss.get_current_hp()
+	var hit_result: Dictionary = combat.resolve_attack(projectile, boss, 1)
+	check(hit_result.get("ok", false), "projectile touching the enlarged hitbox is accepted")
+	check_eq(boss.get_current_hp(), hp_before - 1, "edge hit damages boss")
+	projectile.free()
+	combat.free()
+	boss.free()
+
+
+func test_phase_two_burst_has_a_seeded_safe_gap_and_fires() -> void:
+	var grid := _create_open_boss_test_grid(
+		12,
+		9,
+		Vector2i(1, 4),
+		Vector2i(8, 4)
+	)
+	var boss := BossScript.new()
+	check(boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP).get("ok", false),
+		"Burst fixture initializes")
+	boss.set_encounter_seed(42)
+	check(not boss.start_energy_burst(), "burst is unavailable in phase one")
+	boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 1)
+	# The integrated burst obeys its initial cooldown like the other AI abilities.
+	boss._burst_cooldown = 0.0
+	check(boss.start_energy_burst(), "burst telegraph starts in phase two")
+	var safe_direction: Vector2i = BossScript.BURST_DIRECTIONS[boss._burst_gap_start()]
+	var second_safe_direction: Vector2i = BossScript.BURST_DIRECTIONS[
+		(boss._burst_gap_start() + 1) % BossScript.BURST_DIRECTIONS.size()
+	]
+	var danger_directions := boss.get_burst_danger_directions()
+	check_eq(danger_directions.size(), 6, "six projectiles leave a two-lane safe gap")
+	check(not danger_directions.has(safe_direction), "first telegraphed lane is safe")
+	check(not danger_directions.has(second_safe_direction), "second telegraphed lane is safe")
+	var replay_boss := BossScript.new()
+	replay_boss.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	replay_boss.set_encounter_seed(42)
+	replay_boss.take_damage(BossScript.BOSS_MAX_HP / 2 + 1)
+	replay_boss._burst_cooldown = 0.0
+	replay_boss.start_energy_burst()
+	check_eq(replay_boss.get_burst_danger_directions(), danger_directions,
+		"the same encounter seed replays the same burst lanes")
+	replay_boss.free()
+	var fired: Array = []
+	boss.burst_attack_fired.connect(func(projectiles: Array) -> void: fired.append_array(projectiles))
+	boss._fire_energy_burst(null, null)
+	check_eq(fired.size(), 6, "burst fires the six warned projectiles")
+	for projectile in fired:
+		projectile.free()
+	boss.free()
+
+
 func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	var records_dir := "user://test_boss_spawn/%d" % Time.get_ticks_usec()
@@ -153,6 +230,17 @@ func test_boss_spawns_at_boss_cell_and_is_not_regular_enemy() -> void:
 	check_eq(main.boss.get_attack_damage(), BossScript.BOSS_ATTACK_DAMAGE, "Boss attack damage")
 	check_eq(main.boss.get_cell(), main.dungeon_grid.boss_cell, "Boss must spawn at dungeon boss_cell")
 	check(main._get_attack_target_at_cell(main.boss.get_cell()) == main.boss, "Boss must be targetable at its cell")
+	var melee_edge := Vector2i(-1, -1)
+	for direction in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN]:
+		var candidate: Vector2i = main.boss.get_cell() + direction
+		if main.dungeon_grid.is_walkable(candidate) and main.boss.covers_target_cell(candidate):
+			melee_edge = candidate
+			break
+	if melee_edge != Vector2i(-1, -1):
+		check(main._get_attack_target_at_cell(melee_edge) == main.boss,
+			"the enlarged body can be attacked at melee distance")
+		check(not main._is_cell_blocked_for_player(melee_edge),
+			"the visual hitbox does not prevent standing at the melee edge")
 	check(not main._combat_targets_by_cell.values().has(main.boss), "Boss must not be registered in regular enemy registry")
 
 	var boss_enemy := main.boss as Boss

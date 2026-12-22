@@ -1,6 +1,5 @@
 extends RefCounted
-## Background music (Issue #69, group 1): one loop for normal rooms and one for
-## the boss room.
+## Background music loops for exploration, boss phases, and shops (Issue #147).
 ##
 ## Both loops are synthesised here from a few oscillators, so the project ships
 ## no third-party music and needs no licence notice for them. When a file named
@@ -17,7 +16,7 @@ const AUDIO_DIR := "res://assets/audio/"
 const NOISE_SEED := 4242
 
 ## Every track the game plays. MusicPlayer accepts only these names.
-const TRACKS: Array[String] = ["explore", "boss"]
+const TRACKS: Array[String] = ["explore", "boss", "boss_phase2", "shop"]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE, KICK }
 
@@ -56,6 +55,10 @@ static func synthesize(track: String) -> AudioStreamWAV:
 				seconds = _explore_notes(notes)
 			"boss":
 				seconds = _boss_notes(notes)
+			"boss_phase2":
+				seconds = _boss_phase2_notes(notes)
+			"shop":
+				seconds = _shop_notes(notes)
 		_cache[track] = _render(notes, seconds)
 	return _cache[track]
 
@@ -119,6 +122,45 @@ static func _boss_notes(notes: Array) -> float:
 					D3 + root + melody[(i + bar) % 8] - 12 + lift, Wave.SAW, 0.09, 0.4])
 		else:
 			notes.append([bar_start, beat * 3.8, D3 + root, Wave.SAW, 0.07, 0.2])
+	return 8 * 4 * beat
+
+
+## Faster, denser version of the boss ostinato for its second phase.
+static func _boss_phase2_notes(notes: Array) -> float:
+	var beat := 60.0 / 172.0
+	var sixteenth := beat / 4.0
+	var roots := [0, -4, -7, -5]
+	var melody := [12, 15, 17, 15, 19, 17, 15, 22]
+	for bar in 8:
+		var root: int = roots[bar % roots.size()]
+		var bar_start := bar * 4 * beat
+		for step in 16:
+			var octave := 12 if step % 4 == 2 else 0
+			notes.append([bar_start + step * sixteenth, sixteenth * 0.9,
+				D3 - 12 + root + octave, Wave.SQUARE, 0.16, 0.5])
+		for beat_index in 4:
+			var t := bar_start + beat_index * beat
+			notes.append([t, beat * 0.42, 0, Wave.KICK, 0.62, 1.0])
+			notes.append([t + beat * 0.5, sixteenth * 0.7, 0, Wave.NOISE, 0.16, 1.0])
+		for i in 8:
+			notes.append([bar_start + i * beat * 0.5, beat * 0.42,
+				D3 + root + melody[(i + bar) % melody.size()] - 12, Wave.SAW, 0.12, 0.35])
+	return 8 * 4 * beat
+
+
+## Quiet, warm shop loop: soft triads with a slower arpeggio.
+static func _shop_notes(notes: Array) -> float:
+	var beat := 60.0 / 72.0
+	var chords := [[0, 4, 7], [-5, -1, 2], [-2, 2, 5], [-7, -3, 0]]
+	for bar in 8:
+		var chord: Array = chords[bar % chords.size()]
+		var bar_start := bar * 4 * beat
+		for step in 4:
+			var note: int = chord[step % chord.size()]
+			notes.append([bar_start + step * beat, beat * 1.4,
+				A2 + 24 + note, Wave.TRIANGLE, 0.1, 0.7])
+		notes.append([bar_start, beat * 3.8, A2 + chord[0], Wave.SINE, 0.22, 0.35])
+		notes.append([bar_start, beat * 3.8, A2 + 12 + chord[1], Wave.SINE, 0.06, 0.3])
 	return 8 * 4 * beat
 
 

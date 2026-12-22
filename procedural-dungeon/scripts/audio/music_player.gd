@@ -12,6 +12,7 @@ signal track_changed(track: String)
 const CROSSFADE_SECONDS := 1.5
 ## Music sits under the sound effects: this share of the shared volume.
 const MUSIC_GAIN := 0.45
+const TELEGRAPH_DUCK_GAIN := 0.22
 
 ## Track now playing or fading in; "" when the music is off.
 var current_track := ""
@@ -23,6 +24,8 @@ var _players: Array[AudioStreamPlayer] = []
 var _weights: Array[float] = [0.0, 0.0]
 var _targets: Array[float] = [0.0, 0.0]
 var _active := 0
+var _duck_remaining := 0.0
+var _duck_gain := 1.0
 
 
 func _ready() -> void:
@@ -47,6 +50,7 @@ func play_track(track: String) -> bool:
 	if track != "" and not _players.is_empty():
 		_active = 1 - _active
 		var audio_player := _players[_active]
+		_weights[_active] = 0.0
 		audio_player.stream = MusicLibrary.load_stream(track)
 		audio_player.play()
 		audio_player.stream_paused = muted
@@ -66,6 +70,10 @@ func set_volume(new_volume: float, new_muted: bool) -> void:
 	_apply_volume()
 
 
+func duck_for(duration: float) -> void:
+	_duck_remaining = maxf(_duck_remaining, maxf(duration, 0.0))
+
+
 ## Loudness (0..1) of the player that holds [param track], for tests.
 func get_weight(track: String) -> float:
 	for i in _players.size():
@@ -80,19 +88,25 @@ func is_fading() -> bool:
 
 
 func _process(delta: float) -> void:
-	if not is_fading():
+	var was_ducked := _duck_gain < 0.999
+	_duck_remaining = maxf(_duck_remaining - delta, 0.0)
+	var duck_target := TELEGRAPH_DUCK_GAIN if _duck_remaining > 0.0 else 1.0
+	_duck_gain = move_toward(_duck_gain, duck_target, delta * (8.0 if duck_target < _duck_gain else 2.0))
+	var duck_changed := was_ducked or _duck_gain < 0.999
+	if not is_fading() and not duck_changed:
 		return
 	var step := delta / CROSSFADE_SECONDS
 	for i in _players.size():
-		_weights[i] = move_toward(_weights[i], _targets[i], step)
-		if _weights[i] == 0.0 and _targets[i] == 0.0:
-			_players[i].stop()
-			_players[i].stream = null
+		if is_fading():
+			_weights[i] = move_toward(_weights[i], _targets[i], step)
+			if _weights[i] == 0.0 and _targets[i] == 0.0:
+				_players[i].stop()
+				_players[i].stream = null
 	_apply_volume()
 
 
 func _apply_volume() -> void:
 	for i in _players.size():
-		var level := volume * MUSIC_GAIN * _weights[i]
+		var level := volume * MUSIC_GAIN * _weights[i] * _duck_gain
 		_players[i].volume_db = linear_to_db(level) if level > 0.0 else -80.0
 		_players[i].stream_paused = muted
