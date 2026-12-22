@@ -147,7 +147,8 @@ func setup(
 	inventory_manager: InventoryManager,
 	run_manager: Node,
 	combat_manager: Node = null,
-	reward_manager: Node = null
+	reward_manager: Node = null,
+	item_database: ItemDatabase = null
 ) -> void:
 	if _wired:
 		return
@@ -183,7 +184,10 @@ func setup(
 		skill_bar.setup(_player)
 	var help_panel := get_help_panel()
 	if help_panel != null and help_panel.has_method("setup"):
-		help_panel.setup(_player, _inventory_manager)
+		var resolved_db: ItemDatabase = item_database
+		if resolved_db == null and _inventory_manager != null and _inventory_manager.has_method("get_item_database"):
+			resolved_db = _inventory_manager.get_item_database()
+		help_panel.setup(_player, _inventory_manager, resolved_db)
 
 	_refresh_initial_state()
 

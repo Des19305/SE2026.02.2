@@ -38,6 +38,10 @@ func _init(item_database: ItemDatabase, run_manager: Node) -> void:
 	_run_manager.connect(&"run_started", _on_run_started)
 
 
+func get_item_database() -> ItemDatabase:
+	return _item_database
+
+
 func add_item(item_id: String, amount: int = 1) -> bool:
 	if amount <= 0:
 		return false

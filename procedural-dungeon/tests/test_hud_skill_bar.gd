@@ -250,3 +250,180 @@ func test_localization_switches_skill_bar_tooltips_and_help_panel() -> void:
 	check_eq(help_title.text, "Hướng dẫn Kỹ năng & Vật phẩm", "help panel title translates to Vietnamese")
 
 	L10nScript.set_locale(prev_locale, false)
+
+
+func test_skill_localization_uses_translations_catalog_and_safe_fallback() -> void:
+	var L10nScript := preload("res://scripts/localization/l10n.gd")
+	var prev_locale := L10nScript.get_locale()
+	var tree := Engine.get_main_loop() as SceneTree
+	var mock := DynamicMockPlayer.new()
+	mock.skills = [
+		ActiveSkillsScript.get_definition(ActiveSkillsScript.FAN_SHOT_ID),
+		ActiveSkillsScript.get_definition(ActiveSkillsScript.EXPLOSIVE_ARROW_ID),
+		{
+			"id": &"unknown_custom_skill",
+			"name": "Custom Fallback Name",
+			"description": "Custom fallback description.",
+			"key": "F",
+			"cooldown_seconds": 4.0,
+		},
+	]
+	var bar := SkillBarUIScene.instantiate()
+	var panel := HudHelpPanelScene.instantiate()
+	tree.root.add_child(bar)
+	tree.root.add_child(panel)
+
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	bar.setup(mock)
+	panel.setup(mock, inventory_manager, item_database)
+
+	var fan_vi: Dictionary = bar.get_skill_slot_state(0)
+	var exp_vi: Dictionary = bar.get_skill_slot_state(1)
+	var unk_vi: Dictionary = bar.get_skill_slot_state(2)
+	check_eq(fan_vi["name"], L10nScript.t("skill.fan_shot.name"), "fan_shot slot uses Vietnamese catalog name")
+	check_eq(fan_vi["description"], L10nScript.t("skill.fan_shot.description"), "fan_shot slot uses Vietnamese catalog description")
+	check_eq(exp_vi["name"], L10nScript.t("skill.explosive_arrow.name"), "explosive_arrow slot uses Vietnamese catalog name")
+	check_eq(exp_vi["description"], L10nScript.t("skill.explosive_arrow.description"), "explosive_arrow slot uses Vietnamese catalog description")
+	check_eq(unk_vi["name"], "Custom Fallback Name", "unknown skill falls back safely to def name")
+	check_eq(unk_vi["description"], "Custom fallback description.", "unknown skill falls back safely to def description")
+
+	var panel_vi: Array = panel.get_skill_entries()
+	check_eq(panel_vi[0]["name"], L10nScript.t("skill.fan_shot.name"), "help panel fan_shot uses Vietnamese catalog name")
+	check_eq(panel_vi[1]["name"], L10nScript.t("skill.explosive_arrow.name"), "help panel explosive_arrow uses Vietnamese catalog name")
+	check_eq(panel_vi[2]["name"], "Custom Fallback Name", "help panel unknown skill falls back safely")
+
+	L10nScript.set_locale(L10nScript.LOCALE_EN, false)
+	bar._on_locale_changed(L10nScript.LOCALE_EN)
+	panel._on_locale_changed(L10nScript.LOCALE_EN)
+
+	var fan_en: Dictionary = bar.get_skill_slot_state(0)
+	var exp_en: Dictionary = bar.get_skill_slot_state(1)
+	check_eq(fan_en["name"], L10nScript.t("skill.fan_shot.name"), "fan_shot slot switches to English catalog name")
+	check_eq(exp_en["name"], L10nScript.t("skill.explosive_arrow.name"), "explosive_arrow slot switches to English catalog name")
+	var panel_en: Array = panel.get_skill_entries()
+	check_eq(panel_en[0]["name"], L10nScript.t("skill.fan_shot.name"), "help panel fan_shot switches to English")
+	check_eq(panel_en[1]["name"], L10nScript.t("skill.explosive_arrow.name"), "help panel explosive_arrow switches to English")
+
+	L10nScript.set_locale(prev_locale, false)
+	panel.free()
+	bar.free()
+	mock.free()
+
+
+func test_help_panel_pauses_tree_and_preserves_existing_modal_pause() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var help_panel: Node = hud.get_help_panel()
+	tree.paused = false
+
+	help_panel.open_panel()
+	check(help_panel.is_panel_open(), "help panel opens")
+	check_eq(tree.paused, true, "opening help panel pauses SceneTree")
+	check_eq(help_panel.process_mode, Node.PROCESS_MODE_ALWAYS, "help panel remains interactive while paused")
+
+	help_panel.close_panel()
+	check_eq(help_panel.is_panel_open(), false, "help panel closes")
+	check_eq(tree.paused, false, "closing help panel unpauses SceneTree when previously unpaused")
+
+	# If another modal already paused the tree, closing help panel must keep it paused.
+	tree.paused = true
+	help_panel.open_panel()
+	check_eq(tree.paused, true, "tree stays paused while help panel opens on top of another modal")
+	help_panel.close_panel()
+	check_eq(tree.paused, true, "closing help panel preserves previous modal pause state")
+	tree.paused = false
+
+
+func test_help_panel_item_database_injection_and_fallback() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var custom_db = ItemDatabaseScript.new()
+	var custom_potion := ItemDataScript.new()
+	custom_potion.id = "custom_elixir"
+	custom_potion.name = "Custom Elixir"
+	custom_potion.description = "Restores 50 HP"
+	custom_potion.category = "Consumable"
+	custom_potion.item_type = "consumable"
+	custom_potion.tags = []
+	custom_potion.allowed_slot_types = []
+	custom_potion.slots_required = 0
+	custom_potion.stackable = true
+	custom_potion.max_stack = 3
+	custom_potion.effects = [{"type": "heal", "value": 50}]
+	check(custom_db.register_definition(custom_potion)["ok"], "register custom consumable")
+
+	var custom_inv = InventoryManagerScript.new(custom_db, run_manager)
+	check_eq(custom_inv.get_item_database(), custom_db, "InventoryManager exposes read-only item database getter")
+
+	# Setup via InventoryManager without explicit item_database parameter resolves real DB.
+	var panel_from_inv := HudHelpPanelScene.instantiate()
+	tree.root.add_child(panel_from_inv)
+	panel_from_inv.setup(player, custom_inv)
+	var entries_from_inv: Array = panel_from_inv.get_item_entries()
+	var found_custom := false
+	for e in entries_from_inv:
+		if str(e.get("id", "")) == "custom_elixir":
+			found_custom = true
+	check(found_custom, "panel uses real database item instead of fallback list")
+	panel_from_inv.free()
+
+	# Setup with null/empty database falls back safely to FALLBACK_ITEM_IDS.
+	var panel_fallback := HudHelpPanelScene.instantiate()
+	tree.root.add_child(panel_fallback)
+	panel_fallback.setup(player, null, null)
+	var fallback_entries: Array = panel_fallback.get_item_entries()
+	check_eq(fallback_entries.size(), panel_fallback.FALLBACK_ITEM_IDS.size(), "unavailable database falls back to FALLBACK_ITEM_IDS")
+	panel_fallback.free()
+
+
+func test_main_help_panel_esc_priority_input_blocking_and_toggle_click() -> void:
+	var MainScene := preload("res://main.tscn")
+	var tree := Engine.get_main_loop() as SceneTree
+	var main := MainScene.instantiate()
+	tree.root.add_child(main)
+	var start_res: Dictionary = main.start_run_with_seed(12901)
+	check(bool(start_res.get("ok", false)), "main run starts cleanly")
+
+	var help_panel: Node = main.hud.get_help_panel()
+	check(help_panel != null, "main HUD exposes help panel")
+
+	# 1. Opening Help Panel pauses gameplay and blocks skills, inventory, and pause menu.
+	help_panel.open_panel()
+	check(help_panel.is_panel_open(), "help panel opens in main")
+	check_eq(tree.paused, true, "main SceneTree paused while help panel is open")
+	check_eq(main.open_pause_menu(), false, "pause menu cannot open while help panel is open")
+	check_eq(main.inventory_ui.open_inventory(), false, "inventory cannot open while help panel is open")
+	check_eq(bool(main.hotbar_ui.can_use_checker.call()), false, "hotbar items blocked while help panel is open")
+
+	# Skill hotkeys and F interact do not trigger while help panel is open.
+	var q_event := InputEventKey.new()
+	q_event.keycode = KEY_Q
+	q_event.pressed = true
+	main._unhandled_input(q_event)
+	check(main._skills_pressed_pending.is_empty(), "skill hotkey Q does not queue skill while help panel is open")
+
+	# 2. ESC closes Help Panel first without opening PauseMenu.
+	main.handle_escape()
+	check_eq(help_panel.is_panel_open(), false, "ESC closes help panel first")
+	check_eq(main.pause_menu.is_pause_open(), false, "ESC does not simultaneously open pause menu")
+	check_eq(tree.paused, false, "closing help panel resumes SceneTree")
+
+	# 3. ESC still opens PauseMenu when Help Panel is closed.
+	main.handle_escape()
+	check_eq(main.pause_menu.is_pause_open(), true, "ESC opens pause menu when help panel is closed")
+	main.close_pause_menu()
+	check_eq(main.pause_menu.is_pause_open(), false, "pause menu closes cleanly")
+
+	# 4. Left-clicking HelpToggleButton blocks gameplay attack.
+	var toggle_btn := help_panel.get_node("HelpToggleButton") as Control
+	var btn_center := toggle_btn.get_global_rect().get_center()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = btn_center
+	main._attack_blocked_until_release = false
+	main._attack_pressed_pending = true
+	main._input(click)
+	check_eq(main._attack_blocked_until_release, true, "clicking HelpToggleButton blocks attack until release")
+	check_eq(main._attack_pressed_pending, false, "clicking HelpToggleButton clears pending attack")
+
+	tree.paused = false
+	main.free()

@@ -84,10 +84,22 @@ func _init() -> void:
 func set_skill_data(skill_def: Dictionary) -> void:
 	_skill_id = skill_def.get("id", &"") as StringName
 	var id_str := str(_skill_id)
-	var localized := HudIconsScript.item_info(id_str)
-	var has_localized_entry := HudIconsScript.ITEMS.has(id_str) or HudIconsScript.ITEMS_EN.has(id_str)
-	_skill_name = str(localized[0]) if has_localized_entry else str(skill_def.get("name", id_str))
-	_skill_description = str(localized[2]) if has_localized_entry else str(skill_def.get("description", ""))
+	var name_key := "skill.%s.name" % id_str
+	var desc_key := "skill.%s.description" % id_str
+	var locale_table: Dictionary = L10nScript.TranslationsScript.CATALOG.get(L10nScript.get_locale(), {})
+	var default_table: Dictionary = L10nScript.TranslationsScript.CATALOG.get(L10nScript.DEFAULT_LOCALE, {})
+	var has_catalog_name := not id_str.is_empty() and (locale_table.has(name_key) or default_table.has(name_key))
+	var has_catalog_desc := not id_str.is_empty() and (locale_table.has(desc_key) or default_table.has(desc_key))
+	if has_catalog_name:
+		_skill_name = L10nScript.t(name_key)
+		_skill_description = L10nScript.t(desc_key) if has_catalog_desc else str(skill_def.get("description", ""))
+	elif HudIconsScript.ITEMS.has(id_str) or HudIconsScript.ITEMS_EN.has(id_str):
+		var localized := HudIconsScript.item_info(id_str)
+		_skill_name = str(localized[0])
+		_skill_description = str(localized[2])
+	else:
+		_skill_name = str(skill_def.get("name", id_str))
+		_skill_description = str(skill_def.get("description", ""))
 	_skill_key = str(skill_def.get("key", ""))
 	_cooldown_seconds = maxf(float(skill_def.get("cooldown_seconds", 0.0)), 0.0)
 

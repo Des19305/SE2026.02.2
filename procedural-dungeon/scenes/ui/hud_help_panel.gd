@@ -21,9 +21,11 @@ var _inventory_manager: InventoryManager = null
 var _item_database: ItemDatabase = null
 var _hotbar_ui: Node = null
 var _is_open: bool = false
+var _paused_before_open: bool = false
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	L10nScript.connect_locale_changed(_on_locale_changed)
 	var toggle_btn := get_node_or_null("HelpToggleButton") as Button
 	if toggle_btn != null and not toggle_btn.pressed.is_connected(toggle_panel):
@@ -52,10 +54,8 @@ func setup(
 	_player = player_node
 	_inventory_manager = inventory_manager_instance
 	_item_database = item_database_instance
-	if _item_database == null and _inventory_manager != null:
-		var raw_db: Variant = _inventory_manager.get("item_database")
-		if raw_db is ItemDatabase:
-			_item_database = raw_db as ItemDatabase
+	if _item_database == null and _inventory_manager != null and _inventory_manager.has_method("get_item_database"):
+		_item_database = _inventory_manager.get_item_database()
 	_hotbar_ui = hotbar_ui_instance
 	refresh_content()
 
@@ -71,14 +71,34 @@ func is_panel_open() -> bool:
 
 
 func open_panel() -> void:
+	if _is_open:
+		return
+	if is_inside_tree():
+		_paused_before_open = get_tree().paused
+	else:
+		_paused_before_open = false
 	_is_open = true
 	refresh_content()
 	_apply_visibility()
+	if is_inside_tree():
+		get_tree().paused = true
 
 
 func close_panel() -> void:
+	if not _is_open:
+		return
 	_is_open = false
 	_apply_visibility()
+	if is_inside_tree():
+		get_tree().paused = _paused_before_open
+	_paused_before_open = false
+
+
+func is_pointer_over_toggle_button(screen_pos: Vector2) -> bool:
+	var toggle_btn := get_node_or_null("HelpToggleButton") as Control
+	if toggle_btn == null or not toggle_btn.is_visible_in_tree():
+		return false
+	return toggle_btn.get_global_rect().has_point(screen_pos)
 
 
 func toggle_panel() -> void:
@@ -242,10 +262,24 @@ func get_skill_entries() -> Array[Dictionary]:
 			continue
 		var skill_def := raw as Dictionary
 		var id_str := str(skill_def.get("id", &""))
-		var localized := HudIconsScript.item_info(id_str)
-		var has_localized := HudIconsScript.ITEMS.has(id_str) or HudIconsScript.ITEMS_EN.has(id_str)
-		var skill_name := str(localized[0]) if has_localized else str(skill_def.get("name", id_str))
-		var skill_desc := str(localized[2]) if has_localized else str(skill_def.get("description", ""))
+		var name_key := "skill.%s.name" % id_str
+		var desc_key := "skill.%s.description" % id_str
+		var locale_table: Dictionary = L10nScript.TranslationsScript.CATALOG.get(L10nScript.get_locale(), {})
+		var default_table: Dictionary = L10nScript.TranslationsScript.CATALOG.get(L10nScript.DEFAULT_LOCALE, {})
+		var has_catalog_name := not id_str.is_empty() and (locale_table.has(name_key) or default_table.has(name_key))
+		var has_catalog_desc := not id_str.is_empty() and (locale_table.has(desc_key) or default_table.has(desc_key))
+		var skill_name: String
+		var skill_desc: String
+		if has_catalog_name:
+			skill_name = L10nScript.t(name_key)
+			skill_desc = L10nScript.t(desc_key) if has_catalog_desc else str(skill_def.get("description", ""))
+		elif HudIconsScript.ITEMS.has(id_str) or HudIconsScript.ITEMS_EN.has(id_str):
+			var localized := HudIconsScript.item_info(id_str)
+			skill_name = str(localized[0])
+			skill_desc = str(localized[2])
+		else:
+			skill_name = str(skill_def.get("name", id_str))
+			skill_desc = str(skill_def.get("description", ""))
 		var key_str := str(skill_def.get("key", ""))
 		var cd_sec := float(skill_def.get("cooldown_seconds", 0.0))
 		var usage_parts: Array[String] = []
