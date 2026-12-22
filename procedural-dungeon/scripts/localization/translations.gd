@@ -73,11 +73,11 @@ const CATALOG := {
 		"pause.title": "Tạm dừng",
 		"pause.seed": "Seed: %s",
 		"pause.continue": "Tiếp tục",
-		"pause.replay": "Phát lại",
+		"pause.replay": "Chơi lại từ đầu",
 		"pause.settings": "Cài đặt",
 		"pause.back_to_menu": "Về menu",
-		"pause.err_no_active_run": "Không có lượt chơi để phát lại.",
-		"pause.err_replay_failed": "Phát lại thất bại.",
+		"pause.err_no_active_run": "Không có lượt chơi để chơi lại.",
+		"pause.err_replay_failed": "Không thể chơi lại.",
 		"pause.err_leave_failed": "Không thể rời lượt chơi.",
 
 		# HUD
@@ -262,11 +262,11 @@ const CATALOG := {
 		"pause.title": "Paused",
 		"pause.seed": "Seed: %s",
 		"pause.continue": "Continue",
-		"pause.replay": "Replay",
+		"pause.replay": "Restart",
 		"pause.settings": "Settings",
 		"pause.back_to_menu": "Back to Menu",
-		"pause.err_no_active_run": "No active run to replay.",
-		"pause.err_replay_failed": "Replay failed.",
+		"pause.err_no_active_run": "No active run to restart.",
+		"pause.err_replay_failed": "Could not restart.",
 		"pause.err_leave_failed": "Could not leave the run.",
 
 		# HUD

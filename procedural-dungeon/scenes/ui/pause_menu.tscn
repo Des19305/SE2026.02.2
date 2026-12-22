@@ -74,7 +74,7 @@ text = "Tiếp tục"
 [node name="ReplayButton" type="Button" parent="PanelContainer/VBoxContainer/Buttons"]
 custom_minimum_size = Vector2(220, 42)
 layout_mode = 2
-text = "Phát lại"
+text = "Chơi lại từ đầu"
 
 [node name="SettingsButton" type="Button" parent="PanelContainer/VBoxContainer/Buttons"]
 custom_minimum_size = Vector2(220, 42)
