@@ -33,6 +33,11 @@ const CATALOG := {
 		"main_menu.err_continue_invalid": "Backend Continue trả về kết quả không hợp lệ.",
 
 		# Seed Entry Screen
+		"character.title": "Chọn nhân vật",
+		"character.ranger.name": "Cung thủ",
+		"character.ranger.description": "100 máu. Bắn tên từ xa, lướt để né đòn.",
+		"character.warrior.name": "Chiến binh",
+		"character.warrior.description": "140 máu. Chém nhiều quái cùng lúc, lướt xuyên qua quái để gây sát thương.",
 		"seed_entry.title": "Chơi mới",
 		"seed_entry.subtitle": "Nhập Seed (tùy chọn)",
 		"seed_entry.hint": "Để trống để dùng Seed ngẫu nhiên. Hoặc nhập số nguyên từ 0 đến %d.",
@@ -214,6 +219,11 @@ const CATALOG := {
 		"main_menu.err_continue_invalid": "Continue backend returned an invalid result.",
 
 		# Seed Entry Screen
+		"character.title": "Choose a character",
+		"character.ranger.name": "Ranger",
+		"character.ranger.description": "100 HP. Shoots arrows from afar and dashes to dodge.",
+		"character.warrior.name": "Warrior",
+		"character.warrior.description": "140 HP. Slashes several enemies at once and dashes through them to deal damage.",
 		"seed_entry.title": "New Game",
 		"seed_entry.subtitle": "Enter Seed (Optional)",
 		"seed_entry.hint": "Leave blank for a random Seed, or enter an integer from 0 to %d.",

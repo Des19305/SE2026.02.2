@@ -19,12 +19,12 @@ static func merchant_cell(rect: Rect2i, grid: DungeonGrid) -> Vector2i:
 	return center if grid.is_walkable(center) else Vector2i(-1, -1)
 
 
-func setup(index: int, at: Vector2i, floor_seed: int, floor_number: int = 1) -> void:
+func setup(index: int, at: Vector2i, floor_seed: int, floor_number: int = 1, excluded_offers: Array = []) -> void:
 	room_index = index
 	cell = at
 	position = Vector2(cell * DungeonGrid.CELL_SIZE) + Vector2.ONE * (DungeonGrid.CELL_SIZE * 0.5)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	goods = ShopCatalog.roll(floor_seed, room_index, floor_number)
+	goods = ShopCatalog.roll(floor_seed, room_index, floor_number, excluded_offers)
 	queue_redraw()
 
 
