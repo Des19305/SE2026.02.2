@@ -117,7 +117,7 @@ func test_boon_damage_and_attack_speed_last_until_new_run() -> void:
 	check_eq(main.room_reward_manager.coins, 0, "Coins unchanged (not picked)")
 	check(chest.is_empty(), "Other offers vanish")
 	check_eq(chest.get_chosen_offer_id(), "sharp_arrows", "Chest remembers the choice")
-	check(main.hud.get_loot_status().contains("Tên sắc"), "HUD names the boon")
+	check(main.hud.get_loot_status().contains("Vũ khí sắc"), "HUD names the boon")
 	main.chest_loot_ui.close_chest()
 
 	check(main.player.add_run_boon("attack_interval", 0.75)["ok"], "Attack interval boon applies")
