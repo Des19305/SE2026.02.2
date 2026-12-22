@@ -835,6 +835,13 @@ Treasure and shop rooms get no enemies or door locks. In room-grid runs the came
 - `Main` receives `melee_swung` / `melee_dashed`, collects the living enemies on those cells before applying damage, and hits each once through `CombatManager`. Swings also damage crates.
 - The warrior's dash covers up to three cells. It crosses living enemies, stops at walls, crates and locked doors, and lands on the last free cell. It uses the existing dash input, cooldown and invulnerability.
 
+### 7.13. Room status and locked gates
+
+- `DungeonRenderer` gives the terrain an explicit background Z layer and draws a closed wooden gate in the tileset palette for each contiguous run of locked door cells, using `RoomController.doors_changed` and the grid lock overlay. Gate drop, rise, dust and rattle run in `_process`. Reduced motion shows the closed gate immediately. Pillars keep their foot-based Y-sort and occlusion fade, with a stone base that marks the solid cell.
+- A refused `Player.try_move()` step emits `locked_door_bumped` when its target or a diagonal side is locked. Main uses the HUD status line to rate-limit the localized hint, gate rattle and sound. Room clear removes the hint.
+- `RoomEnemyCounter` receives room entry, registered enemies, removals and successful wave spawns from Main. It keeps enemy IDs and idle atlas portraits for the current wave, including enemies added during combat. Its capped, mouse-transparent panel fits between the player HUD and minimap, and briefly shows the localized clear message. The boss room uses its existing boss bar.
+- Room status is presentation state reconstructed during play and replay. Its timers use rendered frames and the gameplay versions, inputs, RNG and fixed-tick logic stay the same.
+
 ## 8. Dungeon Validity and Testing Strategy
 
 A generated dungeon is valid only when it satisfies the complete requirements in Sections 5.3 and 7.2.
