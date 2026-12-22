@@ -12,6 +12,7 @@ const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const PlayerCharactersScript := preload("res://scripts/combat/player_characters.gd")
+const DungeonGridScript := preload("res://scenes/dungeon/dungeon_grid.gd")
 
 
 class DynamicMockPlayer extends Node:
@@ -41,6 +42,7 @@ class DynamicMockPlayer extends Node:
 
 var item_database
 var run_manager: Node
+var grid
 var player: Player
 var inventory_manager
 var equipment_manager
@@ -51,7 +53,9 @@ var hotbar
 func before_each() -> void:
 	item_database = ItemDatabaseScript.new()
 	run_manager = RunManagerScript.new()
+	grid = DungeonGridScript.new()
 	player = PlayerScript.new()
+	player.grid = grid
 	inventory_manager = InventoryManagerScript.new(item_database, run_manager)
 	equipment_manager = EquipmentManagerScript.new(
 		item_database,
@@ -63,11 +67,16 @@ func before_each() -> void:
 	potion.id = "healing_potion"
 	potion.name = "Healing Potion"
 	potion.description = "Restores 35 HP"
+	potion.category = "Consumable"
 	potion.item_type = "consumable"
+	potion.tags = []
+	potion.allowed_slot_types = []
+	potion.slots_required = 0
 	potion.stackable = true
 	potion.max_stack = 5
 	potion.effects = [{"type": "heal", "value": 35}]
-	item_database.register_definition(potion)
+	var reg_result: Dictionary = item_database.register_definition(potion)
+	assert(reg_result["ok"], "Test potion registration failed")
 
 	var tree := Engine.get_main_loop() as SceneTree
 	hud = HUDScene.instantiate()
@@ -89,6 +98,7 @@ func after_each() -> void:
 	inventory_manager = null
 	if is_instance_valid(player):
 		player.free()
+	grid = null
 	if is_instance_valid(run_manager):
 		run_manager.free()
 
