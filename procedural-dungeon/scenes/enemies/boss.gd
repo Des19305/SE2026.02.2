@@ -30,7 +30,8 @@ const BOSS_SLAM_INITIAL_COOLDOWN: float = 1.5
 const BOSS_SLAM_TRIGGER_RANGE: int = 3
 const BOSS_SLAM_DAMAGE: int = 22
 const BOSS_SLAM_IMPACT_FLASH_DURATION: float = 0.25
-const BOSS_CHARGE_TELEGRAPH_DURATION: float = 0.5
+const BOSS_CHARGE_TELEGRAPH_TICKS: int = 30
+const BOSS_CHARGE_TELEGRAPH_DURATION: float = float(BOSS_CHARGE_TELEGRAPH_TICKS) / 60.0
 const BOSS_CHARGE_STEP_INTERVAL: float = 2.0 / 60.0
 const BOSS_CHARGE_COOLDOWN: float = 5.5
 const BOSS_CHARGE_INITIAL_COOLDOWN: float = 2.5
@@ -71,6 +72,7 @@ var _slam_impact_flash_timer: float = 0.0
 var _slam_impact_flash_cell: Vector2i = Vector2i(-1, -1)
 var _charge_cooldown: float = 0.0
 var _charge_telegraph_timer: float = 0.0
+var _charge_telegraph_ticks_remaining: int = 0
 var _charge_direction: Vector2i = Vector2i.ZERO
 var _is_telegraphing_charge: bool = false
 var _is_charging: bool = false
@@ -111,6 +113,7 @@ func setup(
 		_slam_impact_flash_cell = Vector2i(-1, -1)
 		_charge_cooldown = BOSS_CHARGE_INITIAL_COOLDOWN
 		_charge_telegraph_timer = 0.0
+		_charge_telegraph_ticks_remaining = 0
 		_charge_direction = Vector2i.ZERO
 		_is_telegraphing_charge = false
 		_is_charging = false
@@ -527,9 +530,10 @@ func step_ai(
 		return
 
 	if _is_telegraphing_charge:
-		_charge_telegraph_timer = maxf(_charge_telegraph_timer - delta, 0.0)
+		_charge_telegraph_ticks_remaining = maxi(_charge_telegraph_ticks_remaining - ticks, 0)
+		_charge_telegraph_timer = float(_charge_telegraph_ticks_remaining) / 60.0
 		queue_redraw()
-		if _charge_telegraph_timer <= TICK_TIMER_EPSILON:
+		if _charge_telegraph_ticks_remaining <= 0:
 			_is_telegraphing_charge = false
 			_is_charging = true
 			_charge_hit_player = false
@@ -561,6 +565,15 @@ func step_ai(
 		return
 
 	var phase_two := is_phase_two()
+	if (
+		phase_two
+		and chebyshev_distance >= 3
+		and _charge_cooldown <= TICK_TIMER_EPSILON
+		and _can_trigger_room_charge_toward(player_cell)
+	):
+		if start_room_charge(_direction_toward(player_cell)):
+			return
+
 	if chebyshev_distance <= BOSS_SLAM_TRIGGER_RANGE and _slam_cooldown <= TICK_TIMER_EPSILON:
 		if start_ground_slam(player_cell):
 			return
@@ -579,8 +592,7 @@ func step_ai(
 		phase_two
 		and chebyshev_distance >= BOSS_CHARGE_MIN_RANGE
 		and _charge_cooldown <= TICK_TIMER_EPSILON
-		and (player_cell.x == cell.x or player_cell.y == cell.y)
-		and _has_line_of_sight(player_cell)
+		and _can_trigger_room_charge_toward(player_cell)
 	):
 		if start_room_charge(_direction_toward(player_cell)):
 			return
@@ -703,6 +715,29 @@ func _execute_ground_slam(
 	ground_slam_impacted.emit(_slam_target_cell, hit_player, dealt_damage)
 
 
+func _can_trigger_room_charge_toward(player_cell: Vector2i) -> bool:
+	if grid == null:
+		return false
+	var dx: int = player_cell.x - cell.x
+	var dy: int = player_cell.y - cell.y
+	if mini(absi(dx), absi(dy)) > 1:
+		return false
+	var dir := _direction_toward(player_cell)
+	if dir == Vector2i.ZERO:
+		return false
+	# Internal obstacles (pillars/crates) along the charge line must NOT block
+	# Room Charge from triggering — standing behind a pillar is a core bait.
+	# Permanent walls/borders between Boss and player still block it.
+	var steps: int = maxi(absi(dx), absi(dy))
+	for step_idx in range(1, steps + 1):
+		var check_cell: Vector2i = cell + dir * step_idx
+		if not grid.in_bounds(check_cell) or not grid.is_floor(check_cell):
+			return false
+		if _room_bounds.size != Vector2i.ZERO and not _room_bounds.has_point(check_cell):
+			return false
+	return true
+
+
 func _is_charge_cell_passable(check_cell: Vector2i) -> bool:
 	if grid == null or not grid.is_walkable(check_cell):
 		return false
@@ -731,6 +766,7 @@ func start_room_charge(direction: Vector2i = Vector2i.ZERO) -> bool:
 		_state = State.AGGRO
 		aggro_entered.emit(self)
 	_charge_direction = dir
+	_charge_telegraph_ticks_remaining = BOSS_CHARGE_TELEGRAPH_TICKS
 	_charge_telegraph_timer = BOSS_CHARGE_TELEGRAPH_DURATION
 	_is_telegraphing_charge = true
 	_is_telegraphing_slam = false
@@ -1034,6 +1070,10 @@ func _draw_charge_telegraph() -> void:
 	var line_color := Color(1.0, 0.76, 0.4, alpha)
 	var tip := Vector2(path[path.size() - 1] - cell) * cell_size
 	draw_line(start, tip, Color(line_color, 0.38), 1.2)
+	var blocker_cell: Vector2i = path[path.size() - 1] + _charge_direction
+	if _is_internal_charge_obstacle(blocker_cell):
+		var blocker_offset := Vector2(blocker_cell - cell) * cell_size
+		draw_arc(blocker_offset, cell_size * 0.46, 0.0, TAU, 24, Color(STUN_COLOR, alpha), 2.0)
 	draw_arc(Vector2.ZERO, 9.0 + progress * 8.0, 0.0, TAU, 24, line_color, 2.2)
 
 

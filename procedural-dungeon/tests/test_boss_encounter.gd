@@ -1649,3 +1649,115 @@ func test_boss_ranged_spread_scales_damage_across_floors() -> void:
 
 	player.free()
 	combat.free()
+
+
+func test_boss_room_dimensions_and_spaced_pillars() -> void:
+	const RoomGridGen := preload("res://scripts/generation/room_grid_generator.gd")
+	const RoomObs := preload("res://scripts/rooms/room_obstacles.gd")
+
+	for run_seed in range(1, 51):
+		var dungeon := RoomGridGen.generate_dungeon(run_seed, Main.DEFAULT_RUN_CONFIG)
+		check(dungeon["ok"], "Seed %d must generate cleanly" % run_seed)
+		if not dungeon["ok"]:
+			continue
+		var boss_room_idx: int = dungeon["boss_room"]
+		var rect := Rect2i(dungeon["rooms"][boss_room_idx]["position"], dungeon["rooms"][boss_room_idx]["size"])
+		check_eq(rect.size, Vector2i(15, 11), "Boss room on seed %d must be 15x11" % run_seed)
+		var types := RoomTypesScript.assign_room_types(dungeon, RoomTypesScript.room_rng(run_seed))
+		var obstacles := RoomObs.build(dungeon, types, RoomObs.obstacle_rng(run_seed))
+		var boss_pillars: Array[Vector2i] = []
+		for entry in obstacles:
+			if entry["room"] == boss_room_idx and entry["kind"] == RoomObs.Kind.PILLAR:
+				boss_pillars.append(entry["cell"])
+		check(
+			boss_pillars.size() >= 2 and boss_pillars.size() <= 4,
+			"Boss room on seed %d must spawn 2-4 pillars, got %d" % [run_seed, boss_pillars.size()]
+		)
+		var inner := rect.grow(-2)
+		for p_cell in boss_pillars:
+			check(
+				inner.has_point(p_cell),
+				"Boss pillar %s on seed %d must sit >= 2 tiles inside border %s" % [p_cell, run_seed, rect]
+			)
+
+
+func test_boss_phase_two_charge_bait_behind_pillar_and_telegraph_lock() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(17, 13, Vector2i(2, 6), Vector2i(8, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(8, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	boss_actor.set_room_bounds(Rect2i(1, 1, 15, 11))
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
+
+	var pillar := Vector2i(4, 4)
+	grid.set_cell_solid(pillar, true)
+
+	# 1) Player stands behind pillar (slightly off-axis by 1 tile): Boss still triggers Room Charge LEFT and stuns on pillar.
+	player.cell = Vector2i(2, 5)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._slam_cooldown = 0.0
+	boss_actor._ranged_cooldown = 0.0
+	boss_actor._charge_cooldown = 0.0
+	var hp_a: int = player.get_current_hp()
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_charge_telegraphing(), "Boss must trigger Room Charge when baited behind a pillar")
+	check_eq(boss_actor.get_charge_direction(), Vector2i.LEFT, "Charge must lock toward the baited direction")
+
+	var telegraph_ticks: int = BossScript.BOSS_CHARGE_TELEGRAPH_TICKS
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check_eq(boss_actor.get_cell(), Vector2i(5, 4), "Boss stops in front of pillar")
+	check(boss_actor.is_stunned(), "Charging into baited pillar must stun Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Baited pillar stun lasts 120 ticks")
+	check_eq(player.get_current_hp(), hp_a, "Player behind pillar takes 0 damage")
+
+	# Clear 120-tick stun.
+	for _i in range(120):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_stunned(), "Stun expires cleanly")
+
+	# 2) Player stands in front of pillar at chebyshev distance 3, triggers Charge, then steps behind/beside during telegraph.
+	boss_actor.cell = Vector2i(8, 4)
+	boss_actor.position = grid.cell_center(boss_actor.cell)
+	boss_actor._slam_cooldown = 0.0
+	boss_actor._charge_cooldown = 0.0
+	player.cell = Vector2i(5, 4)
+	player.position = grid.cell_center(player.cell)
+	var hp_b: int = player.get_current_hp()
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_charge_telegraphing(), "Phase 2 Room Charge triggers cleanly at distance 3 in front of pillar")
+	check_eq(boss_actor.get_charge_direction(), Vector2i.LEFT, "Charge direction locks LEFT at telegraph start")
+
+	# Step 10 ticks into telegraph, then player dodges perpendicular to (5, 3) (off the charge line).
+	for _i in range(10):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	player.cell = Vector2i(5, 3)
+	player.position = grid.cell_center(player.cell)
+	for _i in range(telegraph_ticks - 10):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(boss_actor.get_charge_direction(), Vector2i.LEFT, "Charge direction stays locked during telegraph")
+	safety = 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check_eq(boss_actor.get_cell(), Vector2i(5, 4), "Locked charge continues straight into pillar")
+	check(boss_actor.is_stunned(), "Locked charge hitting pillar triggers 120-tick stun")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Stun is 120 ticks")
+	check_eq(player.get_current_hp(), hp_b, "Sidestepping player avoids charge damage")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
