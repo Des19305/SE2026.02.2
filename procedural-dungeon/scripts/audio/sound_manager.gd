@@ -6,9 +6,9 @@ extends Node
 ## know about audio. Sounds are output only: nothing here changes gameplay
 ## state, so a replay plays the same sounds and reaches the same result.
 ##
-## Background music: a calm loop in normal rooms, a faster one while the boss
-## room is being fought, crossfaded by MusicPlayer and silenced when the run
-## ends. Volume and mute apply to music and sounds alike.
+## Background music: exploration and shop loops, plus distinct tracks for both
+## boss phases. MusicPlayer crossfades tracks and ducks under attack warnings;
+## volume and mute apply to music and sounds alike.
 ##
 ## Keys (handled by Main): N mute / unmute, - and = volume down / up.
 
@@ -66,6 +66,7 @@ var _player_moved_callback: Callable = Callable()
 var _player_dash_callback: Callable = Callable()
 var _watched_actors: Dictionary = {}
 var _watched_bosses: Dictionary = {}
+var _boss_phase_two := false
 ## Background music; created in _ready.
 var music: Node = null
 
@@ -266,6 +267,7 @@ func watch_player(player: Node) -> void:
 func reset_run_state() -> void:
 	_footstep_index = 0
 	_locked_rooms.clear()
+	_boss_phase_two = false
 	_play_music("explore")
 	_player_last_hp = -1
 	if _player_node != null and _player_node.has_method("get_current_hp"):
@@ -310,6 +312,7 @@ func watch_boss(boss: Node) -> void:
 	if boss == null or not is_instance_valid(boss):
 		return
 	watch_enemy(boss)
+	_boss_phase_two = boss.has_method("is_phase_two") and bool(boss.is_phase_two())
 	var boss_id := boss.get_instance_id()
 	var previous: WeakRef = _watched_bosses.get(boss_id)
 	if previous != null and previous.get_ref() == boss:
@@ -331,6 +334,10 @@ func watch_boss(boss: Node) -> void:
 		boss.charge_started.connect(_on_boss_charge_started)
 	if boss.has_signal("summon_minions_requested"):
 		boss.summon_minions_requested.connect(_on_boss_summon_requested)
+	if boss.has_signal("burst_telegraph_started"):
+		boss.burst_telegraph_started.connect(_on_boss_burst_telegraph)
+	if boss.has_signal("burst_attack_fired"):
+		boss.burst_attack_fired.connect(_on_boss_burst_fired)
 
 
 func _on_actor_tree_exiting(actor_id: int) -> void:
@@ -359,12 +366,16 @@ func _on_enemy_died(_source: Node, enemy: Node) -> void:
 		play("enemy_death")
 
 
-func _on_boss_phase_changed(_phase: int) -> void:
+func _on_boss_phase_changed(phase: int) -> void:
 	play("boss_phase2")
+	_boss_phase_two = phase >= 2
+	if music != null and music.current_track in ["boss", "boss_phase2"]:
+		_play_music("boss_phase2" if _boss_phase_two else "boss")
 
 
 func _on_boss_ranged_telegraph(_target_cell: Vector2i) -> void:
 	play("boss_energy")
+	_duck_music_for_telegraph(0.35)
 
 
 func _on_boss_ranged_fired(_projectiles: Array) -> void:
@@ -373,6 +384,7 @@ func _on_boss_ranged_fired(_projectiles: Array) -> void:
 
 func _on_boss_slam_telegraph(_center_cell: Vector2i) -> void:
 	play("boss_slam_warning")
+	_duck_music_for_telegraph(0.7)
 
 
 func _on_boss_slam_impacted(_center_cell: Vector2i, _hit_player: bool, _damage: int) -> void:
@@ -381,6 +393,7 @@ func _on_boss_slam_impacted(_center_cell: Vector2i, _hit_player: bool, _damage: 
 
 func _on_boss_charge_telegraph(_direction: Vector2i, _path: Array[Vector2i]) -> void:
 	play("boss_charge_warning")
+	_duck_music_for_telegraph(0.5)
 
 
 func _on_boss_charge_started(_direction: Vector2i) -> void:
@@ -389,6 +402,20 @@ func _on_boss_charge_started(_direction: Vector2i) -> void:
 
 func _on_boss_summon_requested(_spawn_cells: Array[Vector2i], _seed_value: int) -> void:
 	play("boss_summon")
+
+
+func _on_boss_burst_telegraph(_gap_direction: Vector2i) -> void:
+	play("boss_burst_warning")
+	_duck_music_for_telegraph(1.0)
+
+
+func _on_boss_burst_fired(_projectiles: Array) -> void:
+	play("boss_burst")
+
+
+func _duck_music_for_telegraph(duration: float) -> void:
+	if music != null:
+		music.duck_for(duration)
 
 
 ## Doors closing when a fight starts and opening when the room is cleared.
@@ -484,13 +511,23 @@ func _is_boss_room(room_index: int, room_controller: Object) -> bool:
 	return room_index >= 0 and room_index < types.size() and types[room_index] == RoomTypes.Type.BOSS
 
 
+func _is_shop_room(room_index: int, room_controller: Object) -> bool:
+	var types: Array = room_controller.room_types
+	return room_index >= 0 and room_index < types.size() and types[room_index] == RoomTypes.Type.SHOP
+
+
 ## Boss music while the boss room is not cleared yet; normal music elsewhere.
 func _on_room_entered(room_index: int, controller_id: int) -> void:
 	if _room_controller == null or controller_id != _room_controller.get_instance_id():
 		return
 	var fighting_boss: bool = _is_boss_room(room_index, _room_controller) \
 		and _room_controller.get_state(room_index) != _room_controller.State.CLEARED
-	_play_music("boss" if fighting_boss else "explore")
+	if fighting_boss:
+		_play_music("boss_phase2" if _boss_phase_two else "boss")
+	elif _is_shop_room(room_index, _room_controller):
+		_play_music("shop")
+	else:
+		_play_music("explore")
 
 
 func _on_room_cleared(room_index: int, controller_id: int) -> void:

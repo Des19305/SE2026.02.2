@@ -68,6 +68,8 @@ func _check_range(attacker: Node, target: Node) -> Dictionary:
 
 	var attacker_cell: Vector2i = attacker_cell_info["cell"]
 	var target_cell: Vector2i = target_cell_info["cell"]
+	if target.has_method("covers_target_cell") and bool(target.covers_target_cell(attacker_cell)):
+		return {"ok": true, "error": ""}
 	if attacker.has_method("is_attack_target_in_range"):
 		var in_range: Variant = attacker.is_attack_target_in_range(target)
 		if in_range is bool and not bool(in_range):

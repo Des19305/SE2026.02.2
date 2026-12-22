@@ -255,7 +255,7 @@ func test_smooth_transition_into_run_when_movement_held_after_landing() -> void:
 
 
 func test_gameplay_version_and_deterministic_dash_behavior_unchanged() -> void:
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 11, "GAMEPLAY_VERSION remains 11")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 12, "GAMEPLAY_VERSION bumped for boss attack and hitbox")
 	var grid := _open_grid(12, 12)
 
 	var archer: Player = PlayerScript.new()
