@@ -170,10 +170,13 @@ func test_fan_shot_q_fires_three_and_stacks_with_triple_shot() -> void:
 	main.player.projectile_fired.connect(func(proj: Node, _dir: Vector2i) -> void:
 		fired.append(proj)
 	)
+	var sounds: Array[int] = []
+	main.player.attack_succeeded.connect(func(step: int) -> void: sounds.append(step))
 	main.player.set_explicit_aim_vector(Vector2.RIGHT)
 	_press_key(KEY_Q)
 	main.advance_fixed_tick()
 	check_eq(fired.size(), 3, "Q fires 3 projectiles without triple_shot")
+	check_eq(sounds, [-1] as Array[int], "one skill use asks for one shot sound")
 
 	var angles: Array[float] = []
 	for proj in fired:

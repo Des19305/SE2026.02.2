@@ -74,6 +74,8 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 | `N` | Tắt hoặc bật âm thanh. |
 | `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
 
+Bấm nhả nhanh phím di chuyển vẫn được nhận ở tick kế tiếp. Có thể bấm sớm phím lướt và phím chém của Chiến binh tối đa 8 tick mô phỏng (khoảng 133 ms). Bộ đệm sống qua khựng hình, ưu tiên lướt khi hai thao tác cùng sẵn sàng và được xóa khi tạm dừng, mở giao diện, mất tiêu điểm, chuyển phòng/tầng, chết hoặc bắt đầu lượt mới. Bước đi thường nội suy theo nhịp tick thực tế, camera bám theo hình nhân vật.
+
 ### Seed và cấu hình mặc định
 
 Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CONFIG`. Lượt chơi mới từ menu bổ sung `Main.NEW_RUN_OPTIONS` vào cấu hình này. API `start_run_with_seed()` nhận seed cụ thể hoặc tạo seed ngẫu nhiên và có tham số `enable_upgrade_cores` để bật hệ thống lõi.

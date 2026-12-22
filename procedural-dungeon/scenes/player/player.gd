@@ -13,6 +13,8 @@ signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
+## combo_step = -1 khi bắn, từ 0 đến 2 khi chém.
+signal attack_succeeded(combo_step: int)
 signal projectile_fired(projectile: Node, direction: Vector2i)
 signal dash_started(direction: Vector2i)
 ## A melee character swung at [param cells]. Main resolves the hits.
@@ -169,6 +171,7 @@ var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
 var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
+var _stepping_tick: bool = false
 var _visual_sprite: Sprite2D = null
 var _weapon_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -177,6 +180,7 @@ var _visual_move_to: Vector2 = Vector2.ZERO
 var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
+var _visual_fixed_walk: bool = false
 var _visual_move_ease_out: bool = false
 var _visual_bob_time: float = 0.0
 var _redraw_request_count: int = 0
@@ -297,6 +301,7 @@ func _throw_pending_flasks(aim: Vector2) -> void:
 		shot.set_fixed_tick_managed(true)
 		get_parent().add_child(shot)
 		projectile_fired.emit(shot, snap_vector_to_8dir(aim))
+		attack_succeeded.emit(-1)
 	_pending_flasks.clear()
 
 
@@ -645,6 +650,14 @@ func can_attack() -> bool:
 	return is_alive() and _attack_cooldown <= 0.0
 
 
+func can_attack_next_tick(delta: float) -> bool:
+	return is_alive() and grid != null and _attack_cooldown <= delta
+
+
+func can_dash_next_tick() -> bool:
+	return is_alive() and grid != null and _dash_active_ticks_remaining == 0 and _dash_cooldown_ticks_remaining <= 1
+
+
 func set_facing_direction(direction: Vector2i) -> bool:
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
@@ -737,6 +750,7 @@ func begin_dash_visual_move(duration: float) -> void:
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = maxf(duration, 0.001)
 	_visual_move_active = not _visual_move_from.is_equal_approx(_visual_move_to)
+	_visual_fixed_walk = false
 	_visual_move_ease_out = _visual_move_active
 	_visual_bob_time = 0.0
 	_move_anim_timer = 0.0
@@ -1158,6 +1172,11 @@ func has_mouse_crosshair() -> bool:
 
 
 func get_crosshair_world_position() -> Vector2:
+	if _replay_aim_locked:
+		var direction := _explicit_aim_vector if _explicit_aim_vector_active else _last_tick_aim_vector
+		return position + direction.normalized() * (float(DungeonGrid.CELL_SIZE) * 2.5)
+	if not _mouse_aim_override_active and _live_mouse_aim_enabled and is_inside_tree():
+		return get_global_mouse_position()
 	return get_mouse_aim_world_position()
 
 
@@ -1556,7 +1575,7 @@ func update_aim() -> Vector2i:
 				return _aim_direction
 	else:
 		_locked_target = null
-		if _has_active_mouse_aim():
+		if not _stepping_tick and not _replay_aim_locked and _has_active_mouse_aim():
 			var delta := get_mouse_aim_world_position() - position
 			if not delta.is_zero_approx():
 				_aim_vector = resolve_aim_assist_vector(delta.normalized())
@@ -1846,6 +1865,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	position = grid.cell_center(cell)
 	_visual_world_position = position
 	_visual_move_active = false
+	_visual_fixed_walk = false
 	_visual_move_ease_out = false
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = 0.0
@@ -1956,6 +1976,7 @@ func try_attack(
 		_attack_cooldown = get_attack_interval()
 		_trigger_attack_flash(facing_direction)
 		attack_triggered.emit(facing_direction)
+		attack_succeeded.emit(0 if is_melee() else -1)
 	return result
 
 
@@ -1991,6 +2012,7 @@ func swing_melee() -> Dictionary:
 	_resolving_melee = true
 	melee_swung.emit(direction, cells, damage, _combo_step)
 	_resolving_melee = false
+	attack_succeeded.emit(_combo_step)
 	return {"ok": true, "error": "", "damage": damage, "cells": cells, "combo_step": _combo_step}
 
 
@@ -2076,6 +2098,7 @@ func fire_projectile(
 	attack_triggered.emit(fire_dir)
 	for proj in spawned:
 		projectile_fired.emit(proj, fire_dir)
+	attack_succeeded.emit(-1)
 	return {"ok": true, "error": "", "projectile": primary_projectile, "projectiles": spawned}
 
 
@@ -2252,6 +2275,7 @@ func use_active_skill(
 	active_skills_changed.emit()
 	for proj in spawned:
 		projectile_fired.emit(proj, fire_dir)
+	attack_succeeded.emit(-1)
 	return {
 		"ok": true,
 		"error": "",
@@ -2294,25 +2318,9 @@ func _process(delta: float) -> void:
 		if _move_anim_timer > 0.0:
 			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 
-	# Gameplay timers and movement run from Main.fixed ticks. This callback is visual-only.
-	_sync_visual_position_after_external_reset()
-	_update_visual_move(delta)
-	if _dash_visuals != null and is_instance_valid(_dash_visuals):
-		_dash_visuals.advance(delta)
-	_update_invulnerability_blink()
-	var previous_region := _sprite_region
-	_anim_time += delta
-	_update_active_sprite_frame()
-	if _sprite_sheet != null and _sprite_region != previous_region:
-		_request_redraw()
-	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
-	_update_visual_sprite()
-	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
-		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
-		queue_redraw()
-	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
-		queue_redraw()
+	advance_visual_frame(delta, delta)
 	if _fixed_tick_managed:
+		_update_crosshair_visual()
 		return
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
@@ -2347,6 +2355,31 @@ func _next_move_interval() -> float:
 	return float(ticks) / 60.0
 
 
+func advance_visual_frame(delta: float, movement_delta: float) -> void:
+	advance_visual_movement(movement_delta)
+	_update_invulnerability_blink()
+	var previous_region := _sprite_region
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_sheet != null and _sprite_region != previous_region:
+		_request_redraw()
+	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
+	_update_visual_sprite()
+	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
+		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
+		queue_redraw()
+	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
+		queue_redraw()
+
+
+func advance_visual_movement(delta: float) -> void:
+	_sync_visual_position_after_external_reset()
+	_update_visual_move(delta)
+	# Dash poses and effects follow the same frame slices as dash movement.
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.advance(delta)
+
+
 func set_fixed_tick_managed(enabled: bool) -> void:
 	_fixed_tick_managed = enabled
 
@@ -2357,6 +2390,7 @@ func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: fl
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = maxf(duration, 0.001)
 	_visual_move_active = true
+	_visual_fixed_walk = false
 	_visual_move_ease_out = false
 	_visual_world_position = _visual_move_from
 	_update_visual_sprite()
@@ -2372,7 +2406,8 @@ func _update_visual_move(delta: float) -> void:
 			_visual_world_position = _visual_move_to
 			_visual_move_active = false
 			_visual_move_ease_out = false
-			_visual_bob_time = 0.0
+			if not _visual_fixed_walk:
+				_visual_bob_time = 0.0
 	if _is_dash_visual_active():
 		if _visual_bob_time != 0.0:
 			_visual_bob_time = 0.0
@@ -2399,6 +2434,7 @@ func _sync_visual_position_after_external_reset() -> void:
 		if position != _visual_move_to:
 			_visual_world_position = position
 			_visual_move_active = false
+			_visual_fixed_walk = false
 			_visual_move_ease_out = false
 			_visual_move_elapsed = 0.0
 			_visual_move_duration = 0.0
@@ -2487,9 +2523,11 @@ func step_tick(
 	skills_input: Array = []
 ) -> Dictionary:
 	if delta <= 0.0:
+		_stepping_tick = false
 		return {"ok": false, "error": "invalid_tick_delta"}
 
 	_fixed_tick_managed = true
+	_stepping_tick = true
 	if aim_input != null:
 		set_explicit_aim_vector(aim_input)
 	_cooldown = maxf(_cooldown - delta, 0.0)
@@ -2518,13 +2556,9 @@ func step_tick(
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 	if _combo_ticks_remaining > 0:
 		_combo_ticks_remaining -= 1
-	var previous_region := _sprite_region
-	_anim_time += delta
-	_update_active_sprite_frame()
-	if _sprite_sheet != null and _sprite_region != previous_region:
-		_request_redraw()
 	if not is_alive():
 		_update_crosshair_visual()
+		_stepping_tick = false
 		return {"ok": false, "error": "player is defeated"}
 
 	var normalized_aim := Vector2i(
@@ -2565,8 +2599,17 @@ func step_tick(
 		did_move = bool(move_result.get("ok", false))
 		if did_move:
 			_cooldown = _next_move_interval()
-			if get_core_level("swiftness") > 0:
-				_visual_move_duration = _cooldown
+			# Khớp phép trừ hồi bước của tick, kể cả sai số ở bội số của delta.
+			var remaining := _cooldown
+			var duration := 0.0
+			# Có lõi Nhanh nhẹn, step_tick bỏ phần dư quá nhỏ của hồi bước.
+			var rest := 0.000001 if get_core_level("swiftness") > 0 else 0.0
+			while remaining > rest:
+				remaining -= delta
+				duration += delta
+			_visual_move_duration = duration
+			_visual_fixed_walk = true
+			_move_anim_timer = duration + delta
 
 	var resolved_vec := get_aim_vector()
 	if not _explicit_aim_vector_active:
@@ -2627,6 +2670,7 @@ func step_tick(
 		_update_visual_sprite()
 
 	step_speed_boost_tick()
+	_stepping_tick = false
 	return {
 		"ok": true,
 		"error": "",
@@ -2689,7 +2733,7 @@ func _ensure_crosshair_node() -> void:
 
 
 func _update_crosshair_visual() -> void:
-	if _crosshair_node == null or not is_instance_valid(_crosshair_node):
+	if _stepping_tick or _crosshair_node == null or not is_instance_valid(_crosshair_node):
 		return
 	var should_show := has_mouse_crosshair()
 	var local_pos := get_crosshair_world_position() - position if should_show else Vector2.ZERO
