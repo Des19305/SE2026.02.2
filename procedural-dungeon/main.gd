@@ -28,7 +28,6 @@ const RoomGridGeneratorScript := preload(
 const SeedUtilsScript := preload("res://scripts/generation/seed_utils.gd")
 const RoomTypesScript := preload("res://scripts/rooms/room_types.gd")
 const RoomControllerScript := preload("res://scripts/rooms/room_controller.gd")
-const RoomDecorScript := preload("res://scripts/rooms/room_decor.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const TreasureLootScript := preload("res://scripts/inventory/treasure_loot.gd")
 const TreasureChoiceScript := preload("res://scripts/loot/treasure_choice.gd")
@@ -119,7 +118,6 @@ var _counted_enemy_death_ids: Dictionary = {}
 ## Room & Map state of the current run (rebuilt on every run start).
 var room_controller = null
 var room_types: Array = []
-var room_decor: Array = []
 var treasure_chests: Array[TreasureChest] = []
 ## RoomObstacles.build() entries; crates get "broken": true when destroyed.
 var room_obstacles: Array = []
@@ -1054,7 +1052,7 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 
 
 ## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
-## seeded system of the floor (rooms, decor, obstacles, chests, rewards,
+## seeded system of the floor (rooms, obstacles, chests, rewards,
 ## enemies) uses the floor seed, so each floor is reproducible on its own.
 func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) -> void:
 	_descend_pending = false
@@ -1081,7 +1079,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_reset_hit_effects(run_seed)
 	_attack_blocked_until_release = false
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
-	dungeon_renderer.setup(new_grid, room_controller, room_decor, room_obstacles)
+	dungeon_renderer.setup(new_grid, room_controller, room_obstacles)
 	_place_floor_tutorial()
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
 	_spawn_shop(run_seed, new_grid)
@@ -1237,7 +1235,6 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if player != null:
 		player.set_cell_blocked_checker(_is_cell_blocked_for_player)
 		player.set_projectile_boundary_checker(_is_projectile_boundary_passable)
-	room_decor = RoomDecorScript.build(dungeon, room_types, RoomDecorScript.decor_rng(run_seed))
 	_setup_obstacles(run_seed, dungeon, grid)
 	_setup_spike_traps(run_seed, dungeon)
 	room_controller.room_entered.connect(_on_room_entered)
@@ -1262,18 +1259,11 @@ func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> 
 	for entry in room_obstacles:
 		grid.set_cell_solid(entry["cell"], true)
 		_obstacle_at[entry["cell"]] = entry
-	# Decor never sits under an obstacle.
-	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not _obstacle_at.has(item["cell"]))
 
 
 func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 	var traps: Array = SpikeTrapsScript.build(dungeon, room_types, room_obstacles,
 		SpikeTrapsScript.trap_rng(run_seed))
-	var trap_cells := {}
-	for entry in traps:
-		trap_cells[entry["cell"]] = true
-	# Decor never sits on a trap.
-	room_decor = room_decor.filter(func(item: Dictionary) -> bool: return not trap_cells.has(item["cell"]))
 	if spike_traps != null:
 		spike_traps.setup(traps)
 		spike_traps.visual_room_controller = room_controller if is_room_grid_run() else null

@@ -35,7 +35,7 @@ func _make_renderer_with_obstacles(grid: DungeonGrid, entries: Array) -> Dungeon
 	var renderer := RendererScript.new()
 	var tree := Engine.get_main_loop() as SceneTree
 	tree.root.add_child(renderer)
-	renderer.setup(grid, null, [], entries)
+	renderer.setup(grid, null, entries)
 	return renderer
 
 

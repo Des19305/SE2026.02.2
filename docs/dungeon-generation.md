@@ -284,9 +284,6 @@ open central lanes, shape metadata and the 13 × 9 boss rectangle.
   the near end of each corridor. `rooms_of_passage(cell)` names the two rooms of
   a door or corridor cell (camera doorway view); the minimap draws the corridors
   next to visited rooms.
-- `room_decor.gd` — visual-only skull and bomb decorations, and shop display flasks. Own RNG stream
-  `seed + 3_571_000`. Variable shapes use floor cells, including the new wall
-  edges, and avoid the centre props and door approaches.
 - `room_obstacles.gd` — variable shapes use compact pillar patterns (up to two
   pillars in a combat room, four in the boss room), at most two crates per room,
   and only floor cells outside the three-tile lanes with an eight-cell floor
@@ -299,7 +296,7 @@ open central lanes, shape metadata and the 13 × 9 boss rectangle.
   immediate door approaches and cells within two tiles of the player
   (Chebyshev distance). Movement and charges continue using `DungeonGrid.is_walkable()`.
   The shop has no crates, pillars or traps. The merchant uses a walkable cell
-  near the centre, marked solid at runtime, with surrounding decorative wares.
+  near the centre, marked solid at runtime.
   Start, ladder, treasure chest and stairs use reserved floor cells. Loot
   placement uses walkable cells and a same-room fallback for shaped-room drops.
 
@@ -376,7 +373,7 @@ that meets all three economy targets.
 
 ### Tests
 
-`tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, corridor walls and doors, and occurrence of all six shapes. On the first floor of all 1,000 seeds it also checks obstacles, traps, decorations, reserved props, safe spawn space and full connectivity after solids are applied. The pinned legacy hashes use the original room-grid config without the shape key. `test_fixed_tick_replay.gd` records actual movement into combat, defeats an enemy and verifies the fight after loading the record from disk. Existing fixed-coordinate fixtures explicitly select legacy geometry.
+`tests/test_room_grid_generator.gd` checks determinism, config validation and properties for 1,000 run seeds across all three default floors. It checks full walkable-tile connectivity, room overlap, room counts, exactly one start room and one boss room, corridor walls and doors, and occurrence of all six shapes. On the first floor of all 1,000 seeds it also checks obstacles, traps, reserved props, safe spawn space and full connectivity after solids are applied. The pinned legacy hashes use the original room-grid config without the shape key. `test_fixed_tick_replay.gd` records actual movement into combat, defeats an enemy and verifies the fight after loading the record from disk. Existing fixed-coordinate fixtures explicitly select legacy geometry.
 
 `tests/test_shop.gd` checks 1,000 seeds for shop selection, all six room shapes,
 stock determinism and connected walkable cells after placing the merchant.

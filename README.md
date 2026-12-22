@@ -106,7 +106,7 @@ Pop-Location
 GitHub Actions chạy hai bước trên cho mỗi push, pull request và khi kích hoạt workflow thủ công.
 
 - [`test_dungeon_generator.gd`](procedural-dungeon/tests/test_dungeon_generator.gd) kiểm tra BSP với 200 seed cho cấu hình chuẩn, 100 seed cho cấu hình debug nhỏ và có test riêng về tính tất định.
-- Property test chạy 1.000 seed trên cả ba tầng mặc định. Kiểm tra tính liên thông, hình phòng, hành lang, bố cục phòng, vật cản, bẫy, trang trí, vị trí dành cho rương và khoảng cách sinh quái. Test replay có ghi và phát lại một trận chiến. [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd)
+- Property test chạy 1.000 seed trên cả ba tầng mặc định. Kiểm tra tính liên thông, hình phòng, hành lang, bố cục phòng, vật cản, bẫy, vị trí dành cho rương và khoảng cách sinh quái. Test replay có ghi và phát lại một trận chiến. [`test_room_grid_generator.gd`](procedural-dungeon/tests/test_room_grid_generator.gd)
 - [`test_room_status.gd`](procedural-dungeon/tests/test_room_status.gd) kiểm tra cửa khóa theo từng lối đi (kể cả BSP), thông báo khi đẩy vào cửa, bộ đếm và chân dung quái qua hai đợt, bố cục HUD ở màn hình nhỏ và khi phát lại.
 - [`test_shop.gd`](procedural-dungeon/tests/test_shop.gd) kiểm tra cửa hàng trên 1.000 seed, cân bằng đồ rơi trên 200 seed × 3 tầng với hai đợt quái thực tế, tỉ lệ rơi, hút xu, điều kiện mua, giữ hàng, phím tắt, font tiếng Việt, sang tầng, va chạm và phạm vi bình nổ, 480 tick tăng tốc, tự gán và click hotbar, replay chiến đấu, nhặt đồ, mua đồ và dùng cả ba loại bình từ bản ghi trên đĩa. Số liệu thu và giá trong [tài liệu sinh dungeon](docs/dungeon-generation.md#shop-economy-issue-132).
 

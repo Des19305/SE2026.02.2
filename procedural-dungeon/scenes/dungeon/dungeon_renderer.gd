@@ -31,7 +31,6 @@ var grid: DungeonGrid = null
 ## Optional RoomController: room types, doors and lock state.
 var rooms = null
 var tileset: Texture2D = null
-var decor: Array = []
 var managed_chest_cells: Dictionary = {}
 ## RoomObstacles.build() entries (shared with Main, which marks broken crates).
 var obstacles: Array = []
@@ -310,10 +309,8 @@ func _clear_fog_rect(shade: Image, rect: Rect2i, revealing: bool) -> void:
 			shade.set_pixel(x, y, color)
 
 
-## [param room_decor] comes from RoomDecor.build(): visual-only decorations.
 ## [param room_obstacles] comes from RoomObstacles.build(): solid pillars/crates.
-func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = [],
-		room_obstacles: Array = []) -> void:
+func setup(new_grid: DungeonGrid, room_controller = null, room_obstacles: Array = []) -> void:
 	if rooms != null and rooms.room_entered.is_connected(_on_fog_room_entered):
 		rooms.room_entered.disconnect(_on_fog_room_entered)
 		rooms.player_cell_changed.disconnect(_on_fog_player_cell_changed)
@@ -326,7 +323,6 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 	_gates.clear()
 	grid = new_grid
 	rooms = room_controller
-	decor = room_decor
 	managed_chest_cells.clear()
 	obstacles = room_obstacles
 	view_rect = Rect2i()
@@ -365,7 +361,6 @@ func has_tileset() -> bool:
 func _draw() -> void:
 	if grid == null:
 		return
-	_draw_decor()
 	_draw_room_props()
 	if _fog != null:
 		_fog.queue_redraw()
@@ -458,21 +453,6 @@ func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:
 	if h == 1:
 		return Atlas.WALL_HOLE_2
 	return Atlas.WALL_MID
-
-
-## Decorations need the sprite sheet; without it the flat-colour map stays clean.
-func _draw_decor() -> void:
-	if tileset == null:
-		return
-	for item in decor:
-		if rooms != null:
-			var room_index: int = item.get("room", -1)
-			if room_index != -1 and not rooms.has_visited_room(room_index) \
-					and (view_rect.has_area() or rooms.room_types[room_index] == RoomTypes.Type.SHOP):
-				continue
-		var sprite: Variant = item.get("sprite")
-		if sprite is Rect2:
-			_draw_fitted_region(item["cell"], sprite as Rect2)
 
 
 const OBSTACLE_SHADOW := Color(0.0, 0.0, 0.0, 0.35)
@@ -709,11 +689,6 @@ func _draw_room_props() -> void:
 				var chest_cell: Vector2i = get_treasure_chest_cell_for_room(i)
 				if chest_cell.x >= 0 and chest_cell.y >= 0 and not managed_chest_cells.has(chest_cell):
 					_draw_prop(chest_cell, Atlas.CHEST_CLOSED, Color("#ebcb8b"))
-			RoomTypes.Type.BOSS:
-				var cell_rect := _cell_rect(center)
-				if tileset != null:
-					draw_arc(cell_rect.get_center(), TILE * 0.48, 0.0, TAU, 24, Color(0.85, 0.25, 0.30, 0.75), 2.0)
-				_draw_prop(center, Atlas.SKULL, Color("#bf616a"))
 
 
 func get_treasure_chest_cell_for_room(room_index: int) -> Vector2i:

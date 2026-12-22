@@ -4,13 +4,12 @@ extends RefCounted
 ## Pure functions, no nodes. Each room gets its own RNG stream built from the
 ## run seed and the room index, so the same seed always drops the same rewards
 ## in the same room, whatever order the rooms are cleared in, and loot rolls
-## never shift spawns, room types or decor (they use other salts).
+## never shift spawns or room types (they use other salts).
 
 const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
-## Distinct from Main.SPAWN_RNG_SALT, RoomTypes.ROOM_RNG_SALT and
-## RoomDecor.DECOR_RNG_SALT.
+## Distinct from Main.SPAWN_RNG_SALT and RoomTypes.ROOM_RNG_SALT.
 const LOOT_RNG_SALT := 6_700_417
 ## Large prime between room streams so neighbouring rooms do not share seeds.
 const ROOM_STRIDE := 1_000_003
