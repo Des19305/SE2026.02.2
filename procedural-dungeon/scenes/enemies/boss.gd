@@ -42,10 +42,10 @@ const BOSS_CHARGE_MIN_RANGE: int = 2
 const BOSS_CHARGE_MAX_CELLS: int = 32
 const BOSS_CHARGE_DAMAGE: int = 20
 const BOSS_PHASE2_COOLDOWN_SCALE: float = 0.80
-const BOSS_PHASE1_RECOVERY_TICKS: int = 60
-const BOSS_PHASE2_RECOVERY_TICKS: int = 30
+const BOSS_PHASE1_RECOVERY_TICKS: int = 45
+const BOSS_PHASE2_RECOVERY_TICKS: int = 21
 const BOSS_MELEE_TELEGRAPH_TICKS: int = 18
-const BOSS_CHARGE_STUN_TICKS: int = 120
+const BOSS_CHARGE_STUN_TICKS: int = 90
 const BOSS_PHASE2_MINION_COUNT: int = 2
 const BOSS_MINION_RNG_SALT: int = 0x517CC1B7
 const TICK_TIMER_EPSILON: float = 0.0001
@@ -1152,6 +1152,8 @@ func _finish_room_charge(
 	_charge_cooldown = get_effective_charge_cooldown()
 	_move_cooldown = get_effective_move_interval()
 	if obstacle_cell != Vector2i(-1, -1) and is_alive():
+		if grid != null and grid.is_cell_solid(obstacle_cell):
+			grid.set_cell_solid(obstacle_cell, false)
 		_stun_ticks_remaining = BOSS_CHARGE_STUN_TICKS
 		_recovery_ticks_remaining = 0
 		charge_stunned.emit(cell, obstacle_cell, BOSS_CHARGE_STUN_TICKS)

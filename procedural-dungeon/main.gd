@@ -3518,6 +3518,22 @@ func _on_boss_charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, _stun
 	if screen_shake != null:
 		var direction := Vector2(obstacle_cell - stop_cell)
 		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+	_collapse_boss_charge_obstacle(obstacle_cell)
+
+
+func _collapse_boss_charge_obstacle(obstacle_cell: Vector2i) -> void:
+	var entry: Variant = _obstacle_at.get(obstacle_cell)
+	if entry != null:
+		if int(entry.get("kind", -1)) == RoomObstaclesScript.Kind.CRATE:
+			damage_obstacle(obstacle_cell, maxi(int(entry.get("hits", RoomObstaclesScript.CRATE_HITS)), 1))
+			return
+		entry["collapsed"] = true
+		_obstacle_at.erase(obstacle_cell)
+	if dungeon_grid != null and dungeon_grid.is_cell_solid(obstacle_cell):
+		dungeon_grid.set_cell_solid(obstacle_cell, false)
+	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
+		dungeon_renderer.queue_redraw()
 
 
 func _ensure_interact_input_action() -> void:

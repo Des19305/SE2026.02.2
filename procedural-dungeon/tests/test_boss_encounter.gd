@@ -1452,7 +1452,7 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> vo
 	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	check(not boss_actor.is_charge_telegraphing() and not boss_actor.is_charging(), "Phase 1 Boss must not room charge")
 
-	# Phase 1 Ground Slam enters 60-tick recovery after impact.
+	# Phase 1 Ground Slam enters 45-tick recovery after impact.
 	boss_actor.cell = Vector2i(5, 4)
 	boss_actor.position = grid.cell_center(boss_actor.cell)
 	boss_actor._slam_cooldown = 0.0
@@ -1461,21 +1461,21 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> vo
 	for _i in range(BossScript.BOSS_SLAM_TELEGRAPH_TICKS):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	check(boss_actor.is_recovering(), "Phase 1 Slam must enter recovery")
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 60, "Phase 1 Slam recovery must be 60 ticks (1.0s)")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 45, "Phase 1 Slam recovery must be 45 ticks (0.75s)")
 
 	var cell_before_rec := boss_actor.get_cell()
 	player.cell = Vector2i(1, 4)
 	player.position = grid.cell_center(player.cell)
 	boss_actor._ranged_cooldown = 0.0
-	for _i in range(59):
+	for _i in range(44):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(boss_actor.is_recovering(), "Boss must stay in recovery through tick 59")
+	check(boss_actor.is_recovering(), "Boss must stay in recovery through tick 44")
 	check_eq(boss_actor.get_cell(), cell_before_rec, "Boss must not move during recovery")
 	check(not boss_actor.is_ranged_telegraphing(), "Boss must not start ranged attack during recovery")
 	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(not boss_actor.is_recovering(), "Phase 1 recovery must finish on tick 60")
+	check(not boss_actor.is_recovering(), "Phase 1 recovery must finish on tick 45")
 
-	# Phase 1 Ranged Spread also enters 60-tick recovery.
+	# Phase 1 Ranged Spread also enters 45-tick recovery.
 	player.cell = Vector2i(1, 4)
 	player.position = grid.cell_center(player.cell)
 	boss_actor._slam_cooldown = 10.0
@@ -1485,7 +1485,7 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> vo
 	var ranged_ticks: int = ceili(BossScript.BOSS_RANGED_TELEGRAPH_DURATION * 60.0)
 	for _i in range(ranged_ticks):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 60, "Phase 1 Ranged Spread must enter 60-tick recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 45, "Phase 1 Ranged Spread must enter 45-tick recovery")
 
 	boss_actor.free()
 	player.free()
@@ -1525,13 +1525,13 @@ func test_boss_phase_two_melee_telegraph_and_30_tick_recovery() -> void:
 	check(not boss_actor.is_melee_telegraphing(), "Melee telegraph completes on tick 18")
 	check_eq(player.get_current_hp(), hp_before - BossScript.BOSS_ATTACK_DAMAGE, "Melee deals damage on tick 18")
 	check(boss_actor.is_recovering(), "Phase 2 Melee enters recovery")
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Phase 2 recovery must be 30 ticks (0.5s)")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Phase 2 recovery must be 21 ticks (0.35s)")
 
-	for _i in range(30):
+	for _i in range(21):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(not boss_actor.is_recovering(), "Phase 2 recovery completes in 30 ticks")
+	check(not boss_actor.is_recovering(), "Phase 2 recovery completes in 21 ticks")
 
-	# Stepping away during the 18-tick telegraph avoids the melee hit, while Boss still recovers 30 ticks.
+	# Stepping away during the 18-tick telegraph avoids the melee hit, while Boss still recovers 21 ticks.
 	for _i in range(60):
 		player.step_tick(Main.FIXED_TICK_SECONDS)
 	boss_actor._attack_cooldown = 0.0
@@ -1544,7 +1544,7 @@ func test_boss_phase_two_melee_telegraph_and_30_tick_recovery() -> void:
 	for _i in range(18):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	check_eq(player.get_current_hp(), hp_dodge_before, "Dodging out of melee range avoids Phase 2 Melee damage")
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Whiffed Phase 2 Melee still enters 30-tick recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Whiffed Phase 2 Melee still enters 21-tick recovery")
 
 	boss_actor.free()
 	player.free()
@@ -1588,17 +1588,17 @@ func test_boss_charge_stuns_on_internal_obstacle_not_room_border() -> void:
 		safety += 1
 	check_eq(boss_actor.get_cell(), Vector2i(6, 4), "Boss stops before internal obstacle")
 	check(boss_actor.is_stunned(), "Hitting internal obstacle must stun Boss")
-	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Obstacle stun must last 120 ticks (2.0s)")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 90, "Obstacle stun must last 90 ticks (1.5s)")
 	check(not boss_actor.is_recovering(), "Stunned Boss does not double-stack recovery")
-	check_eq(stunned_events, [[Vector2i(6, 4), pillar, 120]], "charge_stunned must emit once with obstacle details")
+	check_eq(stunned_events, [[Vector2i(6, 4), pillar, 90]], "charge_stunned must emit once with obstacle details")
 
-	for _i in range(119):
+	for _i in range(89):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(boss_actor.is_stunned(), "Boss stays stunned through tick 119")
+	check(boss_actor.is_stunned(), "Boss stays stunned through tick 89")
 	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(not boss_actor.is_stunned(), "Stun ends after 120 ticks")
+	check(not boss_actor.is_stunned(), "Stun ends after 90 ticks")
 
-	# Charge left into the outer room border (x = 1, outside room_bounds): NO stun, enters 30-tick recovery.
+	# Charge left into the outer room border (x = 1, outside room_bounds): NO stun, enters 21-tick recovery.
 	check(boss_actor.start_room_charge(Vector2i.LEFT), "Charge toward room border starts")
 	for _i in range(telegraph_ticks):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
@@ -1610,7 +1610,7 @@ func test_boss_charge_stuns_on_internal_obstacle_not_room_border() -> void:
 	check(not boss_actor.is_stunned(), "Hitting room border must NOT stun Boss")
 	check_eq(boss_actor.get_stun_ticks_remaining(), 0, "Stun ticks must remain 0 on border collision")
 	check(boss_actor.is_recovering(), "Border charge finish must enter normal Phase 2 recovery")
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Border charge recovery must be 30 ticks")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Border charge recovery must be 21 ticks")
 	check_eq(stunned_events.size(), 1, "charge_stunned must not emit on room border")
 
 	boss_actor.free()
@@ -1721,13 +1721,14 @@ func test_boss_phase_two_charge_bait_behind_pillar_and_telegraph_lock() -> void:
 		safety += 1
 	check_eq(boss_actor.get_cell(), Vector2i(5, 4), "Boss stops in front of pillar")
 	check(boss_actor.is_stunned(), "Charging into baited pillar must stun Boss")
-	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Baited pillar stun lasts 120 ticks")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 90, "Baited pillar stun lasts 90 ticks")
 	check_eq(player.get_current_hp(), hp_a, "Player behind pillar takes 0 damage")
 
-	# Clear 120-tick stun.
-	for _i in range(120):
+	# Clear 90-tick stun and re-place an intact pillar for the second bait check.
+	for _i in range(90):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	check(not boss_actor.is_stunned(), "Stun expires cleanly")
+	grid.set_cell_solid(pillar, true)
 
 	# 2) Player stands in front of pillar at chebyshev distance 3, triggers Charge, then steps behind/beside during telegraph.
 	boss_actor.cell = Vector2i(8, 4)
@@ -1754,8 +1755,8 @@ func test_boss_phase_two_charge_bait_behind_pillar_and_telegraph_lock() -> void:
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 		safety += 1
 	check_eq(boss_actor.get_cell(), Vector2i(5, 4), "Locked charge continues straight into pillar")
-	check(boss_actor.is_stunned(), "Locked charge hitting pillar triggers 120-tick stun")
-	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Stun is 120 ticks")
+	check(boss_actor.is_stunned(), "Locked charge hitting pillar triggers 90-tick stun")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 90, "Stun is 90 ticks")
 	check_eq(player.get_current_hp(), hp_b, "Sidestepping player avoids charge damage")
 
 	boss_actor.free()
@@ -1828,14 +1829,14 @@ func test_boss_phase_two_free_angle_diagonal_charge_hits_pillar() -> void:
 	check(grid.is_walkable(boss_actor.get_cell()), "Snapped Boss cell must be walkable")
 	check_eq(boss_actor.position, grid.cell_center(boss_actor.get_cell()), "Snapped Boss world position must match cell center")
 	check(boss_actor.is_stunned(), "Diagonal charge into internal pillar must stun Boss")
-	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Internal pillar stun must last 120 ticks")
-	check_eq(stunned_events, [[room_origin + Vector2i(1, 5), pillar, 120]], "charge_stunned must report pillar impact")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 90, "Internal pillar stun must last 90 ticks")
+	check_eq(stunned_events, [[room_origin + Vector2i(1, 5), pillar, 90]], "charge_stunned must report pillar impact")
 	check_eq(player.get_current_hp(), hp_before, "Player who stepped aside takes 0 damage")
 
 	# Clear stun and verify diagonal charge across player deals swept damage once and recovers without stun on border.
-	for _i in range(120):
+	for _i in range(90):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
-	check(not boss_actor.is_stunned(), "Stun clears after 120 ticks")
+	check(not boss_actor.is_stunned(), "Stun clears after 90 ticks")
 	boss_actor.cell = room_origin + Vector2i(1, 1)
 	boss_actor.position = grid.cell_center(boss_actor.cell)
 	player.cell = room_origin + Vector2i(5, 3)
@@ -1855,9 +1856,124 @@ func test_boss_phase_two_free_angle_diagonal_charge_hits_pillar() -> void:
 	check(not boss_actor.is_charging(), "Border diagonal charge must finish")
 	check(room_bounds.has_point(boss_actor.get_cell()) and grid.is_walkable(boss_actor.get_cell()), "Boss must snap inside open room cell at border")
 	check(not boss_actor.is_stunned(), "Diagonal charge hitting room border must NOT stun")
-	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Border hit enters 30-tick recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Border hit enters 21-tick recovery")
 	check_eq(player.get_current_hp(), hp_sweep_before - BossScript.BOSS_CHARGE_DAMAGE, "Swept charge deals damage once to player in path")
 
 	boss_actor.free()
 	player.free()
 	combat.free()
+
+
+func test_boss_charge_collapses_pillar_into_walkable_rubble_and_passes_through_later() -> void:
+	const RoomObs := preload("res://scripts/rooms/room_obstacles.gd")
+
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_boss_collapse_pillar/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main_with_config(123, Main.DEFAULT_RUN_CONFIG, records_dir)
+
+	var boss_actor: Boss = main.boss as Boss
+	var boss_room_idx: int = main.room_controller.room_at(boss_actor.get_cell())
+	var pillar_entry: Dictionary = {}
+	for entry in main.room_obstacles:
+		if entry["room"] == boss_room_idx and entry["kind"] == RoomObs.Kind.PILLAR:
+			pillar_entry = entry
+			break
+	check(not pillar_entry.is_empty(), "Boss room must contain an internal pillar")
+	var pillar_cell: Vector2i = pillar_entry["cell"]
+	var boss_room_rect: Rect2i = main.room_controller.get_room_rect(boss_room_idx)
+
+	# Clear any other solid/occupant along the test lane so the second charge continues cleanly past collapsed rubble.
+	var lane_y: int = pillar_cell.y
+	var start_x: int = pillar_cell.x - 2
+	if not boss_room_rect.has_point(Vector2i(start_x, lane_y)):
+		start_x = pillar_cell.x + 2
+	var charge_dir := Vector2i(signi(pillar_cell.x - start_x), 0)
+	for entry in main.room_obstacles:
+		if entry["room"] == boss_room_idx and entry["cell"].y == lane_y and entry["cell"] != pillar_cell:
+			var other_cell: Vector2i = entry["cell"]
+			main._obstacle_at.erase(other_cell)
+			main.dungeon_grid.set_cell_solid(other_cell, false)
+			entry["broken"] = true
+
+	boss_actor.cell = Vector2i(start_x, lane_y)
+	boss_actor.position = main.dungeon_grid.cell_center(boss_actor.cell)
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, main.player)
+	for minion in main.get_boss_minions():
+		if is_instance_valid(minion):
+			minion.take_damage(99999, main.player)
+
+	# Move player out of the Boss room lane, then charge directly into the intact pillar.
+	main.player.cell = main.dungeon_grid.start_cell
+	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
+	boss_actor.set_room_bounds(boss_room_rect)
+	check(not main.dungeon_grid.is_walkable(pillar_cell), "Pillar starts solid before charge impact")
+	check(boss_actor._is_internal_charge_obstacle(pillar_cell), "Intact pillar counts as internal charge obstacle")
+
+	check(boss_actor.start_room_charge(charge_dir), "Charge toward intact Boss pillar must start")
+	for _i in range(BossScript.BOSS_CHARGE_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+
+	check_eq(boss_actor.get_cell(), pillar_cell - charge_dir, "Boss snaps to open cell before pillar")
+	check(boss_actor.is_stunned(), "Hitting intact Boss pillar stuns Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 90, "Collapsed pillar stun lasts 90 ticks (1.5s)")
+	check(main.dungeon_grid.is_walkable(pillar_cell), "Collapsed pillar tile becomes walkable floor")
+	check(not boss_actor._is_internal_charge_obstacle(pillar_cell), "Collapsed pillar no longer triggers internal charge obstacle")
+	check(not main._obstacle_at.has(pillar_cell), "Collapsed pillar is removed from live _obstacle_at blockers")
+	check(bool(pillar_entry.get("collapsed", false)), "Collapsed pillar entry keeps collapsed flag")
+	var obs_node := main.dungeon_renderer.get_obstacle_node_at(pillar_cell)
+	check(obs_node != null and obs_node.visible, "Collapsed pillar rubble node stays visible on the floor")
+	check_eq(obs_node.z_index, -1, "Collapsed pillar rubble draws on ground layer below entities")
+
+	# Player can walk onto the collapsed pillar and fire projectiles straight across it without obstruction.
+	main.player.cell = pillar_cell - charge_dir
+	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
+	main.player.set_facing_direction(charge_dir)
+	var move_res: Dictionary = main.player.try_move(charge_dir)
+	check(move_res.get("ok", false) and main.player.cell == pillar_cell, "Player can step onto collapsed pillar rubble")
+	main.player.cell = pillar_cell - charge_dir
+	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
+	var shot: Projectile = main.player.fire_projectile()["projectile"]
+	var obstacle_hits: Array = []
+	shot.hit_obstacle.connect(func(c: Vector2i) -> void: obstacle_hits.append(c))
+	shot.advance(0.15)
+	check(not obstacle_hits.has(pillar_cell), "Projectile passes through collapsed pillar without hitting obstacle")
+	if is_instance_valid(shot):
+		shot.free()
+
+	# Clear stun, reset charge position, and charge through the collapsed pillar cell again.
+	for _i in range(90):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_stunned(), "Stun finishes cleanly after 90 ticks")
+	main.player.cell = main.dungeon_grid.start_cell
+	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
+	boss_actor.cell = Vector2i(start_x, lane_y)
+	boss_actor.position = main.dungeon_grid.cell_center(boss_actor.cell)
+	var crossed_cells: Array[Vector2i] = []
+	boss_actor.moved.connect(func(_from: Vector2i, to: Vector2i) -> void:
+		crossed_cells.append(to)
+	)
+	check(boss_actor.start_room_charge(charge_dir), "Second charge along same lane must start")
+	for _i in range(BossScript.BOSS_CHARGE_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	safety = 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check(crossed_cells.has(pillar_cell), "Second charge must sweep straight through the collapsed pillar cell")
+	check(not boss_actor.is_stunned(), "Passing through collapsed pillar and hitting border must NOT stun")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 21, "Border stop after collapsed pillar enters 21-tick recovery")
+
+	# Starting a fresh run resets collapsed pillars cleanly back to solid intact obstacles.
+	check(main.start_run_with_seed(123)["ok"], "Restart run with same seed")
+	check(not main.dungeon_grid.is_walkable(pillar_cell), "Fresh run restores solid intact pillar")
+	var reset_node := main.dungeon_renderer.get_obstacle_node_at(pillar_cell)
+	check(reset_node != null and reset_node.z_index == 0 and not bool(reset_node.entry.get("collapsed", false)),
+		"Fresh run rebuilds intact standing pillar node")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
