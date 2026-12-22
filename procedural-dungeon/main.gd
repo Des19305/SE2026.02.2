@@ -328,7 +328,6 @@ func _ready() -> void:
 	player.projectile_fired.connect(_on_player_projectile_fired)
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
-	player.dash_started.connect(_on_player_dash_started)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -405,6 +404,8 @@ func _ready() -> void:
 	settings_ui.reduced_motion_changed.connect(camera_director.set_reduced_motion)
 	dungeon_renderer.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
 	settings_ui.reduced_motion_changed.connect(dungeon_renderer.set_reduced_motion)
+	player.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	settings_ui.reduced_motion_changed.connect(player.set_reduced_motion)
 	settings_ui.panel_toggled.connect(_on_settings_panel_toggled)
 	if not is_headless:
 		player.set_live_mouse_aim_enabled(true)
@@ -492,9 +493,9 @@ func _input(event: InputEvent) -> void:
 		minimap.visible = not minimap.visible
 
 
-## Opens the Inventory with I while the game runs. InventoryUI only processes
+## Opens the Inventory with R while the game runs. InventoryUI only processes
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
-## closing I itself and this handler handles the opening one.
+## closing R itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
 	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return
@@ -502,7 +503,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mouse_event := event as InputEventMouseButton
 		if mouse_event.button_index == MOUSE_BUTTON_RIGHT \
 				and mouse_event.pressed \
-				and not mouse_event.echo \
+				and not mouse_event.is_echo() \
 				and not _replay_mode:
 			_dash_pressed_pending = true
 			get_viewport().set_input_as_handled()
@@ -535,7 +536,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		handle_escape()
 		return
-	if key_event.keycode == KEY_I:
+	if key_event.keycode == KEY_R:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
@@ -750,7 +751,6 @@ func advance_fixed_tick() -> void:
 			and settings_ui.is_pointer_over_ui()
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 			and not Input.is_physical_key_pressed(KEY_SPACE)
-			and not Input.is_physical_key_pressed(KEY_J)
 		):
 			held_attack = false
 		attack_pressed = _attack_pressed_pending or held_attack
@@ -1358,10 +1358,6 @@ func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage
 	_resolve_melee_hits(cells, damage)
 
 
-func _on_player_dash_started(direction: Vector2i) -> void:
-	CombatVfxScript.spawn(dungeon_renderer, &"dash_trail", player.global_position, Vector2(direction), 1.0)
-
-
 ## Hits every living enemy standing on [param cells] once. The victims are
 ## collected first: a hit can kill, spawn a wave or open doors.
 func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
@@ -1438,6 +1434,8 @@ func _is_target_in_explosion_radius(
 		var hurtbox_radius := float(target.call("get_hurtbox_radius_px"))
 		if hurtbox_radius > 0.0:
 			var blast_world := dungeon_grid.cell_center(center)
+			if dungeon_renderer != null:
+				blast_world = dungeon_renderer.to_global(blast_world)
 			var target_world := (target as Node2D).global_position
 			var world_radius := radius * float(DungeonGrid.CELL_SIZE) + hurtbox_radius
 			if blast_world.distance_to(target_world) <= world_radius and _blast_path_clear(projectile, target.get_cell()):

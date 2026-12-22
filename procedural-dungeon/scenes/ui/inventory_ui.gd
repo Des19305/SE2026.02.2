@@ -209,7 +209,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		close_inventory()
 		return
-	if key_event.keycode != KEY_I:
+	if key_event.keycode != KEY_R:
 		return
 
 	if not _inventory_open and _can_open_checker.is_valid() and not bool(_can_open_checker.call()):

@@ -17,6 +17,7 @@ extends RefCounted
 ## }
 
 const HudIconsScript := preload("res://scripts/ui/hud_icons.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 const TICK_HZ: int = 60
 
@@ -45,8 +46,6 @@ const EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS: float = 4.0
 const _DEFINITIONS := {
 	FAN_SHOT_ID: {
 		"id": FAN_SHOT_ID,
-		"name": "3-Way Fan Shot",
-		"description": "Fires 3 projectiles in a cone toward your aim direction. Stacks to a 5-way fan with Triple Shot.",
 		"key": "Q",
 		"cooldown_ticks": FAN_SHOT_COOLDOWN_TICKS,
 		"icon_name": "fan_shot",
@@ -55,8 +54,6 @@ const _DEFINITIONS := {
 	},
 	EXPLOSIVE_ARROW_ID: {
 		"id": EXPLOSIVE_ARROW_ID,
-		"name": "Explosive Arrow",
-		"description": "Fires a high-impact shot that detonates on hitting an enemy, boss, or wall for 1.5-tile AoE damage.",
 		"key": "E",
 		"cooldown_ticks": EXPLOSIVE_ARROW_COOLDOWN_TICKS,
 		"icon_name": "explosive_arrow",
@@ -107,8 +104,8 @@ static func get_definition(skill_id: Variant) -> Dictionary:
 	var cd_ticks: int = int(raw["cooldown_ticks"])
 	return {
 		"id": id,
-		"name": str(raw["name"]),
-		"description": str(raw["description"]),
+		"name": L10nScript.t("skill.%s.name" % id),
+		"description": L10nScript.t("skill.%s.description" % id),
 		"key": str(raw["key"]),
 		"cooldown_ticks": cd_ticks,
 		"cooldown_seconds": float(cd_ticks) / float(TICK_HZ),

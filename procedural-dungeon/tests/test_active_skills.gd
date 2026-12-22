@@ -406,3 +406,61 @@ func test_deterministic_60hz_replay_parity() -> void:
 	main._queue_pending_skill(&"fan_shot")
 	main._exit_replay_mode_safely()
 	check(main._skills_pressed_pending.is_empty(), "_exit_replay_mode_safely clears pending skills")
+
+
+class HurtboxRadiusMock extends Node2D:
+	var cell: Vector2i = Vector2i.ZERO
+	var _hurtbox_radius_px: float = 0.0
+	var _hp: int = 200
+
+	func setup_radius(target_cell: Vector2i, radius_px: float, world_pos: Vector2) -> void:
+		cell = target_cell
+		_hurtbox_radius_px = radius_px
+		position = world_pos
+
+	func get_cell() -> Vector2i:
+		return cell
+
+	func get_hurtbox_radius_px() -> float:
+		return _hurtbox_radius_px
+
+	func is_alive() -> bool:
+		return _hp > 0
+
+	func get_current_hp() -> int:
+		return _hp
+
+	func take_damage(amount: int, _source: Node = null) -> Dictionary:
+		if amount <= 0 or _hp <= 0:
+			return {"ok": false, "hp": _hp, "error": "invalid"}
+		_hp = maxi(_hp - amount, 0)
+		return {"ok": true, "hp": _hp, "error": ""}
+
+
+func test_unified_skill_localization_and_offset_explosion_coordinates() -> void:
+	var prev_locale := L10n.get_locale()
+	for loc in [L10n.LOCALE_VI, L10n.LOCALE_EN]:
+		L10n.set_locale(loc, false)
+		for skill_id in [ActiveSkillsScript.FAN_SHOT_ID, ActiveSkillsScript.EXPLOSIVE_ARROW_ID]:
+			var def := ActiveSkillsScript.get_definition(skill_id)
+			var info := HudIcons.item_info(String(skill_id))
+			check_eq(str(def["name"]), str(info[0]), "ActiveSkills and HudIcons share localized name (%s/%s)" % [loc, skill_id])
+			check_eq(str(def["description"]), str(info[2]), "ActiveSkills and HudIcons share localized description (%s/%s)" % [loc, skill_id])
+	L10n.set_locale(prev_locale, false)
+
+	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER)
+	# Offset dungeon_renderer far from world origin to prove coordinate-space consistency.
+	main.dungeon_renderer.position = Vector2(320.0, 240.0)
+	var target_cell := origin + Vector2i(3, 0)
+	var target_mock := HurtboxRadiusMock.new()
+	main.dungeon_renderer.add_child(target_mock)
+	target_mock.setup_radius(target_cell, float(DungeonGrid.CELL_SIZE) * 1.1, main.dungeon_grid.cell_center(target_cell))
+
+	var proj := Projectile.new()
+	var setup_res := proj.setup(main.player, Vector2.RIGHT, main.dungeon_grid, main.combat_manager, 25, 8.0)
+	check(bool(setup_res.get("ok", false)), "mock projectile setup succeeds")
+	proj.cell = origin + Vector2i(1, 0)
+	check(Vector2(target_cell - proj.cell).length() > 1.5, "cell center distance exceeds 1.5 so hurtbox radius path is exercised")
+	check(main._is_target_in_explosion_radius(proj, target_mock, proj.cell, 1.5),
+		"hurtbox radius check converts blast center into global space when dungeon_renderer is offset")
+	proj.free()

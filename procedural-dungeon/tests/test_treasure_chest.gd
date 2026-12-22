@@ -306,7 +306,7 @@ func test_inventory_full_and_partial_stack_transfer_atomic() -> void:
 	await _cleanup_main(main)
 
 
-func test_key_e_and_key_f_do_not_conflict() -> void:
+func test_key_r_and_key_f_do_not_conflict() -> void:
 	var records_dir := "user://test_treasure_chest/%d" % Time.get_ticks_usec()
 	var main := await _spawn_main(42, records_dir)
 
@@ -322,9 +322,9 @@ func test_key_e_and_key_f_do_not_conflict() -> void:
 	await _process_frame()
 	check(not main.inventory_ui.is_inventory_open(), "KEY_F should not open Inventory")
 
-	_push_key(main, KEY_I)
+	_push_key(main, KEY_R)
 	await _process_frame()
-	check(main.inventory_ui.is_inventory_open(), "KEY_I should open Inventory")
+	check(main.inventory_ui.is_inventory_open(), "KEY_R should open Inventory")
 
 	main.inventory_ui.close_inventory()
 	await _process_frame()
@@ -530,10 +530,10 @@ func test_chest_loot_ui_and_inventory_ui_mutual_exclusion_and_pause_safety() -> 
 	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should open on F")
 	check(main.get_tree().paused, "ChestLootUI should pause the tree")
 
-	# Pressing I or calling open_inventory() while ChestLootUI is open must not open InventoryUI.
-	_push_key(main, KEY_I)
+	# Pressing R or calling open_inventory() while ChestLootUI is open must not open InventoryUI.
+	_push_key(main, KEY_R)
 	await _process_frame()
-	check(not main.inventory_ui.is_inventory_open(), "KEY_I must not open InventoryUI while ChestLootUI is open")
+	check(not main.inventory_ui.is_inventory_open(), "KEY_R must not open InventoryUI while ChestLootUI is open")
 	check(not main.inventory_ui.visible, "InventoryUI must stay hidden while ChestLootUI is open")
 	check(not main.inventory_ui.open_inventory(), "open_inventory() must return false while ChestLootUI is open")
 	check(main.chest_loot_ui.is_chest_open(), "ChestLootUI should remain open")
@@ -544,10 +544,10 @@ func test_chest_loot_ui_and_inventory_ui_mutual_exclusion_and_pause_safety() -> 
 	check(not main.chest_loot_ui.is_chest_open(), "ChestLootUI should close")
 	check(not main.get_tree().paused, "Closing ChestLootUI should restore paused=false")
 
-	# Now open InventoryUI via I and verify F / try_interact_with_chest() cannot open ChestLootUI.
-	_push_key(main, KEY_I)
+	# Now open InventoryUI via R and verify F / try_interact_with_chest() cannot open ChestLootUI.
+	_push_key(main, KEY_R)
 	await _process_frame()
-	check(main.inventory_ui.is_inventory_open(), "InventoryUI should open on I after ChestLootUI closes")
+	check(main.inventory_ui.is_inventory_open(), "InventoryUI should open on R after ChestLootUI closes")
 	check(main.get_tree().paused, "InventoryUI should pause the tree")
 
 	_push_key(main, KEY_F)
