@@ -10,6 +10,7 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
+const LockedGate := preload("res://scripts/rendering/locked_gate.gd")
 
 const TILESET_PATH := Atlas.SHEET_PATH
 const TILE := 32
@@ -18,8 +19,6 @@ const FLOOR_COLOR := Color("#3b4252")
 const WALL_COLOR := Color("#11141a")
 const VOID_COLOR := Color("#202831")
 const START_COLOR := Color("#a3be8c")
-const DOOR_OPEN_COLOR := Color("#8f6a3a")
-const DOOR_LOCKED_COLOR := Color("#bf616a")
 const WALL_TOP_MODULATE := Color(0.56, 0.54, 0.62, 1.0)
 const TYPE_TINTS := {
 	RoomTypes.Type.START: Color(0.64, 0.75, 0.55, 0.14),
@@ -44,6 +43,7 @@ var view_is_overview := false
 var _terrain: Node2D = null
 var _obstacles_layer: Node2D = null
 var _obstacle_nodes_by_cell: Dictionary = {}
+var _gates: Dictionary = {}
 var _fog: Node2D = null
 const FogShader := preload("res://scripts/rendering/dungeon_fog.gdshader")
 const FOG_TRANSITION_SECONDS := 0.3
@@ -128,7 +128,18 @@ class ObstacleNode:
 		var region := RoomObstacles.sprite_region(kind)
 		if is_pillar:
 			var size := Vector2(tile, tile * region.size.y / region.size.x)
-			draw_texture_rect_region(tileset, Rect2(Vector2(-size.x * 0.5, -size.y), size), region)
+			draw_rect(Rect2(-18, -10, 36, 12), Color(0, 0, 0, 0.14))
+			draw_rect(Rect2(-16, -8, 32, 10), Color(0, 0, 0, 0.24))
+			draw_rect(Rect2(-16, -32, 32, 30), Color("#222222"))
+			draw_rect(Rect2(-14, -30, 28, 26), Color("#5f5350"))
+			draw_rect(Rect2(-14, -30, 28, 18), Color("#a39a92"))
+			draw_rect(Rect2(-14, -30, 28, 2), Color("#d3bfa9"))
+			draw_rect(Rect2(-14, -12, 28, 2), Color("#3a302f"))
+			var sprite_rect := Rect2(Vector2(-size.x * 0.5, -size.y + 8.0), size)
+			for offset in [Vector2(-2, 0), Vector2(2, 0), Vector2(0, -2), Vector2(0, 2),
+					Vector2(-2, -2), Vector2(2, -2), Vector2(-2, 2), Vector2(2, 2)]:
+				draw_texture_rect_region(tileset, Rect2(sprite_rect.position + offset, size), region, Color("#222222"))
+			draw_texture_rect_region(tileset, sprite_rect, region, Color(1.3, 1.45, 1.6))
 		else:
 			var crate_size := region.size * (tile / region.size.y)
 			draw_texture_rect_region(
@@ -153,6 +164,8 @@ func _ensure_terrain() -> void:
 	_terrain = Node2D.new()
 	_terrain.name = "Terrain"
 	_terrain.show_behind_parent = true
+	# Explicit Z order keeps terrain behind draws on the Y-sorted parent.
+	_terrain.z_index = -2
 	_terrain.draw.connect(_draw_terrain)
 	add_child(_terrain)
 
@@ -203,6 +216,9 @@ func _process(delta: float) -> void:
 
 func set_reduced_motion(enabled: bool) -> void:
 	_reduced_motion = enabled
+	for child in get_children():
+		if child is LockedGate:
+			child.set_reduced_motion(enabled)
 
 
 ## Sets what the camera shows; see view_rect.
@@ -301,6 +317,13 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 	if rooms != null and rooms.room_entered.is_connected(_on_fog_room_entered):
 		rooms.room_entered.disconnect(_on_fog_room_entered)
 		rooms.player_cell_changed.disconnect(_on_fog_player_cell_changed)
+	if rooms != null and rooms.doors_changed.is_connected(_sync_gates):
+		rooms.doors_changed.disconnect(_sync_gates)
+	for child in get_children():
+		if child is LockedGate:
+			remove_child(child)
+			child.queue_free()
+	_gates.clear()
 	grid = new_grid
 	rooms = room_controller
 	decor = room_decor
@@ -328,6 +351,9 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_decor: Array = []
 	if _terrain != null:
 		_terrain.queue_redraw()
 	_rebuild_obstacle_nodes()
+	if rooms != null:
+		rooms.doors_changed.connect(_sync_gates)
+	_sync_gates()
 	update_obstacle_occlusion()
 	queue_redraw()
 
@@ -340,14 +366,12 @@ func _draw() -> void:
 	if grid == null:
 		return
 	_draw_decor()
-	_draw_doors()
 	_draw_room_props()
 	if _fog != null:
 		_fog.queue_redraw()
 
 
-## Floor and wall tiles only change when a new grid is loaded. Doors and
-## destructible obstacles redraw independently on this node.
+## Terrain has its own canvas item so gates and obstacles can redraw independently.
 func _draw_terrain() -> void:
 	if grid == null:
 		return
@@ -615,23 +639,56 @@ func _entity_visual_position(entity: Node2D) -> Vector2:
 	return entity.position
 
 
-func _draw_doors() -> void:
+func _sync_gates() -> void:
 	if rooms == null:
 		return
-	var drawn := {}
-	for doors in rooms.room_doors:
-		for door in doors:
-			if drawn.has(door):
-				continue
-			drawn[door] = true
-			var locked: bool = grid.is_cell_locked(door)
-			if tileset == null:
-				var inset := _cell_rect(door).grow(-6.0)
-				draw_rect(inset, DOOR_LOCKED_COLOR if locked else DOOR_OPEN_COLOR)
-			else:
-				var region := Atlas.DOOR_CLOSED if locked else Atlas.DOOR_OPEN
-				var mod := Color(1.0, 0.72, 0.72, 1.0) if locked else Color.WHITE
-				draw_texture_rect_region(tileset, _cell_rect(door), region, mod)
+	var directions := {}
+	for room_index in rooms.room_doors.size():
+		var rect: Rect2i = rooms.get_room_rect(room_index)
+		var active: bool = rooms.get_state(room_index) == rooms.State.IN_COMBAT
+		for cell in rooms.room_doors[room_index]:
+			if grid.is_cell_locked(cell) and (active or not directions.has(cell)):
+				directions[cell] = Vector2i.RIGHT if cell.y == rect.position.y - 1 or cell.y == rect.end.y else Vector2i.DOWN
+	var openings := {}
+	for cell: Vector2i in directions:
+		var step: Vector2i = directions[cell]
+		if directions.get(cell - step) == step:
+			continue
+		var opening: Array[Vector2i] = [cell]
+		var next := cell + step
+		while directions.get(next) == step:
+			opening.append(next)
+			next += step
+		openings[cell] = opening
+	for start in _gates.keys():
+		var gate: LockedGate = _gates[start]
+		if openings.get(start) != gate.cells or gate.horizontal != (directions.get(start) == Vector2i.RIGHT):
+			gate.set_locked(false)
+			_gates.erase(start)
+	for start: Vector2i in openings:
+		if _gates.has(start):
+			continue
+		var horizontal: bool = directions[start] == Vector2i.RIGHT
+		for child in get_children():
+			if child is LockedGate and not child.locked and not child.is_queued_for_deletion() \
+					and child.cells == openings[start] and child.horizontal == horizontal:
+				child.set_locked(true)
+				_gates[start] = child
+				break
+		if _gates.has(start):
+			continue
+		var gate := LockedGate.new()
+		gate.z_index = -1
+		gate.configure(openings[start], horizontal, _reduced_motion)
+		add_child(gate)
+		_gates[start] = gate
+
+
+func rattle_gate(cell: Vector2i) -> void:
+	for gate: LockedGate in _gates.values():
+		if gate.cells.has(cell):
+			gate.rattle()
+			return
 
 
 func _draw_room_props() -> void:
