@@ -374,20 +374,19 @@ func _check_scheduled_ghosts() -> void:
 func _spawn_ghost() -> void:
 	if not is_instance_valid(_player):
 		return
-	var texture: Texture2D = _player.get("_sprite_sheet") as Texture2D
-	var region: Variant = _player.get("_sprite_region")
-	if not (region is Rect2) or (region as Rect2) == Rect2():
+	var texture: Texture2D = _player.get_sprite_sheet() if _player.has_method("get_sprite_sheet") else null
+	var region: Rect2 = _player.get_sprite_region() if _player.has_method("get_sprite_region") else Rect2()
+	if region == Rect2():
 		return
-	var reg := region as Rect2
 	var pose := get_pose_transform()
 	var flip_h := _is_player_flipped_h()
-	var sprite_world := _current_player_sprite_world(reg, pose["offset"], pose["scale"])
+	var sprite_world := _current_player_sprite_world(region, pose["offset"], pose["scale"])
 	var tint := WARRIOR_TINT if _is_melee else RANGER_TINT
 	tint.a = 0.24 if _reduced_motion else 0.52
 	_ghosts.append({
 		"position": sprite_world,
 		"texture": texture,
-		"region": reg,
+		"region": region,
 		"flip_h": flip_h,
 		"scale": pose["scale"] as Vector2,
 		"rotation": float(pose["rotation"]),
@@ -455,14 +454,13 @@ func _spawn_stop_effects() -> void:
 func _current_player_visual_world() -> Vector2:
 	if not is_instance_valid(_player):
 		return Vector2.ZERO
-	var v: Variant = _player.get("_visual_world_position")
-	if v is Vector2:
-		return v as Vector2
+	if _player.has_method("get_visual_world_position"):
+		return _player.get_visual_world_position()
 	return _player.position
 
 
 func _current_player_sprite_world(region: Rect2, pose_offset: Vector2, pose_scale: Vector2 = Vector2.ONE) -> Vector2:
-	var base := Vector2(0.0, float(DungeonGrid.CELL_SIZE) * 0.45 - (region.size.y * 1.45) * 0.5)
+	var base: Vector2 = _player.get_sprite_base_offset(region) if _player.has_method("get_sprite_base_offset") else Vector2.ZERO
 	var foot_anchor_y := (1.0 - pose_scale.y) * region.size.y * 0.5
 	return _current_player_visual_world() + base + Vector2(0.0, foot_anchor_y) + pose_offset
 
@@ -476,8 +474,7 @@ func _is_player_flipped_h() -> bool:
 func _is_player_moving_held() -> bool:
 	if not is_instance_valid(_player):
 		return false
-	var move_timer: Variant = _player.get("_move_anim_timer")
-	return move_timer is float and float(move_timer) > 0.0
+	return bool(_player.is_move_anim_active()) if _player.has_method("is_move_anim_active") else false
 
 
 func _draw() -> void:

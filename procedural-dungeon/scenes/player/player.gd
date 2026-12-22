@@ -592,6 +592,32 @@ func has_sprite_texture() -> bool:
 	return _sprite_sheet != null
 
 
+## Shared Sprite2D center offset relative to the cell center for a 16x28 region.
+static func compute_sprite_base_offset(region: Rect2) -> Vector2:
+	var draw_size := region.size * 1.45
+	return Vector2(0.0, float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5)
+
+
+func get_sprite_base_offset(region: Rect2 = _sprite_region) -> Vector2:
+	return compute_sprite_base_offset(region)
+
+
+func get_sprite_sheet() -> Texture2D:
+	return _sprite_sheet
+
+
+func get_sprite_region() -> Rect2:
+	return _sprite_region
+
+
+func get_visual_world_position() -> Vector2:
+	return _visual_world_position
+
+
+func is_move_anim_active() -> bool:
+	return _move_anim_timer > 0.0
+
+
 ## World-space centre of the drawn player, including visual movement and bob.
 ## During dash and landing recovery, uses the smooth trajectory without pose jitter.
 func get_visual_center() -> Vector2:
@@ -599,12 +625,7 @@ func get_visual_center() -> Vector2:
 		_dash_visuals != null and is_instance_valid(_dash_visuals) and _dash_visuals.is_recovering()
 	)
 	if dash_controlled and is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
-		var draw_size := _sprite_region.size * 1.45
-		var base_position := Vector2(
-			0.0,
-			float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
-		)
-		return global_position + (_visual_world_position - position) + base_position
+		return global_position + (_visual_world_position - position) + get_sprite_base_offset()
 	if is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
 		return _visual_sprite.global_position
 	return global_position
@@ -644,11 +665,12 @@ func _ensure_dash_visuals() -> void:
 ## Called by DashVisuals on dash_started to switch visual interpolation to ease-out
 ## over the full 9-tick dash duration without altering gameplay movement.
 func begin_dash_visual_move(duration: float) -> void:
+	_visual_move_from = _visual_world_position
 	_visual_move_to = position
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = maxf(duration, 0.001)
-	_visual_move_active = true
-	_visual_move_ease_out = true
+	_visual_move_active = not _visual_move_from.is_equal_approx(_visual_move_to)
+	_visual_move_ease_out = _visual_move_active
 	_visual_bob_time = 0.0
 	_move_anim_timer = 0.0
 	_suppress_dash_hit_visuals = true
@@ -737,11 +759,7 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.region_enabled = _sprite_region != Rect2()
 	_visual_sprite.region_rect = _sprite_region
 	_visual_sprite.flip_h = _sprite_flip_h
-	var draw_size := _sprite_region.size * 1.45
-	var base_position := Vector2(
-		0.0,
-		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
-	)
+	var base_position := get_sprite_base_offset()
 	var bob_offset := _get_visual_bob_offset()
 	var pose := _dash_visuals.get_pose_transform() if (_dash_visuals != null and is_instance_valid(_dash_visuals)) else {}
 	var pose_scale: Vector2 = pose.get("scale", Vector2.ONE)

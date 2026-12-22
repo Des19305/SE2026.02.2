@@ -359,3 +359,53 @@ func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
 			check(slash_enemy.get_current_hp() < 100, "Warrior right-click dash-slash damages enemy")
 		check(not main.player.get_dash_visuals().is_dash_active(),
 			"%s dash visuals finish cleanly after deterministic ticks" % character)
+
+
+func test_in_place_wall_dash_does_not_snap_back_to_previous_cell() -> void:
+	var grid := _open_grid(10, 10)
+	var enemy_cell := Vector2i(4, 5)
+	grid.set_cell_solid(Vector2i(5, 5), true)
+
+	var dummy := Node2D.new()
+	var player: Player = PlayerScript.new()
+	player.set_character(PlayerCharacters.WARRIOR)
+	player.setup(grid)
+	player.setup_combat(null, func(at: Vector2i) -> Node:
+		return dummy if at == enemy_cell else null
+	)
+
+	var cell_a := player.cell  # (2, 5)
+	var cell_b := cell_a + Vector2i(1, 0)  # (3, 5)
+	var cell_a_world := grid.cell_center(cell_a)
+	var cell_b_world := grid.cell_center(cell_b)
+
+	# Walk from cell A to cell B so _visual_move_from retains cell A's center.
+	var move_res := player.step_tick(TICK, Vector2i.RIGHT, false, false)
+	check(bool(move_res.get("moved", false)), "player walks from cell A to cell B")
+	check_eq(player.cell, cell_b, "player stands at cell B adjacent to enemy/wall")
+	for _i in 10:
+		player._process(TICK)
+	check(player._visual_world_position.is_equal_approx(cell_b_world),
+		"player visual settles at cell B before in-place dash")
+	check(player._visual_move_from.is_equal_approx(cell_a_world),
+		"precondition: _visual_move_from still held previous move start (cell A)")
+
+	# Trigger in-place Warrior dash-slash (enemy at (4, 5), wall at (5, 5) -> cell stays at (3, 5)).
+	var dash_res := player.step_tick(TICK, Vector2i.RIGHT, false, true)
+	check(bool(dash_res.get("dashed", false)), "in-place dash-slash activates")
+	check_eq(player.cell, cell_b, "in-place dash keeps player at cell B")
+	check(player.get_dash_visuals().is_dash_active(), "dash visuals activate for in-place lunge")
+	check(player._visual_move_from.is_equal_approx(cell_b_world),
+		"_visual_move_from updates to cell B instead of keeping cell A")
+
+	for _i in 10:
+		player._process(TICK)
+		check(player._visual_world_position.x >= cell_b_world.x - 0.001,
+			"in-place dash visual must never snap backward toward cell A (got x=%f vs cell_b=%f)" % [
+				player._visual_world_position.x, cell_b_world.x
+			])
+		check(player.get_visual_center().x >= cell_b_world.x - 0.001,
+			"in-place dash visual center must never snap backward toward cell A")
+
+	dummy.free()
+	player.free()
