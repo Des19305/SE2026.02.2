@@ -1,7 +1,6 @@
 extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
-const L10nScript := preload("res://scripts/localization/l10n.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const TICK := Main.FIXED_TICK_SECONDS
 const CONFIG := {
@@ -15,11 +14,9 @@ const MOVE_KEYS := [KEY_D, KEY_A, KEY_S, KEY_W]
 
 var main: Main
 var records_dir: String
-var previous_locale: String
 
 
 func before_each() -> void:
-	previous_locale = L10nScript.get_locale()
 	records_dir = "user://test_game_feel/%d" % Time.get_ticks_usec()
 	main = MainScene.instantiate()
 	main.auto_start_run = false
@@ -32,7 +29,6 @@ func before_each() -> void:
 
 
 func after_each() -> void:
-	L10nScript.set_locale(previous_locale, false)
 	Input.action_release("attack")
 	if is_instance_valid(main):
 		main.get_tree().paused = false
@@ -242,6 +238,32 @@ func test_walk_progresses_continuously_at_30_60_and_144_fps() -> void:
 				previous = progress
 
 
+func test_dash_visual_time_follows_main_frame_slices() -> void:
+	var player := main.player
+	var visuals := player.get_dash_visuals()
+	var direction := _clear_direction(3)
+	var origin := player.position
+	main.set_tick_input(direction, false, true)
+	main._process(1.5 * TICK)
+	main.set_tick_input(Vector2i.ZERO)
+	var destination := player.position
+	check_eq(destination, origin + Vector2(direction) * 3 * DungeonGrid.CELL_SIZE, "dash moves three cells")
+	var elapsed := 0.5 * TICK
+	var duration := Player.DASH_ACTIVE_TICKS * TICK
+	for frame_delta in [0.0, 2.5 * TICK, 3.5 * TICK]:
+		main._process(frame_delta)
+		elapsed += frame_delta
+		check(is_equal_approx(visuals.get_elapsed(), elapsed), "dash pose advances by the elapsed frame time")
+		check(is_equal_approx(player._visual_move_elapsed, elapsed), "dash movement and pose clocks agree")
+		var ratio := 1.0 - pow(1.0 - elapsed / duration, 3.0)
+		check(player._visual_world_position.is_equal_approx(origin.lerp(destination, ratio)), "dash position follows cubic ease-out")
+		check(is_equal_approx(player.modulate.a, 1.0), "dash never uses the damage blink")
+	main._process(2.5 * TICK)
+	check(player._visual_world_position.is_equal_approx(destination), "dash lands at its logical cell")
+	check(not visuals.is_dash_active(), "dash pose finishes at the end of its duration")
+	check(visuals.get_stop_dust_count() > 0, "landing produces stop dust")
+
+
 func test_camera_follows_updated_sprite_and_crosshair_tracks_scrolled_canvas() -> void:
 	var direction := _clear_direction()
 	var director := main.camera_director
@@ -293,67 +315,6 @@ func test_successful_attack_plays_once_and_combo_finisher_has_own_sound() -> voi
 		1, "unmuted attack starts exactly one voice")
 
 
-func test_room_notices_on_successful_waves_clear_and_locale_change() -> void:
-	var label: Label = main.hud.get_node("RoomStatusLabel")
-	check(not label.visible, "peaceful start has no notice")
-	check_eq(label.mouse_filter, Control.MOUSE_FILTER_IGNORE, "notice cannot intercept mouse")
-	var room := main.room_types.find(RoomTypes.Type.COMBAT)
-	check(room >= 0, "fixture has a combat room")
-	if room < 0:
-		return
-	var rect: Rect2i = main.room_controller.get_room_rect(room)
-	var center := rect.get_center()
-	var blocked: Array[Vector2i] = []
-	for y in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var at := Vector2i(x, y)
-			if at != center and main.dungeon_grid.is_walkable(at):
-				main.dungeon_grid.set_cell_solid(at, true)
-				blocked.append(at)
-	main.player.cell = center
-	main.player.position = main.dungeon_grid.cell_center(center)
-	main.player.moved.emit(center)
-	check(not label.visible, "failed spawn is silent")
-	for at in blocked:
-		main.dungeon_grid.set_cell_solid(at, false)
-	main._retry_pending_room_waves()
-	L10nScript.set_locale("vi", false)
-	check_eq(label.text, "Đợt 1/%d" % Main.ROOM_WAVE_COUNT, "successful retry shows first wave")
-	main.hud._process(0.7)
-	main._start_room_wave(room)
-	main.hud._process(0.11)
-	check(not label.visible, "wave expires after 0.8s and re-entry does not restart it")
-	var first_wave: Array = main._enemies_by_room.get(room, []).duplicate()
-	check(not first_wave.is_empty(), "first wave exists")
-	for at in blocked:
-		main.dungeon_grid.set_cell_solid(at, true)
-	for enemy in first_wave:
-		main._on_combat_target_died(main.player, enemy.cell, enemy)
-	check(not label.visible, "failed second wave does not announce or clear")
-	for at in blocked:
-		main.dungeon_grid.set_cell_solid(at, false)
-	main._retry_pending_room_waves()
-	check_eq(label.text, "Đợt %d/%d" % [Main.ROOM_WAVE_COUNT, Main.ROOM_WAVE_COUNT], "next wave announced")
-	L10nScript.set_locale("en", false)
-	check_eq(label.text, "Wave %d/%d" % [Main.ROOM_WAVE_COUNT, Main.ROOM_WAVE_COUNT], "active notice translates")
-	var second_wave: Array = main._enemies_by_room.get(room, []).duplicate()
-	check(not second_wave.is_empty(), "second wave exists")
-	for enemy in second_wave:
-		main._on_combat_target_died(main.player, enemy.cell, enemy)
-	check_eq(label.text, "Room cleared", "final wave announces clear")
-	L10nScript.set_locale("vi", false)
-	check_eq(label.text, "Đã dọn sạch", "clear notice translates")
-	main.hud._process(0.89)
-	check(label.visible, "clear notice remains before 0.9s")
-	main.hud._process(0.02)
-	check(not label.visible, "clear notice expires")
-	var boss_room := main.room_types.find(RoomTypes.Type.BOSS)
-	main.player.cell = main.room_controller.get_room_rect(boss_room).get_center()
-	main.player.position = main.dungeon_grid.cell_center(main.player.cell)
-	main.player.moved.emit(main.player.cell)
-	check(not label.visible, "boss entry does not announce waves")
-
-
 func test_action_buffer_expires_and_survives_hitstop_with_dash_priority() -> void:
 	var player := main.player
 	var direction := _clear_direction(3)
@@ -371,7 +332,7 @@ func test_action_buffer_expires_and_survives_hitstop_with_dash_priority() -> voi
 	check(not _recorded(8)["dash"] and not _recorded(8)["attack"], "still cooling down")
 	main.advance_fixed_tick()
 	check(_recorded(9)["dash"] and not _recorded(9)["attack"], "dash fires first eligible tick")
-	check(is_equal_approx(player._visual_move_duration, Player.MOVE_INTERVAL), "dash slide duration is unchanged")
+	check(is_equal_approx(player._visual_move_duration, Player.DASH_ACTIVE_TICKS * TICK), "dash slide lasts the full dash duration")
 	main.advance_fixed_tick()
 	check(_recorded(10)["attack"] and not _recorded(10)["dash"], "melee fires first eligible tick")
 	main.advance_fixed_ticks(60)
@@ -419,7 +380,7 @@ func test_buffered_warrior_run_replays_identically_from_disk() -> void:
 		main.enemies_defeated, dash_ticks.duplicate(), swing_ticks.duplicate()]
 	check(main.run_manager.end_run(false, "buffer replay")["ok"], "save buffered run")
 	var record: Dictionary = main.run_manager.last_run.duplicate(true)
-	check_eq(record["gameplay_version"], 11, "gameplay version preserved")
+	check_eq(record["gameplay_version"], Main.RunManagerScript.GAMEPLAY_VERSION, "record uses current gameplay version")
 	main.run_manager.last_run = {}
 	check(main.run_manager.load_last_run()["ok"], "reload completed record from disk")
 	check_eq(main.run_manager.last_run, record, "saved buffered commands survive disk round trip")

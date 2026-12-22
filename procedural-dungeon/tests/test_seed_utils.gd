@@ -122,3 +122,21 @@ func test_seed_report_does_not_depend_on_key_order() -> void:
 	for key in keys:
 		reordered[key] = CONFIG[key]
 	check_eq(SeedUtils.seed_report(1, reordered), SeedUtils.seed_report(1, CONFIG), "key order")
+
+
+func test_shuffled_cells_keeps_every_cell_and_the_seeded_order() -> void:
+	var rect := Rect2i(2, 3, 4, 5)
+	var orders: Array = []
+	for seed_value in [7, 7, 8]:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_value
+		orders.append(SeedUtils.shuffled_cells(rect, rng))
+	check_eq(orders[1], orders[0], "same seed gives the same order")
+	check(orders[2] != orders[0], "another seed gives another order")
+	var sorted: Array = orders[0].duplicate()
+	sorted.sort()
+	var expected: Array = []
+	for x in range(2, 6):
+		for y in range(3, 8):
+			expected.append(Vector2i(x, y))
+	check_eq(sorted, expected, "every cell of the rect appears once")

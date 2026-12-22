@@ -1,7 +1,7 @@
 extends RefCounted
 ## Solid room obstacles: stone pillars and breakable crates.
 ##
-## Unlike RoomDecor (visual only), obstacles block movement, enemy line of sight
+## Obstacles block movement, enemy line of sight
 ## and every projectile, so rooms get cover to fight around. Main marks their
 ## cells solid with DungeonGrid.set_cell_solid(), and everything that already
 ## asks DungeonGrid.is_walkable() (Player, Projectile, Enemy, PoisonPool,
@@ -9,14 +9,14 @@ extends RefCounted
 ##
 ## Pure function of the dungeon, the room types and the run seed. It uses its own
 ## RNG stream (seed + OBSTACLE_RNG_SALT), so it never changes layouts, room types,
-## decor, spawns or room loot. Crate loot is rolled here too, at build time, so a
+## spawns or room loot. Crate loot is rolled here too, at build time, so a
 ## crate drops the same thing whatever order crates are broken in (replay safe).
 ##
 ## Placement rules (checked by tests/test_room_obstacles.gd over many seeds):
 ## - only on room interior cells, never on the ring of cells along the walls, so
 ##   every door can always reach every other door around the room edge;
 ## - never within 2 steps of a door and never on the room centre cross
-##   (spawn, ladder, chest, stairs, boss marker), same rule as RoomDecor;
+##   (spawn, ladder, chest, stairs, boss);
 ## - never 8-adjacent to another obstacle, so obstacles cannot form a closed wall
 ##   and every free cell of the room stays reachable.
 
@@ -24,7 +24,7 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RoomReward := preload("res://scripts/loot/room_reward.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
-## Distinct from RoomDecor.DECOR_RNG_SALT, RoomReward.LOOT_RNG_SALT,
+## Distinct from RoomReward.LOOT_RNG_SALT,
 ## RoomTypes.ROOM_RNG_SALT and Main.SPAWN_RNG_SALT.
 const OBSTACLE_RNG_SALT := 4_219_007
 

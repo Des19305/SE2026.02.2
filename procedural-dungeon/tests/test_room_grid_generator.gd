@@ -6,7 +6,6 @@ const RoomTypes := preload("res://scripts/rooms/room_types.gd")
 const RunManager := preload("res://scripts/run_management/run_manager.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
-const RoomDecor := preload("res://scripts/rooms/room_decor.gd")
 const SpikeTraps := preload("res://scripts/rooms/spike_traps.gd")
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const TreasureChest := preload("res://scripts/rooms/treasure_chest.gd")
@@ -137,7 +136,6 @@ func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: i
 	controller.setup(dungeon, grid, types)
 	var obstacles := RoomObstacles.build(dungeon, types, RoomObstacles.obstacle_rng(seed_value))
 	var traps := SpikeTraps.build(dungeon, types, obstacles, SpikeTraps.trap_rng(seed_value))
-	var decor := RoomDecor.build(dungeon, types, RoomDecor.decor_rng(seed_value))
 	var solid := {}
 	for obstacle in obstacles:
 		var cell: Vector2i = obstacle["cell"]
@@ -153,9 +151,6 @@ func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: i
 		if not grid.is_walkable(cell) or trap_cells.has(cell):
 			problems.append("invalid trap at %s" % cell)
 		trap_cells[cell] = true
-	for item in decor:
-		if not grid.is_floor(item["cell"]):
-			problems.append("decor is inside a wall")
 	var free_tiles: Array = dungeon["tiles"].duplicate(true)
 	for cell in solid:
 		free_tiles[cell.y][cell.x] = 0

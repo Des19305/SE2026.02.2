@@ -4,6 +4,7 @@ extends Node2D
 ## Add the player as a child of the DungeonRenderer so both share the same local space.
 
 signal moved(cell: Vector2i)
+signal locked_door_bumped(cell: Vector2i)
 signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
 ## Emitted when the Player loses HP.
@@ -61,6 +62,7 @@ const _INITIAL_MAX_HP := 100
 const ProjectileScript := preload("res://scenes/combat/projectile.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
+const DashVisualsScript := preload("res://scripts/visuals/dash_visuals.gd")
 const IDLE_ANIM_FPS: float = 6.0
 const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -160,8 +162,13 @@ var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
 var _visual_fixed_walk: bool = false
+var _visual_move_ease_out: bool = false
 var _visual_bob_time: float = 0.0
 var _redraw_request_count: int = 0
+var _dash_visuals: DashVisuals = null
+var _damage_invulnerability_timer: float = 0.0
+var _suppress_dash_hit_visuals: bool = false
+var _reduced_motion: bool = false
 
 
 func get_current_hp() -> int:
@@ -598,11 +605,93 @@ func has_sprite_texture() -> bool:
 	return _sprite_sheet != null
 
 
+## Shared Sprite2D center offset relative to the cell center for a 16x28 region.
+static func compute_sprite_base_offset(region: Rect2) -> Vector2:
+	var draw_size := region.size * 1.45
+	return Vector2(0.0, float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5)
+
+
+func get_sprite_base_offset(region: Rect2 = _sprite_region) -> Vector2:
+	return compute_sprite_base_offset(region)
+
+
+func get_sprite_sheet() -> Texture2D:
+	return _sprite_sheet
+
+
+func get_sprite_region() -> Rect2:
+	return _sprite_region
+
+
+func get_visual_world_position() -> Vector2:
+	return _visual_world_position
+
+
+func is_move_anim_active() -> bool:
+	return _move_anim_timer > 0.0
+
+
 ## World-space centre of the drawn player, including visual movement and bob.
+## During dash and landing recovery, uses the smooth trajectory without pose jitter.
 func get_visual_center() -> Vector2:
+	var dash_controlled := _is_dash_visual_active() or (
+		_dash_visuals != null and is_instance_valid(_dash_visuals) and _dash_visuals.is_recovering()
+	)
+	if dash_controlled and is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
+		return global_position + (_visual_world_position - position) + get_sprite_base_offset()
 	if is_instance_valid(_visual_sprite) and _visual_sprite.texture != null:
 		return _visual_sprite.global_position
 	return global_position
+
+
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.set_reduced_motion(enabled)
+
+
+func is_reduced_motion() -> bool:
+	return _reduced_motion
+
+
+func get_dash_visuals() -> DashVisuals:
+	_ensure_dash_visuals()
+	return _dash_visuals
+
+
+func _is_dash_visual_active() -> bool:
+	return _dash_visuals != null and is_instance_valid(_dash_visuals) and _dash_visuals.is_dash_active()
+
+
+func _ensure_dash_visuals() -> void:
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.attach(self)
+		_dash_visuals.set_reduced_motion(_reduced_motion)
+		return
+	_dash_visuals = DashVisualsScript.new()
+	_dash_visuals.name = "DashVisuals"
+	_dash_visuals.set_reduced_motion(_reduced_motion)
+	add_child(_dash_visuals)
+	_dash_visuals.attach(self)
+
+
+## Called by DashVisuals on dash_started to switch visual interpolation to ease-out
+## over the full 9-tick dash duration without altering gameplay movement.
+func begin_dash_visual_move(duration: float) -> void:
+	_visual_move_from = _visual_world_position
+	_visual_move_to = position
+	_visual_move_elapsed = 0.0
+	_visual_move_duration = maxf(duration, 0.001)
+	_visual_move_active = not _visual_move_from.is_equal_approx(_visual_move_to)
+	_visual_fixed_walk = false
+	_visual_move_ease_out = _visual_move_active
+	_visual_bob_time = 0.0
+	_move_anim_timer = 0.0
+	_suppress_dash_hit_visuals = true
+	_update_invulnerability_blink()
+	_update_active_sprite_frame()
+	_update_visual_sprite()
+	_request_redraw()
 
 
 func is_sprite_flipped_h() -> bool:
@@ -684,30 +773,44 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.region_enabled = _sprite_region != Rect2()
 	_visual_sprite.region_rect = _sprite_region
 	_visual_sprite.flip_h = _sprite_flip_h
-	var draw_size := _sprite_region.size * 1.45
-	var base_position := Vector2(
-		0.0,
-		float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
-	)
+	var base_position := get_sprite_base_offset()
 	var bob_offset := _get_visual_bob_offset()
+	var pose := _dash_visuals.get_pose_transform() if (_dash_visuals != null and is_instance_valid(_dash_visuals)) else {}
+	var pose_scale: Vector2 = pose.get("scale", Vector2.ONE)
+	var pose_rot: float = float(pose.get("rotation", 0.0))
+	var pose_offset: Vector2 = pose.get("offset", Vector2.ZERO)
+	var pose_tint: Color = pose.get("tint", Color.WHITE)
+	var foot_anchor_y := (1.0 - pose_scale.y) * _sprite_region.size.y * 0.5
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
-		+ Vector2(0.0, bob_offset)
+		+ Vector2(0.0, bob_offset + foot_anchor_y) \
+		+ pose_offset
+	_visual_sprite.scale = pose_scale
+	_visual_sprite.rotation = pose_rot
+	_visual_sprite.self_modulate = pose_tint
 	_weapon_sprite.visible = _sprite_sheet != null and not _weapon_id.is_empty()
 	_weapon_sprite.texture = _sprite_sheet
 	_weapon_sprite.region_rect = _weapon_region
 	_weapon_sprite.flip_h = _sprite_flip_h
+	var weapon_pose_rot: float = float(pose.get("weapon_rotation", 0.0))
+	var weapon_pose_off: Vector2 = pose.get("weapon_offset", Vector2.ZERO)
 	_weapon_sprite.position = Vector2(
 		-WEAPON_HAND_OFFSET.x if _sprite_flip_h else WEAPON_HAND_OFFSET.x,
 		WEAPON_HAND_OFFSET.y
-	)
+	) + weapon_pose_off
 	var swing := sin(clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0) * PI)
-	_weapon_sprite.rotation = swing * (-1.9 if _sprite_flip_h else 1.9)
+	_weapon_sprite.rotation = swing * (-1.9 if _sprite_flip_h else 1.9) + weapon_pose_rot
 
 
 func _update_active_sprite_frame() -> void:
+	if _is_dash_visual_active():
+		_anim_state = "dash"
+		_anim_frame_index = _dash_visuals.get_pose_index()
+		_sprite_region = _dash_visuals.get_sprite_region(Atlas.PLAYER_SKIN_FRAMES[_skin_id])
+		return
+
 	var next_state := "idle"
-	if _invulnerability_timer > 0.0:
+	if _damage_invulnerability_timer > 0.0 or (_invulnerability_timer > 0.0 and not _suppress_dash_hit_visuals):
 		next_state = "hit"
 	elif _move_anim_timer > 0.0:
 		next_state = "run"
@@ -798,11 +901,26 @@ func set_invulnerability_duration(duration: float) -> void:
 	invulnerability_duration = maxf(duration, 0.0)
 	if invulnerability_duration == 0.0:
 		_invulnerability_timer = 0.0
+		_damage_invulnerability_timer = 0.0
+		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 
 
 func is_invulnerable() -> bool:
 	return _invulnerability_timer > 0.0 or _dash_active_ticks_remaining > 0
+
+
+func is_damage_invulnerable() -> bool:
+	return _damage_invulnerability_timer > 0.0
+
+
+func _update_invulnerability_blink() -> void:
+	if _damage_invulnerability_timer > 0.0 and not _is_dash_visual_active():
+		modulate.a = INVULNERABILITY_BLINK_ALPHA if int(floor(_damage_invulnerability_timer * 16.0)) % 2 == 0 else 1.0
+	elif _invulnerability_timer > 0.0 and not _is_dash_visual_active() and not _suppress_dash_hit_visuals:
+		modulate.a = INVULNERABILITY_BLINK_ALPHA if int(floor(_invulnerability_timer * 16.0)) % 2 == 0 else 1.0
+	else:
+		modulate.a = 1.0
 
 
 func get_invulnerability_timer() -> float:
@@ -1334,11 +1452,15 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	if _current_hp == 0:
 		_is_dead = true
 		_invulnerability_timer = 0.0
+		_damage_invulnerability_timer = 0.0
+		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		died.emit(source)
 	elif invulnerability_duration > 0.0:
 		_invulnerability_timer = invulnerability_duration
-		modulate.a = INVULNERABILITY_BLINK_ALPHA
+		_damage_invulnerability_timer = invulnerability_duration
+		_suppress_dash_hit_visuals = false
+		_update_invulnerability_blink()
 		_request_redraw()
 
 	return {
@@ -1438,9 +1560,13 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
+	_damage_invulnerability_timer = 0.0
+	_suppress_dash_hit_visuals = false
 	_manual_aim_direction = Vector2i.ZERO
 	_dash_active_ticks_remaining = 0
 	_dash_cooldown_ticks_remaining = 0
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.reset()
 	modulate.a = 1.0
 	_request_redraw()
 
@@ -1529,6 +1655,8 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_attack_flash_timer = 0.0
 	_attack_flash_dir = Vector2i.ZERO
 	_invulnerability_timer = 0.0
+	_damage_invulnerability_timer = 0.0
+	_suppress_dash_hit_visuals = false
 	_move_anim_timer = 0.0
 	_anim_time = 0.0
 	_anim_frame_index = 0
@@ -1547,11 +1675,15 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_last_tick_aim_vector = _aim_vector
 	_explicit_aim_vector_active = false
 	_explicit_aim_vector = Vector2.ZERO
+	_ensure_dash_visuals()
+	_dash_visuals.reset()
 	_refresh_sprite_texture()
 	_ensure_crosshair_node()
 	position = grid.cell_center(cell)
 	_visual_world_position = position
 	_visual_move_active = false
+	_visual_fixed_walk = false
+	_visual_move_ease_out = false
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = 0.0
 	_visual_bob_time = 0.0
@@ -1582,14 +1714,27 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	_request_redraw()
 	var target := cell + direction
 	if not is_cell_passable(target):
+		_notify_locked_door_bump(direction)
 		return {"ok": false, "cell": cell, "error": "blocked"}
 	if direction.x != 0 and direction.y != 0:
 		var side_x := cell + Vector2i(direction.x, 0)
 		var side_y := cell + Vector2i(0, direction.y)
 		if not is_cell_passable(side_x) or not is_cell_passable(side_y):
+			_notify_locked_door_bump(direction)
 			return {"ok": false, "cell": cell, "error": "blocked"}
 	_enter_cell(target)
 	return {"ok": true, "cell": cell, "error": ""}
+
+
+func _notify_locked_door_bump(direction: Vector2i) -> void:
+	var candidates: Array[Vector2i] = [cell + direction]
+	if direction.x != 0 and direction.y != 0:
+		candidates.append(cell + Vector2i(direction.x, 0))
+		candidates.append(cell + Vector2i(0, direction.y))
+	for candidate in candidates:
+		if grid.is_cell_locked(candidate) or _locked_doors.has(candidate):
+			locked_door_bumped.emit(candidate)
+			return
 
 
 ## Puts the player on [param target], which the caller already checked.
@@ -1597,6 +1742,8 @@ func _enter_cell(target: Vector2i) -> void:
 	var old_cell := cell
 	cell = target
 	_move_anim_timer = MOVE_INTERVAL * 1.1
+	if not is_dashing() and _is_dash_visual_active():
+		_dash_visuals.transition_to_run()
 	_update_active_sprite_frame()
 	var from_visual_world := _get_rendered_movement_world_position()
 	position = grid.cell_center(cell)
@@ -1807,12 +1954,18 @@ func _process(delta: float) -> void:
 		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 		if _attack_flash_timer > 0.0:
 			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
+		if _damage_invulnerability_timer > 0.0:
+			_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-			modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
+			if _invulnerability_timer <= 0.0 and not is_dashing():
+				_suppress_dash_hit_visuals = false
+			_update_invulnerability_blink()
 			queue_redraw()
 		else:
-			modulate.a = 1.0
+			if not is_dashing():
+				_suppress_dash_hit_visuals = false
+			_update_invulnerability_blink()
 		if _move_anim_timer > 0.0:
 			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 
@@ -1842,6 +1995,7 @@ func _process(delta: float) -> void:
 
 func advance_visual_frame(delta: float, movement_delta: float) -> void:
 	advance_visual_movement(movement_delta)
+	_update_invulnerability_blink()
 	var previous_region := _sprite_region
 	_anim_time += delta
 	_update_active_sprite_frame()
@@ -1859,6 +2013,9 @@ func advance_visual_frame(delta: float, movement_delta: float) -> void:
 func advance_visual_movement(delta: float) -> void:
 	_sync_visual_position_after_external_reset()
 	_update_visual_move(delta)
+	# Dash poses and effects follow the same frame slices as dash movement.
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.advance(delta)
 
 
 func set_fixed_tick_managed(enabled: bool) -> void:
@@ -1872,6 +2029,7 @@ func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: fl
 	_visual_move_duration = maxf(duration, 0.001)
 	_visual_move_active = true
 	_visual_fixed_walk = false
+	_visual_move_ease_out = false
 	_visual_world_position = _visual_move_from
 	_update_visual_sprite()
 
@@ -1880,19 +2038,26 @@ func _update_visual_move(delta: float) -> void:
 	if _visual_move_active:
 		_visual_move_elapsed = minf(_visual_move_elapsed + delta, _visual_move_duration)
 		var ratio := _visual_move_elapsed / _visual_move_duration
-		_visual_world_position = _visual_move_from.lerp(_visual_move_to, ratio)
+		var factor := DashVisualsScript.ease_out_cubic(ratio) if _visual_move_ease_out else ratio
+		_visual_world_position = _visual_move_from.lerp(_visual_move_to, factor)
 		if ratio >= 1.0:
 			_visual_world_position = _visual_move_to
 			_visual_move_active = false
+			_visual_move_ease_out = false
 			if not _visual_fixed_walk:
 				_visual_bob_time = 0.0
-	if _visual_move_active or _move_anim_timer > 0.0:
+	if _is_dash_visual_active():
+		if _visual_bob_time != 0.0:
+			_visual_bob_time = 0.0
+	elif _visual_move_active or _move_anim_timer > 0.0:
 		_visual_bob_time += delta
 	elif _visual_bob_time != 0.0:
 		_visual_bob_time = 0.0
 
 
 func _get_visual_bob_offset() -> float:
+	if _is_dash_visual_active():
+		return 0.0
 	if _visual_move_active or _move_anim_timer > 0.0:
 		return sin(_visual_bob_time * TAU * VISUAL_BOB_FREQUENCY) * VISUAL_BOB_AMPLITUDE
 	return 0.0
@@ -1907,6 +2072,8 @@ func _sync_visual_position_after_external_reset() -> void:
 		if position != _visual_move_to:
 			_visual_world_position = position
 			_visual_move_active = false
+			_visual_fixed_walk = false
+			_visual_move_ease_out = false
 			_visual_move_elapsed = 0.0
 			_visual_move_duration = 0.0
 			_visual_bob_time = 0.0
@@ -1993,6 +2160,7 @@ func step_tick(
 	aim_input: Variant = null
 ) -> Dictionary:
 	if delta <= 0.0:
+		_stepping_tick = false
 		return {"ok": false, "error": "invalid_tick_delta"}
 
 	_fixed_tick_managed = true
@@ -2007,10 +2175,17 @@ func step_tick(
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		_request_redraw()
+	if _damage_invulnerability_timer > 0.0:
+		_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
-		modulate.a = INVULNERABILITY_BLINK_ALPHA if (_invulnerability_timer > 0.0 and int(floor(_invulnerability_timer * 16.0)) % 2 == 0) else 1.0
+		if _invulnerability_timer <= 0.0 and not was_dashing:
+			_suppress_dash_hit_visuals = false
+		_update_invulnerability_blink()
 		_request_redraw()
+	elif not was_dashing:
+		_suppress_dash_hit_visuals = false
+		_update_invulnerability_blink()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 	if _combo_ticks_remaining > 0:
@@ -2108,6 +2283,10 @@ func step_tick(
 	if dash_result or was_dashing:
 		if _dash_active_ticks_remaining > 0:
 			_dash_active_ticks_remaining -= 1
+	elif not is_dashing() and _is_dash_visual_active():
+		_dash_visuals.finish()
+		_update_active_sprite_frame()
+		_update_visual_sprite()
 
 	step_speed_boost_tick()
 	_stepping_tick = false
@@ -2153,6 +2332,7 @@ static func combine_direction_inputs(
 func _ready() -> void:
 	ensure_attack_input_action()
 	ensure_dash_input_action()
+	_ensure_dash_visuals()
 	_refresh_sprite_texture()
 	_ensure_crosshair_node()
 	_update_crosshair_visual()

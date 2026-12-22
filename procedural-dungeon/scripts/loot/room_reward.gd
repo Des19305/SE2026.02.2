@@ -4,18 +4,19 @@ extends RefCounted
 ## Pure functions, no nodes. Each room gets its own RNG stream built from the
 ## run seed and the room index, so the same seed always drops the same rewards
 ## in the same room, whatever order the rooms are cleared in, and loot rolls
-## never shift spawns, room types or decor (they use other salts).
+## never shift spawns or room types (they use other salts).
 
 const EquipmentRewards := preload("res://scripts/loot/equipment_rewards.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
-## Distinct from Main.SPAWN_RNG_SALT, RoomTypes.ROOM_RNG_SALT and
-## RoomDecor.DECOR_RNG_SALT.
+## Distinct from Main.SPAWN_RNG_SALT and RoomTypes.ROOM_RNG_SALT.
 const LOOT_RNG_SALT := 6_700_417
 ## Large prime between room streams so neighbouring rooms do not share seeds.
 const ROOM_STRIDE := 1_000_003
 
-## Separate stream for death and crate-break events, numbered in floor tick order.
+## Separate streams for deaths and broken crates. The event index names the enemy
+## (Enemy.loot_index) or the crate cell, never the order of events, so each one
+## drops the same loot whenever it is destroyed.
 const POTION_DROP_RNG_SALT := 7_834_609
 const POTION_EVENT_STRIDE := 1_000_033
 const ENEMY_POTION_CHANCE := 20
@@ -96,7 +97,7 @@ static func room_reward(run_seed: int, room_index: int, _shop_rooms: bool = fals
 	return roll_room_reward(loot_rng(run_seed, room_index))
 
 
-## Each eligible death has its own stream and independent coin and healing rolls.
+## Each enemy has its own stream and independent coin and healing rolls.
 static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Archetype) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = floor_seed + ENEMY_DROP_RNG_SALT + event_index * POTION_EVENT_STRIDE

@@ -95,6 +95,9 @@ var _is_dead: bool = false
 var _initialized: bool = false
 var _state: State = State.IDLE
 var _archetype: Archetype = Archetype.CRAWLER
+## Which loot roll of the floor belongs to this enemy, whenever it dies.
+## Main sets it from the room, wave and place in the wave.
+var loot_index := 0
 var _move_cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_damage: int = BASE_ATTACK_DAMAGE
@@ -1321,7 +1324,11 @@ func _draw_explosion_warning() -> void:
 		draw_line(start, end, Color(1.0, 0.55, 0.2, 0.7), 1.5)
 func _get_archetype_frames() -> Array[Rect2]:
 	var moving := _state == State.AGGRO or _state == State.CHARGING
-	match _archetype:
+	return get_archetype_frames(_archetype, moving)
+
+
+static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> Array[Rect2]:
+	match archetype:
 		Archetype.SPITTER:
 			return Atlas.NECROMANCER_FRAMES
 		Archetype.RUSHER:

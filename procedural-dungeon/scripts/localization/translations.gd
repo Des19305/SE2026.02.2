@@ -73,11 +73,11 @@ const CATALOG := {
 		"pause.title": "Tạm dừng",
 		"pause.seed": "Seed: %s",
 		"pause.continue": "Tiếp tục",
-		"pause.replay": "Phát lại",
+		"pause.replay": "Chơi lại từ đầu",
 		"pause.settings": "Cài đặt",
 		"pause.back_to_menu": "Về menu",
-		"pause.err_no_active_run": "Không có lượt chơi để phát lại.",
-		"pause.err_replay_failed": "Phát lại thất bại.",
+		"pause.err_no_active_run": "Không có lượt chơi để chơi lại.",
+		"pause.err_replay_failed": "Không thể chơi lại.",
 		"pause.err_leave_failed": "Không thể rời lượt chơi.",
 
 		# HUD
@@ -108,8 +108,9 @@ const CATALOG := {
 		"hud.prompt_shop": "[F] Mua đồ",
 		"hud.prompt_stairs": "[F] Xuống tầng tiếp theo",
 		"hud.floor_banner": "Tầng %d / %d",
-		"hud.room_wave": "Đợt %d/%d",
-		"hud.room_cleared": "Đã dọn sạch",
+		"hud.locked_door": "Cửa khóa: hạ hết quái để mở",
+		"hud.room_wave": "Đợt %d/2",
+		"hud.room_cleared": "Đã dọn sạch!",
 		"hud.stairs_unlocked": "Đã mở cầu thang xuống tầng %d",
 		"hud.hotbar_empty_tooltip": "Ô nhanh %d\nChọn vật phẩm trong túi để gán.",
 
@@ -261,11 +262,11 @@ const CATALOG := {
 		"pause.title": "Paused",
 		"pause.seed": "Seed: %s",
 		"pause.continue": "Continue",
-		"pause.replay": "Replay",
+		"pause.replay": "Restart",
 		"pause.settings": "Settings",
 		"pause.back_to_menu": "Back to Menu",
-		"pause.err_no_active_run": "No active run to replay.",
-		"pause.err_replay_failed": "Replay failed.",
+		"pause.err_no_active_run": "No active run to restart.",
+		"pause.err_replay_failed": "Could not restart.",
 		"pause.err_leave_failed": "Could not leave the run.",
 
 		# HUD
@@ -296,8 +297,9 @@ const CATALOG := {
 		"hud.prompt_shop": "[F] Open Shop",
 		"hud.prompt_stairs": "[F] Descend Stairs",
 		"hud.floor_banner": "Floor %d / %d",
-		"hud.room_wave": "Wave %d/%d",
-		"hud.room_cleared": "Room cleared",
+		"hud.locked_door": "Doors locked: defeat all enemies",
+		"hud.room_wave": "Wave %d/2",
+		"hud.room_cleared": "Room cleared!",
 		"hud.stairs_unlocked": "Stairs to floor %d unlocked",
 		"hud.hotbar_empty_tooltip": "Hotbar Slot %d\nSelect an item in your bag to assign.",
 

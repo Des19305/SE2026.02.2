@@ -211,8 +211,6 @@ func test_main_run_places_traps_and_hurts_on_beat() -> void:
 	check(not traps.is_empty(), "seed 42 has spike traps")
 	for entry in traps:
 		check(main.dungeon_grid.is_walkable(entry["cell"]), "trap cell %s stays walkable" % entry["cell"])
-		for item in main.room_decor:
-			check(item["cell"] != entry["cell"], "no decor on a trap")
 	if traps.is_empty():
 		main.queue_free()
 		return

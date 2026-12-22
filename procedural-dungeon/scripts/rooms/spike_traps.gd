@@ -4,7 +4,7 @@ extends Node2D
 ##
 ## Layout: build() is a pure function of the dungeon, the room types, the solid
 ## obstacles and the run seed. It uses its own RNG stream (seed +
-## TRAP_RNG_SALT), so it never changes layouts, room types, decor, obstacles,
+## TRAP_RNG_SALT), so it never changes layouts, room types, obstacles,
 ## spawns or loot.
 ##
 ## Rhythm: the state of a trap is a pure function of the fixed gameplay tick
