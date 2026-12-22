@@ -13,7 +13,6 @@ func before_each() -> void:
 	main = MainScene.instantiate() as Main
 	main.records_dir = "user://test_replay_chest_actions/%d" % Time.get_ticks_usec()
 	tree.root.add_child(main)
-	await tree.process_frame
 	main.set_process(false)
 
 

@@ -439,8 +439,15 @@ func test_back_to_menu_button_abandons_result_and_opens_main_menu() -> void:
 	await tree.process_frame
 
 	check(tree.current_scene is MainMenu, "Back to Menu opens the Main Menu")
-	check(tree.change_scene_to_file("res://main.tscn") == OK, "Restore the game scene after test")
+	# Leave nothing behind: a live game would keep running and take later tests' input.
+	tree.unload_current_scene()
+	main.queue_free()
+	var overlay := tree.root.get_node_or_null("ScreenTransitionOverlay")
+	if overlay != null:
+		overlay.queue_free()
 	await tree.process_frame
+	await tree.process_frame
+	check(tree.current_scene == null and not is_instance_valid(main), "No scene left running")
 
 
 func test_replay_button_failure_keeps_popup_and_shows_error() -> void:
