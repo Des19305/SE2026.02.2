@@ -213,7 +213,7 @@ func get_active_buffs() -> Array[String]:
 		buffs.append("Speed +%d%%" % roundi((_speed_multiplier - 1.0) * 100.0))
 	elif _speed_multiplier < 0.999:
 		buffs.append("Slow -%d%%" % roundi((1.0 - _speed_multiplier) * 100.0))
-	var max_hp_bonus: int = _max_hp - Player._INITIAL_MAX_HP
+	var max_hp_bonus: int = _max_hp - (_player.get_base_max_hp() if _player is Player else Player._INITIAL_MAX_HP)
 	if max_hp_bonus > 0:
 		buffs.append("Max HP +%d" % max_hp_bonus)
 	if _player != null and is_instance_valid(_player):

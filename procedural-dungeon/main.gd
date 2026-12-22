@@ -231,6 +231,7 @@ const _NO_QUEUED_SEED := -2
 ## Start-menu hand-off (B1): queue_start_seed() before changing scene to
 ## main.tscn; _ready() then starts that seed instead of DEFAULT_START_SEED.
 static var _queued_start_seed: int = _NO_QUEUED_SEED
+static var _queued_character: String = PlayerCharacters.DEFAULT_ID
 static var _queued_continue: bool = false
 static var _queued_continue_records_dir: String = ""
 
@@ -320,6 +321,9 @@ func _ready() -> void:
 	player.damaged.connect(_on_player_damaged)
 	player.moved.connect(_on_player_moved)
 	player.projectile_fired.connect(_on_player_projectile_fired)
+	player.melee_swung.connect(_on_player_melee_swung)
+	player.melee_dashed.connect(_on_player_melee_dashed)
+	player.dash_started.connect(_on_player_dash_started)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -446,7 +450,8 @@ func _ready() -> void:
 		if not bool(continue_result.get("ok", false)) and is_instance_valid(hud) and hud.has_method("show_loot_status"):
 			hud.show_loot_status(str(continue_result.get("error", "Unable to continue run")))
 	elif has_queued_start_seed():
-		start_run_with_seed(take_queued_start_seed())
+		var queued_character := _queued_character
+		start_run_with_seed(take_queued_start_seed(), queued_character)
 	elif auto_start_run:
 		start_run(DEFAULT_START_SEED, DEFAULT_RUN_CONFIG)
 
@@ -1280,6 +1285,47 @@ func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -
 		projectile.hit_target.connect(_on_poison_arrow_hit)
 
 
+func _on_player_melee_swung(direction: Vector2i, cells: Array[Vector2i], damage: int, combo_step: int) -> void:
+	var finisher := combo_step == MeleeAttack.COMBO_LENGTH - 1
+	CombatVfxScript.spawn(player, &"slash_finisher" if finisher else &"slash",
+		player.get_visual_center(), Vector2(direction), 1.25 if finisher else 1.0)
+	_resolve_melee_hits(cells, damage)
+	for at in cells:
+		damage_obstacle(at)
+
+
+func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int) -> void:
+	for at in cells:
+		if at != from_cell:
+			CombatVfxScript.spawn(dungeon_renderer, &"slash",
+				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), 0.8)
+	_resolve_melee_hits(cells, damage)
+
+
+func _on_player_dash_started(direction: Vector2i) -> void:
+	CombatVfxScript.spawn(dungeon_renderer, &"dash_trail", player.global_position, Vector2(direction), 1.0)
+
+
+## Hits every living enemy standing on [param cells] once. The victims are
+## collected first: a hit can kill, spawn a wave or open doors.
+func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
+	var candidates := _get_auto_target_candidates()
+	for enemy in _overlapping_enemies:
+		if _is_node_living_occupant(enemy) and not candidates.has(enemy):
+			candidates.append(enemy)
+	var victims: Array[Node] = []
+	for at in cells:
+		for target in candidates:
+			if target.process_mode != Node.PROCESS_MODE_DISABLED and target.get_cell() == at \
+					and not victims.has(target):
+				victims.append(target)
+	for target in victims:
+		if is_instance_valid(target) and target.is_alive():
+			var result: Dictionary = combat_manager.resolve_attack(player, target, damage)
+			if player.has_poison_boon():
+				_on_poison_arrow_hit(target, result)
+
+
 func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:
 	var center := projectile.cell
 	var radius := projectile.explosion_radius_cells
@@ -1964,9 +2010,10 @@ func _leave_run_to_main_menu() -> Dictionary:
 ## Starts a run on the default floor with [param run_seed]; RANDOM_SEED (or any
 ## negative value) picks a random seed. A run already in progress is abandoned
 ## first (no result popup, last_run untouched), so "New game" works mid-run.
+## An empty [param character] keeps the one of the current run.
 ## Returns {"ok", "error", "seed", "dungeon"} like start_run(); on failure the
 ## current run, if any, keeps going.
-func start_run_with_seed(run_seed: int = RANDOM_SEED) -> Dictionary:
+func start_run_with_seed(run_seed: int = RANDOM_SEED, character: String = "") -> Dictionary:
 	if run_manager == null:
 		return {"ok": false, "error": "Production composition is not ready", "seed": run_seed, "dungeon": {}}
 	if not _pending_run_result.is_empty():
@@ -1976,13 +2023,15 @@ func start_run_with_seed(run_seed: int = RANDOM_SEED) -> Dictionary:
 	if not SeedUtilsScript.is_valid_seed(run_seed):
 		return {"ok": false, "error": SeedUtilsScript.ERR_TOO_LARGE, "seed": run_seed, "dungeon": {}}
 	var previous_run: Dictionary = run_manager.current_run.duplicate(true)
+	if character.is_empty():
+		character = PlayerCharacters.from_config(previous_run.get("config", {}))
 	if not previous_run.is_empty():
 		var abandon: Dictionary = run_manager.abandon_run()
 		if not bool(abandon.get("ok", false)):
 			return {"ok": false, "error": abandon.get("error", "Cannot abandon run"), "seed": run_seed, "dungeon": {}}
 	if is_inside_tree() and get_tree().paused:
 		get_tree().paused = false
-	var result := start_run(run_seed, DEFAULT_RUN_CONFIG)
+	var result := start_run(run_seed, PlayerCharacters.with_character(DEFAULT_RUN_CONFIG, character))
 	if not bool(result.get("ok", false)) and not previous_run.is_empty():
 		run_manager.restore_abandoned_run(previous_run)
 	return result
@@ -2029,7 +2078,8 @@ func get_result_stats() -> Dictionary:
 
 ## Menu scene: call before change_scene_to_file("res://main.tscn").
 ## RANDOM_SEED queues a random seed (picked when the run starts).
-static func queue_start_seed(run_seed: int = RANDOM_SEED) -> void:
+static func queue_start_seed(run_seed: int = RANDOM_SEED, character: String = PlayerCharacters.DEFAULT_ID) -> void:
+	_queued_character = character
 	_queued_start_seed = maxi(run_seed, RANDOM_SEED)
 
 
@@ -2041,6 +2091,7 @@ static func has_queued_start_seed() -> bool:
 static func take_queued_start_seed() -> int:
 	var run_seed := _queued_start_seed
 	_queued_start_seed = _NO_QUEUED_SEED
+	_queued_character = PlayerCharacters.DEFAULT_ID
 	return run_seed
 
 
@@ -2169,15 +2220,17 @@ func _on_result_popup_new_run_requested() -> void:
 	if not is_instance_valid(result_popup):
 		return
 	var play_again_seed := 0
-	if run_manager != null and not run_manager.current_run.is_empty():
-		play_again_seed = int(run_manager.current_run.get("seed", 0))
-	elif run_manager != null and not run_manager.last_run.is_empty():
-		play_again_seed = int(run_manager.last_run.get("seed", 0))
+	var finished_run := {}
+	if run_manager != null:
+		finished_run = run_manager.current_run if not run_manager.current_run.is_empty() else run_manager.last_run
+		play_again_seed = int(finished_run.get("seed", 0))
 	if not SeedUtilsScript.is_valid_seed(play_again_seed):
 		result_popup.set_error("No completed run seed available")
 		return
 	var discard_current := not _pending_run_result.is_empty()
-	var new_run_result: Dictionary = run_manager.start_new_run(play_again_seed, DEFAULT_RUN_CONFIG, discard_current)
+	var new_run_result: Dictionary = run_manager.start_new_run(play_again_seed,
+		PlayerCharacters.with_character(DEFAULT_RUN_CONFIG, PlayerCharacters.from_config(finished_run.get("config", {}))),
+		discard_current)
 	if not bool(new_run_result.get("ok", false)):
 		result_popup.set_error(String(new_run_result.get("error", "Could not start Play Again")))
 
@@ -3486,7 +3539,8 @@ func _spawn_treasure_chests(
 		var chest := TreasureChestScript.new()
 		chest.name = "TreasureChest_%d" % room_index
 		dungeon_renderer.add_child(chest)
-		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset, include_combat_boons)
+		chest.setup(room_index, chest_cell, run_seed, dungeon_renderer.tileset, include_combat_boons,
+			PlayerCharacters.find(player.player_class)["excluded_offers"])
 		if is_room_grid_run() and not room_controller.has_visited_room(room_index):
 			chest.hide()
 		dungeon_renderer.managed_chest_cells[chest_cell] = true
@@ -3677,7 +3731,8 @@ func _spawn_shop(floor_seed: int, grid: DungeonGrid) -> void:
 	shop_merchant = ShopMerchant.new()
 	shop_merchant.name = "ShopMerchant"
 	dungeon_renderer.add_child(shop_merchant)
-	shop_merchant.setup(index, cell, floor_seed, current_floor)
+	shop_merchant.setup(index, cell, floor_seed, current_floor,
+		PlayerCharacters.find(player.player_class)["excluded_offers"])
 	grid.set_cell_solid(cell, true)
 	shop_merchant.visible = room_controller.has_visited_room(index)
 

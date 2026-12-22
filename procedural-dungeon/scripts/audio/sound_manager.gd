@@ -256,6 +256,8 @@ func watch_player(player: Node) -> void:
 	if player.has_signal("moved"):
 		_player_moved_callback = _on_player_moved.bind(player)
 		player.connect("moved", _player_moved_callback)
+	if player.has_signal("melee_swung"):
+		player.connect("melee_swung", func(_d: Vector2i, _c: Array[Vector2i], _dmg: int, _s: int) -> void: play("slash"))
 	if player.has_signal("dash_started"):
 		_player_dash_callback = _on_player_dash_started
 		player.connect("dash_started", _player_dash_callback)
