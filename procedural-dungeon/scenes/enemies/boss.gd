@@ -17,7 +17,7 @@ signal summon_minions_requested(spawn_cells: Array[Vector2i], seed_value: int)
 const BOSS_MAX_HP: int = 1500
 const BOSS_ATTACK_DAMAGE: int = 15
 const BOSS_DETECTION_RANGE: int = 16
-const BOSS_RANGED_MIN_RANGE: int = 2
+const BOSS_RANGED_MIN_RANGE: int = 1
 const BOSS_RANGED_MAX_RANGE: int = 7
 const BOSS_RANGED_COOLDOWN: float = 2.4
 const BOSS_RANGED_TELEGRAPH_DURATION: float = 0.35
@@ -599,9 +599,9 @@ func step_ai(
 		if start_ground_slam(player_cell):
 			return
 
-	if manhattan_distance == ATTACK_RANGE:
+	if phase_two and manhattan_distance == ATTACK_RANGE:
 		_update_facing(player_cell)
-		if phase_two and _attack_cooldown <= TICK_TIMER_EPSILON:
+		if _attack_cooldown <= TICK_TIMER_EPSILON:
 			_is_telegraphing_melee = true
 			_melee_telegraph_ticks_remaining = BOSS_MELEE_TELEGRAPH_TICKS
 			_melee_target_cell = player_cell

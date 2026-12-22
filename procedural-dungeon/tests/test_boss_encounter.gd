@@ -331,6 +331,7 @@ func test_boss_combat_and_victory_on_defeat() -> void:
 
 	# Boss detects player, enters aggro, and does not instant-melee in Phase 1.
 	var hp_before: int = main.player.get_current_hp()
+	boss_ref._ranged_cooldown = 10.0
 	boss_ref.step_ai(0.1)
 	check(boss_ref.is_aggro(), "Boss should aggro when player is within detection range")
 	check(main.player.is_in_combat(), "Player should enter combat when boss aggros")
@@ -1436,8 +1437,9 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> vo
 	boss_actor.setup_ai(player, combat)
 	boss_actor.set_fixed_tick_managed(true)
 
-	# Adjacent in Phase 1 with slam on cooldown: must NOT melee.
+	# Adjacent in Phase 1 with slam and ranged on cooldown: must NOT melee.
 	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 10.0
 	var hp_start: int = player.get_current_hp()
 	for _i in range(25):
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
@@ -1977,3 +1979,61 @@ func test_boss_charge_collapses_pillar_into_walkable_rubble_and_passes_through_l
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_boss_phase_one_ranged_spread_triggers_at_adjacent_range() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(11, 11, Vector2i(4, 5), Vector2i(5, 5))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(5, 5), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+
+	var fired_batches: Array = []
+	boss_actor.ranged_attack_fired.connect(func(projs: Array) -> void: fired_batches.append(projs))
+
+	# Orthogonal point-blank (chebyshev == 1) with Ground Slam on cooldown triggers Ranged Spread.
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_phase_two(), "Boss remains in Phase 1")
+	check(boss_actor.is_ranged_telegraphing(), "Phase 1 Ranged Spread must trigger at adjacent orthogonal range (chebyshev == 1)")
+
+	var ranged_ticks: int = ceili(BossScript.BOSS_RANGED_TELEGRAPH_DURATION * 60.0)
+	for _i in range(ranged_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_ranged_telegraphing(), "Point-blank Ranged Spread finishes telegraph cleanly")
+	check_eq(fired_batches.size(), 1, "Point-blank Ranged Spread fires 3-way batch")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 45, "Point-blank Phase 1 Ranged Spread enters 45-tick recovery")
+
+	for _i in range(45):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_recovering(), "Phase 1 recovery finishes after 45 ticks")
+
+	# Diagonal adjacent (chebyshev == 1) also triggers unless LOS is blocked by corner obstacle.
+	player.cell = Vector2i(4, 4)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 0.0
+	grid.set_cell_solid(Vector2i(4, 5), true)
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_ranged_telegraphing(), "LOS block must prevent diagonal adjacent Ranged Spread")
+
+	grid.set_cell_solid(Vector2i(4, 5), false)
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_ranged_telegraphing(), "Diagonal adjacent player with clear LOS triggers Phase 1 Ranged Spread")
+
+	for batch in fired_batches:
+		for p in batch:
+			if is_instance_valid(p):
+				p.free()
+	boss_actor.free()
+	player.free()
+	combat.free()
