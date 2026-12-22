@@ -328,8 +328,13 @@ func _ready() -> void:
 			equipment_manager,
 			inventory_manager,
 			run_manager,
-			combat_manager
+			combat_manager,
+			null,
+			item_database
 		)
+		var help_panel: Node = hud.get_help_panel()
+		if help_panel != null:
+			help_panel.panel_opened.connect(_on_help_panel_opened)
 
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
@@ -361,8 +366,11 @@ func _ready() -> void:
 	hotbar_ui = HotbarUIScene.instantiate()
 	ui_layer.add_child(hotbar_ui)
 	hotbar_ui.setup(inventory_manager, item_database, player)
+	if is_instance_valid(hud) and hud.has_method("bind_hotbar_ui"):
+		hud.bind_hotbar_ui(hotbar_ui)
 	hotbar_ui.can_use_checker = func() -> bool:
 		return inventory_manager.can_change_items() and not _loot_modal_open() \
+			and not _is_help_panel_open() \
 			and not result_popup.visible and not _result_reveal_pending and not camera_director.intro_active
 	hotbar_ui.action_done.connect(_on_run_action_done)
 	hotbar_ui.use_failed.connect(_on_hotbar_use_failed)
@@ -372,6 +380,7 @@ func _ready() -> void:
 		func() -> bool:
 			return not _replay_mode and not _result_reveal_pending and not camera_director.intro_active \
 				and not _loot_modal_open() \
+				and not _is_help_panel_open() \
 				and not (is_instance_valid(pause_menu) and pause_menu.is_pause_open()) \
 				and not (is_instance_valid(settings_ui) and settings_ui.is_panel_open()) \
 				and not (is_instance_valid(result_popup) and result_popup.visible)
@@ -486,7 +495,7 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.visible):
 		return
 	if _result_reveal_pending:
 		get_viewport().set_input_as_handled()
@@ -503,7 +512,8 @@ func _input(event: InputEvent) -> void:
 			and not Input.is_action_pressed("attack"):
 		_attack_blocked_until_release = false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
-			and is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position):
+			and ((is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position)) \
+			or _is_pointer_over_help_toggle_button(event.position)):
 		_attack_blocked_until_release = true
 		_attack_pressed_pending = false
 		_melee_buffer_ticks = 0
@@ -517,6 +527,11 @@ func _input(event: InputEvent) -> void:
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
 ## closing R itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_help_panel_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_close_help_panel()
+			get_viewport().set_input_as_handled()
+		return
 	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active or _loot_modal_open():
 		return
 	if event is InputEventMouseButton:
@@ -556,6 +571,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key_event.pressed or key_event.echo:
 		return
 	if key_event.keycode == KEY_ESCAPE:
+		if _is_help_panel_open():
+			_close_help_panel()
+			get_viewport().set_input_as_handled()
+			return
 		if _loot_modal_open():
 			return
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
@@ -569,22 +588,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
-		if _loot_modal_open():
+		if _loot_modal_open() or _is_help_panel_open():
 			return
 		inventory_ui.toggle_inventory()
 	elif (key_event.is_action_pressed("skill_1") or key_event.keycode == KEY_Q) and not _replay_mode:
-		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.FAN_SHOT_ID)
 		get_viewport().set_input_as_handled()
 	elif (key_event.is_action_pressed("skill_2") or key_event.keycode == KEY_E) and not _replay_mode:
-		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.EXPLOSIVE_ARROW_ID)
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
-		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
+		if _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		if not try_interact_with_shop().get("ok", false):
 			try_interact_with_chest()
@@ -732,11 +751,11 @@ func _clear_input_buffers() -> void:
 	_movement_pressed_pending = Vector2i.ZERO
 	_attack_pressed_pending = false
 	_dash_pressed_pending = false
+	_skills_pressed_pending.clear()
+	_live_input_override_skills.clear()
 	_melee_buffer_ticks = 0
 	_dash_buffer_ticks = 0
 	_live_input_override_dash = false
-	_skills_pressed_pending.clear()
-	_live_input_override_skills.clear()
 
 
 func _buffer_live_actions(held_attack: bool) -> Dictionary:
@@ -1468,8 +1487,8 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
 	var victims: Array[Node] = []
 	for at in cells:
 		for target in candidates:
-			if target.process_mode != Node.PROCESS_MODE_DISABLED and target.get_cell() == at \
-					and not victims.has(target):
+			if target.process_mode != Node.PROCESS_MODE_DISABLED and not victims.has(target) \
+					and Projectile.target_cells(target).has(at):
 				victims.append(target)
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
@@ -1638,7 +1657,7 @@ func _is_node_living_occupant(node: Variant) -> bool:
 func _is_cell_blocked_for_player(target_cell: Vector2i) -> bool:
 	if room_controller != null and room_controller.is_cell_locked(target_cell):
 		return true
-	return _get_attack_target_at_cell(target_cell) != null
+	return _get_grid_occupant_at_cell(target_cell) != null
 
 
 ## True when the current run uses the room-by-room layout.
@@ -2026,7 +2045,7 @@ func _on_boss_died(_source: Node) -> void:
 				&"boss_victory",
 				boss.global_position,
 				Vector2.UP,
-				1.5
+				BossScript.BOSS_VISUAL_SIZE_CELLS
 			)
 		enemies_defeated += 1
 		if room_controller != null and boss != null:
@@ -2109,10 +2128,41 @@ func start_run(run_seed: int, config: Dictionary) -> Dictionary:
 	return run_manager.start_new_run(run_seed, config)
 
 
+func _is_help_panel_open() -> bool:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return false
+	var help_panel: Node = hud.get_help_panel()
+	return help_panel != null and help_panel.has_method("is_panel_open") and bool(help_panel.is_panel_open())
+
+
+func _on_help_panel_opened() -> void:
+	_clear_input_buffers()
+	_attack_blocked_until_release = Input.is_action_pressed("attack")
+
+
+func _close_help_panel() -> void:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return
+	var help_panel: Node = hud.get_help_panel()
+	if help_panel != null and help_panel.has_method("close_panel"):
+		help_panel.close_panel()
+
+
+func _is_pointer_over_help_toggle_button(screen_pos: Vector2) -> bool:
+	if not is_instance_valid(hud) or not hud.has_method("get_help_panel"):
+		return false
+	var help_panel: Node = hud.get_help_panel()
+	return help_panel != null and help_panel.has_method("is_pointer_over_toggle_button") \
+		and bool(help_panel.is_pointer_over_toggle_button(screen_pos))
+
+
 ## Single ESC controller. States: NONE (gameplay), PAUSED (pause menu open),
 ## SETTING (settings panel open). NONE -> PAUSED, PAUSED -> NONE, SETTING -> PAUSED.
 ## Called from main's _unhandled_input (running) and PauseMenu.escape_pressed (paused).
 func handle_escape() -> void:
+	if _is_help_panel_open():
+		_close_help_panel()
+		return
 	if _loot_modal_open():
 		return
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
@@ -2151,7 +2201,7 @@ func open_pause_menu() -> bool:
 		return false
 	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return false
-	if _loot_modal_open():
+	if _loot_modal_open() or _is_help_panel_open():
 		return false
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return false
@@ -2460,20 +2510,32 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 	return item_database.register_definition(definition)
 
 
-func _target_occupies_cell(target: Variant, target_cell: Vector2i) -> bool:
+func _target_covers_cell(target: Variant, target_cell: Vector2i) -> bool:
 	if not _is_node_living_occupant(target):
 		return false
 	return Projectile.target_cells(target as Node).has(target_cell)
 
 
 func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
+	var occupant := _get_grid_occupant_at_cell(target_cell)
+	if occupant != null:
+		return occupant
+	if _target_covers_cell(boss, target_cell):
+		return boss
+	for fighter in _combat_group:
+		if _target_covers_cell(fighter, target_cell):
+			return fighter
+	return null
+
+
+func _get_grid_occupant_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
 	if _is_node_living_occupant(target):
 		return target
-	if _target_occupies_cell(boss, target_cell):
+	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
 		return boss
 	for fighter in _combat_group:
-		if _target_occupies_cell(fighter, target_cell):
+		if _is_node_living_occupant(fighter) and fighter.get_cell() == target_cell:
 			return fighter
 	return null
 
@@ -2554,7 +2616,7 @@ func _is_cell_occupied_for_enemy(target_cell: Vector2i) -> bool:
 		return true
 	if player != null and target_cell == player.cell:
 		return true
-	return _get_attack_target_at_cell(target_cell) != null
+	return _get_grid_occupant_at_cell(target_cell) != null
 
 
 func _is_cell_occupied_for_boss(target_cell: Vector2i) -> bool:
@@ -2589,7 +2651,7 @@ func _spawn_enemy_for_archetype(
 			"error": "cell_occupied_by_player",
 			"enemy": null,
 		}
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return {
 			"ok": false,
 			"error": "cell_already_occupied",
@@ -2682,7 +2744,7 @@ func spawn_boss(
 			"error": "cell_occupied_by_player",
 			"boss": null,
 		}
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return {
 			"ok": false,
 			"error": "cell_already_occupied",
@@ -2711,6 +2773,7 @@ func spawn_boss(
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.ground_slam_impacted.connect(_on_boss_slam)
+	new_boss.charge_stunned.connect(_on_boss_charge_stunned)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
@@ -2784,7 +2847,7 @@ func _on_boss_summon_minions_requested(
 			continue
 		if room_controller.has_variable_shapes and not _is_safe_room_spawn(spawn_cell, boss_room_idx):
 			continue
-		if _get_attack_target_at_cell(spawn_cell) != null:
+		if _get_grid_occupant_at_cell(spawn_cell) != null:
 			continue
 		var archetype: EnemyScript.Archetype = archetypes[spawned_count]
 		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
@@ -3010,7 +3073,7 @@ func _can_spawn_wave_enemy(cell: Vector2i, room_index: int) -> bool:
 		return false
 	if boss != null and is_instance_valid(boss) and cell == boss.get_cell():
 		return false
-	if _get_attack_target_at_cell(cell) != null:
+	if _get_grid_occupant_at_cell(cell) != null:
 		return false
 	if room_controller.has_variable_shapes:
 		return _is_safe_room_spawn(cell, room_index)
@@ -3346,7 +3409,7 @@ func _get_archetype_initial_hp(
 func spawn_test_target(target_cell: Vector2i, initial_hp: int = 30) -> Node:
 	if dungeon_grid == null or not dungeon_grid.is_walkable(target_cell):
 		return null
-	if _get_attack_target_at_cell(target_cell) != null:
+	if _get_grid_occupant_at_cell(target_cell) != null:
 		return null
 	var dummy := CombatDummyScript.new()
 	dungeon_renderer.add_child(dummy)
@@ -3361,7 +3424,7 @@ func toggle_test_target_in_front() -> Node:
 	if not _can_toggle_test_target() or not is_instance_valid(player):
 		return null
 	var target_cell: Vector2i = player.cell + player.facing_direction
-	var existing: Node = _get_attack_target_at_cell(target_cell)
+	var existing: Node = _get_grid_occupant_at_cell(target_cell)
 	if existing is CombatDummy:
 		_combat_targets_by_cell.erase(target_cell)
 		existing.queue_free()
@@ -3720,6 +3783,30 @@ func _on_boss_slam(center_cell: Vector2i, _hit_player: bool, _damage: int) -> vo
 	if screen_shake != null:
 		var direction := player.position - dungeon_grid.cell_center(center_cell)
 		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+
+
+func _on_boss_charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, _stun_ticks: int) -> void:
+	if screen_shake != null:
+		var direction := Vector2(obstacle_cell - stop_cell)
+		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+	_collapse_boss_charge_obstacle(obstacle_cell)
+
+
+## Authoritative owner of Boss charge obstacle collapse during live runs:
+## updates obstacle state, frees the grid cell, and refreshes rubble rendering.
+func _collapse_boss_charge_obstacle(obstacle_cell: Vector2i) -> void:
+	var entry: Variant = _obstacle_at.get(obstacle_cell)
+	if entry != null:
+		if int(entry.get("kind", -1)) == RoomObstaclesScript.Kind.CRATE:
+			damage_obstacle(obstacle_cell, maxi(int(entry.get("hits", RoomObstaclesScript.CRATE_HITS)), 1))
+			return
+		entry["collapsed"] = true
+		_obstacle_at.erase(obstacle_cell)
+	if dungeon_grid != null and dungeon_grid.is_cell_solid(obstacle_cell):
+		dungeon_grid.set_cell_solid(obstacle_cell, false)
+	if dungeon_renderer != null:
+		dungeon_renderer.refresh_obstacles()
+		dungeon_renderer.queue_redraw()
 
 
 func _ensure_interact_input_action() -> void:

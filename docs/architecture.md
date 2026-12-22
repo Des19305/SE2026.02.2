@@ -378,7 +378,7 @@ Requests dungeon generation and validation. Run starts and replay validation use
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 13 adds the active skills (Q, E). Both changes were numbered 12 on their own branches, so version 12 records and checkpoints are rejected together with older ones.
+Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 13 adds the active skills (Q, E). Version 14 changes the boss encounter, the room layout, the enlarged boss hurtbox and the Warrior swing. Records and checkpoints of older versions are rejected.
 
 Completed run records contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
@@ -946,7 +946,7 @@ The project follows the following architectural principles:
 The optional boolean run config key `upgrade_cores` enables the progression rules
 for new games from the menu. Configurations without the key or with false keep
 the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is
-13, see section 6.
+14, see section 6.
 
 - `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
   Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.

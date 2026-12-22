@@ -50,8 +50,9 @@ const PILLAR_LAYOUTS: Array = [
 	[Vector2i(-4, -1), Vector2i(4, 1), Vector2i(-2, 3), Vector2i(2, -3)],
 ]
 const BOSS_PILLARS: Array = [
+	Vector2i(-4, -2), Vector2i(4, -2), Vector2i(-4, 2), Vector2i(4, 2),
 	Vector2i(-3, -2), Vector2i(3, -2), Vector2i(-3, 2), Vector2i(3, 2),
-	Vector2i(-5, -3), Vector2i(5, -3), Vector2i(-5, 3), Vector2i(5, 3),
+	Vector2i(-2, -2), Vector2i(2, -2), Vector2i(-2, 2), Vector2i(2, 2),
 ]
 ## Compact cover leaves the central lanes clear and gives combatants room
 ## to circle each pillar. Some deeply cut rooms have no suitable corner.
@@ -105,8 +106,10 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 		var pillar_limit := 4 if type == RoomTypes.Type.BOSS else 2
 		var placed_pillars := 0
 		for offset in pillars:
+			if placed_pillars >= pillar_limit and (shaped or type == RoomTypes.Type.BOSS):
+				break
 			var cell: Vector2i = center + offset
-			if shaped and (placed_pillars >= pillar_limit or not can_place_in_shape(dungeon, cell, rect)):
+			if shaped and not can_place_in_shape(dungeon, cell, rect):
 				continue
 			if not reserved.has(cell) and can_place(cell, rect, door_cells, taken):
 				taken[cell] = true

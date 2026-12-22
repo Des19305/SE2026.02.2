@@ -18,7 +18,7 @@ const WALL := 0
 const FLOOR := 1
 const LAYOUT := "room_grid"
 ## Bump when a change can alter the layout produced for an existing seed + config.
-const GENERATOR_VERSION := 1
+const GENERATOR_VERSION := 2
 const DEFAULT_MAX_ATTEMPTS := 10
 ## Same retry strategy as the BSP generator: attempt k uses seed + k * stride.
 const ATTEMPT_SEED_STRIDE := 1_000_003
@@ -45,6 +45,9 @@ const MAX_CORRIDOR_LENGTH := 12
 const SHAPE_RNG_SALT := 8_391_713
 const SHAPE_CONFIG_KEY := "variable_room_shapes"
 const SHAPES := ["rectangle", "octagon", "L", "T", "Z", "cross"]
+## Shaped runs widen the dead-end Boss arena to 15x11 so pillars sit >= 3 tiles
+## inside the border while leaving clean lanes for Phase 2 Room Charge baiting.
+const BOSS_SHAPED_SIZE := Vector2i(15, 11)
 
 ## Default floor: 7-9 rooms (start, treasure, shop, boss + 3-5 combat), so one run
 ## lasts a few minutes instead of ~30 seconds. min_boss_distance 3 keeps at
@@ -171,7 +174,7 @@ static func grid_dimensions(config: Dictionary) -> Vector2i:
 	if config.get(SHAPE_CONFIG_KEY, false):
 		var gap := corridor_length(config)
 		var spacing := gap + 2 if gap > 0 else 1
-		return (slots - Vector2i.ONE) * Vector2i(11 + spacing, 9 + spacing) + room_size + Vector2i(2, 2)
+		return (slots - Vector2i.ONE) * Vector2i(11 + spacing, 9 + spacing) + BOSS_SHAPED_SIZE + Vector2i(2, 2)
 	return (slots - Vector2i.ONE) * _room_pitch(config) + room_size + Vector2i.ONE * 2
 
 
@@ -226,7 +229,7 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 				errors.append("room %d is not aligned to its row and column" % i)
 			column_geometry[slot.x] = column
 			row_geometry[slot.y] = row
-			if rect.size.x not in [9, 11, 13] or rect.size.y not in [7, 9]:
+			if rect.size.x not in [9, 11, BOSS_SHAPED_SIZE.x] or rect.size.y not in [7, 9, BOSS_SHAPED_SIZE.y]:
 				errors.append("room %d has invalid shaped-room dimensions" % i)
 			if not SHAPES.has(dungeon["room_shapes"][i]):
 				errors.append("room %d has an unknown shape" % i)
@@ -268,8 +271,8 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 		if boss_distance < min_distance:
 			errors.append("boss room is %d rooms from start, need at least %d" % [boss_distance, min_distance])
 	if shaped and boss_room >= 0 and start_room >= 0:
-		if rooms[boss_room]["size"] != Vector2i(13, 9):
-			errors.append("boss room must be 13x9")
+		if rooms[boss_room]["size"] != BOSS_SHAPED_SIZE:
+			errors.append("boss room must be %dx%d" % [BOSS_SHAPED_SIZE.x, BOSS_SHAPED_SIZE.y])
 		for i in [start_room, boss_room]:
 			if dungeon["room_shapes"][i] not in ["rectangle", "octagon"]:
 				errors.append("start and boss rooms must have open shapes")
@@ -353,9 +356,15 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 	var widths: Array[int] = []
 	var heights: Array[int] = []
 	for col in cols:
-		widths.append(shape_rng.randi_range(0, 1) * 2 + 9 if shaped and col != slots[boss_room].x else room_w)
+		if shaped:
+			widths.append(BOSS_SHAPED_SIZE.x if col == slots[boss_room].x else shape_rng.randi_range(0, 1) * 2 + 9)
+		else:
+			widths.append(room_w)
 	for row_index in rows:
-		heights.append(shape_rng.randi_range(0, 1) * 2 + 7 if shaped and row_index != slots[boss_room].y else room_h)
+		if shaped:
+			heights.append(BOSS_SHAPED_SIZE.y if row_index == slots[boss_room].y else shape_rng.randi_range(0, 1) * 2 + 7)
+		else:
+			heights.append(room_h)
 	var column_origins := _axis_origins(widths, spacing)
 	var row_origins := _axis_origins(heights, spacing)
 	var width := column_origins[-1] + widths[-1] + 1

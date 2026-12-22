@@ -88,8 +88,11 @@ func test_melee_arc() -> void:
 	check(not p.can_gain_core("multishot"), "Wrong character")
 	var open := func(_at: Vector2i) -> bool: return true
 	for level in range(3):
-		var cells := MeleeAttack.arc_cells(Vector2i.ZERO, Vector2i.RIGHT, open, open, level)
+		var cells := MeleeAttack.arc_cells(Vector2i.ZERO, Vector2i.RIGHT, open, open, 0, level)
 		check_eq(cells.size(), [4, 6, 9][level], "Arc includes origin")
+		var finisher := MeleeAttack.arc_cells(Vector2i.ZERO, Vector2i.RIGHT, open, open, MeleeAttack.COMBO_LENGTH - 1, level)
+		check_eq(finisher.size(), [5, 7, 10][level], "Finisher reaches one more cell at level %d" % level)
+		check(finisher.has(Vector2i(2, 0)), "Finisher thrust keeps its reach at level %d" % level)
 	p.free()
 
 

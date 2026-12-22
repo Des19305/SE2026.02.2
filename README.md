@@ -64,6 +64,7 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 | `Space` hoặc chuột trái | Tấn công (`attack`): cung thủ bắn tên, chiến binh chém. |
 | Chuột phải | Lướt né, không nhận sát thương trong lúc lướt. Chiến binh lướt xuyên qua quái và gây sát thương. |
 | `R` | Mở hoặc đóng túi đồ. |
+| `H` | Mở hoặc đóng bảng trợ giúp kỹ năng và vật phẩm. |
 | `Q`, `E` | Bắn quạt, mũi tên nổ sau khi mở lõi tương ứng. |
 | `1`–`3` hoặc chuột | Chọn một lõi khi lên cấp. |
 | `F` | Mở rương hoặc cửa hàng khi đứng cạnh. Nhấn lại `F` hoặc `Esc` để đóng bảng mua đồ. |

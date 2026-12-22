@@ -72,6 +72,29 @@ func test_skill_locked_then_unlocked() -> void:
 	check(result["ok"], "Q fires")
 	check_eq(result["projectiles"].size(), 3, "Three projectiles")
 
+func test_skill_bar_shows_only_unlocked_skills() -> void:
+	await _start()
+	var bar: Node = main.hud.get_skill_bar()
+	bar._process(0.0)
+	check(not bar.visible, "Bar hidden while Q and E are locked")
+	main.player.gain_core("explosive_arrow")
+	bar._process(0.0)
+	check(bar.visible, "Bar shown after the first unlock")
+	check_eq(bar.get_skill_slot_count(), 1, "One slot")
+	check_eq(bar.get_skill_slot_state(0)["key"], "E", "Slot of the unlocked skill")
+
+func test_help_panel_stays_closed_during_core_choice() -> void:
+	await _start()
+	_coins(5)
+	main.advance_fixed_tick()
+	check(main.level_up_ui.visible, "Modal")
+	var press := InputEventKey.new()
+	press.keycode = KEY_H
+	press.pressed = true
+	main.hud.get_help_panel()._unhandled_key_input(press)
+	check(not main.hud.get_help_panel().is_panel_open(), "H ignored while choosing")
+	check(main.get_tree().paused, "Still paused")
+
 func test_action_validation() -> void:
 	for index in [-1, 3, 0.5]:
 		check(not RunManager._is_valid_action({"tick": 1, "type": "core", "index": index}, 2), "Invalid index")

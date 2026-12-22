@@ -1,7 +1,9 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scenes/hud/hud.gd" id="1_hud"]
 [ext_resource type="Theme" path="res://assets/ui/pixel_ui_theme.tres" id="2_pixel_theme"]
+[ext_resource type="PackedScene" path="res://scenes/ui/skill_bar_ui.tscn" id="3_skill_bar"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud_help_panel.tscn" id="4_help_panel"]
 
 [node name="HUD" type="CanvasLayer" unique_id=1791590247]
 script = ExtResource("1_hud")
@@ -262,3 +264,7 @@ theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 26
+
+[node name="SkillBarUI" parent="." instance=ExtResource("3_skill_bar")]
+
+[node name="HudHelpPanel" parent="." instance=ExtResource("4_help_panel")]

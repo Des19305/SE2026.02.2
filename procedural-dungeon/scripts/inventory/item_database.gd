@@ -42,3 +42,10 @@ func get_item_definition(item_id: String) -> Dictionary:
 		"error": "",
 		"definition": _definitions[item_id],
 	}
+
+
+func get_all_item_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for key in _definitions.keys():
+		ids.append(str(key))
+	return ids
