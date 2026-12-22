@@ -370,6 +370,42 @@ const GRIDS := {
 		".ORRRrrOORRRrrO.",
 		"..OOOOO..OOOOO..",
 	],
+	"fan_shot": [
+		"................",
+		"....OO....OO....",
+		"...OSSO..OSSO...",
+		"...OSCO..OCSO...",
+		"....OSC..CSO....",
+		"..OO.OS..SO.OO..",
+		".OSSO.O..O.OSSO.",
+		"..OSCO.OO.OCSO..",
+		"...OSCOSSOOCSO..",
+		"....OSCSSCSO....",
+		".....OOOOOO.....",
+		"......OBBO......",
+		"......OBBO......",
+		".......OO.......",
+		"................",
+		"................",
+	],
+	"explosive_arrow": [
+		"................",
+		".........OOOO...",
+		"........ORYYRO..",
+		".......ORWYYRRO.",
+		".......ORRYRRrO.",
+		"......OOSRROrO..",
+		".....OSSO.OOO...",
+		"....OSSO........",
+		"...OSSO.........",
+		"..OSSO..........",
+		".OBBO...........",
+		"OBBO............",
+		"OBO.............",
+		"OO..............",
+		"................",
+		"................",
+	],
 }
 
 static var _cache: Dictionary = {}
@@ -416,6 +452,8 @@ const ITEMS := {
 	"victors_respite": ["Sức sống", "+10 HP / phòng", "Hồi 10 máu sau khi dọn phòng chiến đấu."],
 	"bow": ["Cung", "Vũ khí hai tay", "Cung sử dụng cả hai ô vũ khí."],
 	"sword": ["Kiếm", "Vũ khí", "Vũ khí cận chiến."],
+	"fan_shot": ["Bắn quạt 3 tia", "Hồi chiêu 3 giây", "Bắn 3 tia theo hình quạt về hướng ngắm. Cộng dồn thành 5 tia khi có Bắn ba."],
+	"explosive_arrow": ["Tên nổ", "Hồi chiêu 6 giây", "Bắn mũi tên phát nổ khi trúng địch hoặc tường, gây sát thương diện rộng."],
 }
 const REGIONS := {
 	"healing_potion": Atlas.FLASK_BIG_RED,
@@ -460,6 +498,8 @@ const ITEMS_EN := {
 	"victors_respite": ["Victor's Respite", "+10 HP / room", "Restores 10 HP after clearing a combat room."],
 	"bow": ["Bow", "Two-handed", "Bow occupies both weapon slots."],
 	"sword": ["Sword", "Weapon", "Melee weapon."],
+	"fan_shot": ["3-Way Fan Shot", "3s cooldown", "Fires 3 projectiles in a spread cone. Stacks to 5 with Triple Shot."],
+	"explosive_arrow": ["Explosive Arrow", "6s cooldown", "Fires an explosive projectile that detonates on hit or obstacle for AoE damage."],
 }
 const SLOT_NAMES := {"weapon": "Vũ khí", "helmet": "Mũ", "armor": "Giáp", "boots": "Giày", "accessory": "Trang sức"}
 const SLOT_NAMES_EN := {"weapon": "Weapon", "helmet": "Helmet", "armor": "Armor", "boots": "Boots", "accessory": "Accessory"}

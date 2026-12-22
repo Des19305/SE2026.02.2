@@ -77,7 +77,7 @@ func _input(event: InputEvent) -> void:
 	elif key >= KEY_1 and key <= KEY_4:
 		get_viewport().set_input_as_handled()
 		buy_at(key - KEY_1)
-	elif key == KEY_E:
+	elif key == KEY_I:
 		get_viewport().set_input_as_handled()
 
 

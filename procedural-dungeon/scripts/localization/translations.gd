@@ -132,7 +132,7 @@ const CATALOG := {
 		"result.back_to_menu": "Về menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Túi đồ [E]",
+		"inventory.title": "Túi đồ [I]",
 		"inventory.bag_header": "Túi (%d/%d)",
 		"inventory.equipment_header": "Trang bị",
 		"inventory.empty_slot_tooltip": "Ô túi trống",
@@ -321,7 +321,7 @@ const CATALOG := {
 		"result.back_to_menu": "Back to Menu",
 
 		# Inventory & Equipment UI
-		"inventory.title": "Inventory [E]",
+		"inventory.title": "Inventory [I]",
 		"inventory.bag_header": "Bag (%d/%d)",
 		"inventory.equipment_header": "Equipment",
 		"inventory.empty_slot_tooltip": "Empty bag slot",
