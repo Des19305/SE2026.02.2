@@ -173,6 +173,16 @@ func has_spawn_clearance(cell: Vector2i, room_index: int, player_cell: Vector2i)
 	return true
 
 
+## True for cells that has_spawn_clearance() can reject for a player who has
+## just stepped through one of the room's doors.
+func is_near_door(cell: Vector2i, room_index: int) -> bool:
+	for door in room_doors[room_index]:
+		var delta: Vector2i = (cell - door).abs()
+		if maxi(delta.x, delta.y) <= 3:
+			return true
+	return false
+
+
 func get_living_enemy_count(room_index: int) -> int:
 	return _living_by_room[room_index]
 

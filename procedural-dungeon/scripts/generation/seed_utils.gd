@@ -86,5 +86,21 @@ static func floor_seed(run_seed: int, floor_number: int) -> int:
 	return h
 
 
+## Every cell of [param rect] in a seeded order. Shuffle first and skip blocked
+## cells afterwards: shuffling only the free cells would let the player, a
+## broken crate or the boss change every later roll of the same rng.
+static func shuffled_cells(rect: Rect2i, rng: RandomNumberGenerator) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			cells.append(Vector2i(x, y))
+	for i in range(cells.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := cells[i]
+		cells[i] = cells[j]
+		cells[j] = tmp
+	return cells
+
+
 static func _parse_error(message: String) -> Dictionary:
 	return {"ok": false, "seed": 0, "error": message}

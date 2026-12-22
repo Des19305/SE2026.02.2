@@ -14,7 +14,9 @@ const LOOT_RNG_SALT := 6_700_417
 ## Large prime between room streams so neighbouring rooms do not share seeds.
 const ROOM_STRIDE := 1_000_003
 
-## Separate stream for death and crate-break events, numbered in floor tick order.
+## Separate streams for deaths and broken crates. The event index names the enemy
+## (Enemy.loot_index) or the crate cell, never the order of events, so each one
+## drops the same loot whenever it is destroyed.
 const POTION_DROP_RNG_SALT := 7_834_609
 const POTION_EVENT_STRIDE := 1_000_033
 const ENEMY_POTION_CHANCE := 20
@@ -95,7 +97,7 @@ static func room_reward(run_seed: int, room_index: int, _shop_rooms: bool = fals
 	return roll_room_reward(loot_rng(run_seed, room_index))
 
 
-## Each eligible death has its own stream and independent coin and healing rolls.
+## Each enemy has its own stream and independent coin and healing rolls.
 static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Archetype) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = floor_seed + ENEMY_DROP_RNG_SALT + event_index * POTION_EVENT_STRIDE

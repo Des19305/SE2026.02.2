@@ -305,7 +305,7 @@ func _snapshot() -> Array:
 
 
 func test_melee_run_replays_from_disk() -> void:
-	await _start(4)
+	await _start(3)
 	var room := _walk_to_first_combat()
 	check(room >= 0, "reach a combat room")
 	if room < 0:
