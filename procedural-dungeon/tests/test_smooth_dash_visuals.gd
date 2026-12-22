@@ -299,11 +299,15 @@ func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
 	main.settings_path = ""
 	var tree := Engine.get_main_loop() as SceneTree
 	tree.root.add_child(main)
+	main.set_process(false)
+	main.player.set_process(false)
 	await tree.process_frame
 
 	for character in [PlayerCharacters.RANGER, PlayerCharacters.WARRIOR]:
 		check(main.start_run_with_seed(42, character)["ok"], "start live run for %s" % character)
-		await tree.process_frame
+		main.set_process(false)
+		main.player.set_process(false)
+		main._tick_accumulator = 0.0
 		if main.camera_director.intro_active:
 			main._finish_boss_intro()
 		check(is_instance_valid(main.settings_ui), "SettingsUI is present for %s" % character)
@@ -329,6 +333,9 @@ func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
 		right_press.pressed = true
 		right_press.position = Vector2(520.0, 300.0)
 		main.get_viewport().push_input(right_press)
+		# Wait one frame for Viewport input delivery only; _process stays disabled
+		# so wall-clock delta cannot advance simulation early.
+		await tree.process_frame
 
 		var right_release := InputEventMouseButton.new()
 		right_release.button_index = MOUSE_BUTTON_RIGHT
@@ -337,10 +344,11 @@ func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
 
 		var expected_steps := 3 if character == PlayerCharacters.WARRIOR else 2
 		var saw_dash := false
-		for frame_idx in range(16):
-			if frame_idx == 2:
+		for tick_idx in range(12):
+			if tick_idx == 2:
 				main.get_viewport().push_input(right_release)
-			await tree.process_frame
+			main._process(TICK)
+			main.player._process(TICK)
 			if main.player.get_animation_state() == "dash" or main.player.is_dashing():
 				saw_dash = true
 
@@ -350,4 +358,4 @@ func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
 		if slash_enemy != null and is_instance_valid(slash_enemy):
 			check(slash_enemy.get_current_hp() < 100, "Warrior right-click dash-slash damages enemy")
 		check(not main.player.get_dash_visuals().is_dash_active(),
-			"%s dash visuals finish cleanly after live frames" % character)
+			"%s dash visuals finish cleanly after deterministic ticks" % character)
