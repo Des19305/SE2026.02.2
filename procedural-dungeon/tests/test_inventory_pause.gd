@@ -25,13 +25,13 @@ func after_each() -> void:
 	tree.paused = false
 
 
-func test_e_key_opens_inventory_and_pauses_gameplay() -> void:
+func test_r_key_opens_inventory_and_pauses_gameplay() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
-	var event := _key_event(KEY_I)
+	var event := _key_event(KEY_R)
 
 	fixture.inventory_ui._input(event)
 
-	check(fixture.inventory_ui.is_inventory_open(), "I opens Inventory")
+	check(fixture.inventory_ui.is_inventory_open(), "R opens Inventory")
 	check(fixture.inventory_ui.visible, "Inventory becomes visible")
 	check(tree.paused, "opening Inventory pauses the SceneTree")
 	check_eq(
@@ -41,28 +41,28 @@ func test_e_key_opens_inventory_and_pauses_gameplay() -> void:
 	)
 
 
-func test_e_key_again_closes_inventory_and_resumes_gameplay() -> void:
+func test_r_key_again_closes_inventory_and_resumes_gameplay() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
-	var event := _key_event(KEY_I)
+	var event := _key_event(KEY_R)
 
 	fixture.inventory_ui._input(event)
 	check(tree.paused, "opening pauses gameplay")
 
 	fixture.inventory_ui._input(event)
-	check(not fixture.inventory_ui.is_inventory_open(), "second I closes Inventory")
+	check(not fixture.inventory_ui.is_inventory_open(), "second R closes Inventory")
 	check(not fixture.inventory_ui.visible, "closed Inventory is hidden")
 	check(not tree.paused, "closing resumes gameplay")
 
 
 func test_single_echo_or_repeat_event_does_not_toggle_twice() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
-	var event := _key_event(KEY_I)
+	var event := _key_event(KEY_R)
 
 	fixture.inventory_ui._input(event)
 	check(fixture.inventory_ui.is_inventory_open(), "one press opens Inventory")
 	check(tree.paused, "one press pauses gameplay")
 
-	var echo_event := _key_event(KEY_I)
+	var echo_event := _key_event(KEY_R)
 	echo_event.echo = true
 	fixture.inventory_ui._input(echo_event)
 	check(fixture.inventory_ui.is_inventory_open(), "echo event does not close Inventory")

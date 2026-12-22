@@ -1027,7 +1027,6 @@ static func ensure_attack_input_action() -> void:
 		InputMap.add_action("attack", 0.2)
 	var events: Array[InputEvent] = InputMap.action_get_events("attack")
 	var has_left_click := false
-	var has_j_key := false
 	var has_space_key := false
 	for event in events:
 		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
@@ -1035,18 +1034,13 @@ static func ensure_attack_input_action() -> void:
 		elif event is InputEventKey:
 			var key_event := event as InputEventKey
 			if key_event.physical_keycode == KEY_J or key_event.keycode == KEY_J:
-				has_j_key = true
-			if key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
+				InputMap.action_erase_event("attack", event)
+			elif key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
 				has_space_key = true
 	if not has_left_click:
 		var mouse_ev := InputEventMouseButton.new()
 		mouse_ev.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("attack", mouse_ev)
-	if not has_j_key:
-		var j_ev := InputEventKey.new()
-		j_ev.physical_keycode = KEY_J
-		j_ev.keycode = KEY_J
-		InputMap.action_add_event("attack", j_ev)
 	if not has_space_key:
 		var space_ev := InputEventKey.new()
 		space_ev.physical_keycode = KEY_SPACE

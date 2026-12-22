@@ -53,7 +53,7 @@ theme_override_constants/separation = 8
 layout_mode = 2
 theme_type_variation = &"PixelTitleLabel"
 theme_override_font_sizes/font_size = 32
-text = "Túi đồ [I]"
+text = "Túi đồ [R]"
 
 [node name="CapacityLabel" type="Label" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
