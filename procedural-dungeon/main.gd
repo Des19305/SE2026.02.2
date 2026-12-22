@@ -1308,8 +1308,8 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
 	var victims: Array[Node] = []
 	for at in cells:
 		for target in candidates:
-			if target.process_mode != Node.PROCESS_MODE_DISABLED and target.get_cell() == at \
-					and not victims.has(target):
+			if target.process_mode != Node.PROCESS_MODE_DISABLED and not victims.has(target) \
+					and Projectile.target_cells(target).has(at):
 				victims.append(target)
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
@@ -2508,6 +2508,7 @@ func spawn_boss(
 	new_boss.aggro_entered.connect(_on_enemy_aggro_entered)
 	new_boss.summon_minions_requested.connect(_on_boss_summon_minions_requested.bind(new_boss))
 	new_boss.ground_slam_impacted.connect(_on_boss_slam)
+	new_boss.charge_stunned.connect(_on_boss_charge_stunned)
 	new_boss.tree_exiting.connect(_on_boss_tree_exiting.bind(new_boss))
 	new_boss.setup_ai(player, combat_manager, _is_cell_occupied_for_boss)
 	boss = new_boss
@@ -3510,6 +3511,12 @@ func _impact_direction(source: Node, target: Node2D) -> Vector2:
 func _on_boss_slam(center_cell: Vector2i, _hit_player: bool, _damage: int) -> void:
 	if screen_shake != null:
 		var direction := player.position - dungeon_grid.cell_center(center_cell)
+		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
+
+
+func _on_boss_charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, _stun_ticks: int) -> void:
+	if screen_shake != null:
+		var direction := Vector2(obstacle_cell - stop_cell)
 		screen_shake.add_impact(Vector2.DOWN if direction.is_zero_approx() else direction, ScreenShakeScript.SLAM_TRAUMA)
 
 

@@ -215,6 +215,10 @@ func test_boss_auto_target_locks_and_projectile_attacks_boss() -> void:
 			projectile.free()
 	check(main.boss.get_current_hp() < hp_before, "Auto-targeted projectile must damage the Boss")
 
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)
+
 
 func test_live_fixed_ticks_keep_auto_target_without_manual_mouse_aim() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
@@ -325,17 +329,28 @@ func test_boss_combat_and_victory_on_defeat() -> void:
 	main.player.position = main.dungeon_grid.cell_center(adj)
 	main.player.facing_direction = boss_cell - adj
 
-	# Boss detects player, enters aggro, and attacks via CombatManager.
+	# Boss detects player, enters aggro, and does not instant-melee in Phase 1.
 	var hp_before: int = main.player.get_current_hp()
 	boss_ref.step_ai(0.1)
 	check(boss_ref.is_aggro(), "Boss should aggro when player is within detection range")
 	check(main.player.is_in_combat(), "Player should enter combat when boss aggros")
-	check_eq(main.player.get_current_hp(), hp_before - BossScript.BOSS_ATTACK_DAMAGE, "Boss attack must deal BOSS_ATTACK_DAMAGE")
+	check_eq(main.player.get_current_hp(), hp_before, "Phase 1 Boss must not deal instant melee damage")
+
+	# Drop Boss to Phase 2 -> adjacent Boss starts 18-tick Melee telegraph and hits via CombatManager.
+	boss_ref.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, main.player)
+	boss_ref._slam_cooldown = 10.0
+	boss_ref.set_fixed_tick_managed(true)
+	boss_ref.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_ref.is_melee_telegraphing(), "Phase 2 Boss must telegraph melee before dealing damage")
+	for _i in range(BossScript.BOSS_MELEE_TELEGRAPH_TICKS):
+		boss_ref.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(main.player.get_current_hp(), hp_before - BossScript.BOSS_ATTACK_DAMAGE, "Phase 2 Boss melee must deal BOSS_ATTACK_DAMAGE after telegraph")
 
 	# Player attacks Boss through Player/CombatManager pipeline.
+	var hp_before_player_attack: int = boss_ref.get_current_hp()
 	var atk_res: Dictionary = main.player.try_attack()
 	check(atk_res.get("ok", false), "Player attack against boss should succeed")
-	check_eq(boss_ref.get_current_hp(), BossScript.BOSS_MAX_HP - main.player.get_attack_damage(), "Boss HP should decrease after player attack")
+	check_eq(boss_ref.get_current_hp(), hp_before_player_attack - main.player.get_attack_damage(), "Boss HP should decrease after player attack")
 	check_eq(main.run_manager.current_run.get("status", ""), "in_progress", "Non-lethal hit must keep run in progress")
 
 	# Deal remaining lethal damage through CombatManager.
@@ -802,8 +817,9 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 
 	check(boss_ref.is_phase_two(), "Boss must enter Phase 2 strictly below 50% HP")
 	check_eq(phase_events, [2], "phase_changed(2) must emit once")
-	check(boss_ref.get_effective_move_interval() < p1_move * 0.8, "Phase 2 move interval must be reduced by ~25-30%")
-	check(boss_ref.get_effective_attack_interval() < p1_atk * 0.8, "Phase 2 attack interval must be reduced by ~25-30%")
+	check(is_equal_approx(BossScript.BOSS_PHASE2_COOLDOWN_SCALE, 0.80), "BOSS_PHASE2_COOLDOWN_SCALE must be 0.80")
+	check(is_equal_approx(boss_ref.get_effective_move_interval(), p1_move * 0.80), "Phase 2 move interval must be scaled by 0.80")
+	check(is_equal_approx(boss_ref.get_effective_attack_interval(), p1_atk * 0.80), "Phase 2 attack interval must be scaled by 0.80")
 	check_eq(int(bar.value), expected_hp, "BossHPBar value must update on health_changed")
 	check_eq(hp_label.text, "%d / %d" % [expected_hp, BossScript.BOSS_MAX_HP], "BossHPLabel must update on health_changed")
 	check(HUD.BOSS_PHASE2_FILL_COLOR != HUD.BOSS_PHASE1_FILL_COLOR, "Phase 2 fill color must differ from Phase 1 fill color")
@@ -1061,7 +1077,8 @@ func test_boss_room_charge_telegraphs_traverses_to_wall_and_hits_player() -> voi
 	boss_actor.charge_started.connect(func(dir: Vector2i) -> void: charge_started_dirs.append(dir))
 	boss_actor.charge_finished.connect(func(stop_cell: Vector2i) -> void: charge_stops.append(stop_cell))
 
-	# Ready charge cooldown while slam/ranged are on cooldown -> Boss initiates Across-Room Charge.
+	# Enter Phase 2 and ready charge cooldown while slam/ranged are on cooldown -> Boss initiates Across-Room Charge.
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
 	boss_actor._slam_cooldown = 10.0
 	boss_actor._ranged_cooldown = 10.0
 	boss_actor._charge_cooldown = 0.0
@@ -1402,3 +1419,233 @@ func test_boss_replay_cleans_up_overlapping_unregistered_minions() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+func test_boss_phase_one_only_uses_slam_and_ranged_with_60_tick_recovery() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 9, Vector2i(6, 4), Vector2i(7, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+
+	# Adjacent in Phase 1 with slam on cooldown: must NOT melee.
+	boss_actor._slam_cooldown = 10.0
+	var hp_start: int = player.get_current_hp()
+	for _i in range(25):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_melee_telegraphing(), "Phase 1 Boss must not start melee telegraph")
+	check_eq(player.get_current_hp(), hp_start, "Phase 1 Boss must not deal melee damage")
+
+	# Aligned at range 4 with slam & ranged on cooldown: must NOT room charge in Phase 1.
+	player.cell = Vector2i(3, 4)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._ranged_cooldown = 10.0
+	boss_actor._charge_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_charge_telegraphing() and not boss_actor.is_charging(), "Phase 1 Boss must not room charge")
+
+	# Phase 1 Ground Slam enters 60-tick recovery after impact.
+	boss_actor.cell = Vector2i(5, 4)
+	boss_actor.position = grid.cell_center(boss_actor.cell)
+	boss_actor._slam_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_slam_telegraphing(), "Phase 1 Boss must trigger Ground Slam")
+	for _i in range(BossScript.BOSS_SLAM_TELEGRAPH_TICKS):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_recovering(), "Phase 1 Slam must enter recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 60, "Phase 1 Slam recovery must be 60 ticks (1.0s)")
+
+	var cell_before_rec := boss_actor.get_cell()
+	player.cell = Vector2i(1, 4)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._ranged_cooldown = 0.0
+	for _i in range(59):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_recovering(), "Boss must stay in recovery through tick 59")
+	check_eq(boss_actor.get_cell(), cell_before_rec, "Boss must not move during recovery")
+	check(not boss_actor.is_ranged_telegraphing(), "Boss must not start ranged attack during recovery")
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_recovering(), "Phase 1 recovery must finish on tick 60")
+
+	# Phase 1 Ranged Spread also enters 60-tick recovery.
+	player.cell = Vector2i(1, 4)
+	player.position = grid.cell_center(player.cell)
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._ranged_cooldown = 0.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_ranged_telegraphing(), "Phase 1 Boss must trigger Ranged Spread")
+	var ranged_ticks: int = ceili(BossScript.BOSS_RANGED_TELEGRAPH_DURATION * 60.0)
+	for _i in range(ranged_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 60, "Phase 1 Ranged Spread must enter 60-tick recovery")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_phase_two_melee_telegraph_and_30_tick_recovery() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 9, Vector2i(6, 4), Vector2i(7, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
+	check(boss_actor.is_phase_two(), "Boss enters Phase 2")
+
+	boss_actor._slam_cooldown = 10.0
+	boss_actor._attack_cooldown = 0.0
+	var hp_before: int = player.get_current_hp()
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_melee_telegraphing(), "Phase 2 Boss must start 18-tick Melee telegraph when adjacent")
+	check_eq(boss_actor.get_melee_telegraph_ticks_remaining(), 18, "Melee telegraph starts at 18 ticks")
+
+	for _i in range(17):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_melee_telegraphing(), "Melee telegraph stays active at tick 17")
+	check_eq(player.get_current_hp(), hp_before, "No damage before tick 18")
+
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_melee_telegraphing(), "Melee telegraph completes on tick 18")
+	check_eq(player.get_current_hp(), hp_before - BossScript.BOSS_ATTACK_DAMAGE, "Melee deals damage on tick 18")
+	check(boss_actor.is_recovering(), "Phase 2 Melee enters recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Phase 2 recovery must be 30 ticks (0.5s)")
+
+	for _i in range(30):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_recovering(), "Phase 2 recovery completes in 30 ticks")
+
+	# Stepping away during the 18-tick telegraph avoids the melee hit, while Boss still recovers 30 ticks.
+	for _i in range(60):
+		player.step_tick(Main.FIXED_TICK_SECONDS)
+	boss_actor._attack_cooldown = 0.0
+	boss_actor._slam_cooldown = 10.0
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_melee_telegraphing(), "Second Phase 2 Melee telegraph starts")
+	player.cell = Vector2i(4, 4)
+	player.position = grid.cell_center(player.cell)
+	var hp_dodge_before: int = player.get_current_hp()
+	for _i in range(18):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check_eq(player.get_current_hp(), hp_dodge_before, "Dodging out of melee range avoids Phase 2 Melee damage")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Whiffed Phase 2 Melee still enters 30-tick recovery")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_charge_stuns_on_internal_obstacle_not_room_border() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(15, 9, Vector2i(2, 2), Vector2i(3, 4))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_fixed_tick_managed(true)
+
+	var boss_actor := BossScript.new()
+	boss_actor.setup(grid, Vector2i(3, 4), BossScript.BOSS_MAX_HP)
+	boss_actor.setup_ai(player, combat)
+	boss_actor.set_fixed_tick_managed(true)
+	var room_bounds := Rect2i(2, 2, 9, 5) # x: 2..10, y: 2..6
+	boss_actor.set_room_bounds(room_bounds)
+	boss_actor.take_damage(BossScript.BOSS_MAX_HP / 2 + 1, player)
+
+	# Place an internal obstacle (pillar) at (7, 4) inside room bounds.
+	var pillar := Vector2i(7, 4)
+	grid.set_cell_solid(pillar, true)
+	var stunned_events: Array = []
+	boss_actor.charge_stunned.connect(
+		func(stop_c: Vector2i, obs_c: Vector2i, ticks: int) -> void:
+			stunned_events.append([stop_c, obs_c, ticks])
+	)
+
+	check(boss_actor.start_room_charge(Vector2i.RIGHT), "Charge toward internal obstacle starts")
+	var telegraph_ticks: int = ceili(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION * 60.0)
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	var safety := 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check_eq(boss_actor.get_cell(), Vector2i(6, 4), "Boss stops before internal obstacle")
+	check(boss_actor.is_stunned(), "Hitting internal obstacle must stun Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 120, "Obstacle stun must last 120 ticks (2.0s)")
+	check(not boss_actor.is_recovering(), "Stunned Boss does not double-stack recovery")
+	check_eq(stunned_events, [[Vector2i(6, 4), pillar, 120]], "charge_stunned must emit once with obstacle details")
+
+	for _i in range(119):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(boss_actor.is_stunned(), "Boss stays stunned through tick 119")
+	boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not boss_actor.is_stunned(), "Stun ends after 120 ticks")
+
+	# Charge left into the outer room border (x = 1, outside room_bounds): NO stun, enters 30-tick recovery.
+	check(boss_actor.start_room_charge(Vector2i.LEFT), "Charge toward room border starts")
+	for _i in range(telegraph_ticks):
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+	safety = 0
+	while boss_actor.is_charging() and safety < 120:
+		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
+		safety += 1
+	check_eq(boss_actor.get_cell(), Vector2i(2, 4), "Boss stops at room border")
+	check(not boss_actor.is_stunned(), "Hitting room border must NOT stun Boss")
+	check_eq(boss_actor.get_stun_ticks_remaining(), 0, "Stun ticks must remain 0 on border collision")
+	check(boss_actor.is_recovering(), "Border charge finish must enter normal Phase 2 recovery")
+	check_eq(boss_actor.get_recovery_ticks_remaining(), 30, "Border charge recovery must be 30 ticks")
+	check_eq(stunned_events.size(), 1, "charge_stunned must not emit on room border")
+
+	boss_actor.free()
+	player.free()
+	combat.free()
+
+
+func test_boss_ranged_spread_scales_damage_across_floors() -> void:
+	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
+	const PlayerScript := preload("res://scenes/player/player.gd")
+
+	var grid := _create_open_boss_test_grid(11, 11, Vector2i(2, 5), Vector2i(6, 5))
+	var combat := CombatManagerScript.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+
+	var expected_by_mult := [
+		[1.0, 12],
+		[1.25, 15],
+		[1.50, 18],
+	]
+	for pair in expected_by_mult:
+		var mult: float = pair[0]
+		var expected_dmg: int = pair[1]
+		var boss_actor := BossScript.new()
+		boss_actor.setup(grid, Vector2i(6, 5), BossScript.BOSS_MAX_HP)
+		boss_actor._damage_multiplier = mult
+		boss_actor.setup_ai(player, combat)
+		var spawned: Array = boss_actor._fire_ranged_spread(player, player.cell, combat)
+		check_eq(spawned.size(), 3, "Ranged spread spawns 3 projectiles")
+		for p in spawned:
+			check_eq(p.damage, expected_dmg, "Ranged damage scales to %d at %.2fx" % [expected_dmg, mult])
+			if is_instance_valid(p):
+				p.free()
+		boss_actor.free()
+
+	player.free()
+	combat.free()

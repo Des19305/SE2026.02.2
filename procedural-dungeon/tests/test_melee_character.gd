@@ -97,16 +97,16 @@ func test_character_config_is_validated_and_default_is_unchanged() -> void:
 
 func test_stats_and_look_follow_the_character() -> void:
 	await _start()
-	check_eq([main.player.get_current_hp(), main.player.get_max_hp(), main.player.get_attack_damage()], [140, 140, 18], "warrior stats")
+	check_eq([main.player.get_current_hp(), main.player.get_max_hp(), main.player.get_attack_damage()], [160, 160, 18], "warrior stats")
 	check(is_equal_approx(main.player.get_attack_interval(), 0.45), "warrior swings every 0.45 s")
 	check_eq(main.player.get_equipment_visual(), {"skin_id": "knight_m", "weapon_id": "sword"}, "knight with a sword")
 	main.inventory_manager.add_item("leather_cap", 1)
 	check(main.equipment_manager.equip_item("leather_cap", "helmet")["ok"], "warrior wears a helmet")
-	check_eq(main.player.get_max_hp(), 150, "equipment adds to the warrior's HP")
+	check_eq(main.player.get_max_hp(), 170, "equipment adds to the warrior's HP")
 	check_eq(main.player.get_equipment_visual()["weapon_id"], "sword", "armour keeps the sword")
 	check(main.start_run_with_seed(7)["ok"], "restart from the pause menu")
 	check_eq(main.player.player_class, PlayerCharacters.WARRIOR, "restart keeps the character")
-	check_eq(main.player.get_max_hp(), 140, "restart resets HP to the warrior's base")
+	check_eq(main.player.get_max_hp(), 160, "restart resets HP to the warrior's base")
 	check(main.start_run_with_seed(7, PlayerCharacters.RANGER)["ok"], "start as the ranger")
 	check_eq([main.player.get_max_hp(), main.player.get_attack_damage()], [100, 10], "ranger stats are back")
 	check(main.player.get_equipment_visual()["weapon_id"] != "sword", "ranger carries no sword")
@@ -118,7 +118,7 @@ func test_play_again_keeps_the_character() -> void:
 	check(main.run_manager.end_run(false, "test")["ok"], "end run")
 	main._on_result_popup_new_run_requested()
 	check_eq(main.player.player_class, PlayerCharacters.WARRIOR, "Play Again keeps the warrior")
-	check_eq(main.player.get_max_hp(), 140, "Play Again starts with full warrior HP")
+	check_eq(main.player.get_max_hp(), 160, "Play Again starts with full warrior HP")
 
 
 func test_swing_hits_every_enemy_in_front_once() -> void:
@@ -339,3 +339,80 @@ func test_melee_run_replays_from_disk() -> void:
 	check_eq(main.player.player_class, PlayerCharacters.WARRIOR, "replay plays as the warrior")
 	main.advance_fixed_ticks(ticks)
 	check_eq(_snapshot(), expected, "same outcome after replay")
+
+
+class _MockMultiCellBoss extends Node2D:
+	var cell: Vector2i = Vector2i.ZERO
+	var occupied: Array[Vector2i] = []
+	var hp: int = 200
+	var max_hp: int = 200
+
+	func is_alive() -> bool:
+		return hp > 0
+
+	func get_cell() -> Vector2i:
+		return cell
+
+	func get_occupied_cells() -> Array[Vector2i]:
+		return occupied
+
+	func get_current_hp() -> int:
+		return hp
+
+	func take_damage(amount: int, _source: Node = null) -> Dictionary:
+		hp = maxi(hp - amount, 0)
+		return {"ok": true, "hp": hp, "defeated": hp == 0, "error": ""}
+
+
+func test_warrior_combo_window_90_ticks_and_finisher_2_tile_reach() -> void:
+	check_eq(PlayerCharacters.find(PlayerCharacters.WARRIOR)["max_hp"], 160, "warrior base max_hp is 160")
+	check_eq(MeleeAttack.COMBO_WINDOW_TICKS, 90, "combo window is 90 ticks (1.5s)")
+
+	var origin := await _arena()
+	var far := _dummy(origin + Vector2i(2, 0))
+	var res1 := _swing(Vector2i.RIGHT)
+	check_eq(res1["combo_step"], 0, "first swing is step 0")
+	check_eq(far.get_current_hp(), 500, "step 0 does not hit 2 tiles forward")
+	var res2 := _swing(Vector2i.RIGHT)
+	check_eq(res2["combo_step"], 1, "second swing is step 1")
+	check_eq(far.get_current_hp(), 500, "step 1 does not hit 2 tiles forward")
+	var res3 := _swing(Vector2i.RIGHT)
+	check_eq(res3["combo_step"], 2, "third swing is finisher step 2")
+	check(res3["cells"].has(origin + Vector2i(2, 0)), "finisher reaches 2 tiles straight forward")
+	check_eq(far.get_current_hp(), 500 - 27, "finisher deals 27 damage at 2 tiles forward")
+
+	# Wall at distance 1 blocks finisher from reaching distance 2.
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), true)
+	_swing(Vector2i.RIGHT)
+	_swing(Vector2i.RIGHT)
+	var blocked_res := _swing(Vector2i.RIGHT)
+	check(not blocked_res["cells"].has(origin + Vector2i(2, 0)), "wall at 1 tile blocks 2-tile finisher")
+	check_eq(far.get_current_hp(), 500 - 27, "enemy behind wall is unharmed")
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), false)
+
+	# Wall at distance 2 stops the finisher before entering the wall cell.
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(0, -2), true)
+	_swing(Vector2i.UP)
+	_swing(Vector2i.UP)
+	var wall_at_two := _swing(Vector2i.UP)
+	check(not wall_at_two["cells"].has(origin + Vector2i(0, -2)), "solid obstacle at 2 tiles is not reached")
+
+
+func test_resolve_melee_hits_supports_multi_cell_hurtboxes() -> void:
+	var origin := await _arena()
+	var multi := _MockMultiCellBoss.new()
+	multi.cell = origin + Vector2i(3, 0)
+	multi.occupied = [
+		origin + Vector2i(1, 0),
+		origin + Vector2i(2, 0),
+		origin + Vector2i(3, 0),
+	]
+	main.dungeon_renderer.add_child(multi)
+	main._combat_group.append(multi)
+
+	var swing_res := _swing(Vector2i.RIGHT)
+	check(swing_res["ok"], "swing against multi-cell hurtbox succeeds")
+	check_eq(multi.get_current_hp(), 200 - 18, "swing hits multi-cell target via get_occupied_cells() once")
+
+	main._combat_group.erase(multi)
+	multi.queue_free()

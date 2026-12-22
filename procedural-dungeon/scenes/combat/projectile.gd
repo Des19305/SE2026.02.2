@@ -149,6 +149,44 @@ func get_attack_range() -> int:
 	return ceili(explosion_radius_cells * 2.0) if explosion_radius_cells > 0.0 else 1
 
 
+## Returns all grid cells occupied by [param target] (supports scaled multi-cell bosses).
+static func target_cells(target: Node) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	if target == null or not is_instance_valid(target):
+		return cells
+	if target.has_method("get_occupied_cells"):
+		var occupied: Variant = target.call("get_occupied_cells")
+		if occupied is Array:
+			for c in occupied:
+				if c is Vector2i and not cells.has(c):
+					cells.append(c)
+	elif target.has_method("get_hurtbox_cells"):
+		var hurtbox: Variant = target.call("get_hurtbox_cells")
+		if hurtbox is Array:
+			for c in hurtbox:
+				if c is Vector2i and not cells.has(c):
+					cells.append(c)
+	elif "occupied_cells" in target:
+		var raw: Variant = target.get("occupied_cells")
+		if raw is Array:
+			for c in raw:
+				if c is Vector2i and not cells.has(c):
+					cells.append(c)
+	if cells.is_empty():
+		var single := Vector2i(-1, -1)
+		if target.has_method("get_cell"):
+			var val: Variant = target.get_cell()
+			if val is Vector2i:
+				single = val
+		elif "cell" in target:
+			var prop: Variant = target.get("cell")
+			if prop is Vector2i:
+				single = prop
+		if single != Vector2i(-1, -1):
+			cells.append(single)
+	return cells
+
+
 func get_flight_direction() -> Vector2:
 	return velocity_dir
 

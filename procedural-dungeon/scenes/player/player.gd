@@ -1802,7 +1802,7 @@ func swing_melee() -> Dictionary:
 		_sprite_flip_h = direction.x < 0
 	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
 	var cells := MeleeAttackScript.arc_cells(
-		cell, direction, _is_cell_los_passable, _can_blade_reach
+		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step
 	)
 	attack_triggered.emit(direction)
 	_resolving_melee = true
