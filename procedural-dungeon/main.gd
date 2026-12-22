@@ -324,7 +324,6 @@ func _ready() -> void:
 	player.projectile_fired.connect(_on_player_projectile_fired)
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
-	player.dash_started.connect(_on_player_dash_started)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -399,6 +398,8 @@ func _ready() -> void:
 	settings_ui.reduced_motion_changed.connect(camera_director.set_reduced_motion)
 	dungeon_renderer.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
 	settings_ui.reduced_motion_changed.connect(dungeon_renderer.set_reduced_motion)
+	player.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	settings_ui.reduced_motion_changed.connect(player.set_reduced_motion)
 	settings_ui.panel_toggled.connect(_on_settings_panel_toggled)
 	if not is_headless:
 		player.set_live_mouse_aim_enabled(true)
@@ -496,7 +497,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mouse_event := event as InputEventMouseButton
 		if mouse_event.button_index == MOUSE_BUTTON_RIGHT \
 				and mouse_event.pressed \
-				and not mouse_event.echo \
+				and not mouse_event.is_echo() \
 				and not _replay_mode:
 			_dash_pressed_pending = true
 			get_viewport().set_input_as_handled()
@@ -1295,10 +1296,6 @@ func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage
 			CombatVfxScript.spawn(dungeon_renderer, &"slash",
 				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), 0.8)
 	_resolve_melee_hits(cells, damage)
-
-
-func _on_player_dash_started(direction: Vector2i) -> void:
-	CombatVfxScript.spawn(dungeon_renderer, &"dash_trail", player.global_position, Vector2(direction), 1.0)
 
 
 ## Hits every living enemy standing on [param cells] once. The victims are
