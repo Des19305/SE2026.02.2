@@ -161,6 +161,7 @@ const ARROW_POISON_INTERVAL_TICKS := 30
 const ARROW_POISON_TICKS := 3
 const ARROW_POISON_DAMAGE := 3
 const MAX_FIXED_STEPS_PER_FRAME: int = 10
+const ACTION_BUFFER_TICKS: int = 8
 
 var tick_counter: int = 0
 var current_tick: int = 0
@@ -176,6 +177,9 @@ var _replay_actions: Array = []
 var _next_replay_action := 0
 var _applying_replay_action := false
 var _attack_pressed_pending: bool = false
+var _movement_pressed_pending := Vector2i.ZERO
+var _melee_buffer_ticks := 0
+var _dash_buffer_ticks := 0
 var _arrow_poison_by_target: Dictionary = {}
 var _applying_poison_damage: bool = false
 var _in_fixed_tick: bool = false
@@ -280,6 +284,8 @@ func _ready() -> void:
 
 	player = PlayerScript.new()
 	dungeon_renderer.add_child(player)
+	# Main cập nhật hình nhân vật trước camera trong cùng khung hình.
+	player.set_process(false)
 
 	combat_manager = CombatManagerScript.new()
 	add_child(combat_manager)
@@ -485,6 +491,7 @@ func _input(event: InputEvent) -> void:
 			and is_instance_valid(hotbar_ui) and hotbar_ui.is_pointer_over_slot(event.position):
 		_attack_blocked_until_release = true
 		_attack_pressed_pending = false
+		_melee_buffer_ticks = 0
 	# M toggles the minimap (room-grid runs).
 	if minimap != null and is_room_grid_run() and event.is_action_pressed("toggle_minimap"):
 		get_viewport().set_input_as_handled()
@@ -513,6 +520,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	var key_event := event as InputEventKey
+	if key_event.pressed and not key_event.echo and not _replay_mode:
+		var key := key_event.physical_keycode if key_event.physical_keycode != 0 else key_event.keycode
+		var direction := PlayerScript.combine_direction_inputs(
+			key in [KEY_W, KEY_UP], key in [KEY_S, KEY_DOWN],
+			key in [KEY_A, KEY_LEFT], key in [KEY_D, KEY_RIGHT]
+		)
+		if direction != Vector2i.ZERO:
+			var held := _read_movement_input()
+			_movement_pressed_pending = held if held != Vector2i.ZERO else direction
 	if key_event.is_action_pressed("attack") and not key_event.echo and not _replay_mode:
 		_attack_pressed_pending = true
 		get_viewport().set_input_as_handled()
@@ -624,13 +640,18 @@ func _process(delta: float) -> void:
 		return
 	if camera_director.intro_active:
 		_tick_accumulator = 0.0
+		player.advance_visual_frame(delta, delta)
 		_advance_boss_intro(delta)
 		if not camera_director.intro_active:
 			_finish_boss_intro()
+		_refresh_camera_crosshair()
 		return
 	var run_active: bool = run_manager.current_run.get("status", "") == "in_progress" \
 		and _pending_run_result.is_empty()
-	_tick_accumulator += camera_director.tick_delta(delta, run_active)
+	var tick_budget := camera_director.tick_delta(delta, run_active)
+	var visual_remaining := delta
+	var previous_accumulator := _tick_accumulator
+	_tick_accumulator += tick_budget
 	var steps_this_frame: int = 0
 	var hit_budget: bool = false
 	while _tick_accumulator + 0.0000001 >= FIXED_TICK_SECONDS:
@@ -638,6 +659,13 @@ func _process(delta: float) -> void:
 			_tick_lagging = true
 			hit_budget = true
 			break
+		# Nội suy đến ranh giới từng tick, kể cả khi phải bù nhiều tick.
+		var until_tick := maxf(FIXED_TICK_SECONDS * (steps_this_frame + 1) - previous_accumulator, 0.0)
+		var visual_slice := 0.0
+		if tick_budget > 0.0:
+			visual_slice = clampf(delta * until_tick / tick_budget - (delta - visual_remaining), 0.0, visual_remaining)
+		player.advance_visual_movement(visual_slice)
+		visual_remaining -= visual_slice
 		_tick_accumulator -= FIXED_TICK_SECONDS
 		advance_fixed_tick()
 		steps_this_frame += 1
@@ -646,15 +674,20 @@ func _process(delta: float) -> void:
 			_tick_accumulator = 0.0
 			break
 	_tick_lagging = hit_budget
+	player.advance_visual_frame(delta, visual_remaining)
 	if camera_director.intro_active:
+		_refresh_camera_crosshair()
 		return
 	_update_follow_camera(delta)
 	_update_screen_shake(delta)
+	_refresh_camera_crosshair()
 	if _result_reveal_pending and camera_director.defeat_remaining <= 0.0:
 		_reveal_run_result()
 
 
 func _notification(what: int) -> void:
+	if what in [NOTIFICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT]:
+		_clear_input_buffers()
 	if what == NOTIFICATION_PAUSED and camera_director != null:
 		camera_director.defeat_remaining = 0.0
 		camera_director.look_offset = Vector2.ZERO
@@ -665,6 +698,44 @@ func _notification(what: int) -> void:
 		elif not is_room_grid_run() and not camera_director.intro_active:
 			camera_director.update_static_frame()
 		_reveal_run_result()
+
+
+func _read_movement_input() -> Vector2i:
+	var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
+	var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
+	var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
+	var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
+	return PlayerScript.combine_direction_inputs(up, down, left, right)
+
+
+func _clear_input_buffers() -> void:
+	_movement_pressed_pending = Vector2i.ZERO
+	_attack_pressed_pending = false
+	_dash_pressed_pending = false
+	_skills_pressed_pending.clear()
+	_melee_buffer_ticks = 0
+	_dash_buffer_ticks = 0
+	_live_input_override_dash = false
+
+
+func _buffer_live_actions(held_attack: bool) -> Dictionary:
+	var melee := player.is_melee()
+	var frozen := is_hitstop_active()
+	if _dash_pressed_pending:
+		_dash_buffer_ticks = ACTION_BUFFER_TICKS
+	if melee and (_attack_pressed_pending or (frozen and held_attack)):
+		_melee_buffer_ticks = ACTION_BUFFER_TICKS
+	var attack := not melee and (_attack_pressed_pending or held_attack)
+	var dash := false
+	if not frozen:
+		dash = _dash_buffer_ticks > 0 and player.can_dash_next_tick()
+		if melee and not dash:
+			attack = (_melee_buffer_ticks > 0 or held_attack) and player.can_attack_next_tick(FIXED_TICK_SECONDS)
+		_dash_buffer_ticks = 0 if dash else maxi(_dash_buffer_ticks - 1, 0)
+		_melee_buffer_ticks = 0 if attack else maxi(_melee_buffer_ticks - 1, 0)
+	_attack_pressed_pending = false
+	_dash_pressed_pending = false
+	return {"attack": attack, "dash": dash}
 
 
 ## Advances one deterministic gameplay tick. Rendering and UI continue to use _process.
@@ -733,11 +804,10 @@ func advance_fixed_tick() -> void:
 					skills_pressed.append(skill_id)
 			_live_input_override_skills.clear()
 		else:
-			var up := Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
-			var down := Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
-			var left := Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)
-			var right := Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)
-			movement = PlayerScript.combine_direction_inputs(up, down, left, right)
+			movement = _read_movement_input()
+			if _movement_pressed_pending != Vector2i.ZERO:
+				movement = _movement_pressed_pending
+		_movement_pressed_pending = Vector2i.ZERO
 		var held_attack := false if _live_input_override_active else Input.is_action_pressed("attack")
 		if _attack_blocked_until_release:
 			_attack_blocked_until_release = Input.is_action_pressed("attack")
@@ -751,11 +821,14 @@ func advance_fixed_tick() -> void:
 			and not Input.is_physical_key_pressed(KEY_SPACE)
 		):
 			held_attack = false
-		attack_pressed = _attack_pressed_pending or held_attack
-		_attack_pressed_pending = false
-		if not _live_input_override_active:
-			dash_pressed = _dash_pressed_pending
-			_dash_pressed_pending = false
+		if _live_input_override_active:
+			# set_tick_input đã cung cấp lệnh tick trực tiếp.
+			attack_pressed = _attack_pressed_pending
+			_attack_pressed_pending = false
+		else:
+			var actions := _buffer_live_actions(held_attack)
+			attack_pressed = actions["attack"]
+			dash_pressed = actions["dash"]
 			for skill_id in _skills_pressed_pending:
 				if not skills_pressed.has(skill_id):
 					skills_pressed.append(skill_id)
@@ -983,6 +1056,8 @@ func set_tick_input(
 	aim_input: Variant = null,
 	skills_pressed: Array = []
 ) -> void:
+	if _replay_mode:
+		return
 	_live_input_override_active = true
 	_live_input_override_direction = direction
 	_attack_pressed_pending = attack_pressed
@@ -1008,21 +1083,19 @@ func set_tick_input(
 
 
 func clear_tick_input() -> void:
+	_clear_input_buffers()
 	_live_input_override_active = false
 	_live_input_override_direction = Vector2i.ZERO
 	_live_input_override_has_aim = false
 	_live_input_override_aim_vec = Vector2.ZERO
-	_attack_pressed_pending = false
-	_live_input_override_dash = false
 	_live_input_override_aim = Vector2i.ZERO
-	_dash_pressed_pending = false
-	_skills_pressed_pending.clear()
 	_live_input_override_skills.clear()
 	if player != null and is_instance_valid(player):
 		player.clear_explicit_aim_vector()
 
 
 func set_replay_input_sequence(inputs_by_tick: Array, actions: Array = []) -> void:
+	_clear_input_buffers()
 	_replay_mode = true
 	_replay_inputs_by_tick = inputs_by_tick.duplicate(true)
 	_replay_actions = actions.duplicate(true)
@@ -1112,6 +1185,7 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 ## seeded system of the floor (rooms, obstacles, chests, rewards,
 ## enemies) uses the floor seed, so each floor is reproducible on its own.
 func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) -> void:
+	_clear_input_buffers()
 	_descend_pending = false
 	_clear_staircase()
 	_clear_projectiles()
@@ -1553,8 +1627,10 @@ func _on_player_moved(cell: Vector2i) -> void:
 	if room_controller == null:
 		return
 	var previous_room: int = room_controller.get_current_room()
-	room_controller.on_player_moved(cell)
 	var new_room: int = room_controller.room_at(cell)
+	if room_controller.room_at(room_controller.get_player_cell()) != new_room:
+		_clear_input_buffers()
+	room_controller.on_player_moved(cell)
 	if previous_room != -1 and previous_room != new_room:
 		_set_room_lock_aggro(previous_room, false, false)
 	if new_room != -1 and room_controller.get_state(new_room) == RoomControllerScript.State.IN_COMBAT:
@@ -1722,6 +1798,7 @@ func _start_follow(duration: float, delay: float = 0.0) -> void:
 		_camera_tween.tween_interval(delay)
 	var zoom_in := func(weight: float) -> void:
 		camera_director.follow_transition(start_position, start_zoom, get_follow_camera_target(), get_follow_zoom(), weight)
+		_refresh_camera_crosshair()
 	_camera_tween.tween_method(zoom_in, 0.0, 1.0, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	_camera_tween.tween_callback(func() -> void:
@@ -1769,6 +1846,11 @@ func _update_follow_camera(delta: float) -> void:
 	camera_director.update_follow(delta, _camera_player_center(), get_follow_zoom(), _camera_look_target())
 
 
+func _refresh_camera_crosshair() -> void:
+	dungeon_camera.force_update_scroll()
+	player._update_crosshair_visual()
+
+
 func _start_boss_intro(room_index: int) -> void:
 	if _continue_fast_forwarding:
 		return
@@ -1779,18 +1861,13 @@ func _start_boss_intro(room_index: int) -> void:
 	if is_room_grid_run():
 		_camera_follow = true
 		_focus_room(room_index)
-	_attack_pressed_pending = false
-	_dash_pressed_pending = false
-	_skills_pressed_pending.clear()
+	_clear_input_buffers()
 
 
 func _finish_boss_intro() -> void:
 	if camera_director.intro_active:
 		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
-	_attack_pressed_pending = false
-	_dash_pressed_pending = false
-	_live_input_override_dash = false
-	_skills_pressed_pending.clear()
+	_clear_input_buffers()
 	_live_input_override_skills.clear()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	if _overview_held:
@@ -1844,10 +1921,12 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.parallel().tween_method(func(_weight: float) -> void: _refresh_camera_crosshair(), 0.0, 1.0, duration)
 	_camera_tween.tween_callback(func() -> void: _camera_tween = null)
 
 
 func _on_run_ended(won: bool, reason: String) -> void:
+	_clear_input_buffers()
 	if camera_director.intro_active:
 		_finish_boss_intro()
 	if not won or get_tree().paused:
@@ -1893,6 +1972,7 @@ func _reveal_run_result() -> void:
 
 
 func _on_player_died(_source: Node) -> void:
+	_clear_input_buffers()
 	if _player_defeat_handled or _boss_victory_recorded or not _pending_run_result.is_empty():
 		return
 	if _shops_enabled() and _boss_defeat_handled and is_last_floor() and _in_fixed_tick:
@@ -2026,6 +2106,7 @@ func _on_settings_panel_toggled(is_open: bool) -> void:
 	if not is_instance_valid(pause_menu):
 		return
 	if is_open:
+		_clear_input_buffers()
 		if pause_menu.is_pause_open():
 			pause_menu.visible = false
 		return
@@ -2648,6 +2729,10 @@ func _on_boss_summon_minions_requested(
 		EnemyScript.Archetype.CRAWLER,
 		EnemyScript.Archetype.SPITTER,
 	]
+	# Roll the types before looking at the room, so they depend on the seed only.
+	var archetypes: Array[EnemyScript.Archetype] = []
+	for i in BossScript.BOSS_PHASE2_MINION_COUNT:
+		archetypes.append(minion_pool[rng.randi_range(0, minion_pool.size() - 1)])
 
 	var candidate_cells: Array[Vector2i] = []
 	for c in spawn_cells:
@@ -2655,27 +2740,9 @@ func _on_boss_summon_minions_requested(
 			candidate_cells.append(c)
 
 	if room_controller.has_variable_shapes or candidate_cells.size() < BossScript.BOSS_PHASE2_MINION_COUNT:
-		var fallback_rect: Rect2i = room_controller.get_room_rect(boss_room_idx)
-		var extra: Array[Vector2i] = []
-		for y in range(maxi(fallback_rect.position.y, 0), mini(fallback_rect.end.y, dungeon_grid.height)):
-			for x in range(maxi(fallback_rect.position.x, 0), mini(fallback_rect.end.x, dungeon_grid.width)):
-				var c := Vector2i(x, y)
-				if candidate_cells.has(c):
-					continue
-				if not dungeon_grid.is_walkable(c):
-					continue
-				if player != null and c == player.cell:
-					continue
-				if _get_attack_target_at_cell(c) != null:
-					continue
-				extra.append(c)
-		for i in range(extra.size() - 1, 0, -1):
-			var j: int = rng.randi_range(0, i)
-			var tmp: Vector2i = extra[i]
-			extra[i] = extra[j]
-			extra[j] = tmp
-		for c in extra:
-			candidate_cells.append(c)
+		# The spawn loop below skips blocked and repeated cells.
+		candidate_cells.append_array(SeedUtilsScript.shuffled_cells(
+			room_controller.get_room_rect(boss_room_idx), rng))
 
 	var spawned_count := 0
 	for spawn_cell in candidate_cells:
@@ -2691,7 +2758,7 @@ func _on_boss_summon_minions_requested(
 			continue
 		if _get_attack_target_at_cell(spawn_cell) != null:
 			continue
-		var archetype: EnemyScript.Archetype = minion_pool[rng.randi_range(0, minion_pool.size() - 1)]
+		var archetype: EnemyScript.Archetype = archetypes[spawned_count]
 		var initial_hp: int = EnemyScript.get_archetype_base_hp(archetype)
 		if current_floor > 1:
 			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
@@ -2814,46 +2881,28 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _wave_rng_seed(room_index, wave_number)
 	var count: int = rng.randi_range(2, 4)
-	var candidates: Array[Vector2i] = []
-	var usable_area := 0
-
-	for y in range(rect.position.y, rect.end.y):
-		for x in range(rect.position.x, rect.end.x):
-			var candidate := Vector2i(x, y)
-			if not dungeon_grid.is_walkable(candidate):
-				continue
-			usable_area += 1
-			if player != null and candidate == player.cell:
-				continue
-			if _floor_boss_cell != Vector2i(-1, -1) and candidate == _floor_boss_cell:
-				continue
-			if boss != null and is_instance_valid(boss) and candidate == boss.get_cell():
-				continue
-			if _get_attack_target_at_cell(candidate) != null:
-				continue
-			if room_controller.has_variable_shapes:
-				if _is_safe_room_spawn(candidate, room_index):
-					candidates.append(candidate)
-				continue
-			var excluded_by_door := false
-			for door in room_controller.room_doors[room_index]:
-				if abs(candidate.x - door.x) + abs(candidate.y - door.y) <= 3:
-					excluded_by_door = true
-					break
-			if not excluded_by_door:
-				candidates.append(candidate)
-
 	if room_controller.has_variable_shapes:
 		# Preserve the legacy roll but scale its population by usable floor area.
-		count = clampi(roundi(count * usable_area / 117.0), 2, count)
+		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), 2, count)
+	# Roll the types before looking at the room, so they depend on the seed only.
+	var archetypes: Array[EnemyScript.Archetype] = []
+	for i in count:
+		archetypes.append(_roll_enemy_archetype(rng))
+	var candidates: Array[Vector2i] = []
+	var near_doors: Array[Vector2i] = []
+	for cell in SeedUtilsScript.shuffled_cells(rect, rng):
+		if not _can_spawn_wave_enemy(cell, room_index):
+			continue
+		# Wave 1 starts while the player stands in a doorway. Keeping clear of
+		# every door, not just that one, gives the same cells from any of them.
+		if wave_number == 1 and room_controller.is_near_door(cell, room_index):
+			near_doors.append(cell)
+		else:
+			candidates.append(cell)
+	# Only for rooms too small to keep clear of all their doors.
+	candidates.append_array(near_doors)
 	if candidates.size() < 2:
 		return {"ok": false, "error": "not_enough_spawn_cells", "spawned": 0, "enemies": []}
-
-	for i in range(candidates.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var tmp: Vector2i = candidates[i]
-		candidates[i] = candidates[j]
-		candidates[j] = tmp
 
 	var spawned: Array = []
 	var spawn_count: int = mini(count, candidates.size())
@@ -2866,7 +2915,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	)
 
 	for idx in range(spawn_count):
-		var archetype: EnemyScript.Archetype = _roll_enemy_archetype(rng)
+		var archetype: EnemyScript.Archetype = archetypes[idx]
 		var initial_hp: int = _get_archetype_initial_hp(archetype, boss_adjacent)
 		if current_floor > 1:
 			initial_hp = int(ceil(initial_hp * get_floor_hp_multiplier()))
@@ -2879,6 +2928,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		if not res.get("ok", false) or res.get("enemy") == null:
 			continue
 		var enemy: Node = res["enemy"]
+		enemy.loot_index = room_index * 8 + (wave_number - 1) * 4 + idx
 		if boss_adjacent:
 			enemy._damage_multiplier = 1.25
 			enemy._pool_damage_multiplier = 1.25
@@ -2904,6 +2954,42 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		"spawned": spawned.size(),
 		"enemies": spawned,
 	}
+
+
+## Floor cells of a room, not counting cells that started with an obstacle.
+## Breaking crates must not change it: the enemy count depends on it.
+func _room_floor_area(rect: Rect2i) -> int:
+	var area := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if dungeon_grid.is_floor(Vector2i(x, y)):
+				area += 1
+	for entry in room_obstacles:
+		if rect.has_point(entry["cell"]):
+			area -= 1
+	return area
+
+
+func _can_spawn_wave_enemy(cell: Vector2i, room_index: int) -> bool:
+	if not dungeon_grid.is_walkable(cell):
+		return false
+	# A broken crate must not open a new spawn cell.
+	if room_obstacles.any(func(entry: Dictionary) -> bool: return entry["cell"] == cell):
+		return false
+	if player != null and cell == player.cell:
+		return false
+	if cell == _floor_boss_cell:
+		return false
+	if boss != null and is_instance_valid(boss) and cell == boss.get_cell():
+		return false
+	if _get_attack_target_at_cell(cell) != null:
+		return false
+	if room_controller.has_variable_shapes:
+		return _is_safe_room_spawn(cell, room_index)
+	for door in room_controller.room_doors[room_index]:
+		if absi(cell.x - door.x) + absi(cell.y - door.y) <= 3:
+			return false
+	return true
 
 
 ## Leave two clear tiles around the player and keep the immediate door
@@ -3377,7 +3463,7 @@ func _on_combat_target_died(_source: Node, target_cell: Vector2i, target: Node) 
 	if target is Enemy and room_reward_manager != null:
 		var player_kill: bool = _source == player or (_source is Projectile and _source.owner_actor == player)
 		var eligible: bool = player_kill and not _boss_minions.has(target)
-		room_reward_manager.drop_enemy_loot(current_cell, target.get_archetype(), eligible)
+		room_reward_manager.drop_enemy_loot(current_cell, target.get_archetype(), eligible, target.loot_index)
 	_remove_from_combat_group(target)
 	_boss_minions.erase(target)
 	var wave_room_index: int = _find_enemy_room_index(target)

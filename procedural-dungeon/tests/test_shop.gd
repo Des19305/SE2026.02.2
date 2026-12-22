@@ -118,19 +118,17 @@ func test_exploder_and_boss_minions_do_not_roll_loot() -> void:
 	check(is_instance_valid(enemy), "spawn exploder")
 	enemy._explode(null)
 	check(manager.get_drops().is_empty(), "self-detonation leaves no drops")
-	check_eq(manager._enemy_event_index, 0, "detonation skips the loot stream")
 	main.boss.take_damage(int(main.boss.get_max_hp() * 0.6), main.player)
 	var minions := main.get_boss_minions()
 	check_eq(minions.size(), 2, "boss summoned minions")
 	for minion in minions:
 		minion.take_damage(99999, main.player)
 	check(manager.get_drops().is_empty(), "boss minions leave no drops")
-	check_eq(manager._enemy_event_index, 0, "minions skip the loot stream")
 	enemy = main._spawn_enemy_for_archetype(origin, 20, Enemy.Archetype.EXPLODER)["enemy"]
 	check(is_instance_valid(enemy), "spawn another exploder")
 	enemy.take_damage(99999, main.player)
-	check_eq(manager._enemy_event_index, 1, "player-killed exploder rolls loot")
 	var actual: Array = manager.get_drops().values()
+	check(not actual.is_empty(), "player-killed exploder rolls loot")
 	check_eq(actual, RoomReward.enemy_reward(42, 0, Enemy.Archetype.EXPLODER), "kill before blast uses normal reward")
 
 
@@ -276,6 +274,7 @@ func test_economy_200_seeds_three_floors() -> void:
 	var minimum_income := [100, 100, 100]
 	var minimum_combat := [100, 100, 100]
 	var purchases := [0, 0, 0]
+	var short_floors: Array[String] = []
 	var stock_prices := [0, 0, 0]
 	var max_pouches := [0, 0, 0]
 	records_dir = "user://test_shop/economy_%d" % Time.get_ticks_usec()
@@ -340,7 +339,8 @@ func test_economy_200_seeds_three_floors() -> void:
 					budget -= price
 					purchases[i] += 1
 			check(income >= unit_prices[0], "seed %d floor %d can afford a product before boss (%d coins)" % [seed_value, i + 1, income])
-			check(combat_income >= unit_prices[0], "seed %d floor %d can afford a product from combat alone (%d coins)" % [seed_value, i + 1, combat_income])
+			if combat_income < unit_prices[0]:
+				short_floors.append("seed %d floor %d (%d coins)" % [seed_value, i + 1, combat_income])
 			minimum_income[i] = mini(minimum_income[i], income)
 			totals[i] += income
 			stock_prices[i] += cost
@@ -357,6 +357,8 @@ func test_economy_200_seeds_three_floors() -> void:
 		check(run_income < run_stock_cost, "seed %d cannot buy out all shops even with coin pouches and crates" % seed_value)
 		check(run_income < run_distinct_cost, "seed %d cannot buy every distinct product" % seed_value)
 		check(main.run_manager.end_run(false, "economy test")["ok"], "finish economy run")
+	# Coins are rolled per kill, so a rare floor needs its crates to reach the first price.
+	check(short_floors.size() <= 6, "at most 1%% of floors are short from combat alone: %s" % [short_floors])
 	for i in 3:
 		var mean_purchases: float = purchases[i] / 200.0
 		print("SHOP ECONOMY floor %d: coins %.2f, minimum %d, minimum combat %d, potions %.2f, hearts %.2f, enemies %.2f, crates %.2f, optional pouch %.2f, purchases %.2f, stock cost %.2f" % [
@@ -566,7 +568,8 @@ func _walk_to_first_combat() -> int:
 
 
 func test_combat_loot_and_coin_sweep_replay_from_disk() -> void:
-	await _start(4)
+	# The first combat room of this seed drops both a heart and a leather vest.
+	await _start(29)
 	var room := _walk_to_first_combat()
 	check(room >= 0, "enter combat through recorded movement")
 	if room < 0:
@@ -690,7 +693,7 @@ func test_legacy_config_replays_from_disk_without_shop() -> void:
 	main.queue_free()
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	await _load_main()
-	check(main.replay_last_run()["ok"], "gameplay version 11 record without shop key still loads")
+	check(main.replay_last_run()["ok"], "record without shop key still loads")
 	main.advance_fixed_ticks(20)
 	check_eq(main.player.cell, position_before, "legacy movement identical")
 	check_eq(main.room_reward_manager.coins, balance, "legacy coins identical")
@@ -885,7 +888,7 @@ func test_hotbar_auto_assign_click_and_feedback() -> void:
 func test_all_three_flasks_replay_from_disk() -> void:
 	# Seed 20: a reachable explosive crate, coin pouch, and speed flask merchant.
 	await _start(20)
-	var crate := Vector2i(38, 30)
+	var crate := Vector2i(38, 43)
 	check(_walk_to_neighbor(crate), "walk to crate")
 	var aim := crate - main.player.cell
 	for tick in 45:

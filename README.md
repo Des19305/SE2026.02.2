@@ -70,6 +70,8 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 | `N` | Tắt hoặc bật âm thanh. |
 | `-` / `=` | Giảm / tăng âm lượng (bước 10%). |
 
+Bấm nhả nhanh phím di chuyển vẫn được nhận ở tick kế tiếp. Có thể bấm sớm phím lướt và phím chém của Chiến binh tối đa 8 tick mô phỏng (khoảng 133 ms). Bộ đệm sống qua khựng hình, ưu tiên lướt khi hai thao tác cùng sẵn sàng và được xóa khi tạm dừng, mở giao diện, mất tiêu điểm, chuyển phòng/tầng, chết hoặc bắt đầu lượt mới. Bước đi thường nội suy theo nhịp tick thực tế, camera bám theo hình nhân vật.
+
 ### Seed và cấu hình mặc định
 
 Khi tự khởi động lượt chơi, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CONFIG`. API `start_run_with_seed()` nhận seed cụ thể hoặc tạo seed ngẫu nhiên.
@@ -87,7 +89,7 @@ Khi tự khởi động lượt chơi, `main.gd` dùng seed `42` và `Main.DEFAU
 | `floors` | `3` |
 
 Khi hạ Boss tầng cuối hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng, cách đặt vật thể và luật sinh quái cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Khi thiếu `shop_rooms` hoặc giá trị là `false`, game giữ các loại phòng, mức rơi 1–3 xu/phòng, phần thưởng boss và thao tác gán hotbar cũ. Generator room-grid giữ phiên bản 1, luật chơi giữ phiên bản 11 vì các luật mới chỉ áp dụng khi khóa tương ứng được bật trong config đã lưu. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
+**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng và cách đặt vật thể cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Khi thiếu `shop_rooms` hoặc giá trị là `false`, game giữ các loại phòng, mức rơi 1–3 xu/phòng, phần thưởng boss và thao tác gán hotbar cũ. Generator room-grid giữ phiên bản 1. Luật chơi lên phiên bản 12: cùng seed thì cùng số lượng và loại quái, đợt 1 của mỗi phòng xuất hiện ở cùng vị trí dù vào từ cửa nào, và mỗi con quái, mỗi thùng luôn rơi cùng một món dù bị hạ theo thứ tự nào. Quái đợt 2 và quái con của boss chỉ dời chỗ khi người chơi đứng quá gần hoặc ô đó đang bị chiếm. Vì vậy bản ghi và lượt chơi dở của phiên bản 11 không phát lại hoặc chơi tiếp được. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
 **New Run** tạo seed mới tự động.
 
 ## 4. Cách chạy test

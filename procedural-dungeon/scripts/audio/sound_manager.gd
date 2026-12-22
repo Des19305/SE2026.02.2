@@ -117,7 +117,7 @@ func play(sound_name: String) -> bool:
 
 
 func _priority_for(sound_name: String) -> int:
-	if sound_name == "shoot":
+	if sound_name in ["shoot", "slash", "slash_finisher"]:
 		return 100
 	if sound_name == "player_hurt":
 		return 90
@@ -249,18 +249,23 @@ func _apply_volume() -> void:
 ## Shots and damage taken by the player.
 func watch_player(player: Node) -> void:
 	_player_node = player
-	if player.has_signal("projectile_fired"):
-		player.connect("projectile_fired", func(_p: Node, _d: Vector2i) -> void: play("shoot"))
+	if player.has_signal("attack_succeeded"):
+		player.connect("attack_succeeded", _on_player_attack_succeeded)
 	if player.has_signal("health_changed"):
 		player.connect("health_changed", _on_player_health_changed)
 	if player.has_signal("moved"):
 		_player_moved_callback = _on_player_moved.bind(player)
 		player.connect("moved", _player_moved_callback)
-	if player.has_signal("melee_swung"):
-		player.connect("melee_swung", func(_d: Vector2i, _c: Array[Vector2i], _dmg: int, _s: int) -> void: play("slash"))
 	if player.has_signal("dash_started"):
 		_player_dash_callback = _on_player_dash_started
 		player.connect("dash_started", _player_dash_callback)
+
+
+func _on_player_attack_succeeded(combo_step: int) -> void:
+	if combo_step < 0:
+		play("shoot")
+	else:
+		play("slash_finisher" if combo_step == 2 else "slash")
 
 
 func reset_run_state() -> void:
