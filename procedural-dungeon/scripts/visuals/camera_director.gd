@@ -4,7 +4,7 @@ extends RefCounted
 
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const FOLLOW_TILES_HIGH := 6.0
-const FOLLOW_SMOOTH_SPEED := 10.0
+const FOLLOW_SMOOTH_SPEED := 16.0
 const HOTBAR_RESERVED_HEIGHT := 60.0
 const LOOK_DEAD_ZONE_PX := 24.0
 const LOOK_MAX_TILES := 1.0

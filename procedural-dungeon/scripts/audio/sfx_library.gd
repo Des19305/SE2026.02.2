@@ -18,6 +18,7 @@ const NOISE_SEED := 69
 const NAMES: Array[String] = [
 	"shoot",
 	"slash",
+	"slash_finisher",
 	"hit",
 	"enemy_death",
 	"player_hurt",
@@ -85,6 +86,8 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SQUARE, 880.0, 440.0, 0.08, 0.35]]
 		"slash":
 			segments = [[Wave.NOISE, 0.0, 0.0, 0.09, 0.24], [Wave.TRIANGLE, 620.0, 190.0, 0.09, 0.2]]
+		"slash_finisher":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.11, 0.34], [Wave.TRIANGLE, 380.0, 95.0, 0.13, 0.38]]
 		"footstep_1":
 			segments = [[Wave.NOISE, 0.0, 0.0, 0.055, 0.14], [Wave.TRIANGLE, 95.0, 55.0, 0.05, 0.12]]
 		"footstep_2":
