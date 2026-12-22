@@ -107,7 +107,7 @@ func test_shared_classic_fantasy_theme_and_pixel_button_states() -> void:
 	check_eq((menu.get_node("CenterPanel/MarginContainer/VBoxContainer/PrimaryActions/QuitButton") as Button).text, "Thoát", "Main Menu Quit button is Vietnamese")
 	check_eq((pause.get_node("PanelContainer/VBoxContainer/TitleLabel") as Label).text, "Tạm dừng", "Pause Menu title is Vietnamese")
 	check_eq((settings.get_node("SettingsPanel/MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Cài đặt", "Settings title is Vietnamese by default")
-	check_eq((inventory.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Túi đồ [E]", "Inventory title is Vietnamese")
+	check_eq((inventory.get_node("MarginContainer/VBoxContainer/TitleLabel") as Label).text, "Túi đồ [R]", "Inventory title is Vietnamese")
 	check_eq((chest.get_node("CenterContainer/MainLayout/DualPanels/ChestLootPanel/VBoxContainer/ChestTitleLabel") as Label).text, "Rương đồ", "Chest title is Vietnamese")
 	check_eq(hotbar.get_node("Slots").get_child_count(), 4, "Hotbar contains four icon slots")
 	for button in hotbar.get_node("Slots").get_children():

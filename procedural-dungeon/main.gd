@@ -53,6 +53,7 @@ const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const CameraDirectorScript := preload("res://scripts/visuals/camera_director.gd")
+const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
@@ -183,12 +184,14 @@ var _arrow_poison_by_target: Dictionary = {}
 var _applying_poison_damage: bool = false
 var _in_fixed_tick: bool = false
 var _dash_pressed_pending: bool = false
+var _skills_pressed_pending: Array[StringName] = []
 var _live_input_override_active: bool = false
 var _live_input_override_direction: Vector2i = Vector2i.ZERO
 var _live_input_override_dash: bool = false
 var _live_input_override_aim: Vector2i = Vector2i.ZERO
 var _live_input_override_has_aim: bool = false
 var _live_input_override_aim_vec: Vector2 = Vector2.ZERO
+var _live_input_override_skills: Array[StringName] = []
 
 ## Config of the run started when the game opens: the room-by-room floor of
 ## RoomGridGenerator.DEFAULT_CONFIG (same keys and values) plus "floors": the
@@ -256,6 +259,7 @@ const STARTUP_RUN_CONFIG := {
 func _ready() -> void:
 	PlayerScript.ensure_attack_input_action()
 	PlayerScript.ensure_dash_input_action()
+	PlayerScript.ensure_skill_input_actions()
 	run_manager = RunManagerScript.new()
 	run_manager.records_dir = records_dir
 	add_child(run_manager)
@@ -494,9 +498,9 @@ func _input(event: InputEvent) -> void:
 		minimap.visible = not minimap.visible
 
 
-## Opens the Inventory with E while the game runs. InventoryUI only processes
+## Opens the Inventory with R while the game runs. InventoryUI only processes
 ## input while the tree is paused (PROCESS_MODE_WHEN_PAUSED), so it handles the
-## closing E itself and this handler handles the opening one.
+## closing R itself and this handler handles the opening one.
 func _unhandled_input(event: InputEvent) -> void:
 	if not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return
@@ -546,13 +550,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		handle_escape()
 		return
-	if key_event.keycode == KEY_E:
+	if key_event.keycode == KEY_R:
 		if inventory_ui == null:
 			return
 		get_viewport().set_input_as_handled()
 		if _loot_modal_open():
 			return
 		inventory_ui.toggle_inventory()
+	elif (key_event.is_action_pressed("skill_1") or key_event.keycode == KEY_Q) and not _replay_mode:
+		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+			return
+		_queue_pending_skill(ActiveSkillsScript.FAN_SHOT_ID)
+		get_viewport().set_input_as_handled()
+	elif (key_event.is_action_pressed("skill_2") or key_event.keycode == KEY_E) and not _replay_mode:
+		if _loot_modal_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+			return
+		_queue_pending_skill(ActiveSkillsScript.EXPLOSIVE_ARROW_ID)
+		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
 		if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
@@ -568,6 +582,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			sound_manager.toggle_mute()
 		else:
 			sound_manager.change_volume(1 if key_event.keycode == KEY_EQUAL else -1)
+
+
+func _queue_pending_skill(skill_id: StringName) -> void:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id != &"" and not _skills_pressed_pending.has(id):
+		_skills_pressed_pending.append(id)
 
 
 func _on_hotbar_use_failed(error: String) -> void:
@@ -692,6 +712,7 @@ func _clear_input_buffers() -> void:
 	_movement_pressed_pending = Vector2i.ZERO
 	_attack_pressed_pending = false
 	_dash_pressed_pending = false
+	_skills_pressed_pending.clear()
 	_melee_buffer_ticks = 0
 	_dash_buffer_ticks = 0
 	_live_input_override_dash = false
@@ -733,6 +754,7 @@ func advance_fixed_tick() -> void:
 	var dash_pressed := false
 	var aim_dir := Vector2i.ZERO
 	var tick_aim_input: Variant = null
+	var skills_pressed: Array[StringName] = []
 
 	if _replay_mode:
 		if current_tick >= 0 and current_tick < _replay_inputs_by_tick.size():
@@ -748,6 +770,12 @@ func advance_fixed_tick() -> void:
 					movement = move_value as Vector2i
 				attack_pressed = bool(recorded.get("attack", false))
 				dash_pressed = bool(recorded.get("dash", false))
+				var raw_recorded_skills: Variant = recorded.get("skills", [])
+				if raw_recorded_skills is Array:
+					for raw_skill in (raw_recorded_skills as Array):
+						var skill_id := ActiveSkillsScript.normalize_skill_id(raw_skill)
+						if skill_id != &"" and not skills_pressed.has(skill_id):
+							skills_pressed.append(skill_id)
 				var aim_value: Variant = recorded.get("aim", {})
 				if aim_value is Dictionary:
 					aim_dir = Vector2i(
@@ -771,6 +799,10 @@ func advance_fixed_tick() -> void:
 			aim_dir = _live_input_override_aim
 			if _live_input_override_has_aim:
 				tick_aim_input = _live_input_override_aim_vec
+			for skill_id in _live_input_override_skills:
+				if not skills_pressed.has(skill_id):
+					skills_pressed.append(skill_id)
+			_live_input_override_skills.clear()
 		else:
 			movement = _read_movement_input()
 			if _movement_pressed_pending != Vector2i.ZERO:
@@ -787,7 +819,6 @@ func advance_fixed_tick() -> void:
 			and settings_ui.is_pointer_over_ui()
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 			and not Input.is_physical_key_pressed(KEY_SPACE)
-			and not Input.is_physical_key_pressed(KEY_J)
 		):
 			held_attack = false
 		if _live_input_override_active:
@@ -798,6 +829,10 @@ func advance_fixed_tick() -> void:
 			var actions := _buffer_live_actions(held_attack)
 			attack_pressed = actions["attack"]
 			dash_pressed = actions["dash"]
+			for skill_id in _skills_pressed_pending:
+				if not skills_pressed.has(skill_id):
+					skills_pressed.append(skill_id)
+		_skills_pressed_pending.clear()
 		if tick_aim_input == null and player != null and is_instance_valid(player):
 			player.clear_explicit_aim_vector()
 
@@ -816,17 +851,23 @@ func advance_fixed_tick() -> void:
 			recorded_aim_vec = Vector2(tick_aim_input as Vector2i)
 		var recorded_auto_aim := player != null and is_instance_valid(player) and player.is_auto_target_enabled()
 		var recorded_aim_assist := player.get_aim_assist_mode() if (player != null and is_instance_valid(player)) else PlayerScript.DEFAULT_AIM_ASSIST_MODE
+		var recorded_skills: Array[String] = []
+		for skill_id in skills_pressed:
+			recorded_skills.append(String(skill_id))
+		var recorded_payload := {
+			"move": {"x": movement.x, "y": movement.y},
+			"attack": attack_pressed,
+			"dash": dash_pressed,
+			"aim": {"x": aim_dir.x, "y": aim_dir.y},
+			"aim_vec": recorded_aim_vec,
+			"auto_aim": recorded_auto_aim,
+			"aim_assist": recorded_aim_assist,
+		}
+		if not recorded_skills.is_empty():
+			recorded_payload["skills"] = recorded_skills
 		var recorded_ok: bool = run_manager.record_input(
 			current_tick,
-			{
-				"move": {"x": movement.x, "y": movement.y},
-				"attack": attack_pressed,
-				"dash": dash_pressed,
-				"aim": {"x": aim_dir.x, "y": aim_dir.y},
-				"aim_vec": recorded_aim_vec,
-				"auto_aim": recorded_auto_aim,
-				"aim_assist": recorded_aim_assist,
-			}
+			recorded_payload
 		)
 		if recorded_ok and not _replay_mode and _shops_enabled() and tick_aim_input != null:
 			# Use the serialized aim on new runs, so live and disk replay agree even
@@ -840,7 +881,8 @@ func advance_fixed_tick() -> void:
 				attack_pressed,
 				dash_pressed,
 				aim_dir,
-				tick_aim_input
+				tick_aim_input,
+				skills_pressed
 			)
 			hitstop_controller.step_tick()
 			player.step_speed_boost_tick()
@@ -857,6 +899,10 @@ func advance_fixed_tick() -> void:
 				aim_dir = buffered["aim_dir"]
 			if tick_aim_input == null and bool(buffered["has_aim_input"]):
 				tick_aim_input = buffered["aim_input"]
+			for buffered_skill in buffered.get("skills", []):
+				var skill_id := ActiveSkillsScript.normalize_skill_id(buffered_skill)
+				if skill_id != &"" and not skills_pressed.has(skill_id):
+					skills_pressed.append(skill_id)
 
 	_in_fixed_tick = true
 	if player != null and is_instance_valid(player):
@@ -866,7 +912,8 @@ func advance_fixed_tick() -> void:
 			attack_pressed,
 			dash_pressed,
 			aim_dir,
-			tick_aim_input
+			tick_aim_input,
+			skills_pressed
 		)
 		if spike_traps != null:
 			spike_traps.step_tick(current_tick, player)
@@ -1006,7 +1053,8 @@ func set_tick_input(
 	attack_pressed: bool = false,
 	dash_pressed: bool = false,
 	aim_dir: Vector2i = Vector2i.ZERO,
-	aim_input: Variant = null
+	aim_input: Variant = null,
+	skills_pressed: Array = []
 ) -> void:
 	if _replay_mode:
 		return
@@ -1014,6 +1062,11 @@ func set_tick_input(
 	_live_input_override_direction = direction
 	_attack_pressed_pending = attack_pressed
 	_live_input_override_dash = dash_pressed
+	_live_input_override_skills.clear()
+	for raw_skill in skills_pressed:
+		var skill_id := ActiveSkillsScript.normalize_skill_id(raw_skill)
+		if skill_id != &"" and not _live_input_override_skills.has(skill_id):
+			_live_input_override_skills.append(skill_id)
 	_live_input_override_aim = Vector2i(
 		clampi(aim_dir.x, -1, 1),
 		clampi(aim_dir.y, -1, 1)
@@ -1036,6 +1089,7 @@ func clear_tick_input() -> void:
 	_live_input_override_has_aim = false
 	_live_input_override_aim_vec = Vector2.ZERO
 	_live_input_override_aim = Vector2i.ZERO
+	_live_input_override_skills.clear()
 	if player != null and is_instance_valid(player):
 		player.clear_explicit_aim_vector()
 
@@ -1119,6 +1173,8 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 		chest_loot_ui.close_chest()
 	current_floor = floor_number
 	_load_floor(floor_seed, dungeon, true)
+	if player != null and is_instance_valid(player):
+		player.reset_active_skill_cooldowns()
 	if player != null and player.is_alive():
 		player.heal(maxi(1, int(ceil(player.get_max_hp() * FLOOR_HEAL_FRACTION))))
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
@@ -1347,6 +1403,8 @@ func _setup_spike_traps(run_seed: int, dungeon: Dictionary) -> void:
 func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -> void:
 	if projectile.explosion_radius_cells > 0.0:
 		projectile.detonated.connect(_on_flask_detonated.bind(projectile))
+		if screen_shake != null and projectile.vfx_style == &"explosive_arrow":
+			screen_shake.add_impact(-projectile.velocity_dir, ScreenShakeScript.SHOT_TRAUMA)
 		return
 	if screen_shake != null:
 		screen_shake.add_impact(-projectile.velocity_dir, ScreenShakeScript.SHOT_TRAUMA)
@@ -1400,11 +1458,12 @@ func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:
 		if is_instance_valid(enemy) and enemy.is_alive() and not targets.has(enemy):
 			targets.append(enemy)
 	# Capture all victims and crates before damage changes doors, waves or solids.
+	# Uses Projectile.target_cells(target) so multi-cell hurtboxes (e.g. scaled Bosses) are respected.
 	var victims: Array[Node] = []
 	for target in targets:
-		if target != player and target.is_alive() and target.process_mode != Node.PROCESS_MODE_DISABLED:
-			var at: Vector2i = target.get_cell()
-			if Vector2(at - center).length() <= radius and _blast_path_clear(projectile, at):
+		if target != player and target != projectile.owner_actor \
+				and target.is_alive() and target.process_mode != Node.PROCESS_MODE_DISABLED:
+			if _is_target_in_explosion_radius(projectile, target, center, radius):
 				victims.append(target)
 	victims.sort_custom(func(a: Node, b: Node) -> bool:
 		var ac: Vector2i = a.get_cell()
@@ -1424,12 +1483,36 @@ func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:
 	)
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
-			combat_manager.resolve_attack(projectile, target, projectile.damage)
+			var res: Dictionary = combat_manager.resolve_attack(projectile, target, projectile.damage)
+			if projectile.poisonous and projectile.vfx_style == &"explosive_arrow":
+				_on_poison_arrow_hit(target, res)
 	for at in crates:
 		damage_obstacle(at, RoomObstaclesScript.CRATE_HITS)
 	_on_enemy_exploded(dungeon_grid.cell_center(center))
 	if sound_manager != null:
 		sound_manager.play("hit")
+
+
+func _is_target_in_explosion_radius(
+	projectile: Projectile,
+	target: Node,
+	center: Vector2i,
+	radius: float
+) -> bool:
+	for occupied_cell in Projectile.target_cells(target):
+		if Vector2(occupied_cell - center).length() <= radius and _blast_path_clear(projectile, occupied_cell):
+			return true
+	if target is Node2D and target.has_method("get_hurtbox_radius_px") and dungeon_grid != null:
+		var hurtbox_radius := float(target.call("get_hurtbox_radius_px"))
+		if hurtbox_radius > 0.0:
+			var blast_world := dungeon_grid.cell_center(center)
+			if dungeon_renderer != null:
+				blast_world = dungeon_renderer.to_global(blast_world)
+			var target_world := (target as Node2D).global_position
+			var world_radius := radius * float(DungeonGrid.CELL_SIZE) + hurtbox_radius
+			if blast_world.distance_to(target_world) <= world_radius and _blast_path_clear(projectile, target.get_cell()):
+				return true
+	return false
 
 
 func _blast_path_clear(projectile: Projectile, target: Vector2i, crate: bool = false) -> bool:
@@ -1785,6 +1868,7 @@ func _finish_boss_intro() -> void:
 	if camera_director.intro_active:
 		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
 	_clear_input_buffers()
+	_live_input_override_skills.clear()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	if _overview_held:
 		_camera_room = -1
@@ -2290,6 +2374,8 @@ func _exit_replay_mode_safely() -> void:
 	_attack_pressed_pending = false
 	_dash_pressed_pending = false
 	_live_input_override_dash = false
+	_skills_pressed_pending.clear()
+	_live_input_override_skills.clear()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	clear_tick_input()
 	if player != null and is_instance_valid(player):
@@ -2346,14 +2432,20 @@ func register_item_definition(definition: ItemData) -> Dictionary:
 	return item_database.register_definition(definition)
 
 
+func _target_occupies_cell(target: Variant, target_cell: Vector2i) -> bool:
+	if not _is_node_living_occupant(target):
+		return false
+	return Projectile.target_cells(target as Node).has(target_cell)
+
+
 func _get_attack_target_at_cell(target_cell: Vector2i) -> Node:
 	var target: Variant = _combat_targets_by_cell.get(target_cell, null)
 	if _is_node_living_occupant(target):
 		return target
-	if _is_node_living_occupant(boss) and boss.get_cell() == target_cell:
+	if _target_occupies_cell(boss, target_cell):
 		return boss
 	for fighter in _combat_group:
-		if _is_node_living_occupant(fighter) and fighter.get_cell() == target_cell:
+		if _target_occupies_cell(fighter, target_cell):
 			return fighter
 	return null
 
@@ -3455,6 +3547,7 @@ func _reset_combat_state() -> void:
 	_clear_poison_pools()
 	if player != null:
 		player.end_combat()
+		player.reset_active_skill_cooldowns()
 
 
 func _clear_poison_pools() -> void:

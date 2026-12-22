@@ -274,7 +274,7 @@ func test_single_visible_panel_stack_and_close_first_shortcuts() -> void:
 	menu.queue_free()
 	await tree.process_frame
 
-	# 2. Gameplay Close First policy for E and ESC
+	# 2. Gameplay Close First policy for R and ESC
 	tree.paused = false
 	var main := MainScene.instantiate() as Main
 	main.records_dir = "user://test_panel_stack_%d" % Time.get_ticks_usec()
@@ -282,20 +282,20 @@ func test_single_visible_panel_stack_and_close_first_shortcuts() -> void:
 	await tree.process_frame
 	await tree.process_frame
 
-	# E while PauseMenu is active must NOT open Inventory
+	# R while PauseMenu is active must NOT open Inventory
 	check(main.open_pause_menu(), "Pause Menu opens")
-	var e_event := InputEventKey.new()
-	e_event.keycode = KEY_E
-	e_event.pressed = true
-	main.inventory_ui._input(e_event)
-	check(not main.inventory_ui.is_inventory_open(), "E while Pause Menu is active must not open Inventory")
+	var r_event := InputEventKey.new()
+	r_event.keycode = KEY_R
+	r_event.pressed = true
+	main.inventory_ui._input(r_event)
+	check(not main.inventory_ui.is_inventory_open(), "R while Pause Menu is active must not open Inventory")
 
-	# E while Settings is active must NOT open Inventory
+	# R while Settings is active must NOT open Inventory
 	main.pause_menu.get_node("PanelContainer/VBoxContainer/Buttons/SettingsButton").emit_signal("pressed")
 	check(main.settings_ui.is_panel_open(), "Settings opens from Pause Menu")
 	check(not main.pause_menu.visible, "Pause Menu hidden while Settings is open")
-	main.inventory_ui._input(e_event)
-	check(not main.inventory_ui.is_inventory_open(), "E while Settings is active must not open Inventory")
+	main.inventory_ui._input(r_event)
+	check(not main.inventory_ui.is_inventory_open(), "R while Settings is active must not open Inventory")
 
 	main.settings_ui.close_panel()
 	main.close_pause_menu()

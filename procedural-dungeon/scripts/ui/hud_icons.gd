@@ -370,6 +370,42 @@ const GRIDS := {
 		".ORRRrrOORRRrrO.",
 		"..OOOOO..OOOOO..",
 	],
+	"fan_shot": [
+		"................",
+		"....OO....OO....",
+		"...OSSO..OSSO...",
+		"...OSCO..OCSO...",
+		"....OSC..CSO....",
+		"..OO.OS..SO.OO..",
+		".OSSO.O..O.OSSO.",
+		"..OSCO.OO.OCSO..",
+		"...OSCOSSOOCSO..",
+		"....OSCSSCSO....",
+		".....OOOOOO.....",
+		"......OBBO......",
+		"......OBBO......",
+		".......OO.......",
+		"................",
+		"................",
+	],
+	"explosive_arrow": [
+		"................",
+		".........OOOO...",
+		"........ORYYRO..",
+		".......ORWYYRRO.",
+		".......ORRYRRrO.",
+		"......OOSRROrO..",
+		".....OSSO.OOO...",
+		"....OSSO........",
+		"...OSSO.........",
+		"..OSSO..........",
+		".OBBO...........",
+		"OBBO............",
+		"OBO.............",
+		"OO..............",
+		"................",
+		"................",
+	],
 }
 
 static var _cache: Dictionary = {}
@@ -497,6 +533,12 @@ static func item_icon(id: String, definition: ItemData = null) -> Texture2D:
 
 
 static func item_info(id: String, definition: ItemData = null) -> Array:
+	if id in ["fan_shot", "explosive_arrow"]:
+		return [
+			L10nScript.t("skill.%s.name" % id),
+			L10nScript.t("skill.%s.short" % id),
+			L10nScript.t("skill.%s.description" % id),
+		]
 	var is_en := L10nScript.get_locale() == L10nScript.LOCALE_EN
 	var table := ITEMS_EN if is_en else ITEMS
 	if table.has(id):

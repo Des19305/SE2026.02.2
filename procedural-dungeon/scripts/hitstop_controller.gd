@@ -22,6 +22,7 @@ var _buffered_dash: bool = false
 var _buffered_aim_dir: Vector2i = Vector2i.ZERO
 var _has_buffered_aim_input: bool = false
 var _buffered_aim_input: Variant = null
+var _buffered_skills: Array[StringName] = []
 
 
 ## Converts a wall-clock hitstop duration in seconds to deterministic fixed ticks.
@@ -80,7 +81,8 @@ func buffer_input(
 	attack_pressed: bool,
 	dash_pressed: bool,
 	aim_dir: Vector2i = Vector2i.ZERO,
-	aim_input: Variant = null
+	aim_input: Variant = null,
+	skills_pressed: Array = []
 ) -> void:
 	if movement != Vector2i.ZERO:
 		_buffered_movement = movement
@@ -93,6 +95,10 @@ func buffer_input(
 	if aim_input != null:
 		_has_buffered_aim_input = true
 		_buffered_aim_input = aim_input
+	for skill_id in skills_pressed:
+		var sn := StringName(skill_id)
+		if sn != &"" and not _buffered_skills.has(sn):
+			_buffered_skills.append(sn)
 
 
 func has_buffered_input() -> bool:
@@ -102,6 +108,7 @@ func has_buffered_input() -> bool:
 		or _buffered_dash
 		or _buffered_aim_dir != Vector2i.ZERO
 		or _has_buffered_aim_input
+		or not _buffered_skills.is_empty()
 	)
 
 
@@ -114,6 +121,7 @@ func consume_buffered_input() -> Dictionary:
 		"aim_dir": _buffered_aim_dir,
 		"has_aim_input": _has_buffered_aim_input,
 		"aim_input": _buffered_aim_input,
+		"skills": _buffered_skills.duplicate(),
 	}
 	clear_buffer()
 	return result
@@ -126,6 +134,7 @@ func clear_buffer() -> void:
 	_buffered_aim_dir = Vector2i.ZERO
 	_has_buffered_aim_input = false
 	_buffered_aim_input = null
+	_buffered_skills.clear()
 
 
 func reset() -> void:

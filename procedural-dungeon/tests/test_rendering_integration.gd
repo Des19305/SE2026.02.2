@@ -807,7 +807,7 @@ func test_hud_remains_compatible_after_rendering_start() -> void:
 	await _remove_fixture(fixture)
 
 
-func test_main_inventory_e_input_opens_once() -> void:
+func test_main_inventory_r_input_opens_once() -> void:
 	var fixture := await _create_fixture()
 	var main: Main = fixture["main"]
 	if main == null:
@@ -827,13 +827,13 @@ func test_main_inventory_e_input_opens_once() -> void:
 	var event := InputEventKey.new()
 	event.pressed = true
 	event.echo = false
-	event.keycode = KEY_E
+	event.keycode = KEY_R
 	main.get_viewport().push_input(event)
 	await _process_frame()
 
-	check(main.inventory_ui.is_inventory_open(), "viewport E event should open Main Inventory")
-	check(main.inventory_ui.visible, "viewport E event should show Main Inventory")
-	check(main.get_tree().paused, "viewport E event should pause gameplay")
+	check(main.inventory_ui.is_inventory_open(), "viewport R event should open Main Inventory")
+	check(main.inventory_ui.visible, "viewport R event should show Main Inventory")
+	check(main.get_tree().paused, "viewport R event should pause gameplay")
 
 	var echo_event := event.duplicate() as InputEventKey
 	echo_event.echo = true
@@ -844,12 +844,12 @@ func test_main_inventory_e_input_opens_once() -> void:
 	var close_event := InputEventKey.new()
 	close_event.pressed = true
 	close_event.echo = false
-	close_event.keycode = KEY_E
+	close_event.keycode = KEY_R
 	main.get_viewport().push_input(close_event)
 	await _process_frame()
-	check(not main.inventory_ui.is_inventory_open(), "second physical E event should close Inventory")
-	check(not main.inventory_ui.visible, "second physical E event should hide Inventory")
-	check(not main.get_tree().paused, "second physical E event should resume gameplay")
+	check(not main.inventory_ui.is_inventory_open(), "second physical R event should close Inventory")
+	check(not main.inventory_ui.visible, "second physical R event should hide Inventory")
+	check(not main.get_tree().paused, "second physical R event should resume gameplay")
 
 	await _remove_fixture(fixture)
 
