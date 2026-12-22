@@ -13,7 +13,7 @@ var _player: Node = null
 var _wired := false
 var _last_character_id: String = ""
 var _last_skill_ids: Array[StringName] = []
-var _slots: Array[SkillSlotButton] = []
+var _slots: Array[Button] = []
 
 
 func _ready() -> void:
@@ -126,13 +126,13 @@ func refresh_skills() -> void:
 
 	# Dynamically grow or shrink slots to match the exact skill count.
 	while _slots.size() < skills.size():
-		var slot: SkillSlotButton = SkillSlotButtonScript.new()
+		var slot: Button = SkillSlotButtonScript.new()
 		slot.name = "SkillSlot%d" % (_slots.size() + 1)
 		slots_container.add_child(slot)
 		_slots.append(slot)
 
 	while _slots.size() > skills.size():
-		var removed: SkillSlotButton = _slots.pop_back()
+		var removed: Button = _slots.pop_back()
 		if is_instance_valid(removed):
 			slots_container.remove_child(removed)
 			removed.free()
@@ -149,7 +149,7 @@ func update_cooldowns() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 	for slot in _slots:
-		var skill_id := slot.get_skill_id()
+		var skill_id: StringName = slot.get_skill_id()
 		var remaining := 0.0
 		if _player.has_method("get_skill_cooldown_remaining"):
 			remaining = float(_player.get_skill_cooldown_remaining(skill_id))

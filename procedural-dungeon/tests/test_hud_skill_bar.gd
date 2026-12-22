@@ -67,7 +67,7 @@ func before_each() -> void:
 	potion.stackable = true
 	potion.max_stack = 5
 	potion.effects = [{"type": "heal", "value": 35}]
-	item_database.register_item(potion)
+	item_database.register_definition(potion)
 
 	var tree := Engine.get_main_loop() as SceneTree
 	hud = HUDScene.instantiate()
@@ -94,7 +94,7 @@ func after_each() -> void:
 
 
 func test_skill_bar_renders_active_skills_with_icons_keys_and_tooltips() -> void:
-	var skill_bar := hud.get_skill_bar()
+	var skill_bar: Node = hud.get_skill_bar()
 	check(skill_bar != null, "HUD contains SkillBarUI")
 	check_eq(skill_bar.get_skill_slot_count(), ActiveSkillsScript.SKILL_ORDER.size(), "slot count matches active skills")
 
@@ -163,11 +163,11 @@ func test_skill_bar_cooldown_visuals_reflect_owner_state() -> void:
 
 func test_character_switch_refreshes_skill_bar_and_help_panel() -> void:
 	player.set_character(PlayerCharactersScript.WARRIOR)
-	var skill_bar := hud.get_skill_bar()
+	var skill_bar: Node = hud.get_skill_bar()
 	skill_bar._process(0.016)
 	check_eq(skill_bar.get_skill_slot_count(), ActiveSkillsScript.SKILL_ORDER.size(), "warrior skill slots populated")
 
-	var help_panel := hud.get_help_panel()
+	var help_panel: Node = hud.get_help_panel()
 	help_panel.open_panel()
 	check(help_panel.is_panel_open(), "help panel opens")
 	check(help_panel.get_skill_entries().size() >= 2, "help panel lists active skills")
@@ -182,3 +182,61 @@ func test_hotbar_item_tooltip_includes_usage_and_quantity() -> void:
 	var btn := hotbar.get_node("Slots/Slot1Button") as Button
 	check(btn.tooltip_text.contains("1"), "tooltip includes keybinding 1")
 	check(btn.tooltip_text.contains("3"), "tooltip includes remaining quantity 3")
+
+
+func test_independent_simultaneous_cooldowns_per_slot() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var mock := DynamicMockPlayer.new()
+	mock.skills = ActiveSkillsScript.all_definitions()
+	mock.cooldowns[ActiveSkillsScript.FAN_SHOT_ID] = 3.5
+	mock.cooldowns[ActiveSkillsScript.EXPLOSIVE_ARROW_ID] = 7.0
+
+	var bar := SkillBarUIScene.instantiate()
+	tree.root.add_child(bar)
+	bar.setup(mock)
+
+	var slot1: Dictionary = bar.get_skill_slot_state(0)
+	var slot2: Dictionary = bar.get_skill_slot_state(1)
+	check_eq(slot1["cooldown_text"], "3.5s", "slot 1 displays 3.5s independently")
+	check_eq(slot2["cooldown_text"], "7.0s", "slot 2 displays 7.0s independently")
+	check_eq(slot1["overlay_visible"], true, "slot 1 darkened on cooldown")
+	check_eq(slot2["overlay_visible"], true, "slot 2 darkened on cooldown")
+
+	# Slot 1 finishes while Slot 2 is still cooling down.
+	mock.cooldowns[ActiveSkillsScript.FAN_SHOT_ID] = 0.0
+	mock.cooldowns[ActiveSkillsScript.EXPLOSIVE_ARROW_ID] = 3.5
+	bar.update_cooldowns()
+	slot1 = bar.get_skill_slot_state(0)
+	slot2 = bar.get_skill_slot_state(1)
+	check_eq(slot1["overlay_visible"], false, "slot 1 returns to bright state when ready")
+	check_eq(slot1["cooldown_text"], "", "slot 1 clears countdown when ready")
+	check_eq(slot2["overlay_visible"], true, "slot 2 remains darkened")
+	check_eq(slot2["cooldown_text"], "3.5s", "slot 2 continues counting down independently")
+
+	bar.free()
+	mock.free()
+
+
+func test_localization_switches_skill_bar_tooltips_and_help_panel() -> void:
+	var L10nScript := preload("res://scripts/localization/l10n.gd")
+	var prev_locale := L10nScript.get_locale()
+	var skill_bar: Node = hud.get_skill_bar()
+	var help_panel: Node = hud.get_help_panel()
+	var header_label := skill_bar.get_node("Panel/VBox/HeaderLabel") as Label
+	var help_title := help_panel.get_node("Overlay/Center/Panel/VBox/HeaderRow/TitleLabel") as Label
+
+	L10nScript.set_locale(L10nScript.LOCALE_EN, false)
+	skill_bar._on_locale_changed(L10nScript.LOCALE_EN)
+	help_panel._on_locale_changed(L10nScript.LOCALE_EN)
+	check_eq(header_label.text, "Skills", "skill bar header translates to English")
+	check_eq(help_title.text, "Skills & Items Guide", "help panel title translates to English")
+	var en_slot: Dictionary = skill_bar.get_skill_slot_state(0)
+	check(str(en_slot["tooltip"]).contains("Press [Q]"), "skill tooltip translates to English")
+
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	skill_bar._on_locale_changed(L10nScript.LOCALE_VI)
+	help_panel._on_locale_changed(L10nScript.LOCALE_VI)
+	check_eq(header_label.text, "Kỹ năng", "skill bar header translates to Vietnamese")
+	check_eq(help_title.text, "Hướng dẫn Kỹ năng & Vật phẩm", "help panel title translates to Vietnamese")
+
+	L10nScript.set_locale(prev_locale, false)

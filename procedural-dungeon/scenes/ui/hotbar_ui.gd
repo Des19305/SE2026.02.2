@@ -58,11 +58,13 @@ func _ready() -> void:
 				use_slot(slot_index)
 		)
 
+	L10nScript.connect_locale_changed(_on_locale_changed)
 	_inventory_pause_active = false
 	_refresh_slots()
 
 
 func _exit_tree() -> void:
+	L10nScript.disconnect_locale_changed(_on_locale_changed)
 	if not _wired:
 		return
 
@@ -321,6 +323,10 @@ func get_slot_count() -> int:
 
 
 func _on_inventory_changed(_items: Array) -> void:
+	_refresh_slots()
+
+
+func _on_locale_changed(_new_locale: String) -> void:
 	_refresh_slots()
 
 

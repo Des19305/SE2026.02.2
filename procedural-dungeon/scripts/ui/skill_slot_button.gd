@@ -102,9 +102,10 @@ func set_skill_data(skill_def: Dictionary) -> void:
 func set_cooldown_state(remaining_seconds: float, ratio: float, ready: bool) -> void:
 	_cooldown_remaining = maxf(remaining_seconds, 0.0)
 	_cooldown_ratio = clampf(ratio, 0.0, 1.0)
-	_is_ready = ready and _cooldown_remaining <= 0.0
+	var on_cooldown := _cooldown_remaining > 0.0
+	_is_ready = ready and not on_cooldown
 
-	if _is_ready:
+	if not on_cooldown:
 		picture.modulate = ICON_READY_MODULATE
 		cooldown_overlay.visible = false
 		cooldown_label.visible = false
