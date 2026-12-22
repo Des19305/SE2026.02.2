@@ -45,12 +45,22 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 godot --path procedural-dungeon
 ```
 
+### Nhân vật
+
+Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhân vật đã chọn.
+
+| Nhân vật | Máu | Sát thương | Nhịp đánh | Lối chơi |
+|---|---|---|---|---|
+| Cung thủ | 100 | 10 | 0,35 giây | Bắn xa, lướt 2 ô để né. |
+| Chiến binh | 140 | 18 | 0,45 giây | Chém 3 ô trước mặt, nhát thứ ba liên tiếp mạnh gấp rưỡi. Lướt 3 ô xuyên qua quái. |
+
 ### Điều khiển
 
 | Phím | Thao tác |
 | --- | --- |
 | `W`, `A`, `S`, `D` hoặc các phím mũi tên | Di chuyển. Giữ hai hướng vuông góc để đi chéo. |
-| `J` hoặc chuột trái | Bắn đạn (`attack`). |
+| `J`, `Space` hoặc chuột trái | Tấn công (`attack`): cung thủ bắn tên, chiến binh chém. |
+| Chuột phải | Lướt né, không nhận sát thương trong lúc lướt. Chiến binh lướt xuyên qua quái và gây sát thương. |
 | `E` | Mở hoặc đóng túi đồ. |
 | `F` | Mở rương hoặc cửa hàng khi đứng cạnh. Nhấn lại `F` hoặc `Esc` để đóng bảng mua đồ. |
 | `1`–`4` | Mua món tương ứng khi mở cửa hàng. Trong lúc chơi, dùng vật phẩm từ hotbar. Khi mở túi, bình máu và bình chạy nhanh chờ đến lúc đóng túi, bình nổ bị từ chối. Phím hotbar bị khóa khi mở rương, cửa hàng, hiện kết quả hoặc đang phát lại. |

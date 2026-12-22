@@ -827,6 +827,14 @@ Treasure and shop rooms get no enemies or door locks. In room-grid runs the came
 - Speed boost multiplies the existing minimum slow factor by 1.4. The 480-tick countdown advances once per fixed tick, including hitstop, and a fresh use restarts it. The boost and pending throws clear on floor setup and run reset. Pause freezes the countdown.
 - With `shop_rooms` enabled, successful potion pickups, chest grants and shop purchases assign an unassigned consumable to the first empty hotbar slot. This deterministic assignment is reconstructed during replay without recording `hotbar_assign`. Manual assignments retain their recorded actions. During play, the mouse button over a hotbar slot uses the item and suppresses held attack until release. In Inventory, a click selects the slot for assignment.
 
+### 7.12. Playable characters and melee (Issue #146)
+
+- `PlayerCharacters.CHARACTERS` holds each character's stats, look, attack kind, dash length and the offers that would do nothing for them. The start menu, Player, chests and shop read this table.
+- The chosen ID is the run config key `character`. A missing key means `ranger`, so older records, checkpoints and their rewards are unchanged and `GAMEPLAY_VERSION` stays the same. `RunConfigValidator` rejects unknown IDs. `PlayerRunReset` applies the character before resetting HP; Play Again, restart, Continue and replay reuse it.
+- `Player.swing_melee()` runs inside the fixed tick in place of `fire_projectile()`. `MeleeAttack.arc_cells()` returns the front cell, its two neighbours and the player's own cell, without locked doors, other rooms or closed diagonal corners. Three swings within 60 ticks of each other form a combo whose third hit deals 1.5 times the damage.
+- `Main` receives `melee_swung` / `melee_dashed`, collects the living enemies on those cells before applying damage, and hits each once through `CombatManager`. Swings also damage crates.
+- The warrior's dash covers up to three cells. It crosses living enemies, stops at walls, crates and locked doors, and lands on the last free cell. It uses the existing dash input, cooldown and invulnerability.
+
 ## 8. Dungeon Validity and Testing Strategy
 
 A generated dungeon is valid only when it satisfies the complete requirements in Sections 5.3 and 7.2.

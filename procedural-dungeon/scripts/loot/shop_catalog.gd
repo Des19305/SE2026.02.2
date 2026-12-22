@@ -30,7 +30,7 @@ const BOONS: Array[Dictionary] = [
 ]
 
 
-static func roll(floor_seed: int, room_index: int, floor_number: int = 1) -> Array[Dictionary]:
+static func roll(floor_seed: int, room_index: int, floor_number: int = 1, excluded: Array = []) -> Array[Dictionary]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = floor_seed + RNG_SALT + room_index * 1_000_033
 	var equipment_id := EquipmentRewards.roll_item(rng)
@@ -42,7 +42,8 @@ static func roll(floor_seed: int, room_index: int, floor_number: int = 1) -> Arr
 		"stock": 1,
 		"icon": "helm" if equipment["slot"] == "helmet" else "armor",
 	})
-	var boon: Dictionary = BOONS[rng.randi_range(0, BOONS.size() - 1)].duplicate()
+	var boons := BOONS.filter(func(entry: Dictionary) -> bool: return not excluded.has(entry["id"]))
+	var boon: Dictionary = boons[rng.randi_range(0, boons.size() - 1)].duplicate()
 	boon["stock"] = 1
 	boon["offer"] = true
 	var flask: Dictionary = FLASKS[rng.randi_range(0, FLASKS.size() - 1)].duplicate()

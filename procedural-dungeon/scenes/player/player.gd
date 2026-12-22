@@ -14,6 +14,10 @@ signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
 signal projectile_fired(projectile: Node, direction: Vector2i)
 signal dash_started(direction: Vector2i)
+## A melee character swung at [param cells]. Main resolves the hits.
+signal melee_swung(direction: Vector2i, cells: Array[Vector2i], damage: int, combo_step: int)
+## A melee character dashed from [param from_cell] through the enemies in [param cells].
+signal melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int)
 signal run_boons_changed()
 signal movement_speed_changed(speed_multiplier: float)
 
@@ -60,12 +64,23 @@ const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
 const WEAPON_HAND_OFFSET := Vector2(11.0, 4.0)
+const Characters := preload("res://scripts/combat/player_characters.gd")
+const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
+const SWING_VISUAL_DURATION: float = 0.16
+const DASH_BAR_COLOR := Color(0.55, 0.85, 1.0, 0.9)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
 
 var grid: DungeonGrid = null
 var cell: Vector2i = Vector2i.ZERO
 var facing_direction: Vector2i = DEFAULT_FACING_DIRECTION
-var player_class: String = "ranger"
+var player_class: String = Characters.DEFAULT_ID
+var _character: Dictionary = Characters.find(Characters.DEFAULT_ID)
+var _combo_step: int = -1
+var _combo_ticks_remaining: int = 0
+var _resolving_melee: bool = false
+var _swing_visual_timer: float = 0.0
+var _equipment_skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
+var _equipment_weapon_id: String = ""
 var auto_target_enabled: bool = false
 var aim_assist_mode: String = DEFAULT_AIM_ASSIST_MODE
 var invulnerability_duration: float = DEFAULT_INVULNERABILITY_DURATION
@@ -113,6 +128,7 @@ var _aim_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var _manual_aim_direction: Vector2i = Vector2i.ZERO
 var _dash_active_ticks_remaining: int = 0
 var _dash_cooldown_ticks_remaining: int = 0
+var _dash_bar_visible: bool = false
 var _aim_vector: Vector2 = Vector2.DOWN
 var _last_tick_aim_vector: Vector2 = Vector2.DOWN
 var _live_mouse_aim_enabled: bool = false
@@ -261,7 +277,7 @@ func _throw_pending_flasks(aim: Vector2) -> void:
 func get_attack_damage() -> int:
 	var equip_damage: int = int(_equipment_combat_stats.get("attack_damage", 0))
 	var equip_mult: float = maxf(float(_equipment_combat_stats.get("damage_multiplier", 1.0)), 0.0)
-	var total: float = float(BASE_ATTACK_DAMAGE + _attack_damage_bonus + equip_damage) * equip_mult
+	var total: float = float(int(_character["attack_damage"]) + _attack_damage_bonus + equip_damage) * equip_mult
 	return maxi(int(round(total)), 1)
 
 
@@ -284,7 +300,7 @@ func get_attack_interval() -> float:
 	)
 	var total_cdr: float = clampf(_boon_cooldown_reduction + equip_cdr, 0.0, 0.99)
 	var interval: float = (
-		(ATTACK_INTERVAL + equip_interval_add)
+		(float(_character["attack_interval"]) + equip_interval_add)
 		* _attack_interval_multiplier
 		* equip_interval_mult
 		* (1.0 - total_cdr)
@@ -518,6 +534,35 @@ func get_attack_range() -> int:
 	return ATTACK_RANGE
 
 
+## Swings and dashes already picked the cells they hit; anything else keeps the
+## one-cell range.
+func is_attack_target_in_range(target: Node) -> bool:
+	if _resolving_melee:
+		return true
+	var offset := (_read_node_cell(target) - cell).abs()
+	return offset.x + offset.y <= ATTACK_RANGE
+
+
+## Applies the stats and look of [param id]. Called when a run starts, before
+## reset_hp(); unknown IDs become the default character.
+func set_character(id: String) -> void:
+	player_class = id if Characters.has(id) else Characters.DEFAULT_ID
+	_character = Characters.find(player_class)
+	set_equipment_visual(_equipment_skin_id, _equipment_weapon_id)
+
+
+func is_melee() -> bool:
+	return bool(_character["melee"])
+
+
+func get_base_max_hp() -> int:
+	return int(_character["max_hp"])
+
+
+func has_poison_boon() -> bool:
+	return _boon_poison_arrows
+
+
 func get_attack_cooldown() -> float:
 	return _attack_cooldown
 
@@ -571,6 +616,12 @@ func get_animation_frame_index() -> int:
 func set_equipment_visual(skin_id: String, weapon_id: String) -> void:
 	if not Atlas.PLAYER_SKIN_FRAMES.has(skin_id):
 		skin_id = Atlas.DEFAULT_PLAYER_SKIN
+	_equipment_skin_id = skin_id
+	_equipment_weapon_id = weapon_id
+	if not str(_character["skin"]).is_empty():
+		skin_id = _character["skin"]
+	if not str(_character["weapon"]).is_empty():
+		weapon_id = _character["weapon"]
 	if _skin_id == skin_id and _weapon_id == weapon_id:
 		return
 	_skin_id = skin_id
@@ -637,6 +688,8 @@ func _update_visual_sprite() -> void:
 		-WEAPON_HAND_OFFSET.x if _sprite_flip_h else WEAPON_HAND_OFFSET.x,
 		WEAPON_HAND_OFFSET.y
 	)
+	var swing := sin(clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0) * PI)
+	_weapon_sprite.rotation = swing * (-1.9 if _sprite_flip_h else 1.9)
 
 
 func _update_active_sprite_frame() -> void:
@@ -1312,7 +1365,7 @@ func set_max_hp_effects(effects_by_source: Dictionary) -> Dictionary:
 	)
 
 	_max_hp_effects = validated_effects
-	_max_hp = _INITIAL_MAX_HP + _get_max_hp_modifier(_max_hp_effects)
+	_max_hp = get_base_max_hp() + _get_max_hp_modifier(_max_hp_effects)
 	_current_hp = min(_current_hp + newly_added_current_hp, _max_hp)
 
 	if _max_hp != previous_max_hp:
@@ -1359,8 +1412,9 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_boon_poison_arrows = false
 	_boon_room_clear_heal = 0
 	_equipment_combat_stats.clear()
-	_max_hp = _INITIAL_MAX_HP
-	_current_hp = _INITIAL_MAX_HP
+	_max_hp = get_base_max_hp()
+	_current_hp = _max_hp
+	_reset_combo()
 	_is_dead = false
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
@@ -1446,6 +1500,7 @@ func _get_new_current_hp_contribution(
 ## Places the player on grid.start_cell. Returns {"ok": bool, "error": String}.
 func setup(new_grid: DungeonGrid) -> Dictionary:
 	_clear_flask_effects()
+	_reset_combo()
 	if new_grid == null:
 		return {"ok": false, "error": "grid is null"}
 	if not new_grid.is_walkable(new_grid.start_cell):
@@ -1515,6 +1570,12 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 		var side_y := cell + Vector2i(0, direction.y)
 		if not is_cell_passable(side_x) or not is_cell_passable(side_y):
 			return {"ok": false, "cell": cell, "error": "blocked"}
+	_enter_cell(target)
+	return {"ok": true, "cell": cell, "error": ""}
+
+
+## Puts the player on [param target], which the caller already checked.
+func _enter_cell(target: Vector2i) -> void:
 	var old_cell := cell
 	cell = target
 	_move_anim_timer = MOVE_INTERVAL * 1.1
@@ -1525,7 +1586,6 @@ func try_move(direction: Vector2i, allow_diagonal: bool = false) -> Dictionary:
 	moved.emit(cell)
 	cell_changed.emit(old_cell, cell)
 	update_aim()
-	return {"ok": true, "cell": cell, "error": ""}
 
 
 ## Convenience wrapper for 8-directional movement with corner-cutting prevention.
@@ -1569,6 +1629,49 @@ func try_attack(
 		_trigger_attack_flash(facing_direction)
 		attack_triggered.emit(facing_direction)
 	return result
+
+
+func _reset_combo() -> void:
+	_combo_step = -1
+	_combo_ticks_remaining = 0
+	_swing_visual_timer = 0.0
+
+
+## Swings the melee weapon along the aim direction. Main hits everything in the
+## cells of melee_swung. The third swing in a row is a stronger finisher.
+func swing_melee() -> Dictionary:
+	if not is_alive():
+		return _attack_failure("player is defeated")
+	if _attack_cooldown > 0.0:
+		return _attack_failure("attack_on_cooldown")
+	if grid == null:
+		return _attack_failure("player is not set up")
+	var direction := update_aim()
+	if direction == Vector2i.ZERO:
+		return _attack_failure("invalid_direction")
+	_combo_step = (_combo_step + 1) % MeleeAttackScript.COMBO_LENGTH if _combo_ticks_remaining > 0 else 0
+	_combo_ticks_remaining = MeleeAttackScript.COMBO_WINDOW_TICKS
+	_attack_cooldown = get_attack_interval()
+	_swing_visual_timer = SWING_VISUAL_DURATION
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
+	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
+	var cells := MeleeAttackScript.arc_cells(
+		cell, direction, _is_cell_los_passable, _can_blade_reach
+	)
+	attack_triggered.emit(direction)
+	_resolving_melee = true
+	melee_swung.emit(direction, cells, damage, _combo_step)
+	_resolving_melee = false
+	return {"ok": true, "error": "", "damage": damage, "cells": cells, "combo_step": _combo_step}
+
+
+## Solid cells are allowed here: a crate is solid and can be broken.
+func _can_blade_reach(target_cell: Vector2i) -> bool:
+	return not _locked_doors.has(target_cell) and (
+		not _projectile_boundary_checker.is_valid()
+		or bool(_projectile_boundary_checker.call(cell, target_cell))
+	)
 
 
 func _trigger_attack_flash(direction: Vector2i) -> void:
@@ -1700,7 +1803,11 @@ func _process(delta: float) -> void:
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
+	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
 	_update_visual_sprite()
+	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
+		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
+		queue_redraw()
 	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
 		queue_redraw()
 	if _fixed_tick_managed:
@@ -1787,12 +1894,18 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 		return false
 
 	_dash_active_ticks_remaining = DASH_ACTIVE_TICKS
+	var from_cell := cell
+	var slashed_cells: Array[Vector2i] = []
 	var moved_any := false
-	for step_index in range(DASH_DISTANCE_CELLS):
-		var move_result: Dictionary = try_move(direction, true)
-		if not bool(move_result.get("ok", false)):
-			break
-		moved_any = true
+	if is_melee():
+		slashed_cells = _dash_through_enemies(direction)
+		moved_any = cell != from_cell or not slashed_cells.is_empty()
+	else:
+		for step_index in range(int(_character["dash_cells"])):
+			var move_result: Dictionary = try_move(direction, true)
+			if not bool(move_result.get("ok", false)):
+				break
+			moved_any = true
 	if not moved_any:
 		_dash_active_ticks_remaining = 0
 		return false
@@ -1802,7 +1915,41 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 	modulate.a = INVULNERABILITY_BLINK_ALPHA
 	_request_redraw()
 	dash_started.emit(direction)
+	if is_melee():
+		# A Rusher can stand on the starting cell.
+		slashed_cells.append(from_cell)
+		_resolving_melee = true
+		melee_dashed.emit(from_cell, slashed_cells, get_attack_damage())
+		_resolving_melee = false
 	return true
+
+
+## Melee dash: jumps over living enemies and lands on the farthest free cell.
+## Walls, crates and locked doors still stop it. Returns the enemy cells crossed;
+## with no free cell behind them the player strikes and stays in place.
+func _dash_through_enemies(direction: Vector2i) -> Array[Vector2i]:
+	facing_direction = direction
+	if direction.x != 0:
+		_sprite_flip_h = direction.x < 0
+	var crossed: Array[Vector2i] = []
+	var at := cell
+	for step_index in range(int(_character["dash_cells"])):
+		var next := at + direction
+		if not is_alive() or not _is_shot_path_passable(cell, next, true):
+			break
+		if direction.x != 0 and direction.y != 0 and (
+			not _is_cell_los_passable(at + Vector2i(direction.x, 0))
+			or not _is_cell_los_passable(at + Vector2i(0, direction.y))
+		):
+			break
+		if _attack_target_provider.is_valid() and _attack_target_provider.call(next) != null:
+			crossed.append(next)
+		elif is_cell_passable(next):
+			_enter_cell(next)
+		else:
+			break
+		at = next
+	return crossed
 
 
 ## Advances gameplay state once for a fixed tick.
@@ -1834,6 +1981,8 @@ func step_tick(
 		_request_redraw()
 	if _move_anim_timer > 0.0:
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+	if _combo_ticks_remaining > 0:
+		_combo_ticks_remaining -= 1
 	var previous_region := _sprite_region
 	_anim_time += delta
 	_update_active_sprite_frame()
@@ -1914,7 +2063,7 @@ func step_tick(
 		if not was_explicit and not resolved_vec.is_zero_approx():
 			_explicit_aim_vector_active = true
 			_explicit_aim_vector = resolved_vec
-		attack_result = fire_projectile()
+		attack_result = swing_melee() if is_melee() else fire_projectile()
 		if not was_explicit:
 			_explicit_aim_vector_active = false
 			_explicit_aim_vector = prev_explicit
@@ -2100,6 +2249,12 @@ func _draw() -> void:
 			var angle := phase + TAU * float(i) / 4.0
 			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
 			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
+	if _dash_cooldown_ticks_remaining > 0:
+		# Fills up while the dash recharges and disappears once it is ready.
+		var bar := Rect2(_visual_world_position - position + Vector2(-10.0, DungeonGrid.CELL_SIZE * 0.5), Vector2(20.0, 3.0))
+		draw_rect(bar, Color(0.0, 0.0, 0.0, 0.6))
+		bar.size.x *= 1.0 - float(_dash_cooldown_ticks_remaining) / float(DASH_COOLDOWN_TICKS)
+		draw_rect(bar, DASH_BAR_COLOR)
 	_draw_facing_indicator()
 	_draw_lock_on_reticle()
 	if _attack_flash_timer > 0.0 and _attack_flash_dir != Vector2i.ZERO:

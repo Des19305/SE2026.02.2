@@ -3,6 +3,7 @@ extends RefCounted
 ## storage happens. Pure functions: no state, no I/O.
 
 const RoomGridGenerator := preload("res://scripts/generation/room_grid_generator.gd")
+const PlayerCharacters := preload("res://scripts/combat/player_characters.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 
 const REQUIRED_KEYS := ["width", "height", "min_rooms", "max_rooms", "min_room_size", "max_room_size"]
@@ -21,6 +22,8 @@ static func validate(run_seed: int, config: Dictionary) -> String:
 		return seed_error
 	if config.has("shop_rooms") and typeof(config["shop_rooms"]) != TYPE_BOOL:
 		return "Config key shop_rooms must be a boolean"
+	if config.has(PlayerCharacters.CONFIG_KEY) and not PlayerCharacters.has(config[PlayerCharacters.CONFIG_KEY]):
+		return "Unknown character: %s" % str(config[PlayerCharacters.CONFIG_KEY])
 	if config.has("floors") and (typeof(config["floors"]) != TYPE_INT
 			or config["floors"] < 1 or config["floors"] > MAX_FLOORS):
 		return "Config key floors must be an integer from 1 to %d" % MAX_FLOORS

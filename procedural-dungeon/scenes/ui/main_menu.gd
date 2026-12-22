@@ -61,6 +61,11 @@ var _has_unfinished_run: bool = false
 var _continue_summary: Dictionary = {}
 var _is_continue_loading: bool = false
 var _is_starting_new_game: bool = false
+## Character of the next new run; read by the New Game flow.
+var selected_character: String = PlayerCharacters.DEFAULT_ID
+var character_title_label: Label = null
+var character_description_label: Label = null
+var character_buttons: Dictionary = {}
 
 ## Optional backend hook for starting a new run.
 var new_game_handler: Callable = Callable()
@@ -77,6 +82,7 @@ func _ready() -> void:
 	continue_loading_overlay.visible = false
 	_panel_stack.set_root_panel(center_panel)
 
+	_build_character_picker()
 	seed_input.text_changed.connect(_on_seed_text_changed)
 	seed_input.text_submitted.connect(_on_seed_text_submitted)
 
@@ -130,6 +136,57 @@ func _unhandled_input(event: InputEvent) -> void:
 			close_seed_entry()
 
 
+## Character row on top of the New Game panel, one toggle per PlayerCharacters entry.
+func _build_character_picker() -> void:
+	var box := seed_subtitle_label.get_parent() as VBoxContainer
+	character_title_label = Label.new()
+	character_title_label.theme_type_variation = &"PixelSectionLabel"
+	character_title_label.add_theme_font_size_override("font_size", 20)
+	character_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row := HBoxContainer.new()
+	row.name = "CharacterRow"
+	row.add_theme_constant_override("separation", 10)
+	var group := ButtonGroup.new()
+	for id in PlayerCharacters.IDS:
+		var portrait := AtlasTexture.new()
+		portrait.atlas = PlayerCharacters.Atlas.get_texture()
+		portrait.region = PlayerCharacters.portrait_region(id)
+		var button := Button.new()
+		button.name = id.capitalize() + "Button"
+		button.toggle_mode = true
+		button.button_group = group
+		button.icon = portrait
+		button.expand_icon = true
+		button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		button.custom_minimum_size = Vector2(0, 68)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size", 20)
+		button.pressed.connect(select_character.bind(id))
+		row.add_child(button)
+		character_buttons[id] = button
+	character_description_label = Label.new()
+	character_description_label.theme_type_variation = &"PixelSubtleLabel"
+	character_description_label.add_theme_font_size_override("font_size", 16)
+	character_description_label.custom_minimum_size = Vector2(0, 40)
+	character_description_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	character_description_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var at := seed_subtitle_label.get_index()
+	for node in [character_title_label, row, character_description_label]:
+		box.add_child(node)
+		box.move_child(node, at)
+		at += 1
+	select_character(selected_character)
+
+
+func select_character(id: String) -> void:
+	selected_character = id if PlayerCharacters.has(id) else PlayerCharacters.DEFAULT_ID
+	for button_id in character_buttons:
+		var button: Button = character_buttons[button_id]
+		button.set_pressed_no_signal(button_id == selected_character)
+		button.modulate = Color.WHITE if button_id == selected_character else Color(0.6, 0.6, 0.6)
+	character_description_label.text = L10nScript.t(PlayerCharacters.find(selected_character)["description_key"])
+
+
 func _on_locale_changed(_new_locale: String) -> void:
 	_refresh_localized_texts()
 	_refresh_continue_ui()
@@ -150,6 +207,10 @@ func _refresh_localized_texts() -> void:
 	summary_title_label.text = L10nScript.t("main_menu.unfinished_title")
 
 	seed_title_label.text = L10nScript.t("seed_entry.title")
+	character_title_label.text = L10nScript.t("character.title")
+	for id in character_buttons:
+		character_buttons[id].text = L10nScript.t(PlayerCharacters.find(id)["name_key"])
+	select_character(selected_character)
 	seed_subtitle_label.text = L10nScript.t("seed_entry.subtitle")
 	seed_hint_label.text = L10nScript.t("seed_entry.hint", [SeedUtils.MAX_SEED])
 	seed_input.placeholder_text = L10nScript.t("seed_entry.placeholder", [SeedUtils.MAX_SEED])
@@ -260,7 +321,7 @@ func validate_and_queue_seed() -> bool:
 		return false
 	seed_error_label.text = ""
 	error_label.text = ""
-	Main.queue_start_seed(int(resolved["seed"]))
+	Main.queue_start_seed(int(resolved["seed"]), selected_character)
 	return true
 
 
@@ -401,7 +462,7 @@ func _start_new_game_confirmed(seed_value: int) -> void:
 		error_label.text = invalid_msg
 		return
 
-	Main.queue_start_seed(seed_value)
+	Main.queue_start_seed(seed_value, selected_character)
 	var change_error: Error = ScreenTransitionScript.change_scene_with_fade(
 		get_tree(),
 		"res://main.tscn"

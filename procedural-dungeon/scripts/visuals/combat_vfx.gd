@@ -6,6 +6,8 @@ const BURST_LIFETIME: float = 0.8
 const PORTAL_LIFETIME: float = 0.7
 const EXPLOSION_LIFETIME: float = 1.8
 const VICTORY_LIFETIME: float = 2.4
+const SLASH_LIFETIME: float = 0.2
+const STEEL_COLOR := Color("#e8f4ff")
 
 const ACID_COLOR := Color("#a5e65a")
 const ENERGY_COLOR := Color("#f0c674")
@@ -64,6 +66,8 @@ static func _lifetime_for(kind: StringName) -> float:
 			return PORTAL_LIFETIME
 		&"boss_victory":
 			return VICTORY_LIFETIME
+		&"slash", &"slash_finisher":
+			return SLASH_LIFETIME
 		&"explosion":
 			return EXPLOSION_LIFETIME
 		&"slam":
@@ -109,6 +113,12 @@ func _draw() -> void:
 			_draw_impact(progress, FIRE_COLOR)
 		&"charge_trail":
 			_draw_charge_trail(progress)
+		&"slash":
+			_draw_slash(progress, STEEL_COLOR)
+		&"slash_finisher":
+			_draw_slash(progress, ENERGY_COLOR)
+		&"dash_trail":
+			_draw_dash_trail(progress)
 		_:
 			_draw_impact(progress, DUST_COLOR)
 
@@ -270,6 +280,36 @@ func _draw_charge_trail(progress: float) -> void:
 		var offset := -direction * (float(i) * 5.0 + progress * 10.0) * effect_scale
 		var spread := perpendicular * (float(i) - 1.5) * 3.0 * effect_scale
 		draw_line(offset + spread, offset + spread - direction * 11.0 * effect_scale, Color(ENERGY_COLOR, fade * 0.62), 2.0)
+
+
+## Crescent that sweeps across the three cells of a melee swing.
+func _draw_slash(progress: float, color: Color) -> void:
+	var fade := 1.0 - progress * progress
+	var middle := direction.angle()
+	var start := middle - 1.15
+	var tip := lerpf(start + 0.5, middle + 1.15, minf(progress * 2.2, 1.0))
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	const STEPS := 14
+	for i in STEPS + 1:
+		var ratio := float(i) / STEPS
+		var ray := Vector2.from_angle(lerpf(start, tip, ratio))
+		outer.append(ray * 40.0 * effect_scale)
+		inner.append(ray * (40.0 - 13.0 * sin(ratio * PI) - 0.5) * effect_scale)
+	inner.reverse()
+	draw_colored_polygon(outer + inner, Color(color, fade * 0.75))
+	inner.reverse()
+	draw_polyline(outer, Color(1.0, 1.0, 1.0, fade), 2.0, true)
+
+
+## Speed lines left behind where a dash ended.
+func _draw_dash_trail(progress: float) -> void:
+	var fade := 1.0 - progress
+	var side := Vector2(-direction.y, direction.x)
+	for i in 5:
+		var lane := side * (float(i) - 2.0) * 5.0
+		var tail := (34.0 + float(i % 2) * 18.0) * fade * effect_scale
+		draw_line(lane - direction * 6.0, lane - direction * (6.0 + tail), Color(0.6, 0.88, 1.0, fade * 0.7), 2.0)
 
 
 func _draw_cracks(progress: float, color: Color) -> void:

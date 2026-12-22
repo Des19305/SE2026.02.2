@@ -139,9 +139,9 @@ static func get_offer(offer_id: String) -> Dictionary:
 
 ## Rolls OFFERS_PER_CHEST different offers. Returns chest entries:
 ## {"offer_id", "item_id", "amount"} (item_id is "" and amount 0 for boons).
-static func roll_offers(rng: RandomNumberGenerator, include_combat_boons: bool = true) -> Array[Dictionary]:
+static func roll_offers(rng: RandomNumberGenerator, include_combat_boons: bool = true, excluded: Array = []) -> Array[Dictionary]:
 	var pool_size := OFFER_IDS.size() if include_combat_boons else LEGACY_OFFER_COUNT
-	var pool: Array[String] = OFFER_IDS.slice(0, pool_size)
+	var pool: Array[String] = OFFER_IDS.slice(0, pool_size).filter(func(id: String) -> bool: return not excluded.has(id))
 	# Partial Fisher-Yates: the first OFFERS_PER_CHEST slots are the picks.
 	var picks := mini(OFFERS_PER_CHEST, pool.size())
 	for i in picks:
