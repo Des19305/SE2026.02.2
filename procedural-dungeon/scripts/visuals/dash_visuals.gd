@@ -235,7 +235,6 @@ func advance(delta: float) -> void:
 	elif _recovery_remaining > 0.0:
 		_recovery_remaining = maxf(_recovery_remaining - delta, 0.0)
 
-	var ghost_life := REDUCED_GHOST_LIFETIME if _reduced_motion else GHOST_LIFETIME
 	for ghost in _ghosts:
 		ghost["age"] = float(ghost["age"]) + delta
 	_ghosts = _ghosts.filter(func(g: Dictionary) -> bool: return float(g["age"]) < float(g["life"]))
@@ -250,7 +249,7 @@ func advance(delta: float) -> void:
 		trail["age"] = float(trail["age"]) + delta
 	_trails = _trails.filter(func(t: Dictionary) -> bool: return float(t["age"]) < float(t["life"]))
 
-	if _active or _recovery_remaining > 0.0 or not _ghosts.is_empty() or not _dust.is_empty() or not _trails.is_empty() or ghost_life > 0.0:
+	if _active or _recovery_remaining > 0.0 or not _ghosts.is_empty() or not _dust.is_empty() or not _trails.is_empty():
 		queue_redraw()
 
 

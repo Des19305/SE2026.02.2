@@ -497,7 +497,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mouse_event := event as InputEventMouseButton
 		if mouse_event.button_index == MOUSE_BUTTON_RIGHT \
 				and mouse_event.pressed \
-				and not mouse_event.echo \
+				and not mouse_event.is_echo() \
 				and not _replay_mode:
 			_dash_pressed_pending = true
 			get_viewport().set_input_as_handled()

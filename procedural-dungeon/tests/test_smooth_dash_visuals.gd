@@ -289,3 +289,65 @@ func test_gameplay_version_and_deterministic_dash_behavior_unchanged() -> void:
 	for line in file.get_as_text().split("\n"):
 		var code := line.split("#")[0]
 		check(global_rng.search(code) == null, "dash_visuals.gd must not call global RNG: %s" % line.strip_edges())
+
+
+func test_real_right_click_dash_flow_in_main_for_archer_and_warrior() -> void:
+	_records_dir = "user://test_smooth_dash/%d" % Time.get_ticks_usec()
+	main = MainScene.instantiate() as Main
+	main.auto_start_run = false
+	main.records_dir = _records_dir
+	main.settings_path = ""
+	var tree := Engine.get_main_loop() as SceneTree
+	tree.root.add_child(main)
+	await tree.process_frame
+
+	for character in [PlayerCharacters.RANGER, PlayerCharacters.WARRIOR]:
+		check(main.start_run_with_seed(42, character)["ok"], "start live run for %s" % character)
+		await tree.process_frame
+		if main.camera_director.intro_active:
+			main._finish_boss_intro()
+		check(is_instance_valid(main.settings_ui), "SettingsUI is present for %s" % character)
+		main.settings_ui.set_reduced_motion_enabled(character == PlayerCharacters.WARRIOR, false)
+
+		var origin := main.player.cell
+		for dx in range(1, 5):
+			var target := origin + Vector2i(dx, 0)
+			main.dungeon_grid.set_cell_solid(target, false)
+			main._obstacle_at.erase(target)
+		main.player.set_facing_direction(Vector2i.RIGHT)
+		main.player.set_live_mouse_aim_enabled(true)
+
+		var slash_enemy: Enemy = null
+		if character == PlayerCharacters.WARRIOR:
+			var enemy_res := main.spawn_enemy(origin + Vector2i(1, 0), 100)
+			if enemy_res.get("ok", false):
+				slash_enemy = enemy_res["enemy"] as Enemy
+				slash_enemy.process_mode = Node.PROCESS_MODE_INHERIT
+
+		var right_press := InputEventMouseButton.new()
+		right_press.button_index = MOUSE_BUTTON_RIGHT
+		right_press.pressed = true
+		right_press.position = Vector2(520.0, 300.0)
+		main.get_viewport().push_input(right_press)
+
+		var right_release := InputEventMouseButton.new()
+		right_release.button_index = MOUSE_BUTTON_RIGHT
+		right_release.pressed = false
+		right_release.position = Vector2(520.0, 300.0)
+
+		var expected_steps := 3 if character == PlayerCharacters.WARRIOR else 2
+		var saw_dash := false
+		for frame_idx in range(16):
+			if frame_idx == 2:
+				main.get_viewport().push_input(right_release)
+			await tree.process_frame
+			if main.player.get_animation_state() == "dash" or main.player.is_dashing():
+				saw_dash = true
+
+		check_eq(main.player.cell, origin + Vector2i(expected_steps, 0),
+			"%s right-click dash moves %d cells" % [character, expected_steps])
+		check(saw_dash, "%s right-click triggers dash state" % character)
+		if slash_enemy != null and is_instance_valid(slash_enemy):
+			check(slash_enemy.get_current_hp() < 100, "Warrior right-click dash-slash damages enemy")
+		check(not main.player.get_dash_visuals().is_dash_active(),
+			"%s dash visuals finish cleanly after live frames" % character)
