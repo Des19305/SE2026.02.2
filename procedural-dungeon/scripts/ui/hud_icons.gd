@@ -442,6 +442,24 @@ const GRIDS := {
 		"..OO...OOOO..OO.",
 		"................",
 	],
+	"earthshatter": [
+		"................",
+		".......OO.......",
+		"......ODDO......",
+		".....ODDDDO.....",
+		"...OOODDDDOOO...",
+		"..ODDDODDDDDDO..",
+		".ODDDDDDDDDDDDO.",
+		"ODDDDDDDDDDDDDDO",
+		"ODDDDDDDDDDDDDDO",
+		".ODDDODDDDDDDO..",
+		"..OOODDDDDOOO...",
+		".....ODDDO......",
+		".......ODO......",
+		".......O........",
+		"................",
+		"................",
+	],
 }
 
 static var _cache: Dictionary = {}
@@ -453,6 +471,7 @@ const CORE_SYMBOLS := {
 	"multishot": "triple", "pierce": "pierce", "ricochet": "ricochet",
 	"dash_slash": "dash_slash",
 	"fan_shot": "fan_shot", "explosive_arrow": "explosive_arrow", "arrow_rain": "arrow_rain",
+	"earthshatter": "earthshatter",
 	"heal": "heart",
 }
 
@@ -606,7 +625,7 @@ static func item_icon(id: String, definition: ItemData = null) -> Texture2D:
 
 
 static func item_info(id: String, definition: ItemData = null) -> Array:
-	if id in ["fan_shot", "explosive_arrow", "arrow_rain"]:
+	if id in ["fan_shot", "explosive_arrow", "arrow_rain", "earthshatter"]:
 		return [
 			L10nScript.t("skill.%s.name" % id),
 			L10nScript.t("skill.%s.short" % id),

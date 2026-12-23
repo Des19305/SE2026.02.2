@@ -410,6 +410,8 @@ func get_boss_bar_fill_color() -> Color:
 
 
 func _get_boss_display_title() -> String:
+	if _boss != null and is_instance_valid(_boss) and _boss.has_method("get_phase_label"):
+		return "%s [%s]" % [_boss_title, str(_boss.get_phase_label())]
 	return _boss_title + L10nScript.t("hud.boss_phase2_suffix") if _boss_phase >= 2 else _boss_title
 
 

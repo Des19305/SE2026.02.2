@@ -20,7 +20,7 @@ func test_progress() -> void:
 func test_roll_invariants() -> void:
 	var seen := {}
 	for character in ["ranger", "warrior"]:
-		var states: Array[Dictionary] = [{}, {"power": 2, "fan_shot": 1}, {"vitality": 5, "poison": 3, "explosive_arrow": 3}]
+		var states: Array[Dictionary] = [{}, {"power": 2, "fan_shot": 1}, {"vitality": 5, "poison": 3, "explosive_arrow": 3}, {"arrow_rain" if character == "ranger" else "earthshatter": 1}]
 		for levels in states:
 			var eligible := UpgradeCores.available(character, levels)
 			for seed_value in range(2000):
@@ -33,9 +33,9 @@ func test_roll_invariants() -> void:
 					distinct[id] = true
 					check(eligible.has(id), "Eligible core")
 					check(int(levels.get(id, 0)) < UpgradeCores.max_level(id), "Below cap")
-					check(id != "focus" or levels.has("fan_shot") or levels.has("explosive_arrow"), "Focus prerequisite")
-					check(not (character == "warrior" and id in ["multishot", "pierce", "ricochet"]), "Warrior restriction")
-					check(not (character == "ranger" and id in ["wide_slash", "dash_slash"]), "Ranger restriction")
+					check(id != "focus" or levels.has("fan_shot") or levels.has("explosive_arrow") or levels.has("arrow_rain") or levels.has("earthshatter"), "Focus prerequisite")
+					check(not (character == "warrior" and id in ["multishot", "pierce", "ricochet", "arrow_rain"]), "Warrior restriction")
+					check(not (character == "ranger" and id in ["wide_slash", "dash_slash", "earthshatter"]), "Ranger restriction")
 					offensive = offensive or UpgradeCores.CORE_IDS.find(id) >= 6
 				check_eq(distinct.size(), 3, "Unique cards")
 				check(offensive, "Offensive card")

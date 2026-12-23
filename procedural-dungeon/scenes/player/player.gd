@@ -25,6 +25,7 @@ signal run_boons_changed()
 signal cores_changed()
 signal movement_speed_changed(speed_multiplier: float)
 signal active_skill_triggered(skill_id: StringName, aim_vector: Vector2)
+signal active_skill_attack_requested(skill_id: StringName, cells: Array[Vector2i], damage: int)
 signal active_skills_changed()
 signal arrow_rain_cast(zone: Dictionary)
 
@@ -77,6 +78,7 @@ const Characters := preload("res://scripts/combat/player_characters.gd")
 const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
+const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
 const DASH_BAR_COLOR := Color(0.55, 0.85, 1.0, 0.9)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
@@ -583,7 +585,7 @@ func gain_core(id: String) -> Dictionary:
 			_skill_cooldown_ticks[skill_id] = roundi(
 				get_skill_cooldown_ticks_remaining(skill_id) * (1.0 - 0.1 * (old_level + 1)) / (1.0 - 0.1 * old_level)
 			)
-	if id in ["focus", "fan_shot", "explosive_arrow", "arrow_rain"]:
+	if id == "focus" or ActiveSkillsScript.has_skill(id):
 		active_skills_changed.emit()
 	cores_changed.emit()
 	run_boons_changed.emit()
@@ -1364,7 +1366,8 @@ func get_active_skills() -> Array[Dictionary]:
 	for skill_id in ActiveSkillsScript.SKILL_ORDER:
 		if not ActiveSkillsScript.is_skill_available_for_character(skill_id, player_class):
 			continue
-		if not cores_enabled or get_core_level(String(skill_id)) > 0:
+		var core_required := cores_enabled or skill_id == ActiveSkillsScript.EARTHSHATTER_ID
+		if not core_required or get_core_level(String(skill_id)) > 0:
 			skills.append(get_skill_definition(skill_id))
 	return skills
 
@@ -1425,7 +1428,7 @@ func is_skill_ready(skill_id: Variant) -> bool:
 		return false
 	if not ActiveSkillsScript.is_skill_available_for_character(id, player_class):
 		return false
-	if cores_enabled and get_core_level(String(id)) == 0:
+	if (cores_enabled or id == ActiveSkillsScript.EARTHSHATTER_ID) and get_core_level(String(id)) == 0:
 		return false
 	return get_skill_charges(id) > 0 and get_skill_cooldown_ticks_remaining(id) <= 0
 
@@ -2113,6 +2116,19 @@ func _can_blade_reach(target_cell: Vector2i) -> bool:
 	)
 
 
+func _can_earthshatter_reach(target_cell: Vector2i) -> bool:
+	if not _can_blade_reach(target_cell):
+		return false
+	var ray := target_cell - cell
+	var previous := cell
+	while previous != target_cell:
+		var next := ProjectileScript.next_ray_cell(cell, previous, Vector2(ray))
+		if not _is_cell_los_passable(next):
+			return false
+		previous = next
+	return true
+
+
 func _trigger_attack_flash(direction: Vector2i) -> void:
 	_attack_flash_dir = direction
 	_attack_flash_timer = ATTACK_FLASH_DURATION
@@ -2281,7 +2297,7 @@ func use_active_skill(
 		return {"ok": false, "error": "unknown_skill", "skill_id": id, "projectiles": []}
 	if not ActiveSkillsScript.is_skill_available_for_character(id, player_class):
 		return {"ok": false, "error": "skill_unavailable_for_character", "skill_id": id, "projectiles": []}
-	if cores_enabled and get_core_level(String(id)) == 0:
+	if (cores_enabled or id == ActiveSkillsScript.EARTHSHATTER_ID) and get_core_level(String(id)) == 0:
 		return {"ok": false, "error": "skill_locked", "skill_id": id, "projectiles": []}
 	if not is_alive():
 		return {"ok": false, "error": "player is defeated", "skill_id": id, "projectiles": []}
@@ -2341,29 +2357,39 @@ func use_active_skill(
 			vfx_style = &"explosive_arrow"
 			_bow_recoil_timer = BOW_RECOIL_DURATION
 
-	dmg = roundi(dmg * (1.0 + 0.25 * maxi(get_core_level(String(id)) - 1, 0)))
-	var spawn_res := _spawn_projectile_spread(
-		fire_vector,
-		angles,
-		dmg,
-		range_cells,
-		pierce,
-		bounce,
-		active_combat,
-		active_provider,
-		parent_node,
-		explosion_radius,
-		vfx_style
-	)
-	if not bool(spawn_res.get("ok", false)):
-		return {
-			"ok": false,
-			"error": str(spawn_res.get("error", "projectile_setup_failed")),
-			"skill_id": id,
-			"projectiles": [],
-		}
-
-	var spawned: Array = spawn_res["projectiles"]
+	if id != ActiveSkillsScript.EARTHSHATTER_ID:
+		dmg = roundi(dmg * (1.0 + 0.25 * maxi(get_core_level(String(id)) - 1, 0)))
+	var spawned: Array = []
+	var skill_cells: Array[Vector2i] = []
+	if id == ActiveSkillsScript.EARTHSHATTER_ID:
+		dmg = WarriorSkillsScript.earthshatter_damage(dmg, get_core_level(String(id)))
+		skill_cells = WarriorSkillsScript.earthshatter_cells(cell, Callable(self, "_can_earthshatter_reach"))
+		# The skill already picked its cells; without this only adjacent enemies are hit.
+		_resolving_skill_aoe = true
+		active_skill_attack_requested.emit(id, skill_cells, dmg)
+		_resolving_skill_aoe = false
+	else:
+		var spawn_res := _spawn_projectile_spread(
+			fire_vector,
+			angles,
+			dmg,
+			range_cells,
+			pierce,
+			bounce,
+			active_combat,
+			active_provider,
+			parent_node,
+			explosion_radius,
+			vfx_style
+		)
+		if not bool(spawn_res.get("ok", false)):
+			return {
+				"ok": false,
+				"error": str(spawn_res.get("error", "projectile_setup_failed")),
+				"skill_id": id,
+				"projectiles": [],
+			}
+		spawned = spawn_res["projectiles"]
 	var def := get_skill_definition(id)
 	var remaining_charges := maxi(get_skill_charges(id) - 1, 0)
 	_skill_charges[id] = remaining_charges
@@ -2378,8 +2404,9 @@ func use_active_skill(
 		"ok": true,
 		"error": "",
 		"skill_id": id,
-		"projectile": spawned[spawned.size() / 2],
+		"projectile": spawned[spawned.size() / 2] if not spawned.is_empty() else null,
 		"projectiles": spawned,
+		"cells": skill_cells,
 	}
 
 

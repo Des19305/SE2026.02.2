@@ -298,7 +298,7 @@ func test_replay_core_choices_from_disk() -> void:
 			var path := _path_to(target.get_cell())
 			if not path.is_empty():
 				move = path[0] - main.player.cell
-		var should_attack: bool = main.enemies_defeated == 0 or (target is Enemy and (target as Enemy).get_archetype() == Enemy.Archetype.POISON_SLIME)
+		var should_attack: bool = main.enemies_defeated == 0 or (target is Enemy and (target as Enemy).get_attack_damage() == 0)
 		main.set_tick_input(move, should_attack)
 		main.advance_fixed_tick()
 	check(not main.player.is_alive(), "Complete the run through combat")

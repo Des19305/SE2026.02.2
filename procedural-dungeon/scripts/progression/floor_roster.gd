@@ -5,6 +5,7 @@ extends RefCounted
 
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
+const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
 
 ## Floors without a row of their own use DEFAULT. A row only lists what differs.
 ##
@@ -33,8 +34,16 @@ const DEFAULT := {
 }
 const FLOORS := {
 	2: {
+		"boss": CryptWardenScript,
+		"boss_max_hp": CryptWardenScript.WARDEN_BASE_HP,
+		"boss_name": "boss.crypt_warden",
 		"theme": "crypt",
 		"floor_name": "floor.crypt",
+		"enemies": [
+			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.POISON_SLIME,
+		],
 	},
 }
 

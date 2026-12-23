@@ -31,6 +31,8 @@ var damage: int = 10
 var explosion_radius_cells := 0.0
 var pierce_count: int = 0
 var bounce_count: int = 0
+## Optional bounded range extension granted when a projectile bounces off a wall.
+var post_bounce_bonus_range_cells: float = 0.0
 ## Set by the shooter after setup (Poison Arrows boon).
 var poisonous: bool = false
 var cell: Vector2i = Vector2i.ZERO
@@ -99,6 +101,7 @@ func setup(
 	damage = dmg
 	pierce_count = maxi(new_pierce_count, 0)
 	bounce_count = maxi(new_bounce_count, 0)
+	post_bounce_bonus_range_cells = 0.0
 	poisonous = false
 	max_range_cells = range_cells
 	max_range_px = range_cells * float(DungeonGrid.CELL_SIZE)
@@ -396,9 +399,13 @@ func _hit_blocker(hit_cell: Vector2i, impact_position: Vector2) -> void:
 
 func _commit_bounce(wall_cell: Vector2i) -> void:
 	bounce_count -= 1
+	if post_bounce_bonus_range_cells > 0.0:
+		max_range_px += post_bounce_bonus_range_cells * float(DungeonGrid.CELL_SIZE)
 	# A ricochet still strikes the tile it bounces off (crates take the hit).
 	hit_obstacle.emit(wall_cell)
 	direction = _snap_vector_to_8dir(velocity_dir)
+	if vfx_style == &"soul_fire":
+		CombatVfxScript.spawn(get_parent(), &"boss_impact", global_position, velocity_dir)
 	queue_redraw()
 	bounced.emit(wall_cell, velocity_dir)
 
@@ -529,8 +536,9 @@ func _draw() -> void:
 		var tail := -velocity_dir
 		var perpendicular := Vector2(-tail.y, tail.x)
 		var is_acid := vfx_style == &"acid"
-		var body_color := Color("#a5e65a") if is_acid else Color("#f0c674")
-		var glow_color := Color("#d8ff87") if is_acid else Color("#fff1a8")
+		var is_soul_fire := vfx_style == &"soul_fire"
+		var body_color := Color("#a5e65a") if is_acid else (Color("#5ec8ff") if is_soul_fire else Color("#f0c674"))
+		var glow_color := Color("#d8ff87") if is_acid else (Color("#c4f1ff") if is_soul_fire else Color("#fff1a8"))
 		draw_line(tail * 2.0, tail * 12.0, Color(body_color, 0.22), 6.0)
 		draw_line(tail * 2.0, tail * 10.0, Color(body_color, 0.68), 2.5)
 		if is_acid:

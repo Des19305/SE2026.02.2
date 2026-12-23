@@ -1,7 +1,7 @@
 class_name PoisonPool
 extends Node2D
 
-const DAMAGE_PER_SECOND: int = 5
+const DAMAGE_PER_SECOND: int = 7
 const POOL_DURATION: float = 5.0
 const GROUP_NAME: StringName = &"poison_pools"
 

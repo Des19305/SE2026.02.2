@@ -300,12 +300,14 @@ func test_main_integration_y_sort_and_pillar_occlusion() -> void:
 	check_eq(renderer.get_obstacle_nodes().size(), main.room_obstacles.size(),
 		"Every obstacle in Main has a dedicated Y-sorted node")
 
+	var start_room: int = main.room_controller.get_current_room()
 	var pillar_cell := Vector2i(-1, -1)
 	var crate_cell := Vector2i(-1, -1)
 	for entry in main.room_obstacles:
 		if entry["kind"] == RoomObstacles.Kind.PILLAR and pillar_cell.x < 0:
 			pillar_cell = entry["cell"]
-		if entry["kind"] == RoomObstacles.Kind.CRATE and not entry["loot"].is_empty() and crate_cell.x < 0:
+		if entry["kind"] == RoomObstacles.Kind.CRATE and not entry["loot"].is_empty() and crate_cell.x < 0 \
+				and main.room_controller.room_at(entry["cell"]) != start_room:
 			crate_cell = entry["cell"]
 	check(pillar_cell.x >= 0 and crate_cell.x >= 0, "Seed 42 has both pillar and loot crate")
 

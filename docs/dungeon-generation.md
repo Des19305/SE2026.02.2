@@ -241,9 +241,9 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 | `floors` | 3 | run config only, optional, 1..9, missing = 1 |
 | `max_attempts` | 10 | optional, positive |
 
-The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 67–75 tiles wide and 55–63 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
+The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 77–85 tiles wide and 65–73 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid stays at `GENERATOR_VERSION = 1`. RunManager is at `GAMEPLAY_VERSION = 14` because enemy waves, active skills and the boss changed; layouts did not. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Existing seed/config combinations retain their results, which is the project's version-bump criterion. Records without the shape key and with `corridor_length: 4` still replay on the original 91 × 71 tile grid for the 5 × 5 preset. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
+Room-grid uses `GENERATOR_VERSION = 2`. RunManager uses `GAMEPLAY_VERSION = 19` after the active skills, floor 2 roster, Crypt Warden, shaped-room dimensions and wave balance changed. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Các bản ghi cũ bị từ chối khi khác phiên bản gameplay. Cấu hình không có khóa shape và có `corridor_length: 4` vẫn sinh lưới 91 × 71 ô với preset 5 × 5. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
@@ -264,7 +264,7 @@ non-overlapping, full connectivity) plus: room count, one slot per room, doors
 only between adjacent rooms, start and boss in different rooms, and a dead-end
 boss room at least `min_boss_distance` steps from the start. Variable-shape
 validation allows wall tiles within room bounds and checks aligned dimensions,
-open central lanes, shape metadata and the 13 × 9 boss rectangle.
+open central lanes, shape metadata and the 15 × 11 boss rectangle.
 
 ### Room logic on top of the layout (`scripts/rooms/`)
 
@@ -292,8 +292,9 @@ open central lanes, shape metadata and the 13 × 9 boss rectangle.
   Some deeply cut rooms have no suitable pillar corner.
 - `spike_traps.gd` — variable shapes use up to three spikes on valid floor
   cells, leaving the exact centre lines and the door approaches safe.
-- Main scales the existing seeded 2–4 enemy roll by usable floor area divided by
-  117, rounding and clamping to 2–4. Both waves and boss minions exclude traps,
+- Main rolls 2–4 enemies from the seed, adds one for each floor beyond the first
+  and caps the count at six. Shaped rooms scale that count by usable floor area
+  divided by 117, rounding and clamping to at least two on floor 1 or three on later floors. Both waves and boss minions exclude traps,
   immediate door approaches and cells within two tiles of the player
   (Chebyshev distance). Movement and charges continue using `DungeonGrid.is_walkable()`.
   The shop has no crates, pillars or traps. The merchant uses a walkable cell

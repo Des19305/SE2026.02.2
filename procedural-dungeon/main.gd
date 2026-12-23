@@ -222,8 +222,8 @@ const DEFAULT_RUN_CONFIG := {
 ## controls enemy drops and the coin sweep that feed the level bar.
 const NEW_RUN_OPTIONS := {"shop_rooms": true, "upgrade_cores": true, "merchants": false, "equipment": false}
 ## Difficulty added per floor after the first (floor 1 is unchanged).
-const FLOOR_ENEMY_HP_STEP := 0.4
-const FLOOR_ENEMY_DAMAGE_STEP := 0.25
+const FLOOR_ENEMY_HP_STEP := 0.5
+const FLOOR_ENEMY_DAMAGE_STEP := 0.3
 const FLOOR_BOSS_HP_STEP := 0.3
 ## Extra enemies rolled per combat room for each floor after the first.
 const FLOOR_EXTRA_ENEMIES := 1
@@ -350,6 +350,7 @@ func _ready() -> void:
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
 	player.arrow_rain_cast.connect(_on_player_arrow_rain_cast)
+	player.active_skill_attack_requested.connect(_on_player_active_skill_attack_requested)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -609,7 +610,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif (key_event.is_action_pressed("skill_3") or key_event.keycode == KEY_C) and not _replay_mode:
 		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
-		_queue_pending_skill(ActiveSkillsScript.ARROW_RAIN_ID)
+		_queue_pending_skill(ActiveSkillsScript.skill_id_for_key(KEY_C, player.player_class))
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
@@ -1019,8 +1020,11 @@ func advance_fixed_tick() -> void:
 		if is_instance_valid(target) and not enemy_target_ids.has(target.get_instance_id()):
 			enemy_targets.append(target)
 	# Bosses can already be listed in the room or combat group.
-	if is_instance_valid(boss) and not enemy_target_ids.has(boss.get_instance_id()):
-		enemy_targets.append(boss)
+	if is_instance_valid(boss):
+		if boss.has_method("set_intro_locked"):
+			boss.set_intro_locked(camera_director != null and camera_director.intro_active)
+		if not enemy_target_ids.has(boss.get_instance_id()):
+			enemy_targets.append(boss)
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
@@ -1492,6 +1496,15 @@ func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage
 			CombatVfxScript.spawn(dungeon_renderer, &"slash",
 				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), 0.8)
 	_resolve_melee_hits(cells, damage)
+
+
+func _on_player_active_skill_attack_requested(skill_id: StringName, cells: Array[Vector2i], damage: int) -> void:
+	if skill_id != ActiveSkillsScript.EARTHSHATTER_ID:
+		return
+	CombatVfxScript.spawn(dungeon_renderer, &"earthshatter", player.global_position, Vector2(player.facing_direction))
+	_resolve_melee_hits(cells, damage)
+	if sound_manager != null:
+		sound_manager.play("earthshatter")
 
 
 ## Hits every living enemy standing on [param cells] once. The victims are
@@ -1980,6 +1993,8 @@ func _start_boss_intro(room_index: int) -> void:
 func _finish_boss_intro() -> void:
 	if camera_director.intro_active:
 		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
+	if is_instance_valid(boss) and boss.has_method("set_intro_locked"):
+		boss.set_intro_locked(false)
 	_clear_input_buffers()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	if _overview_held:
@@ -2123,8 +2138,11 @@ func _on_boss_died(_source: Node) -> void:
 			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
 			if room_reward_manager != null:
-				room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
-				room_reward_manager.drop_boss_coins(boss.get_cell(), is_last_floor())
+				if boss.has_method("grant_custom_boss_rewards"):
+					boss.grant_custom_boss_rewards(room_reward_manager, boss.get_cell(), is_last_floor())
+				else:
+					room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
+					room_reward_manager.drop_boss_coins(boss.get_cell(), is_last_floor())
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
 			_pending_defeated_boss = boss
@@ -3050,10 +3068,11 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	var rect: Rect2i = room_controller.get_room_rect(room_index)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _wave_rng_seed(room_index, wave_number)
-	var count: int = rng.randi_range(2, 4)
+	var count: int = mini(rng.randi_range(2, 4) + FLOOR_EXTRA_ENEMIES * maxi(current_floor - 1, 0), 6)
 	if room_controller.has_variable_shapes:
-		# Preserve the legacy roll but scale its population by usable floor area.
-		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), 2, count)
+		# Scale gently by usable floor area without collapsing Floor 2+ waves back to 2.
+		var min_count: int = 2 if current_floor <= 1 else 3
+		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), min_count, count)
 	# Roll the types before looking at the room, so they depend on the seed only.
 	var archetypes: Array[EnemyScript.Archetype] = []
 	for i in count:
@@ -3098,7 +3117,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		if not res.get("ok", false) or res.get("enemy") == null:
 			continue
 		var enemy: Node = res["enemy"]
-		enemy.loot_index = room_index * 8 + (wave_number - 1) * 4 + idx
+		enemy.loot_index = room_index * 12 + (wave_number - 1) * 6 + idx
 		if boss_adjacent:
 			enemy._damage_multiplier = 1.25
 			enemy._pool_damage_multiplier = 1.25

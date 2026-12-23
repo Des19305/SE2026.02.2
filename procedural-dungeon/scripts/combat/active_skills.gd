@@ -24,11 +24,13 @@ const TICK_HZ: int = 60
 const FAN_SHOT_ID: StringName = &"fan_shot"
 const EXPLOSIVE_ARROW_ID: StringName = &"explosive_arrow"
 const ARROW_RAIN_ID: StringName = &"arrow_rain"
-const SKILL_ORDER: Array[StringName] = [FAN_SHOT_ID, EXPLOSIVE_ARROW_ID, ARROW_RAIN_ID]
+const EARTHSHATTER_ID: StringName = &"earthshatter"
+const SKILL_ORDER: Array[StringName] = [FAN_SHOT_ID, EXPLOSIVE_ARROW_ID, ARROW_RAIN_ID, EARTHSHATTER_ID]
 
 const TARGET_TYPE_CONE: StringName = &"cone"
 const TARGET_TYPE_AOE_PROJECTILE: StringName = &"aoe_projectile"
 const TARGET_TYPE_AOE_ZONE: StringName = &"aoe_zone"
+const TARGET_TYPE_SELF_AOE: StringName = &"self_aoe"
 
 const FAN_SHOT_COOLDOWN_TICKS: int = 180
 const FAN_SHOT_BASE_COUNT: int = 3
@@ -44,6 +46,7 @@ const EXPLOSIVE_ARROW_RANGER_DAMAGE_MULT: float = 2.5
 const EXPLOSIVE_ARROW_WARRIOR_DAMAGE_MULT: float = 1.5
 const EXPLOSIVE_ARROW_MIN_DAMAGE: int = 20
 const EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS: float = 4.0
+const EARTHSHATTER_COOLDOWN_TICKS: int = 360
 
 const ARROW_RAIN_COOLDOWN_TICKS: int = 420
 
@@ -75,6 +78,15 @@ const _DEFINITIONS := {
 		"target_type": TARGET_TYPE_AOE_ZONE,
 		"character": PlayerCharacters.RANGER,
 	},
+	EARTHSHATTER_ID: {
+		"id": EARTHSHATTER_ID,
+		"character": "warrior",
+		"key": "C",
+		"cooldown_ticks": EARTHSHATTER_COOLDOWN_TICKS,
+		"icon_name": "earthshatter",
+		"charges": 1,
+		"target_type": TARGET_TYPE_SELF_AOE,
+	},
 }
 
 
@@ -93,14 +105,18 @@ static func has_skill(skill_id: Variant) -> bool:
 	return normalize_skill_id(skill_id) != &""
 
 
-static func skill_id_for_key(keycode: Key) -> StringName:
+static func skill_id_for_key(keycode: Key, character: String) -> StringName:
 	match keycode:
 		KEY_Q:
 			return FAN_SHOT_ID
 		KEY_E:
 			return EXPLOSIVE_ARROW_ID
 		KEY_C:
-			return ARROW_RAIN_ID
+			if character == PlayerCharacters.RANGER:
+				return ARROW_RAIN_ID
+			if character == PlayerCharacters.WARRIOR:
+				return EARTHSHATTER_ID
+			return &""
 		_:
 			return &""
 

@@ -106,7 +106,12 @@ static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Arc
 	var heal_roll := rng.randi_range(0, 99)
 	if coin_roll < ENEMY_COIN_CHANCE:
 		var amount := 1
-		if archetype in [Enemy.Archetype.RUSHER, Enemy.Archetype.POISON_SLIME, Enemy.Archetype.EXPLODER]:
+		if archetype in [
+			Enemy.Archetype.RUSHER,
+			Enemy.Archetype.POISON_SLIME,
+			Enemy.Archetype.EXPLODER,
+			Enemy.Archetype.CRYPT_GUARD,
+		]:
 			amount = rng.randi_range(1, 2)
 		drops.append({"kind": Kind.COIN, "amount": amount})
 	if heal_roll < SHOP_ENEMY_POTION_CHANCE:

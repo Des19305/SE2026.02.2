@@ -378,7 +378,7 @@ Requests dungeon generation and validation. Run starts and replay validation use
 
 `replay_last_run() -> Dictionary`
 
-Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 13 adds the active skills (Q, E). Version 14 changes the boss encounter, the room layout, the enlarged boss hurtbox and the Warrior swing. Version 15 changes the boss HP per floor and gives the ranged spread a longer warning. Version 16 adds the Ranger-only active skill core `arrow_rain` (`C`). Records and checkpoints of older versions are rejected.
+Starts a fresh run from the previous completed run's seed and effective config. Before generating a dungeon, replay requires both the selected `generation_version` and the integer `gameplay_version` to match the current versions. Increment `GAMEPLAY_VERSION` whenever a rule change makes the same inputs produce a different outcome, such as changes to projectile paths, enemies, waves, or rewards. Visual-only changes keep the version. Version 12 makes the number and types of wave enemies and the types of boss minions depend on the seed only: types are rolled before positions, and the whole room is shuffled before blocked cells are skipped. Wave 1 keeps clear of every door of the room, so its cells are the same from any entrance. Enemy loot is keyed by `Enemy.loot_index` (room, wave, place in the wave) and crate loot by the crate's cell, not by the order of events. Version 13 adds the active skills (Q, E). Version 14 changes the boss encounter, the room layout, the enlarged boss hurtbox and the Warrior swing. Version 15 changes the boss HP per floor and gives the ranged spread a longer warning. Phiên bản 16 thêm lõi Mưa tên (`arrow_rain`, phím `C`) dành riêng cho Cung thủ. Phiên bản 17 thêm Địa chấn (`earthshatter`, phím `C`) dành riêng cho Chiến binh và quái hầm mộ tầng 2. Phiên bản 18 thêm boss Crypt Warden ở tầng 2. Phiên bản 19 mở rộng phòng có hình dạng biến đổi, tăng số quái theo tầng và cân bằng quái thường. Records and checkpoints of older versions are rejected.
 
 Completed run records contain `tick_rate`, `tick_count`, and `inputs_by_tick`.
 `tick_rate` must be `60`. `tick_count` must be a non-negative integer, and
@@ -799,7 +799,7 @@ Connection points (wired in `main.gd`):
 | Player | Room | `Player.moved(cell)` / `Player.cell_changed(old_cell, new_cell)` -> `RoomController.on_player_moved(cell)` |
 | Room | Enemy | Enemies of a room stay dormant (`process_mode` disabled) until `room_entered(room_index)`; spawned enemies are registered with `register_enemy(instance_id, room_index)` |
 | Enemy | Room | `Enemy.died` -> `RoomController.on_enemy_died(instance_id)` |
-| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of 2-4 seeded enemies each. Variable shapes scale the roll by usable floor area and exclude unsafe spawn cells near the player, traps or door approaches. Main uses `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies. START, TREASURE, BOSS and SHOP exclude normal waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
+| Main | Room | Enemy waves (#71): eligible normal combat rooms spawn exactly two waves of seeded enemies each. The roll is 2–4 plus one per floor beyond the first, capped at six. Variable shapes scale the roll by usable floor area (minimum two on floor 1, three on later floors) and exclude unsafe spawn cells near the player, traps or door approaches. Main uses `hold_room_clear(room_index)` while the encounter is pending and `release_room_clear(room_index)` only after every final-wave enemy is registered. Wave 2 starts only after every Wave 1 enemy dies. While held, the room does not clear (doors stay locked) even with 0 living enemies. START, TREASURE, BOSS and SHOP exclude normal waves. Holds are dropped by `setup()` and `unlock_all_rooms()`. |
 | Room | Player / Enemy | Locked doors are a runtime overlay on `DungeonGrid` (`set_cell_locked`) and optional `set_cell_blocked_checker` hook on `Player`; `is_walkable()` / `is_cell_passable()` returns false on them, so movement and projectile flight are blocked without Player or Enemy knowing about rooms |
 
 Signals: `room_entered(room_index)`, `player_cell_changed(cell)`, `room_locked(room_index)`, `room_cleared(room_index)`, `doors_changed()`.
@@ -945,14 +945,13 @@ The project follows the following architectural principles:
 
 The optional boolean run config key `upgrade_cores` enables the progression rules
 for new games from the menu. Configurations without the key or with false keep
-the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is
-14, see section 6.
+the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is 19, see section 6.
 
 - `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
   Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.
   RoomRewardManager emits coins_earned for floor pickups and cleared-room sweeps;
   spending coins, chest pouches and the fallback heal card do not change XP.
-- `scripts/progression/upgrade_cores.gd` defines the 14 cores, caps, character
+- `scripts/progression/upgrade_cores.gd` defines the 16 cores, caps, character
   restrictions, fallback cards and localized effects. Its independent RNG uses
   the original run seed and the pending level (level − pending + 1).
 - Player owns core levels and derives combat, HP, movement and active skill

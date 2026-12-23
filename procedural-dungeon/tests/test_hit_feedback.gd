@@ -294,7 +294,7 @@ func test_poison_damage_does_not_stun_and_boss_is_never_stunned() -> void:
 	enemy.free()
 
 
-func test_hit_stun_interrupts_rusher_and_exploder_windups() -> void:
+func test_hit_stun_does_not_interrupt_rusher_and_exploder_windups() -> void:
 	var grid := _create_grid()
 	var rusher := EnemyScript.new()
 	rusher.setup(grid, Vector2i(2, 2), 30)
@@ -303,8 +303,9 @@ func test_hit_stun_interrupts_rusher_and_exploder_windups() -> void:
 	rusher._rusher_charge_direction = Vector2i.RIGHT
 	rusher._rusher_telegraph_timer = 0.4
 	rusher.take_damage(1)
-	check_eq(rusher.get_state(), EnemyScript.State.AGGRO, "hit should interrupt Rusher windup")
-	check_eq(rusher._rusher_charge_direction, Vector2i.ZERO, "interrupted Rusher should drop charge direction")
+	check_eq(rusher.get_state(), EnemyScript.State.TELEGRAPH, "normal hit must not interrupt Rusher windup")
+	check_eq(rusher._rusher_charge_direction, Vector2i.RIGHT, "Rusher keeps charge direction when hit during telegraph")
+	check(not rusher.is_hit_stunned(), "Rusher telegraph is not paused by normal hit-stun")
 
 	var exploder := EnemyScript.new()
 	exploder.setup(grid, Vector2i(3, 2), 30)
@@ -312,8 +313,9 @@ func test_hit_stun_interrupts_rusher_and_exploder_windups() -> void:
 	exploder._state = EnemyScript.State.WARNING
 	exploder._exploder_warning_timer = 1.0
 	exploder.take_damage(1)
-	check_eq(exploder.get_state(), EnemyScript.State.AGGRO, "hit should interrupt Exploder windup")
-	check_eq(exploder._exploder_warning_timer, 0.0, "interrupted Exploder should clear its fuse")
+	check_eq(exploder.get_state(), EnemyScript.State.WARNING, "normal hit must not interrupt Exploder windup")
+	check_eq(exploder._exploder_warning_timer, 1.0, "Exploder keeps its fuse when hit during warning")
+	check(not exploder.is_hit_stunned(), "Exploder warning is not paused by normal hit-stun")
 
 	rusher.free()
 	exploder.free()
