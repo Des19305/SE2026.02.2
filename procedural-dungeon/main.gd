@@ -222,8 +222,8 @@ const DEFAULT_RUN_CONFIG := {
 ## controls enemy drops and the coin sweep that feed the level bar.
 const NEW_RUN_OPTIONS := {"shop_rooms": true, "upgrade_cores": true, "merchants": false, "equipment": false}
 ## Difficulty added per floor after the first (floor 1 is unchanged).
-const FLOOR_ENEMY_HP_STEP := 0.4
-const FLOOR_ENEMY_DAMAGE_STEP := 0.25
+const FLOOR_ENEMY_HP_STEP := 0.5
+const FLOOR_ENEMY_DAMAGE_STEP := 0.3
 const FLOOR_BOSS_HP_STEP := 0.3
 ## Extra enemies rolled per combat room for each floor after the first.
 const FLOOR_EXTRA_ENEMIES := 1
@@ -3068,10 +3068,11 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 	var rect: Rect2i = room_controller.get_room_rect(room_index)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _wave_rng_seed(room_index, wave_number)
-	var count: int = rng.randi_range(2, 4)
+	var count: int = mini(rng.randi_range(2, 4) + FLOOR_EXTRA_ENEMIES * maxi(current_floor - 1, 0), 6)
 	if room_controller.has_variable_shapes:
-		# Preserve the legacy roll but scale its population by usable floor area.
-		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), 2, count)
+		# Scale gently by usable floor area without collapsing Floor 2+ waves back to 2.
+		var min_count: int = 2 if current_floor <= 1 else 3
+		count = clampi(roundi(count * _room_floor_area(rect) / 117.0), min_count, count)
 	# Roll the types before looking at the room, so they depend on the seed only.
 	var archetypes: Array[EnemyScript.Archetype] = []
 	for i in count:
@@ -3116,7 +3117,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 		if not res.get("ok", false) or res.get("enemy") == null:
 			continue
 		var enemy: Node = res["enemy"]
-		enemy.loot_index = room_index * 8 + (wave_number - 1) * 4 + idx
+		enemy.loot_index = room_index * 12 + (wave_number - 1) * 6 + idx
 		if boss_adjacent:
 			enemy._damage_multiplier = 1.25
 			enemy._pool_damage_multiplier = 1.25

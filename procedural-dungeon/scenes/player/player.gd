@@ -585,7 +585,7 @@ func gain_core(id: String) -> Dictionary:
 			_skill_cooldown_ticks[skill_id] = roundi(
 				get_skill_cooldown_ticks_remaining(skill_id) * (1.0 - 0.1 * (old_level + 1)) / (1.0 - 0.1 * old_level)
 			)
-	if id in ["focus", "fan_shot", "explosive_arrow", "arrow_rain"]:
+	if id == "focus" or ActiveSkillsScript.has_skill(id):
 		active_skills_changed.emit()
 	cores_changed.emit()
 	run_boons_changed.emit()

@@ -29,25 +29,28 @@ const ATTACK_RANGE: int = 1
 const BASE_ATTACK_DAMAGE: int = 10
 const MOVE_INTERVAL: float = 0.5
 const ATTACK_INTERVAL: float = 1.0
-const RUSHER_TELEGRAPH_DURATION: float = 0.6
-const RUSHER_STUN_DURATION: float = 1.0
-const EXPLODER_WARNING_DURATION: float = 1.5
-const EXPLODER_BASE_DAMAGE: float = 10.0
+const RUSHER_TELEGRAPH_DURATION: float = 0.5
+const RUSHER_STUN_DURATION: float = 0.8
+const EXPLODER_WARNING_DURATION: float = 1.1
+const EXPLODER_BASE_DAMAGE: float = 14.0
 const POISON_POOL_DURATION: float = 5.0
+const SPITTER_ATTACK_RANGE: int = 4
 ## Per-archetype balance. Player reference: 100 HP, 10 damage per hit, 0.35 s attack
 ## interval, 0.12 s move interval. "attack_speed" is attacks per second.
 const ARCHETYPE_STATS: Dictionary = {
-	Archetype.CRAWLER: {"hp": 30, "damage": 10, "attack_speed": 1.0, "move_interval": 0.5},
-	Archetype.SPITTER: {"hp": 20, "damage": 8, "attack_speed": 0.5, "move_interval": 0.6},
-	Archetype.RUSHER: {"hp": 20, "damage": 15, "attack_speed": 1.0, "move_interval": 0.4},
-	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
-	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
+	Archetype.CRAWLER: {"hp": 42, "damage": 12, "attack_speed": 1.18, "move_interval": 0.42},
+	Archetype.SPITTER: {"hp": 28, "damage": 10, "attack_speed": 0.72, "move_interval": 0.55},
+	Archetype.RUSHER: {"hp": 32, "damage": 18, "attack_speed": 1.0, "move_interval": 0.35},
+	Archetype.POISON_SLIME: {"hp": 34, "damage": 0, "attack_speed": 1.0, "move_interval": 0.65},
+	Archetype.EXPLODER: {"hp": 30, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
 	Archetype.CRYPT_GUARD: {"hp": 38, "damage": 14, "attack_speed": 0.75, "move_interval": 0.7},
 	Archetype.BONE_ARCHER: {"hp": 22, "damage": 9, "attack_speed": 0.45, "move_interval": 0.65},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
-const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
-const SPITTER_PROJECTILE_RANGE_CELLS: float = 4.0
+const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5
+const SPITTER_PROJECTILE_RANGE_CELLS: float = 6.0
+const BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
+const BONE_ARCHER_PROJECTILE_RANGE_CELLS: float = 4.0
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -325,7 +328,7 @@ func get_attack_damage() -> int:
 
 func get_attack_range() -> int:
 	if _archetype == Archetype.SPITTER:
-		return 2
+		return SPITTER_ATTACK_RANGE
 	if _archetype == Archetype.BONE_ARCHER:
 		return 4
 	return ATTACK_RANGE
@@ -533,15 +536,14 @@ func _start_hit_stun(source: Node) -> void:
 		return
 	if source != null and is_instance_valid(source) and source.is_in_group(PoisonPoolScript.GROUP_NAME):
 		return
+	if _state == State.WARNING or _state == State.TELEGRAPH:
+		return
 	_hit_stun_timer = HIT_STUN_DURATION
 	_hit_stun_immunity_timer = HIT_STUN_IMMUNITY_DURATION
-	if _state == State.TELEGRAPH or _state == State.CHARGING or _state == State.WARNING:
+	if _state == State.CHARGING:
 		_state = State.AGGRO
-		_rusher_telegraph_timer = 0.0
 		_rusher_charge_direction = Vector2i.ZERO
 		_rusher_overlapping = false
-		_exploder_warning_timer = 0.0
-		_exploder_warning_flash_timer = 0.0
 	queue_redraw()
 
 
@@ -831,6 +833,7 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	var active_combat: Node = (
 		combat_manager_override if combat_manager_override != null else _combat_manager
 	)
+	var bone_arrow := _archetype == Archetype.BONE_ARCHER
 	var projectile: Projectile = ProjectileScript.new()
 	var setup_result: Dictionary = projectile.setup(
 		self,
@@ -838,7 +841,7 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		grid,
 		active_combat,
 		get_attack_damage(),
-		SPITTER_PROJECTILE_RANGE_CELLS,
+		BONE_ARCHER_PROJECTILE_RANGE_CELLS if bone_arrow else SPITTER_PROJECTILE_RANGE_CELLS,
 		Enemy._projectile_target_at.bind(weakref(target_player)),
 		Callable(),
 		Callable(),
@@ -850,9 +853,8 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		projectile.free()
 		return false
 	projectile.set_fixed_tick_managed(true)
-	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.speed = (BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC if bone_arrow else SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC) * DungeonGrid.CELL_SIZE
 	projectile.set_fixed_tick_managed(_fixed_tick_managed)
-	var bone_arrow := _archetype == Archetype.BONE_ARCHER
 	projectile.modulate = Color("#9dd8d2") if bone_arrow else ENEMY_PROJECTILE_COLOR
 	projectile.hit_target.connect(_on_projectile_hit_target.bind(bone_arrow))
 	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle.bind(bone_arrow))

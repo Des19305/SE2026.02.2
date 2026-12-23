@@ -77,7 +77,9 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(2, "boss_name"), "boss.crypt_warden", "Floor 2 boss name key")
 	check_eq(FloorRoster.value(1, "boss"), BossScript, "Floor 1 keeps default Boss")
 	check_eq(FloorRoster.value(3, "boss"), BossScript, "Floor 3 keeps default Boss")
-	check_eq(FloorRoster.value(2, "enemies"), FloorRoster.DEFAULT["enemies"], "Floor 2 enemies unchanged")
+	check_eq(FloorRoster.value(2, "enemies"), [
+		EnemyScript.Archetype.CRYPT_GUARD, EnemyScript.Archetype.BONE_ARCHER, EnemyScript.Archetype.POISON_SLIME,
+	], "Floor 2 uses the seeded crypt enemy roster")
 	check_eq(FloorRoster.value(2, "minions"), FloorRoster.DEFAULT["minions"], "Floor 2 minions unchanged")
 
 	var tr_check := Translations.validate_catalog()

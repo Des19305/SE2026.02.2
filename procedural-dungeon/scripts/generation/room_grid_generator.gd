@@ -174,7 +174,7 @@ static func grid_dimensions(config: Dictionary) -> Vector2i:
 	if config.get(SHAPE_CONFIG_KEY, false):
 		var gap := corridor_length(config)
 		var spacing := gap + 2 if gap > 0 else 1
-		return (slots - Vector2i.ONE) * Vector2i(11 + spacing, 9 + spacing) + BOSS_SHAPED_SIZE + Vector2i(2, 2)
+		return (slots - Vector2i.ONE) * Vector2i(13 + spacing, 11 + spacing) + BOSS_SHAPED_SIZE + Vector2i(2, 2)
 	return (slots - Vector2i.ONE) * _room_pitch(config) + room_size + Vector2i.ONE * 2
 
 
@@ -229,7 +229,7 @@ static func validate_dungeon(dungeon: Dictionary, config: Dictionary = {}) -> Di
 				errors.append("room %d is not aligned to its row and column" % i)
 			column_geometry[slot.x] = column
 			row_geometry[slot.y] = row
-			if rect.size.x not in [9, 11, BOSS_SHAPED_SIZE.x] or rect.size.y not in [7, 9, BOSS_SHAPED_SIZE.y]:
+			if rect.size.x not in [11, 13, BOSS_SHAPED_SIZE.x] or rect.size.y not in [9, 11, BOSS_SHAPED_SIZE.y]:
 				errors.append("room %d has invalid shaped-room dimensions" % i)
 			if not SHAPES.has(dungeon["room_shapes"][i]):
 				errors.append("room %d has an unknown shape" % i)
@@ -357,12 +357,12 @@ static func _generate_once(rng: RandomNumberGenerator, dungeon_seed: int, config
 	var heights: Array[int] = []
 	for col in cols:
 		if shaped:
-			widths.append(BOSS_SHAPED_SIZE.x if col == slots[boss_room].x else shape_rng.randi_range(0, 1) * 2 + 9)
+			widths.append(BOSS_SHAPED_SIZE.x if col == slots[boss_room].x else shape_rng.randi_range(0, 1) * 2 + 11)
 		else:
 			widths.append(room_w)
 	for row_index in rows:
 		if shaped:
-			heights.append(BOSS_SHAPED_SIZE.y if row_index == slots[boss_room].y else shape_rng.randi_range(0, 1) * 2 + 7)
+			heights.append(BOSS_SHAPED_SIZE.y if row_index == slots[boss_room].y else shape_rng.randi_range(0, 1) * 2 + 9)
 		else:
 			heights.append(room_h)
 	var column_origins := _axis_origins(widths, spacing)

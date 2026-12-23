@@ -180,8 +180,10 @@ func test_character_switch_refreshes_skill_bar_and_help_panel() -> void:
 	skill_bar._process(0.016)
 	check_eq(skill_bar.get_skill_slot_count(), 2, "warrior skill slots exclude arrow_rain and locked earthshatter")
 	check_eq(skill_bar.get_skill_slot_count(), player.get_active_skills().size(), "warrior skill slots populated")
-	player._core_levels = {"earthshatter": 1}
-	player.active_skills_changed.emit()
+	player.cores_enabled = true
+	check(player.gain_core("fan_shot")["ok"], "Warrior unlocks Q")
+	check(player.gain_core("explosive_arrow")["ok"], "Warrior unlocks E")
+	check(player.gain_core("earthshatter")["ok"], "Warrior unlocks C")
 	check_eq(skill_bar.get_skill_slot_count(), ActiveSkillsScript.definitions_for_character(PlayerCharactersScript.WARRIOR).size(),
 		"warrior skill slots include unlocked earthshatter")
 	check_eq(skill_bar.get_skill_slot_state(2)["id"], ActiveSkillsScript.EARTHSHATTER_ID, "third warrior slot is earthshatter")
@@ -190,7 +192,7 @@ func test_character_switch_refreshes_skill_bar_and_help_panel() -> void:
 	var help_panel: Node = hud.get_help_panel()
 	help_panel.open_panel()
 	check(help_panel.is_panel_open(), "help panel opens")
-	check(help_panel.get_skill_entries().size() >= 2, "help panel lists active skills")
+	check_eq(help_panel.get_skill_entries().size(), 3, "help panel lists all unlocked Warrior skills")
 	check(help_panel.get_item_entries().size() >= 1, "help panel lists consumable items")
 	help_panel.close_panel()
 	check_eq(help_panel.is_panel_open(), false, "help panel closes")

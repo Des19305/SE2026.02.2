@@ -38,7 +38,7 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 },
 ```
 
-Quái ở tầng 2 tự được cộng 40% máu và 25% sát thương, nên chỉ số gốc phải tính cả phần này.
+Quái ở tầng 2 tự được cộng 50% máu và 30% sát thương, nên chỉ số gốc phải tính cả phần này.
 
 ## Thêm boss cho tầng 2
 

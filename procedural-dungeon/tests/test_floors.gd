@@ -16,6 +16,7 @@ var records_dir: String
 
 
 func after_each() -> void:
+	FloorRoster.floors = FloorRoster.FLOORS
 	if is_instance_valid(main):
 		main.queue_free()
 		await (Engine.get_main_loop() as SceneTree).process_frame
@@ -192,20 +193,20 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
 
 
-func test_seed_4_floor_2_clears_with_crypt_enemies() -> void:
+func test_seed_1_floor_2_clears_with_crypt_enemies() -> void:
 	# This floor-2 seed exercises the crypt roster and clears both combat waves.
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
 	config.erase("variable_room_shapes")
 	config["shop_rooms"] = false
-	await _start_main(4, config)
+	await _start_main(1, config)
 	main.set_process(false)
 	_kill_boss()
 	_take_stairs()
 	await (Engine.get_main_loop() as SceneTree).process_frame
 	var room := 1
-	var start := Vector2i(64, 35)
-	check_eq(main.room_controller.room_at(start), room, "seed 4 floor 2 combat room")
+	var start := Vector2i(45, 20)
+	check_eq(main.room_controller.room_at(start), room, "seed 1 floor 2 combat room")
 	main.player._max_hp = 10000
 	main.player._current_hp = 10000
 	main.player.cell = start
@@ -217,7 +218,7 @@ func test_seed_4_floor_2_clears_with_crypt_enemies() -> void:
 	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
 	var saw_crypt_enemy := false
 	for wave in [1, 2]:
-		for _tick in 480:
+		for _tick in 600:
 			main.set_tick_input(Vector2i.ZERO, true)
 			main.advance_fixed_tick()
 			for enemy in main._enemies_by_room.get(room, []):
@@ -231,6 +232,54 @@ func test_seed_4_floor_2_clears_with_crypt_enemies() -> void:
 			check_eq(main._wave_states_by_room[room]["phase"], 2, "first wave clears within its tick budget")
 	check(saw_crypt_enemy, "the seed spawns a floor-specific crypt enemy")
 	check_eq(main.room_controller.get_living_enemy_count(room), 0, "floor 2 enemies can be defeated")
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "room clears")
+	check(main.room_controller.get_locked_cells().is_empty(), "doors open")
+
+
+func test_seed_1_floor_2_clears_after_rusher_charges_through_enemy() -> void:
+	# A seed, room and entry cell where a Rusher charges through another enemy.
+	# Found by scanning seeds; scan again when GAMEPLAY_VERSION changes the waves.
+	# Floor 2 in the shipped roster has crypt enemies; restore the old enemy pool only for this regression.
+	var roster: Dictionary = FloorRoster.FLOORS.duplicate(true)
+	roster[2]["enemies"] = FloorRoster.DEFAULT["enemies"]
+	FloorRoster.floors = roster
+	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
+	config["corridor_length"] = 4
+	config.erase("variable_room_shapes")
+	config["shop_rooms"] = false
+	await _start_main(1, config)
+	main.set_process(false)
+	_kill_boss()
+	_take_stairs()
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	var room := 5
+	var start := Vector2i(21, 47)
+	check_eq(main.room_controller.room_at(start), room, "seed 1 floor 2 combat room")
+	main.player._max_hp = 10000
+	main.player._current_hp = 10000
+	main.player.cell = start
+	main.player.position = main.dungeon_grid.cell_center(start)
+	main.player.facing_direction = Vector2i.DOWN
+	main.player.set_auto_target_enabled(true)
+	main.player.moved.emit(start)
+	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
+	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
+	var saw_overlap := false
+	for wave in [1, 2]:
+		for _tick in 600:
+			main.set_tick_input(Vector2i.ZERO, true)
+			main.advance_fixed_tick()
+			for enemy in main._enemies_by_room.get(room, []):
+				if enemy._rusher_overlapping:
+					saw_overlap = true
+			if main.room_controller.get_living_enemy_count(room) == 0:
+				break
+			if int(main._wave_states_by_room[room]["phase"]) > wave:
+				break
+		if wave == 1:
+			check_eq(main._wave_states_by_room[room]["phase"], 2, "first wave clears within its tick budget")
+	check(saw_overlap, "the seed reproduces a charge through another enemy")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "the overlapping Rusher can be defeated")
 	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "room clears")
 	check(main.room_controller.get_locked_cells().is_empty(), "doors open")
 
