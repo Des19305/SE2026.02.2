@@ -1,0 +1,68 @@
+class_name FloorRoster
+extends RefCounted
+## What lives on each floor: room enemies, boss, boss minions and visual theme.
+## How to add an enemy or a boss: docs/floor-roster.md.
+
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
+
+## Floors without a row of their own use DEFAULT. A row only lists what differs.
+##
+## The order inside "enemies" and "minions" is part of the seed contract: the
+## RNG picks an index, so inserting or reordering changes every seeded run.
+const DEFAULT := {
+	"enemies": [
+		EnemyScript.Archetype.CRAWLER,
+		EnemyScript.Archetype.SPITTER,
+		EnemyScript.Archetype.RUSHER,
+		EnemyScript.Archetype.POISON_SLIME,
+		EnemyScript.Archetype.EXPLODER,
+	],
+	"minions": [
+		EnemyScript.Archetype.CRAWLER,
+		EnemyScript.Archetype.SPITTER,
+	],
+	"boss": BossScript,
+	## HP on floor 1 terms; Main adds the per-floor bonus on top.
+	"boss_max_hp": BossScript.BOSS_MAX_HP,
+	## Translation key of the name on the HP bar and intro; "" shows "BOSS".
+	"boss_name": "",
+	"theme": "default",
+	## Translation key shown with the floor banner; "" shows the number only.
+	"floor_name": "",
+}
+const FLOORS := {
+	2: {
+		"theme": "crypt",
+		"floor_name": "floor.crypt",
+	},
+}
+
+## The table in use. Only tests replace it, to try a row without shipping it.
+static var floors: Dictionary = FLOORS
+
+
+static func value(floor_number: int, key: String) -> Variant:
+	var row: Dictionary = floors.get(floor_number, {})
+	return row.get(key, DEFAULT[key])
+
+
+## Exactly one RNG draw, so the rest of the room's rolls stay in step.
+static func roll_enemy(floor_number: int, rng: RandomNumberGenerator) -> EnemyScript.Archetype:
+	return _pick(value(floor_number, "enemies"), rng)
+
+
+static func roll_minion(floor_number: int, rng: RandomNumberGenerator) -> EnemyScript.Archetype:
+	return _pick(value(floor_number, "minions"), rng)
+
+
+static func new_boss(floor_number: int) -> Boss:
+	return (value(floor_number, "boss") as GDScript).new() as Boss
+
+
+static func boss_max_hp(floor_number: int) -> int:
+	return int(value(floor_number, "boss_max_hp"))
+
+
+static func _pick(pool: Array, rng: RandomNumberGenerator) -> EnemyScript.Archetype:
+	return pool[rng.randi_range(0, pool.size() - 1)]

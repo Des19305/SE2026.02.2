@@ -1,0 +1,99 @@
+extends "res://tests/test_case.gd"
+## FloorRoster decides which enemies, minions and boss each floor gets.
+
+const MainScene := preload("res://main.tscn")
+const BossScript := preload("res://scenes/enemies/boss.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+
+## Stand-in for a floor-specific boss.
+class CryptBoss extends Boss:
+	pass
+
+var main: Main
+
+
+func after_each() -> void:
+	FloorRoster.floors = FloorRoster.FLOORS
+	if is_instance_valid(main):
+		main.get_tree().paused = false
+		main.queue_free()
+		await (Engine.get_main_loop() as SceneTree).process_frame
+	main = null
+
+
+func _start(run_seed: int) -> void:
+	main = MainScene.instantiate() as Main
+	main.records_dir = "user://test_floor_roster/%d" % Time.get_ticks_usec()
+	main.auto_start_run = false
+	(Engine.get_main_loop() as SceneTree).root.add_child(main)
+	main.set_process(false)
+	var config: Dictionary = Main.DEFAULT_RUN_CONFIG.merged(Main.NEW_RUN_OPTIONS, true)
+	check(main.start_run(run_seed, config)["ok"], "run starts")
+
+
+## The rolls written out as they were before the table existed.
+func _old_enemy(rng: RandomNumberGenerator) -> int:
+	match rng.randi_range(0, 4):
+		0:
+			return EnemyScript.Archetype.CRAWLER
+		1:
+			return EnemyScript.Archetype.SPITTER
+		2:
+			return EnemyScript.Archetype.RUSHER
+		3:
+			return EnemyScript.Archetype.POISON_SLIME
+		_:
+			return EnemyScript.Archetype.EXPLODER
+
+
+func test_default_rows_keep_every_seeded_roll() -> void:
+	# Floors that got enemies of their own no longer match the old rolls: drop them here.
+	for floor_number in [1, 2, 3, 9]:
+		var now := RandomNumberGenerator.new()
+		var before := RandomNumberGenerator.new()
+		for run_seed in 200:
+			now.seed = run_seed
+			before.seed = run_seed
+			for i in 5:
+				check_eq(int(FloorRoster.roll_enemy(floor_number, now)), _old_enemy(before),
+					"floor %d seed %d enemy %d" % [floor_number, run_seed, i])
+			var old_minion: int = [EnemyScript.Archetype.CRAWLER, EnemyScript.Archetype.SPITTER][before.randi_range(0, 1)]
+			check_eq(int(FloorRoster.roll_minion(floor_number, now)), old_minion, "minion roll")
+			check_eq(now.state, before.state, "same number of RNG draws")
+
+
+func test_missing_floor_and_missing_key_use_the_default_row() -> void:
+	FloorRoster.floors = {2: {"minions": [EnemyScript.Archetype.RUSHER]}}
+	check_eq(FloorRoster.value(2, "minions"), [EnemyScript.Archetype.RUSHER], "own value")
+	check_eq(FloorRoster.value(2, "enemies"), FloorRoster.DEFAULT["enemies"], "missing key")
+	check_eq(FloorRoster.value(7, "minions"), FloorRoster.DEFAULT["minions"], "missing floor")
+	check_eq(FloorRoster.boss_max_hp(1), BossScript.BOSS_MAX_HP, "default boss HP")
+
+
+func test_floor_two_row_changes_only_floor_two() -> void:
+	FloorRoster.floors = {2: {
+		"enemies": [EnemyScript.Archetype.EXPLODER],
+		"boss": CryptBoss,
+		"boss_max_hp": 1000,
+		"boss_name": "floor.crypt",
+	}}
+	_start(42)
+	check(not main.boss is CryptBoss, "floor 1 keeps the default boss")
+	check_eq(main.boss.get_max_hp(), BossScript.BOSS_MAX_HP, "floor 1 boss HP")
+	check(main.run_manager.start_next_floor()["ok"], "go to floor 2")
+	check(main.boss is CryptBoss, "floor 2 uses its own boss")
+	check_eq(main.boss.get_max_hp(), 1500, "own base HP plus the floor bonus")
+	check_eq(main.hud.get_boss_bar_state()["base_title"], L10n.t("floor.crypt"), "own name on the HP bar")
+	var rooms_checked := 0
+	for room_index in main.room_types.size():
+		if main._is_wave_combat_room(room_index):
+			for enemy in main._spawn_room_wave(room_index, 1).get("enemies", []):
+				check_eq(int(enemy.get_archetype()), int(EnemyScript.Archetype.EXPLODER), "floor 2 pool")
+			rooms_checked += 1
+	check(rooms_checked > 0, "found combat rooms")
+
+	var boss_cell: Vector2i = main.boss.get_cell()
+	main.boss.take_damage(main.boss.get_current_hp(), main.player)
+	check_eq(main.get_staircase_cell(), boss_cell, "its death opens the stairs")
+	check(main.run_manager.start_next_floor()["ok"], "go to floor 3")
+	check(is_instance_valid(main.boss) and not main.boss is CryptBoss, "floor 3 is back to the default boss")

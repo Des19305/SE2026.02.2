@@ -10,6 +10,7 @@ const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
+const FloorRosterScript := preload("res://scripts/progression/floor_roster.gd")
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
@@ -1223,7 +1224,11 @@ func _on_floor_started(floor_number: int, floor_seed: int, dungeon: Dictionary) 
 	if player != null and player.is_alive():
 		player.heal(maxi(1, int(ceil(player.get_max_hp() * FLOOR_HEAL_FRACTION))))
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
-		hud.show_loot_status(L10nScript.t("hud.floor_banner", [current_floor, floor_count]))
+		var banner := L10nScript.t("hud.floor_banner", [current_floor, floor_count])
+		var floor_name: String = FloorRosterScript.value(current_floor, "floor_name")
+		if not floor_name.is_empty():
+			banner += ": " + L10nScript.t(floor_name)
+		hud.show_loot_status(banner)
 
 
 ## Builds one floor from [param floor_seed] (the run seed on floor 1). Every
@@ -1255,6 +1260,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	_reset_hit_effects(run_seed)
 	_attack_blocked_until_release = false
 	_setup_rooms(run_seed, dungeon, new_grid, keep_run_progress)
+	dungeon_renderer.set_theme(FloorRosterScript.value(current_floor, "theme"))
 	dungeon_renderer.setup(new_grid, room_controller, room_obstacles)
 	_place_floor_tutorial()
 	_spawn_treasure_chests(run_seed, dungeon, new_grid)
@@ -1300,7 +1306,7 @@ func get_floor_damage_multiplier() -> float:
 
 
 func get_floor_boss_hp() -> int:
-	return int(ceil(BossScript.BOSS_MAX_HP * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
+	return int(ceil(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
 
 
 func is_last_floor() -> bool:
@@ -2751,7 +2757,7 @@ func spawn_boss(
 			"boss": null,
 		}
 
-	var new_boss := BossScript.new()
+	var new_boss: Boss = FloorRosterScript.new_boss(current_floor)
 	var setup_result: Dictionary = new_boss.setup(dungeon_grid, target_cell, initial_hp)
 	if not setup_result.get("ok", false):
 		new_boss.free()
@@ -2782,7 +2788,8 @@ func spawn_boss(
 	if sound_manager != null:
 		sound_manager.watch_boss(new_boss)
 	if hud != null and hud.has_method("bind_boss"):
-		hud.bind_boss(new_boss)
+		var boss_name: String = FloorRosterScript.value(current_floor, "boss_name")
+		hud.bind_boss(new_boss, L10nScript.t(boss_name) if not boss_name.is_empty() else "BOSS")
 	return {
 		"ok": true,
 		"error": "",
@@ -2816,14 +2823,10 @@ func _on_boss_summon_minions_requested(
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 1
-	var minion_pool: Array[EnemyScript.Archetype] = [
-		EnemyScript.Archetype.CRAWLER,
-		EnemyScript.Archetype.SPITTER,
-	]
 	# Roll the types before looking at the room, so they depend on the seed only.
 	var archetypes: Array[EnemyScript.Archetype] = []
 	for i in BossScript.BOSS_PHASE2_MINION_COUNT:
-		archetypes.append(minion_pool[rng.randi_range(0, minion_pool.size() - 1)])
+		archetypes.append(FloorRosterScript.roll_minion(current_floor, rng))
 
 	var candidate_cells: Array[Vector2i] = []
 	for c in spawn_cells:
@@ -3383,17 +3386,7 @@ func _rooms_connected_by_direct_path(
 
 
 func _roll_enemy_archetype(rng: RandomNumberGenerator) -> EnemyScript.Archetype:
-	match rng.randi_range(0, 4):
-		0:
-			return EnemyScript.Archetype.CRAWLER
-		1:
-			return EnemyScript.Archetype.SPITTER
-		2:
-			return EnemyScript.Archetype.RUSHER
-		3:
-			return EnemyScript.Archetype.POISON_SLIME
-		_:
-			return EnemyScript.Archetype.EXPLODER
+	return FloorRosterScript.roll_enemy(current_floor, rng)
 
 
 func _get_archetype_initial_hp(
