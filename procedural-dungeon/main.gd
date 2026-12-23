@@ -1310,7 +1310,7 @@ func get_floor_damage_multiplier() -> float:
 
 
 func get_floor_boss_hp() -> int:
-	return int(floor(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
+	return int(ceil(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
 
 
 func is_last_floor() -> bool:

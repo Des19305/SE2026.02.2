@@ -168,8 +168,7 @@ func _move_without_bounce(origin: Vector2, delta_vec: Vector2) -> Vector2:
 	if absf(delta_vec.y) > 0.0001 and grid.in_bounds(cell_y) and grid.is_walkable(cell_y):
 		return slide_y
 
-	if grid.in_bounds(cand_cell):
-		return candidate
+	# All movement candidates are blocked: stay safely in place rather than clipping through walls/pillars.
 	return origin
 
 

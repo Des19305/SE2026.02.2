@@ -2,11 +2,12 @@ class_name CryptWarden
 extends Boss
 ## Floor 2 Boss — The Crypt Warden (Cursed Crypt).
 ## Implements the approved design baseline:
-## - 3x3 footprint, 1000 base HP (1500 effective on Floor 2 via FloorRoster + Main).
-## - Preferred spacing 2 tiles, attack band 2-3 tiles, 0.30 s/tile movement, zero body-contact damage.
-## - Phase 1: Slash (stationary 2-tile 100-deg fan) & grounded Slam (8 radial 1-bounce soul-fire projectiles).
+## - 3x3 footprint, 1923 base HP (2500 effective on Floor 2 via +30% FloorRoster + Main).
+## - Preferred spacing 2 tiles, attack band 2-3 tiles, 0.30 s/tile Phase 1 / 0.25 s/tile 8-dir Phase 2, zero body-contact damage.
+## - Phase 1: Slash (stationary 3.5-tile 180-deg arc) & grounded Slam (8 radial 1-bounce soul-fire projectiles).
 ## - Phase 2 (<50% HP): 1.5s invulnerable transition, x1.25 Slash/Slam damage, x0.75 Slash/Slam cooldown,
-##   plus Spikes (fixed-tile 1.2s telegraph / 0.8s active) and Spirit Summon (4 temporary CryptSpirit hazards).
+##   plus Spikes (4 per cast: 1 primary + 3 secondary in 3-5 tile ring, min spacing >= 3, 1.2s telegraph / 1.5s active)
+##   and Spirit Summon (4 temporary CryptSpirit hazards).
 
 const CryptSpikesScript := preload("res://scenes/enemies/crypt_spikes.gd")
 const CryptSpiritScript := preload("res://scenes/enemies/crypt_spirit.gd")
@@ -23,8 +24,8 @@ signal spikes_cast(spike_node: Node, target_cell: Vector2i)
 signal spikes_wave_cast(spikes: Array, target_cells: Array[Vector2i])
 signal spirits_summoned(spirits: Array)
 
-## Base HP tuned for Floor 2 (+50% multiplier in Main.get_floor_boss_hp -> exact 2,500 effective HP).
-const WARDEN_BASE_HP: int = 1667
+## Base HP tuned for Floor 2 (+30% FLOOR_BOSS_HP_STEP in Main.get_floor_boss_hp -> ceil(1923 * 1.3) = exact 2,500 effective HP).
+const WARDEN_BASE_HP: int = 1923
 const WARDEN_MOVE_INTERVAL: float = 0.30
 ## Phase 2 movement is 120% speed (interval / 1.2 = 0.25 s/tile).
 const WARDEN_PHASE2_MOVE_SPEED_MULTIPLIER: float = 1.2
@@ -554,6 +555,11 @@ func _try_step_toward_8dir(target_cell: Vector2i, occ_checker: Callable) -> Vect
 		moved.emit(old_cell, cell)
 		queue_redraw()
 		return step
+	# Greedy 8-dir candidates were blocked (e.g. player directly behind a pillar with dx==0 or dy==0).
+	# Fall back to Enemy's deterministic BFS pathfinder so Phase 2 navigates cleanly around pillars.
+	var prev_cell := cell
+	if _try_step_toward(target_cell, occ_checker) and cell != prev_cell:
+		return cell - prev_cell
 	return Vector2i.ZERO
 
 
@@ -859,7 +865,7 @@ func _step_current_attack(delta: float, target_player: Node, combat_manager_over
 				_attack_stage = AttackStage.IDLE
 
 
-## Returns true if `target_cell` lies within the 2-tile, 100-degree forward fan of Slash.
+## Returns true if `target_cell` lies within the 3.5-tile, 180-degree forward arc of Slash.
 func is_cell_in_slash_fan(target_cell: Vector2i, fan_dir: Vector2 = _slash_dir) -> bool:
 	var offset := Vector2(target_cell - cell)
 	var dist := offset.length()

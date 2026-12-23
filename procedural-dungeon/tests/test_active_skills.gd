@@ -344,7 +344,7 @@ func test_skills_work_for_both_ranger_and_warrior() -> void:
 func test_deterministic_60hz_replay_parity() -> void:
 	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER)
 	var dummy := _spawn_arena_enemy(origin + Vector2i(3, 0), 120)
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 15, "GAMEPLAY_VERSION bumped to 15")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 16, "GAMEPLAY_VERSION bumped to 16")
 
 	# Tick 0: press Q (fan_shot) aimed right, step right.
 	main.set_tick_input(Vector2i.RIGHT, false, false, Vector2i.RIGHT, Vector2.RIGHT, [&"fan_shot"])

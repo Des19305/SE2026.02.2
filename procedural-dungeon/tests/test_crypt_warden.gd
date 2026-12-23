@@ -73,7 +73,7 @@ func _make_arena() -> Node2D:
 
 func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(2, "boss"), CryptWardenScript, "Floor 2 boss is CryptWarden")
-	check_eq(FloorRoster.boss_max_hp(2), 1667, "Floor 2 base boss HP is 1667")
+	check_eq(FloorRoster.boss_max_hp(2), 1923, "Floor 2 base boss HP is 1923 (ceil(1923*1.3) = 2500)")
 	check_eq(FloorRoster.value(2, "boss_name"), "boss.crypt_warden", "Floor 2 boss name key")
 	check_eq(FloorRoster.value(1, "boss"), BossScript, "Floor 1 keeps default Boss")
 	check_eq(FloorRoster.value(3, "boss"), BossScript, "Floor 3 keeps default Boss")
@@ -525,3 +525,106 @@ func test_intro_lock_and_phase2_8dir_movement() -> void:
 	var delta_step := warden.cell - before_cell
 	check_eq(delta_step, Vector2i(-1, -1), "Phase 2 takes diagonal NW step toward player")
 	check(absf(warden.get_move_cooldown() - 0.25 * sqrt(2.0)) < 0.001, "diagonal step sets normalized cooldown")
+
+
+func test_phase2_pathfinding_around_pillars() -> void:
+	# Case 1: dx == 0 (vertical alignment with a solid pillar directly between boss and player).
+	var arena := _make_arena()
+	var grid := _make_open_grid(15, 15)
+	var pillar_v := Vector2i(7, 6)
+	grid.set_cell_solid(pillar_v, true)
+
+	var warden := CryptWardenScript.new()
+	arena.add_child(warden)
+	check(warden.setup(grid, Vector2i(7, 7), 2500)["ok"], "warden setup vertical pillar")
+	warden.set_fixed_tick_managed(true)
+
+	var player := DummyPlayer.new()
+	player.cell = Vector2i(7, 2)
+	player.position = grid.cell_center(player.cell)
+	arena.add_child(player)
+	warden.setup_ai(player, null)
+
+	# Enter Phase 2 and finish transition, keeping attacks on cooldown to test pure pathfinding.
+	warden.take_damage(1300)
+	for _i in 95:
+		warden.step_ai(1.0 / 60.0)
+	warden._slash_cooldown = 99.0
+	warden._warden_slam_cooldown = 99.0
+	warden._spikes_cooldown = 99.0
+	warden._spirit_cooldown = 99.0
+	warden._current_attack = CryptWardenScript.AttackKind.NONE
+	warden._attack_stage = CryptWardenScript.AttackStage.IDLE
+
+	var entered_pillar := false
+	for _i in 180:
+		warden.step_ai(1.0 / 60.0)
+		if warden.cell == pillar_v:
+			entered_pillar = true
+	check(not entered_pillar, "Phase 2 boss never moves through vertical pillar")
+	var dist_v := maxi(absi(warden.cell.x - player.cell.x), absi(warden.cell.y - player.cell.y))
+	check_eq(dist_v, 2, "Phase 2 boss routes around vertical pillar (dx==0) and reaches player")
+
+	# Case 2: dy == 0 (horizontal alignment with a solid pillar directly between boss and player).
+	var grid_h := _make_open_grid(15, 15)
+	var pillar_h := Vector2i(8, 7)
+	grid_h.set_cell_solid(pillar_h, true)
+	var warden_h := CryptWardenScript.new()
+	arena.add_child(warden_h)
+	check(warden_h.setup(grid_h, Vector2i(7, 7), 2500)["ok"], "warden setup horizontal pillar")
+	warden_h.set_fixed_tick_managed(true)
+	var player_h := DummyPlayer.new()
+	player_h.cell = Vector2i(12, 7)
+	player_h.position = grid_h.cell_center(player_h.cell)
+	arena.add_child(player_h)
+	warden_h.setup_ai(player_h, null)
+	warden_h.take_damage(1300)
+	for _i in 95:
+		warden_h.step_ai(1.0 / 60.0)
+	warden_h._slash_cooldown = 99.0
+	warden_h._warden_slam_cooldown = 99.0
+	warden_h._spikes_cooldown = 99.0
+	warden_h._spirit_cooldown = 99.0
+	warden_h._current_attack = CryptWardenScript.AttackKind.NONE
+	warden_h._attack_stage = CryptWardenScript.AttackStage.IDLE
+
+	var entered_pillar_h := false
+	for _i in 180:
+		warden_h.step_ai(1.0 / 60.0)
+		if warden_h.cell == pillar_h:
+			entered_pillar_h = true
+	check(not entered_pillar_h, "Phase 2 boss never moves through horizontal pillar")
+	var dist_h := maxi(absi(warden_h.cell.x - player_h.cell.x), absi(warden_h.cell.y - player_h.cell.y))
+	check_eq(dist_h, 2, "Phase 2 boss routes around horizontal pillar (dy==0) and reaches player")
+
+
+func test_spirit_corner_collision_does_not_clip_through_walls() -> void:
+	var arena := _make_arena()
+	var grid := _make_open_grid(11, 11)
+	# Box in cell (3, 3) on the SE corner: (4, 3), (3, 4), and (4, 4) are all solid pillars.
+	grid.set_cell_solid(Vector2i(4, 3), true)
+	grid.set_cell_solid(Vector2i(3, 4), true)
+	grid.set_cell_solid(Vector2i(4, 4), true)
+
+	var player := DummyPlayer.new()
+	player.cell = Vector2i(6, 6)
+	player.position = grid.cell_center(player.cell)
+	arena.add_child(player)
+
+	var spirit := CryptSpiritScript.new()
+	arena.add_child(spirit)
+	check(spirit.setup(grid, Vector2i(3, 3), null, player, null, 12)["ok"], "spirit setup")
+	spirit.set_fixed_tick_managed(true)
+
+	# Step repeatedly toward (6, 6): all 3 candidates (SE, E, S) hit solid pillars.
+	for _i in 20:
+		spirit.step_tick(1.0 / 60.0)
+		check(grid.is_walkable(spirit.get_cell()), "trapped spirit stays on walkable cell")
+	check_eq(spirit.get_cell(), Vector2i(3, 3), "spirit stays safely in (3, 3) instead of clipping through corner")
+
+	# Move player to open direction (1, 3): spirit resumes pursuit cleanly.
+	player.cell = Vector2i(1, 3)
+	player.position = grid.cell_center(player.cell)
+	for _i in 15:
+		spirit.step_tick(1.0 / 60.0)
+	check(spirit.position.x < grid.cell_center(Vector2i(3, 3)).x, "spirit resumes movement when valid direction opens")
