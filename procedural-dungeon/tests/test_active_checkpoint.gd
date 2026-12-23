@@ -344,6 +344,7 @@ func test_continue_from_floor_2_checkpoint_replays_real_inputs_and_goes_live() -
 	var cont := main.continue_from_checkpoint()
 	check(bool(cont["ok"]), "Continue replays the real inputs and verifies floor 2: %s" % cont.get("error", ""))
 	check_eq(main.current_floor, 2, "restored floor")
+	check_eq(main.dungeon_renderer.theme, "crypt", "restored floor keeps its look")
 	check_eq(int(cont["floor"]), 2, "result reports floor 2")
 	check_eq(main.player.get_current_hp(), live_hp, "no HP drift across replay fast-forward")
 	check_eq(main.room_reward_manager.coins, live_coins, "coins restored")

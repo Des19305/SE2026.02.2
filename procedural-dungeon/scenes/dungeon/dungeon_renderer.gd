@@ -11,6 +11,7 @@ const RoomObstacles := preload("res://scripts/rooms/room_obstacles.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const LockedGate := preload("res://scripts/rendering/locked_gate.gd")
+const CryptAmbienceScript := preload("res://scripts/visuals/crypt_ambience.gd")
 
 const TILESET_PATH := Atlas.SHEET_PATH
 const TILE := 32
@@ -27,6 +28,43 @@ const TYPE_TINTS := {
 	RoomTypes.Type.SHOP: Color(0.30, 0.73, 0.68, 0.19),
 }
 
+## Looks per floor, chosen by FloorRoster. "default" is the plain tileset.
+const THEMES := {
+	"default": {
+		"void": VOID_COLOR,
+		"floor": Color.WHITE,
+		"north_wall": Color.WHITE,
+		"wall": WALL_TOP_MODULATE,
+		"mist_dark": Vector3(0.09, 0.13, 0.17),
+		"mist_light": Vector3(0.36, 0.43, 0.47),
+	},
+	"crypt": {
+		"void": Color("#141826"),
+		"floor": Color(0.60, 0.78, 0.88),
+		"north_wall": Color(0.66, 0.68, 0.92),
+		"wall": Color(0.36, 0.38, 0.56),
+		"mist_dark": Vector3(0.05, 0.08, 0.14),
+		"mist_light": Vector3(0.24, 0.33, 0.44),
+	},
+}
+## Worn floor details of the crypt, in art pixels: d = dark, l = light, m = moss.
+const CRYPT_DECALS := [
+	["d.......", ".dd.....", "...d....", "...dl...", "....dd..", "......d."],
+	["....d...", "...dl...", "..d.....", ".d.d....", ".l..d...", ".....d.."],
+	["..mm....", ".mmmm...", "mm.mmm..", ".mm..m..", "...m...."],
+	[".l...l..", "lblllbl.", ".l...l.."],
+	["..mm....", ".mm.mm..", "..mmm.m.", "....mm.."],
+]
+const CRYPT_DECAL_COLORS := {
+	"d": Color(0.06, 0.09, 0.14, 0.55),
+	"l": Color(0.62, 0.74, 0.78, 0.30),
+	"b": Color(0.62, 0.74, 0.78, 0.38),
+	"m": Color(0.20, 0.44, 0.40, 0.42),
+}
+const CRYPT_DECAL_RARITY := 13
+
+var theme := "default"
+var _ambience: CryptAmbience = null
 var grid: DungeonGrid = null
 ## Optional RoomController: room types, doors and lock state.
 var rooms = null
@@ -191,6 +229,33 @@ func _ready() -> void:
 	_ensure_fog()
 
 
+func _exit_tree() -> void:
+	# The clear colour is global; do not leak a floor's colour into the menu.
+	RenderingServer.set_default_clear_color(VOID_COLOR)
+
+
+## Call before setup(), which redraws everything with the new look.
+func set_theme(theme_name: String) -> void:
+	theme = theme_name if THEMES.has(theme_name) else "default"
+	RenderingServer.set_default_clear_color(THEMES[theme]["void"])
+	if _fog_material != null:
+		_fog_material.set_shader_parameter("mist_dark", THEMES[theme]["mist_dark"])
+		_fog_material.set_shader_parameter("mist_light", THEMES[theme]["mist_light"])
+
+
+## A child of the terrain, so it stays under actors, drops and attack warnings.
+func _sync_ambience() -> void:
+	if _ambience != null:
+		_ambience.free()
+		_ambience = null
+	if theme != "crypt" or _terrain == null:
+		return
+	_ambience = CryptAmbienceScript.new(_cloud_noise)
+	_terrain.add_child(_ambience)
+	_ambience.set_reduced_motion(_reduced_motion)
+	_ambience.build(grid, rooms)
+
+
 func _ensure_terrain() -> void:
 	if _terrain != null and is_instance_valid(_terrain):
 		return
@@ -249,6 +314,8 @@ func _process(delta: float) -> void:
 
 func set_reduced_motion(enabled: bool) -> void:
 	_reduced_motion = enabled
+	if _ambience != null:
+		_ambience.set_reduced_motion(enabled)
 	for child in get_children():
 		if child is LockedGate:
 			child.set_reduced_motion(enabled)
@@ -258,6 +325,8 @@ func set_reduced_motion(enabled: bool) -> void:
 func set_view(rect: Rect2i, overview: bool) -> void:
 	view_rect = rect
 	view_is_overview = overview
+	if _ambience != null:
+		_ambience.set_view(rect, overview)
 	if _fog != null:
 		_fog.queue_redraw()
 
@@ -304,6 +373,8 @@ func _on_fog_room_entered(room_index: int) -> void:
 			_fog_material.set_shader_parameter("reveal_weight", 0.0)
 		_fog_visited_rooms[room_index] = true
 		_update_fog_shade()
+	if _ambience != null:
+		_ambience.refresh()
 	_terrain.queue_redraw()
 	queue_redraw()
 
@@ -380,6 +451,7 @@ func setup(new_grid: DungeonGrid, room_controller = null, room_obstacles: Array 
 		tileset = Atlas.get_texture()
 	if _terrain != null:
 		_terrain.queue_redraw()
+	_sync_ambience()
 	_rebuild_obstacle_nodes()
 	if rooms != null:
 		rooms.doors_changed.connect(_sync_gates)
@@ -445,14 +517,30 @@ func _draw_floor(cell: Vector2i, room_index: int) -> void:
 	# Mostly plain stone floor with subtle weathered tile variants (deterministic hash).
 	var h := _cell_hash(cell) % 24
 	var tile_index := h if h < Atlas.FLOOR_TILES.size() else 0
-	_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index])
+	_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index], THEMES[theme]["floor"])
+	if theme == "crypt" and room_index >= 0:
+		_draw_crypt_decal(cell)
 	if TYPE_TINTS.has(type) and room_index >= 0:
 		_terrain.draw_rect(_cell_rect(cell), TYPE_TINTS[type])
 
 
+## Cracks, moss and bone chips. Placement comes from the cell hash, not an RNG.
+func _draw_crypt_decal(cell: Vector2i) -> void:
+	var h := _cell_hash(cell * 7 + Vector2i(3, 11))
+	if h % CRYPT_DECAL_RARITY != 0:
+		return
+	var rows: Array = CRYPT_DECALS[(h / CRYPT_DECAL_RARITY) % CRYPT_DECALS.size()]
+	var origin := Vector2(cell * TILE) + Vector2(4 + (h / 64) % 5 * 2, 6 + (h / 512) % 4 * 2)
+	for y in rows.size():
+		var row: String = rows[y]
+		for x in row.length():
+			if row[x] != ".":
+				_terrain.draw_rect(Rect2(origin + Vector2(x, y) * 2.0, Vector2(2.0, 2.0)), CRYPT_DECAL_COLORS[row[x]])
+
+
 func _draw_wall(cell: Vector2i, room_of: Dictionary) -> void:
 	if not _touches_floor(cell):
-		_terrain.draw_rect(_cell_rect(cell), VOID_COLOR)
+		_terrain.draw_rect(_cell_rect(cell), THEMES[theme]["void"])
 		return
 	if tileset == null:
 		_terrain.draw_rect(_cell_rect(cell), WALL_COLOR)
@@ -461,10 +549,10 @@ func _draw_wall(cell: Vector2i, room_of: Dictionary) -> void:
 	if grid.is_floor(below):
 		var below_room: int = room_of.get(below, -1)
 		var region := _pick_north_wall_region(cell, below_room)
-		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), region)
+		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), region, THEMES[theme]["north_wall"])
 	else:
 		# Side / south / corner walls use darkened stone brick so room bounds stay crisp.
-		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.WALL_MID, WALL_TOP_MODULATE)
+		_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.WALL_MID, THEMES[theme]["wall"])
 
 
 func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:

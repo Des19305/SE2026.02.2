@@ -6,6 +6,8 @@ uniform sampler2D room_shade : filter_linear, repeat_disable;
 uniform vec2 map_size;
 uniform float reveal_weight = 1.0;
 uniform float drift_time = 0.0;
+uniform vec3 mist_dark = vec3(0.09, 0.13, 0.17);
+uniform vec3 mist_light = vec3(0.36, 0.43, 0.47);
 varying vec2 world_pixel;
 
 void vertex() {
@@ -30,7 +32,7 @@ void fragment() {
 	vec2 edges = smoothstep(vec2(14.0), vec2(64.0 + 44.0 * broad), distance);
 	float edge = mix(edges.x, edges.y, reveal_weight);
 	float shade = fields.b;
-	vec3 mist = mix(vec3(0.09, 0.13, 0.17), vec3(0.36, 0.43, 0.47), cloud);
+	vec3 mist = mix(mist_dark, mist_light, cloud);
 	mist *= mix(1.0, 0.87, smoothstep(0.82, 1.0, shade));
 	float density = mix(0.48, 0.82, cloud) * shade * mix(1.0, 0.82, distant);
 	COLOR = vec4(mist, density * edge);
