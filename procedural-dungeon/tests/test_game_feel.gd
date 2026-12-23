@@ -300,13 +300,15 @@ func test_camera_follows_updated_sprite_and_crosshair_tracks_scrolled_canvas() -
 	check(main.dungeon_camera.position.is_equal_approx(expected), "camera follows this frame's new sprite position")
 	var camera := main.dungeon_camera
 	main.player.set_live_mouse_aim_enabled(true)
-	main.player.set_explicit_aim_vector(Vector2.RIGHT)
+	main.player.clear_explicit_aim_vector()
 	director.room_size = Vector2i(19, 14)
 	director.shake.add_impact(Vector2.RIGHT, 0.8)
 	main._process(TICK * 0.25)
 	check(camera.zoom.x != 0.0 and camera.offset != Vector2.ZERO, "camera is zooming and shaking")
-	check(main.player.get_crosshair_node().global_position.is_equal_approx(main.player.get_global_mouse_position()),
-		"crosshair uses the current canvas even without new mouse input")
+	check(main.player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair is not rendered")
+	var expected_aim := (main.player.get_global_mouse_position() - main.player.position).normalized()
+	check(is_equal_approx(wrapf(main.player.get_weapon_aim_angle() - expected_aim.angle(), -PI, PI), 0.0),
+		"weapon aim uses the current canvas even without new mouse input")
 
 
 func test_successful_attack_plays_once_and_combo_finisher_has_own_sound() -> void:
@@ -427,8 +429,10 @@ func test_buffered_warrior_run_replays_identically_from_disk() -> void:
 		frame += 1
 	check_eq([main.player.cell, main.player.get_current_hp(), main.room_reward_manager.coins,
 		main.enemies_defeated, dash_ticks, swing_ticks], original, "recorded commands replay with the same results")
-	var expected_cursor := main.player.position + main.player.get_last_tick_aim_vector().normalized() * (DungeonGrid.CELL_SIZE * 2.5)
-	check(main.player.get_crosshair_node().global_position.is_equal_approx(expected_cursor), "replay cursor follows recorded aim")
+	check(main.player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair is absent during replay")
+	var expected_aim_angle := main.player.get_last_tick_aim_vector().normalized().angle()
+	check(is_equal_approx(wrapf(main.player.get_weapon_aim_angle() - expected_aim_angle, -PI, PI), 0.0),
+		"replay weapon aim follows recorded aim")
 	check_eq(main.run_manager.current_run["inputs_by_tick"], record["inputs_by_tick"], "recorded timeline stays identical")
 
 

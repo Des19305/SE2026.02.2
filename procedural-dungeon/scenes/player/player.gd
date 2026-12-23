@@ -47,9 +47,6 @@ const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
 const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
-const CROSSHAIR_COLOR := Color(0.53, 0.88, 0.96, 0.95)
-const CROSSHAIR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.92)
-const CROSSHAIR_Z_INDEX: int = 50
 const AIM_VECTOR_QUANTIZE_SCALE: float = 1000000.0
 const AIM_ASSIST_OFF := "off"
 const AIM_ASSIST_LIGHT := "light"
@@ -71,6 +68,10 @@ const RUN_ANIM_FPS: float = 10.0
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
 const WEAPON_HAND_OFFSET := Vector2(11.0, 4.0)
+const WEAPON_PIVOT_CENTER := Vector2(0.0, WEAPON_HAND_OFFSET.y)
+const WEAPON_HOLD_DISTANCE: float = WEAPON_HAND_OFFSET.x
+const BOW_RECOIL_DURATION: float = 0.12
+const BOW_RECOIL_DISTANCE: float = 3.0
 const Characters := preload("res://scripts/combat/player_characters.gd")
 const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
@@ -87,6 +88,7 @@ var _combo_step: int = -1
 var _combo_ticks_remaining: int = 0
 var _resolving_melee: bool = false
 var _swing_visual_timer: float = 0.0
+var _bow_recoil_timer: float = 0.0
 var _equipment_skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
 var _equipment_weapon_id: String = ""
 var auto_target_enabled: bool = false
@@ -160,9 +162,6 @@ var _mouse_aim_world_pos: Vector2 = Vector2.ZERO
 var _explicit_aim_vector_active: bool = false
 var _explicit_aim_vector: Vector2 = Vector2.ZERO
 var _replay_aim_locked: bool = false
-var _crosshair_node: Node2D = null
-var _last_crosshair_local_pos: Vector2 = Vector2.ZERO
-var _last_crosshair_visible: bool = false
 var _movement_slow_sources: Dictionary = {}
 var _speed_boost_multiplier := 1.0
 var speed_boost_ticks_remaining := 0
@@ -817,8 +816,9 @@ func get_equipment_visual() -> Dictionary:
 func _refresh_sprite_texture() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_sprite_sheet = Atlas.get_texture()
-	_update_active_sprite_frame()
 	_ensure_visual_sprite()
+	set_equipment_visual(_equipment_skin_id, _equipment_weapon_id)
+	_update_active_sprite_frame()
 	_update_visual_sprite()
 
 
@@ -834,6 +834,93 @@ func _ensure_visual_sprite() -> void:
 	_weapon_sprite.name = "WeaponSprite"
 	_weapon_sprite.region_enabled = true
 	_visual_sprite.add_child(_weapon_sprite)
+
+
+## Returns the continuous normalized aim vector used for weapon rotation and
+## facing visuals across free mouse aim, aim assist, auto-aim, and replays.
+func _get_weapon_aim_vector() -> Vector2:
+	if _replay_aim_locked:
+		var replay_vec := _explicit_aim_vector if (_explicit_aim_vector_active and not _explicit_aim_vector.is_zero_approx()) else _last_tick_aim_vector
+		if not replay_vec.is_zero_approx():
+			return replay_vec.normalized()
+	if _fixed_tick_managed and _manual_aim_direction != Vector2i.ZERO \
+			and not (_explicit_aim_vector_active and not _explicit_aim_vector.is_zero_approx()):
+		return Vector2(_manual_aim_direction).normalized()
+	if _explicit_aim_vector_active and not _explicit_aim_vector.is_zero_approx():
+		return _explicit_aim_vector.normalized()
+	if auto_target_enabled:
+		if is_instance_valid(_locked_target) and grid != null:
+			var target_cell := _aim_target_cell(_locked_target)
+			if target_cell != Vector2i(-1, -1) and target_cell != cell:
+				var delta := grid.cell_center(target_cell) - grid.cell_center(cell)
+				if not delta.is_zero_approx():
+					return delta.normalized()
+		if not _aim_vector.is_zero_approx():
+			return _aim_vector.normalized()
+	elif not _replay_aim_locked and _has_active_mouse_aim():
+		var delta := get_mouse_aim_world_position() - position
+		if not delta.is_zero_approx():
+			return resolve_aim_assist_vector(delta.normalized())
+	var fallback := Vector2(facing_direction)
+	return fallback.normalized() if not fallback.is_zero_approx() else Vector2.RIGHT
+
+
+func get_weapon_aim_angle() -> float:
+	return _get_weapon_aim_vector().angle()
+
+
+func _get_bow_recoil_offset(aim_dir: Vector2) -> Vector2:
+	if _bow_recoil_timer <= 0.0 or BOW_RECOIL_DURATION <= 0.0:
+		return Vector2.ZERO
+	var t := clampf(_bow_recoil_timer / BOW_RECOIL_DURATION, 0.0, 1.0)
+	return -aim_dir * (BOW_RECOIL_DISTANCE * t * t)
+
+
+## Shared visual weapon pivot around the player's hand/torso center.
+## Computes continuous 360-degree aim-following position, rotation, and
+## anti-upside-down flip so bow recoil and melee swings share one pivot contract.
+func _compute_weapon_pivot_transform(aim_vec: Vector2, pose: Dictionary, body_rotation: float) -> Dictionary:
+	var aim_dir := aim_vec.normalized() if not aim_vec.is_zero_approx() else Vector2.RIGHT
+	var aim_angle := aim_dir.angle()
+	var weapon_pose_rot: float = float(pose.get("weapon_rotation", 0.0))
+	var weapon_pose_off: Vector2 = pose.get("weapon_offset", Vector2.ZERO)
+	var pivot_pos := WEAPON_PIVOT_CENTER + aim_dir * WEAPON_HOLD_DISTANCE
+
+	if _weapon_id == "bow":
+		var world_rot := aim_angle + weapon_pose_rot
+		var aiming_left := cos(world_rot) < -0.0001
+		return {
+			"position": pivot_pos + _get_bow_recoil_offset(aim_dir) + weapon_pose_off,
+			"rotation": world_rot - body_rotation,
+			"flip_h": false,
+			"flip_v": aiming_left,
+		}
+
+	var aiming_left := cos(aim_angle) < -0.0001
+	var swing := sin(clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0) * PI)
+	var swing_rot := swing * (-1.9 if aiming_left else 1.9)
+	var world_rot := aim_angle + PI * 0.5 + swing_rot + weapon_pose_rot
+	return {
+		"position": pivot_pos + weapon_pose_off,
+		"rotation": world_rot - body_rotation,
+		"flip_h": aiming_left,
+		"flip_v": false,
+	}
+
+
+func _update_weapon_sprite(pose: Dictionary, body_rotation: float) -> void:
+	if _weapon_sprite == null or not is_instance_valid(_weapon_sprite):
+		return
+	_weapon_sprite.visible = _sprite_sheet != null and not _weapon_id.is_empty()
+	_weapon_sprite.texture = _sprite_sheet
+	_weapon_sprite.region_rect = _weapon_region
+	if not _weapon_sprite.visible:
+		return
+	var xform := _compute_weapon_pivot_transform(_get_weapon_aim_vector(), pose, body_rotation)
+	_weapon_sprite.position = xform["position"]
+	_weapon_sprite.rotation = float(xform["rotation"])
+	_weapon_sprite.flip_h = bool(xform["flip_h"])
+	_weapon_sprite.flip_v = bool(xform["flip_v"])
 
 
 func _update_visual_sprite() -> void:
@@ -858,18 +945,7 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.scale = pose_scale
 	_visual_sprite.rotation = pose_rot
 	_visual_sprite.self_modulate = pose_tint
-	_weapon_sprite.visible = _sprite_sheet != null and not _weapon_id.is_empty()
-	_weapon_sprite.texture = _sprite_sheet
-	_weapon_sprite.region_rect = _weapon_region
-	_weapon_sprite.flip_h = _sprite_flip_h
-	var weapon_pose_rot: float = float(pose.get("weapon_rotation", 0.0))
-	var weapon_pose_off: Vector2 = pose.get("weapon_offset", Vector2.ZERO)
-	_weapon_sprite.position = Vector2(
-		-WEAPON_HAND_OFFSET.x if _sprite_flip_h else WEAPON_HAND_OFFSET.x,
-		WEAPON_HAND_OFFSET.y
-	) + weapon_pose_off
-	var swing := sin(clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0) * PI)
-	_weapon_sprite.rotation = swing * (-1.9 if _sprite_flip_h else 1.9) + weapon_pose_rot
+	_update_weapon_sprite(pose, pose_rot)
 
 
 func _update_active_sprite_frame() -> void:
@@ -1005,7 +1081,7 @@ func set_auto_target_enabled(enabled: bool) -> void:
 		_locked_target = null
 		_last_locked_target_cell = Vector2i(-1, -1)
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 	_request_redraw()
 
 
@@ -1031,7 +1107,7 @@ func set_aim_assist_mode(mode: String) -> void:
 		return
 	aim_assist_mode = normalized
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 	_request_redraw()
 
 
@@ -1062,7 +1138,7 @@ func get_aim_assist_pull_strength() -> float:
 func set_live_mouse_aim_enabled(enabled: bool) -> void:
 	_live_mouse_aim_enabled = enabled
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 	_request_redraw()
 
 
@@ -1076,7 +1152,7 @@ func set_mouse_aim_world_position(world_pos: Vector2) -> void:
 	_explicit_aim_vector_active = false
 	_explicit_aim_vector = Vector2.ZERO
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 	_request_redraw()
 
 
@@ -1084,7 +1160,7 @@ func clear_mouse_aim_override() -> void:
 	_mouse_aim_override_active = false
 	_mouse_aim_world_pos = Vector2.ZERO
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 	_request_redraw()
 
 
@@ -1106,7 +1182,7 @@ func set_explicit_aim_vector(aim_input: Variant) -> bool:
 		_explicit_aim_vector_active = true
 		_explicit_aim_vector = vec.normalized()
 		update_aim()
-		_update_crosshair_visual()
+		_update_visual_sprite()
 		return true
 	if aim_input is Vector2i:
 		var dir := aim_input as Vector2i
@@ -1115,7 +1191,7 @@ func set_explicit_aim_vector(aim_input: Variant) -> bool:
 		_explicit_aim_vector_active = true
 		_explicit_aim_vector = Vector2(dir).normalized()
 		update_aim()
-		_update_crosshair_visual()
+		_update_visual_sprite()
 		return true
 	return false
 
@@ -1126,7 +1202,7 @@ func clear_explicit_aim_vector() -> void:
 	_explicit_aim_vector_active = false
 	_explicit_aim_vector = Vector2.ZERO
 	update_aim()
-	_update_crosshair_visual()
+	_update_visual_sprite()
 
 
 func get_last_tick_aim_vector() -> Vector2:
@@ -1168,23 +1244,6 @@ func _has_active_mouse_aim() -> bool:
 	if _mouse_aim_override_active:
 		return true
 	return _live_mouse_aim_enabled and is_inside_tree() and get_viewport() != null
-
-
-func has_mouse_crosshair() -> bool:
-	return is_alive() and grid != null and not auto_target_enabled
-
-
-func get_crosshair_world_position() -> Vector2:
-	if _replay_aim_locked:
-		var direction := _explicit_aim_vector if _explicit_aim_vector_active else _last_tick_aim_vector
-		return position + direction.normalized() * (float(DungeonGrid.CELL_SIZE) * 2.5)
-	if not _mouse_aim_override_active and _live_mouse_aim_enabled and is_inside_tree():
-		return get_global_mouse_position()
-	return get_mouse_aim_world_position()
-
-
-func get_crosshair_node() -> Node2D:
-	return _crosshair_node
 
 
 func get_locked_target() -> Node:
@@ -1874,8 +1933,8 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_explicit_aim_vector = Vector2.ZERO
 	_ensure_dash_visuals()
 	_dash_visuals.reset()
+	_bow_recoil_timer = 0.0
 	_refresh_sprite_texture()
-	_ensure_crosshair_node()
 	position = grid.cell_center(cell)
 	_visual_world_position = position
 	_visual_move_active = false
@@ -1885,7 +1944,6 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_visual_move_duration = 0.0
 	_visual_bob_time = 0.0
 	_update_visual_sprite()
-	_update_crosshair_visual()
 	_request_redraw()
 	return {"ok": true, "error": ""}
 
@@ -1998,6 +2056,7 @@ func _reset_combo() -> void:
 	_combo_step = -1
 	_combo_ticks_remaining = 0
 	_swing_visual_timer = 0.0
+	_bow_recoil_timer = 0.0
 
 
 ## Swings the melee weapon along the aim direction. Main hits everything in the
@@ -2109,6 +2168,8 @@ func fire_projectile(
 	var spawned: Array = spawned_res["projectiles"]
 	var primary_projectile: Node = spawned[spawned.size() / 2]
 	_attack_cooldown = get_attack_interval()
+	if not is_melee():
+		_bow_recoil_timer = BOW_RECOIL_DURATION
 	attack_triggered.emit(fire_dir)
 	for proj in spawned:
 		projectile_fired.emit(proj, fire_dir)
@@ -2245,6 +2306,7 @@ func use_active_skill(
 			pierce = get_projectile_pierce_count()
 			bounce = get_projectile_bounce_count()
 			vfx_style = &"arrow"
+			_bow_recoil_timer = BOW_RECOIL_DURATION
 	elif id == ActiveSkillsScript.EXPLOSIVE_ARROW_ID:
 		angles = [0.0]
 		dmg = ActiveSkillsScript.explosive_arrow_damage(dmg, melee_class)
@@ -2256,6 +2318,7 @@ func use_active_skill(
 		else:
 			range_cells = PROJECTILE_RANGE
 			vfx_style = &"explosive_arrow"
+			_bow_recoil_timer = BOW_RECOIL_DURATION
 
 	dmg = roundi(dmg * (1.0 + 0.25 * maxi(get_core_level(String(id)) - 1, 0)))
 	var spawn_res := _spawn_projectile_spread(
@@ -2306,7 +2369,7 @@ func _input(event: InputEvent) -> void:
 		if not _live_mouse_aim_enabled:
 			_live_mouse_aim_enabled = true
 		update_aim()
-		_update_crosshair_visual()
+		_update_visual_sprite()
 
 
 func _process(delta: float) -> void:
@@ -2334,20 +2397,13 @@ func _process(delta: float) -> void:
 
 	advance_visual_frame(delta, delta)
 	if _fixed_tick_managed:
-		_update_crosshair_visual()
 		return
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
 	var prev_aim_vec := _aim_vector
 	update_aim()
-	if not auto_target_enabled and _has_active_mouse_aim() and absf(_aim_vector.x) > 0.05:
-		var next_flip := _aim_vector.x < 0.0
-		if next_flip != _sprite_flip_h:
-			_sprite_flip_h = next_flip
-			_update_visual_sprite()
-			_request_redraw()
-	_update_crosshair_visual()
 	if _locked_target != prev_target or _aim_direction != prev_aim or not _aim_vector.is_equal_approx(prev_aim_vec):
+		_update_visual_sprite()
 		_request_redraw()
 	if _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
@@ -2369,6 +2425,12 @@ func _next_move_interval() -> float:
 	return float(ticks) / 60.0
 
 
+func refresh_aim_visual() -> void:
+	if _stepping_tick:
+		return
+	_update_visual_sprite()
+
+
 func advance_visual_frame(delta: float, movement_delta: float) -> void:
 	advance_visual_movement(movement_delta)
 	_update_invulnerability_blink()
@@ -2378,6 +2440,14 @@ func advance_visual_frame(delta: float, movement_delta: float) -> void:
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
 	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
+	_bow_recoil_timer = maxf(_bow_recoil_timer - delta, 0.0)
+	if not is_dashing() and (_has_active_mouse_aim() or auto_target_enabled or _explicit_aim_vector_active or _replay_aim_locked):
+		var aim_vec := _get_weapon_aim_vector()
+		if absf(aim_vec.x) > 0.05:
+			var next_flip := aim_vec.x < 0.0
+			if next_flip != _sprite_flip_h:
+				_sprite_flip_h = next_flip
+				_request_redraw()
 	_update_visual_sprite()
 	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
 		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
@@ -2575,7 +2645,6 @@ func step_tick(
 	if _combo_ticks_remaining > 0:
 		_combo_ticks_remaining -= 1
 	if not is_alive():
-		_update_crosshair_visual()
 		_stepping_tick = false
 		return {"ok": false, "error": "player is defeated"}
 
@@ -2652,7 +2721,6 @@ func step_tick(
 		or current_target_cell != prev_target_cell
 	):
 		_request_redraw()
-	_update_crosshair_visual()
 
 	var attack_result: Dictionary = {}
 	if attack_pressed and _attack_cooldown <= 0.0:
@@ -2735,47 +2803,6 @@ func _ready() -> void:
 	ensure_skill_input_actions()
 	_ensure_dash_visuals()
 	_refresh_sprite_texture()
-	_ensure_crosshair_node()
-	_update_crosshair_visual()
-
-
-func _ensure_crosshair_node() -> void:
-	if _crosshair_node != null and is_instance_valid(_crosshair_node):
-		return
-	_crosshair_node = Node2D.new()
-	_crosshair_node.name = "MouseCrosshair"
-	_crosshair_node.z_as_relative = false
-	_crosshair_node.z_index = CROSSHAIR_Z_INDEX
-	_crosshair_node.draw.connect(_draw_crosshair)
-	add_child(_crosshair_node)
-
-
-func _update_crosshair_visual() -> void:
-	if _stepping_tick or _crosshair_node == null or not is_instance_valid(_crosshair_node):
-		return
-	var should_show := has_mouse_crosshair()
-	var local_pos := get_crosshair_world_position() - position if should_show else Vector2.ZERO
-	_crosshair_node.visible = should_show
-	_crosshair_node.position = local_pos
-	if should_show != _last_crosshair_visible or not local_pos.is_equal_approx(_last_crosshair_local_pos):
-		_last_crosshair_visible = should_show
-		_last_crosshair_local_pos = local_pos
-		_crosshair_node.queue_redraw()
-
-
-func _draw_crosshair() -> void:
-	if not has_mouse_crosshair() or _crosshair_node == null or not is_instance_valid(_crosshair_node):
-		return
-	var radius := 7.0
-	var inner := 3.5
-	var outer := 11.0
-	_crosshair_node.draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, CROSSHAIR_OUTLINE_COLOR, 3.0, true)
-	_crosshair_node.draw_arc(Vector2.ZERO, radius, 0.0, TAU, 24, CROSSHAIR_COLOR, 1.6, true)
-	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-		_crosshair_node.draw_line(dir * inner, dir * outer, CROSSHAIR_OUTLINE_COLOR, 3.0, true)
-		_crosshair_node.draw_line(dir * inner, dir * outer, CROSSHAIR_COLOR, 1.6, true)
-	_crosshair_node.draw_circle(Vector2.ZERO, 2.0, CROSSHAIR_OUTLINE_COLOR)
-	_crosshair_node.draw_circle(Vector2.ZERO, 1.2, CROSSHAIR_COLOR)
 
 
 func get_facing_indicator_points(dir: Vector2i = facing_direction) -> PackedVector2Array:

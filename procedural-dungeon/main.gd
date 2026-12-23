@@ -683,7 +683,7 @@ func _process(delta: float) -> void:
 		_advance_boss_intro(delta)
 		if not camera_director.intro_active:
 			_finish_boss_intro()
-		_refresh_camera_crosshair()
+		_refresh_camera_aim_visual()
 		return
 	var run_active: bool = run_manager.current_run.get("status", "") == "in_progress" \
 		and _pending_run_result.is_empty()
@@ -715,11 +715,11 @@ func _process(delta: float) -> void:
 	_tick_lagging = hit_budget
 	player.advance_visual_frame(delta, visual_remaining)
 	if camera_director.intro_active:
-		_refresh_camera_crosshair()
+		_refresh_camera_aim_visual()
 		return
 	_update_follow_camera(delta)
 	_update_screen_shake(delta)
-	_refresh_camera_crosshair()
+	_refresh_camera_aim_visual()
 	if _result_reveal_pending and camera_director.defeat_remaining <= 0.0:
 		_reveal_run_result()
 
@@ -1845,7 +1845,7 @@ func _start_follow(duration: float, delay: float = 0.0) -> void:
 		_camera_tween.tween_interval(delay)
 	var zoom_in := func(weight: float) -> void:
 		camera_director.follow_transition(start_position, start_zoom, get_follow_camera_target(), get_follow_zoom(), weight)
-		_refresh_camera_crosshair()
+		_refresh_camera_aim_visual()
 	_camera_tween.tween_method(zoom_in, 0.0, 1.0, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	_camera_tween.tween_callback(func() -> void:
@@ -1893,9 +1893,9 @@ func _update_follow_camera(delta: float) -> void:
 	camera_director.update_follow(delta, _camera_player_center(), get_follow_zoom(), _camera_look_target())
 
 
-func _refresh_camera_crosshair() -> void:
+func _refresh_camera_aim_visual() -> void:
 	dungeon_camera.force_update_scroll()
-	player._update_crosshair_visual()
+	player.refresh_aim_visual()
 
 
 func _start_boss_intro(room_index: int) -> void:
@@ -1967,7 +1967,7 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	_camera_tween.parallel().tween_property(dungeon_camera, "zoom", target_zoom, duration) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-	_camera_tween.parallel().tween_method(func(_weight: float) -> void: _refresh_camera_crosshair(), 0.0, 1.0, duration)
+	_camera_tween.parallel().tween_method(func(_weight: float) -> void: _refresh_camera_aim_visual(), 0.0, 1.0, duration)
 	_camera_tween.tween_callback(func() -> void: _camera_tween = null)
 
 

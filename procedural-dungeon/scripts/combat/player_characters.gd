@@ -27,7 +27,7 @@ const CHARACTERS := {
 		"melee": false,
 		"dash_cells": 2,
 		"skin": "",
-		"weapon": "",
+		"weapon": "bow",
 		"excluded_offers": [],
 	},
 	WARRIOR: {
