@@ -391,7 +391,7 @@ func _on_boss_phase_changed(phase: int) -> void:
 
 func _on_boss_ranged_telegraph(_target_cell: Vector2i) -> void:
 	play("boss_energy")
-	_duck_music_for_telegraph(0.35)
+	_duck_music_for_telegraph(Boss.BOSS_RANGED_TELEGRAPH_DURATION)
 
 
 func _on_boss_ranged_fired(_projectiles: Array) -> void:

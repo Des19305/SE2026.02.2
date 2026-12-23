@@ -1357,6 +1357,16 @@ func test_boss_hp_tuned_for_45_to_90s_encounter() -> void:
 	)
 
 
+## Every attack must leave time to see it and step out: 0.25 s to react and
+## two cells of walking for the area ones, a dash for the quick melee.
+func test_every_boss_attack_warns_long_enough() -> void:
+	check(BossScript.BOSS_RANGED_TELEGRAPH_DURATION >= 0.5, "ranged spread, also fired at point-blank")
+	check(BossScript.BOSS_SLAM_TELEGRAPH_DURATION >= 0.5, "ground slam")
+	check(BossScript.BOSS_CHARGE_TELEGRAPH_DURATION >= 0.5, "room charge")
+	check(BossScript.BOSS_BURST_TELEGRAPH_DURATION >= 0.5, "energy burst")
+	check(BossScript.BOSS_MELEE_TELEGRAPH_TICKS >= 18, "melee")
+
+
 func test_boss_room_charge_stops_before_a_cell_occupied_during_telegraph() -> void:
 	const CombatManagerScript := preload("res://scripts/combat/combat_manager.gd")
 	const PlayerScript := preload("res://scenes/player/player.gd")

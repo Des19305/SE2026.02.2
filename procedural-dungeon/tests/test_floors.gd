@@ -187,7 +187,7 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.player.get_attack_damage(), damage_before, "run boons carry over")
 	check_eq(main.room_reward_manager.coins, 17, "coins and ten boss coins carry over")
 	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
-	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.5)), "floor 2 boss is tougher")
+	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.3)), "floor 2 boss is tougher")
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
 
 

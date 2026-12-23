@@ -352,7 +352,7 @@ func test_vfx_sfx_isolation_and_no_global_rng() -> void:
 
 func test_deterministic_60hz_replay_parity() -> void:
 	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER, true)
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 15, "GAMEPLAY_VERSION bumped to 15")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 16, "GAMEPLAY_VERSION bumped to 16")
 	check(main.player.gain_core("arrow_rain")["ok"], "unlock arrow_rain level 1")
 	check(main.player.gain_core("arrow_rain")["ok"], "upgrade arrow_rain level 2")
 	# Record the core gains as actions at tick 0 so replay mirrors the same level 2 core.
