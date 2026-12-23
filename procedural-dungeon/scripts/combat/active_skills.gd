@@ -23,10 +23,12 @@ const TICK_HZ: int = 60
 
 const FAN_SHOT_ID: StringName = &"fan_shot"
 const EXPLOSIVE_ARROW_ID: StringName = &"explosive_arrow"
-const SKILL_ORDER: Array[StringName] = [FAN_SHOT_ID, EXPLOSIVE_ARROW_ID]
+const ARROW_RAIN_ID: StringName = &"arrow_rain"
+const SKILL_ORDER: Array[StringName] = [FAN_SHOT_ID, EXPLOSIVE_ARROW_ID, ARROW_RAIN_ID]
 
 const TARGET_TYPE_CONE: StringName = &"cone"
 const TARGET_TYPE_AOE_PROJECTILE: StringName = &"aoe_projectile"
+const TARGET_TYPE_AOE_ZONE: StringName = &"aoe_zone"
 
 const FAN_SHOT_COOLDOWN_TICKS: int = 180
 const FAN_SHOT_BASE_COUNT: int = 3
@@ -43,6 +45,8 @@ const EXPLOSIVE_ARROW_WARRIOR_DAMAGE_MULT: float = 1.5
 const EXPLOSIVE_ARROW_MIN_DAMAGE: int = 20
 const EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS: float = 4.0
 
+const ARROW_RAIN_COOLDOWN_TICKS: int = 420
+
 const _DEFINITIONS := {
 	FAN_SHOT_ID: {
 		"id": FAN_SHOT_ID,
@@ -51,6 +55,7 @@ const _DEFINITIONS := {
 		"icon_name": "fan_shot",
 		"charges": 1,
 		"target_type": TARGET_TYPE_CONE,
+		"character": "",
 	},
 	EXPLOSIVE_ARROW_ID: {
 		"id": EXPLOSIVE_ARROW_ID,
@@ -59,6 +64,16 @@ const _DEFINITIONS := {
 		"icon_name": "explosive_arrow",
 		"charges": 1,
 		"target_type": TARGET_TYPE_AOE_PROJECTILE,
+		"character": "",
+	},
+	ARROW_RAIN_ID: {
+		"id": ARROW_RAIN_ID,
+		"key": "C",
+		"cooldown_ticks": ARROW_RAIN_COOLDOWN_TICKS,
+		"icon_name": "arrow_rain",
+		"charges": 1,
+		"target_type": TARGET_TYPE_AOE_ZONE,
+		"character": PlayerCharacters.RANGER,
 	},
 }
 
@@ -84,8 +99,26 @@ static func skill_id_for_key(keycode: Key) -> StringName:
 			return FAN_SHOT_ID
 		KEY_E:
 			return EXPLOSIVE_ARROW_ID
+		KEY_C:
+			return ARROW_RAIN_ID
 		_:
 			return &""
+
+
+static func is_skill_available_for_character(skill_id: Variant, character: String) -> bool:
+	var id := normalize_skill_id(skill_id)
+	if id == &"":
+		return false
+	var restriction := str(_DEFINITIONS[id].get("character", ""))
+	return restriction.is_empty() or restriction == character
+
+
+static func definitions_for_character(character: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for id in SKILL_ORDER:
+		if is_skill_available_for_character(id, character):
+			result.append(get_definition(id))
+	return result
 
 
 static func key_for_skill(skill_id: Variant) -> String:

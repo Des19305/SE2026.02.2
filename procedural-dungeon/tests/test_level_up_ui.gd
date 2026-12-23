@@ -21,7 +21,7 @@ func test_core_translation_glyphs() -> void:
 
 func test_core_icons_are_distinct() -> void:
 	var images := {}
-	check_eq(UpgradeCores.CORE_IDS.size(), 14, "14 core types")
+	check_eq(UpgradeCores.CORE_IDS.size(), 15, "15 core types")
 	for id in UpgradeCores.CORE_IDS:
 		var data := HudIcons.core_icon(id).get_image().get_data()
 		for previous_id in images:
@@ -156,7 +156,7 @@ func test_layout_and_hud() -> void:
 			for badge in main.hud.get_node("%CoreIcons").get_children():
 				check(main.hud.get_player_hud_rect().encloses(badge.get_global_rect()), "HUD icon inside HUD")
 				check(not badge.tooltip_text.is_empty(), "HUD icon tooltip")
-			check_eq(main.hud.get_node("%CoreIcons").get_child_count(), 14, "14 icons")
+			check_eq(main.hud.get_node("%CoreIcons").get_child_count(), 15, "15 icons")
 			check_eq(main.hud.get_node("%LevelLabel").text, L10nScript.t("core.level", [2]), "Level text")
 			check_eq(main.hud.get_node("%XPLabel").text, "3/7", "XP text")
 			check_eq(main.hud.get_node("%XPBar").value, 3.0, "XP bar")

@@ -122,7 +122,7 @@ func play(sound_name: String) -> bool:
 func _priority_for(sound_name: String) -> int:
 	if sound_name == "level_up":
 		return 110
-	if sound_name in ["shoot", "slash", "slash_finisher"]:
+	if sound_name in ["shoot", "slash", "slash_finisher", "arrow_rain"]:
 		return 100
 	if sound_name == "player_hurt":
 		return 90
@@ -264,6 +264,13 @@ func watch_player(player: Node) -> void:
 	if player.has_signal("dash_started"):
 		_player_dash_callback = _on_player_dash_started
 		player.connect("dash_started", _player_dash_callback)
+	if player.has_signal("active_skill_triggered") and not player.is_connected("active_skill_triggered", _on_player_active_skill_triggered):
+		player.connect("active_skill_triggered", _on_player_active_skill_triggered)
+
+
+func _on_player_active_skill_triggered(skill_id: StringName, _aim_vector: Vector2) -> void:
+	if skill_id == &"arrow_rain":
+		play("arrow_rain")
 
 
 func _on_player_attack_succeeded(combo_step: int) -> void:

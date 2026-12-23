@@ -55,6 +55,7 @@ const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const CameraDirectorScript := preload("res://scripts/visuals/camera_director.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
+const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
@@ -185,6 +186,7 @@ var _movement_pressed_pending := Vector2i.ZERO
 var _melee_buffer_ticks := 0
 var _dash_buffer_ticks := 0
 var _arrow_poison_by_target: Dictionary = {}
+var _arrow_rain_zones: Array[Dictionary] = []
 var _applying_poison_damage: bool = false
 var _in_fixed_tick: bool = false
 var _dash_pressed_pending: bool = false
@@ -347,6 +349,7 @@ func _ready() -> void:
 	player.projectile_fired.connect(_on_player_projectile_fired)
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
+	player.arrow_rain_cast.connect(_on_player_arrow_rain_cast)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -602,6 +605,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.EXPLOSIVE_ARROW_ID)
+		get_viewport().set_input_as_handled()
+	elif (key_event.is_action_pressed("skill_3") or key_event.keycode == KEY_C) and not _replay_mode:
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+			return
+		_queue_pending_skill(ActiveSkillsScript.ARROW_RAIN_ID)
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
@@ -962,6 +970,7 @@ func advance_fixed_tick() -> void:
 			spike_traps.step_tick(current_tick, player)
 
 	_step_arrow_poison()
+	_step_arrow_rain_zones()
 	if is_inside_tree():
 		# The SceneTree group can also contain shots from other runs.
 		for projectile in get_tree().get_nodes_in_group("projectiles"):
@@ -1171,6 +1180,7 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 		level_up_ui.close_choices()
 	_open_core_chest = null
 	level_progress.reset()
+	_arrow_rain_zones.clear()
 	_pending_run_result.clear()
 	_result_reveal_pending = false
 	clear_tick_input()
@@ -1584,6 +1594,55 @@ func _blast_path_clear(projectile: Projectile, target: Vector2i, crate: bool = f
 			return false
 		at = next
 	return true
+
+
+func _on_player_arrow_rain_cast(zone: Dictionary) -> void:
+	if zone.is_empty():
+		return
+	_arrow_rain_zones.append(zone)
+
+
+func _step_arrow_rain_zones() -> void:
+	if _arrow_rain_zones.is_empty():
+		return
+	var wave_events := RangerSkillsScript.step_zones(_arrow_rain_zones)
+	if wave_events.is_empty():
+		return
+	for wave in wave_events:
+		if _player_defeat_handled or _boss_victory_recorded:
+			return
+		var center: Vector2 = wave["center"]
+		var radius_px: float = float(wave["radius_px"])
+		var wave_damage: int = int(wave["damage"])
+		if dungeon_renderer != null:
+			CombatVfxScript.spawn(
+				dungeon_renderer,
+				&"arrow_rain",
+				center,
+				Vector2.DOWN,
+				radius_px / float(DungeonGrid.CELL_SIZE)
+			)
+		var candidates := _get_auto_target_candidates()
+		for enemy in _overlapping_enemies:
+			if is_instance_valid(enemy) and enemy.is_alive() and not candidates.has(enemy):
+				candidates.append(enemy)
+		var victims := RangerSkillsScript.collect_targets_in_zone(
+			center,
+			radius_px,
+			candidates,
+			dungeon_grid,
+			dungeon_renderer,
+			player
+		)
+		for target in victims:
+			if not is_instance_valid(target) or (target.has_method("is_alive") and not bool(target.is_alive())):
+				continue
+			if combat_manager != null and is_instance_valid(player) and player.is_alive():
+				player.set_resolving_skill_aoe(true)
+				combat_manager.resolve_attack(player, target, wave_damage)
+				player.set_resolving_skill_aoe(false)
+			elif target.has_method("take_damage"):
+				target.take_damage(wave_damage, player)
 
 
 func _on_poison_arrow_hit(target: Node, result: Dictionary) -> void:
@@ -3640,6 +3699,7 @@ func _reset_combat_state() -> void:
 	_clear_combat_targets()
 	_combat_group.clear()
 	_arrow_poison_by_target.clear()
+	_arrow_rain_zones.clear()
 	_combat_end_countdown_active = false
 	_combat_end_timer = 0.0
 	_pending_boss_victory_retry = false

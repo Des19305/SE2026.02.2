@@ -26,6 +26,7 @@ signal cores_changed()
 signal movement_speed_changed(speed_multiplier: float)
 signal active_skill_triggered(skill_id: StringName, aim_vector: Vector2)
 signal active_skills_changed()
+signal arrow_rain_cast(zone: Dictionary)
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
@@ -75,6 +76,7 @@ const BOW_RECOIL_DISTANCE: float = 3.0
 const Characters := preload("res://scripts/combat/player_characters.gd")
 const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
+const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
 const DASH_BAR_COLOR := Color(0.55, 0.85, 1.0, 0.9)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
@@ -87,6 +89,7 @@ var _character: Dictionary = Characters.find(Characters.DEFAULT_ID)
 var _combo_step: int = -1
 var _combo_ticks_remaining: int = 0
 var _resolving_melee: bool = false
+var _resolving_skill_aoe: bool = false
 var _swing_visual_timer: float = 0.0
 var _bow_recoil_timer: float = 0.0
 var _equipment_skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
@@ -142,18 +145,9 @@ var _manual_aim_direction: Vector2i = Vector2i.ZERO
 var _dash_active_ticks_remaining: int = 0
 var _dash_cooldown_ticks_remaining: int = 0
 var _dash_bar_visible: bool = false
-var _skill_cooldown_ticks: Dictionary = {
-	ActiveSkillsScript.FAN_SHOT_ID: 0,
-	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 0,
-}
-var _skill_charges: Dictionary = {
-	ActiveSkillsScript.FAN_SHOT_ID: 1,
-	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 1,
-}
-var _skill_max_charges: Dictionary = {
-	ActiveSkillsScript.FAN_SHOT_ID: 1,
-	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 1,
-}
+var _skill_cooldown_ticks: Dictionary = _build_initial_skill_dict(0)
+var _skill_charges: Dictionary = _build_initial_skill_dict(1)
+var _skill_max_charges: Dictionary = _build_initial_skill_dict(1)
 var _aim_vector: Vector2 = Vector2.DOWN
 var _last_tick_aim_vector: Vector2 = Vector2.DOWN
 var _live_mouse_aim_enabled: bool = false
@@ -589,7 +583,7 @@ func gain_core(id: String) -> Dictionary:
 			_skill_cooldown_ticks[skill_id] = roundi(
 				get_skill_cooldown_ticks_remaining(skill_id) * (1.0 - 0.1 * (old_level + 1)) / (1.0 - 0.1 * old_level)
 			)
-	if id in ["focus", "fan_shot", "explosive_arrow"]:
+	if id in ["focus", "fan_shot", "explosive_arrow", "arrow_rain"]:
 		active_skills_changed.emit()
 	cores_changed.emit()
 	run_boons_changed.emit()
@@ -607,10 +601,14 @@ func get_attack_range() -> int:
 	return ATTACK_RANGE
 
 
+func set_resolving_skill_aoe(enabled: bool) -> void:
+	_resolving_skill_aoe = enabled
+
+
 ## Swings and dashes already picked the cells they hit; anything else keeps the
 ## one-cell range.
 func is_attack_target_in_range(target: Node) -> bool:
-	if _resolving_melee:
+	if _resolving_melee or _resolving_skill_aoe:
 		return true
 	for target_cell in ProjectileScript.target_cells(target):
 		var offset := (target_cell - cell).abs()
@@ -622,9 +620,13 @@ func is_attack_target_in_range(target: Node) -> bool:
 ## Applies the stats and look of [param id]. Called when a run starts, before
 ## reset_hp(); unknown IDs become the default character.
 func set_character(id: String) -> void:
-	player_class = id if Characters.has(id) else Characters.DEFAULT_ID
+	var next_class := id if Characters.has(id) else Characters.DEFAULT_ID
+	var changed := next_class != player_class
+	player_class = next_class
 	_character = Characters.find(player_class)
 	set_equipment_visual(_equipment_skin_id, _equipment_weapon_id)
+	if changed:
+		active_skills_changed.emit()
 
 
 func is_melee() -> bool:
@@ -1309,10 +1311,18 @@ static func ensure_dash_input_action() -> void:
 	InputMap.action_add_event("dash", right_mouse)
 
 
+static func _build_initial_skill_dict(default_value: int) -> Dictionary:
+	var result := {}
+	for skill_id in ActiveSkillsScript.SKILL_ORDER:
+		result[skill_id] = default_value
+	return result
+
+
 static func ensure_skill_input_actions() -> void:
 	var bindings := {
 		"skill_1": KEY_Q,
 		"skill_2": KEY_E,
+		"skill_3": KEY_C,
 	}
 	for action_name in bindings:
 		if not InputMap.has_action(action_name):
@@ -1352,6 +1362,8 @@ func get_dash_cooldown_ticks() -> int:
 func get_active_skills() -> Array[Dictionary]:
 	var skills: Array[Dictionary] = []
 	for skill_id in ActiveSkillsScript.SKILL_ORDER:
+		if not ActiveSkillsScript.is_skill_available_for_character(skill_id, player_class):
+			continue
 		if not cores_enabled or get_core_level(String(skill_id)) > 0:
 			skills.append(get_skill_definition(skill_id))
 	return skills
@@ -1409,7 +1421,11 @@ func get_skill_max_charges(skill_id: Variant) -> int:
 
 func is_skill_ready(skill_id: Variant) -> bool:
 	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
-	if id == &"" or not is_alive() or grid == null or (cores_enabled and get_core_level(String(id)) == 0):
+	if id == &"" or not is_alive() or grid == null:
+		return false
+	if not ActiveSkillsScript.is_skill_available_for_character(id, player_class):
+		return false
+	if cores_enabled and get_core_level(String(id)) == 0:
 		return false
 	return get_skill_charges(id) > 0 and get_skill_cooldown_ticks_remaining(id) <= 0
 
@@ -2263,6 +2279,8 @@ func use_active_skill(
 	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
 	if id == &"":
 		return {"ok": false, "error": "unknown_skill", "skill_id": id, "projectiles": []}
+	if not ActiveSkillsScript.is_skill_available_for_character(id, player_class):
+		return {"ok": false, "error": "skill_unavailable_for_character", "skill_id": id, "projectiles": []}
 	if cores_enabled and get_core_level(String(id)) == 0:
 		return {"ok": false, "error": "skill_locked", "skill_id": id, "projectiles": []}
 	if not is_alive():
@@ -2279,6 +2297,9 @@ func use_active_skill(
 	var fire_vector: Vector2 = aim_res["vec"]
 	if fire_dir.x != 0:
 		_sprite_flip_h = fire_dir.x < 0
+
+	if id == ActiveSkillsScript.ARROW_RAIN_ID:
+		return _cast_arrow_rain(id, fire_vector)
 
 	var active_combat: Node = combat_manager if combat_manager != null else _combat_manager
 	var active_provider: Callable = target_provider if target_provider.is_valid() else _attack_target_provider
@@ -2359,6 +2380,41 @@ func use_active_skill(
 		"skill_id": id,
 		"projectile": spawned[spawned.size() / 2],
 		"projectiles": spawned,
+	}
+
+
+func _cast_arrow_rain(id: StringName, fire_vector: Vector2) -> Dictionary:
+	var raw_targets: Variant = _target_list_provider.call() if _target_list_provider.is_valid() else []
+	var candidates: Array = raw_targets if raw_targets is Array else []
+	var target_center := RangerSkillsScript.select_target_center(
+		global_position,
+		fire_vector,
+		candidates,
+		RangerSkillsScript.CAST_RANGE,
+		RangerSkillsScript.FALLBACK_DISTANCE,
+		Callable(self, "_is_target_eligible"),
+		self
+	)
+	var skill_level := maxi(get_core_level(String(id)), 1)
+	var base_char_dmg := maxi(int(_character.get("attack_damage", BASE_ATTACK_DAMAGE)), 1)
+	var wave_damage := RangerSkillsScript.compute_wave_damage(get_attack_damage(), base_char_dmg)
+	var zone := RangerSkillsScript.create_zone(target_center, skill_level, wave_damage, self)
+
+	var def := get_skill_definition(id)
+	var remaining_charges := maxi(get_skill_charges(id) - 1, 0)
+	_skill_charges[id] = remaining_charges
+	if remaining_charges == 0:
+		_skill_cooldown_ticks[id] = int(def["cooldown_ticks"])
+	active_skill_triggered.emit(id, fire_vector)
+	arrow_rain_cast.emit(zone)
+	active_skills_changed.emit()
+	return {
+		"ok": true,
+		"error": "",
+		"skill_id": id,
+		"projectile": null,
+		"projectiles": [],
+		"zone": zone,
 	}
 
 
