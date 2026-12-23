@@ -49,6 +49,7 @@ var _selected_index := -1
 var _confirm_remaining := 0.0
 var _hovered_index := -1
 var _input_blocked_externally := false
+var _is_open := false
 
 
 func _ready() -> void:
@@ -60,10 +61,19 @@ func _exit_tree() -> void:
 	L10nScript.disconnect_locale_changed(_on_locale_changed)
 
 
+func is_open() -> bool:
+	return _is_open
+
+
 func set_external_overlay_active(active: bool) -> void:
 	_input_blocked_externally = active
 	if active:
 		_hovered_index = -1
+		if _is_open:
+			hide()
+		_refresh_card_visuals()
+	elif _is_open:
+		show()
 		_refresh_card_visuals()
 
 
@@ -72,6 +82,7 @@ func is_selection_locked() -> bool:
 
 
 func open_choices(level: int, offers: Array, levels: Dictionary, title_key: String = "") -> void:
+	var was_open := _is_open
 	_level = level
 	_title_key = title_key
 	_offers.assign(offers)
@@ -82,16 +93,19 @@ func open_choices(level: int, offers: Array, levels: Dictionary, title_key: Stri
 	_selected_index = -1
 	_confirm_remaining = 0.0
 	_hovered_index = -1
-	if not visible:
+	if not was_open:
 		_paused_before_open = get_tree().paused
-	show()
+	_is_open = true
+	if not _input_blocked_externally:
+		show()
 	get_tree().paused = true
 	_rebuild()
 	_apply_appear_visuals(0.0)
 
 
 func close_choices() -> void:
-	if visible:
+	if _is_open or visible:
+		_is_open = false
 		hide()
 		_selection_locked = false
 		_selected_index = -1
@@ -101,7 +115,7 @@ func close_choices() -> void:
 
 
 func _process(delta: float) -> void:
-	if not visible:
+	if not _is_open or not visible or _input_blocked_externally:
 		return
 
 	if _appear_elapsed < APPEAR_DURATION + CARD_STAGGER_SECONDS * float(maxi(_offers.size(), 1)) + CARD_APPEAR_DURATION:
@@ -123,7 +137,7 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _input_blocked_externally:
+	if not _is_open or not visible or _input_blocked_externally:
 		return
 	if event is InputEventKey:
 		var key_event := event as InputEventKey
@@ -142,7 +156,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _select(index: int) -> void:
-	if not visible or _input_blocked_externally or _selection_locked:
+	if not _is_open or not visible or _input_blocked_externally or _selection_locked:
 		return
 	if _guard_remaining > 0.0 or index < 0 or index >= _offers.size():
 		return
@@ -157,7 +171,7 @@ func _select(index: int) -> void:
 
 
 func _on_locale_changed(_locale: String) -> void:
-	if visible:
+	if _is_open:
 		_rebuild()
 		_apply_appear_visuals(_appear_elapsed)
 		if _selection_locked:

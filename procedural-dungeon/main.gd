@@ -407,7 +407,7 @@ func _ready() -> void:
 
 	var settings_layer := CanvasLayer.new()
 	settings_layer.name = "SettingsUILayer"
-	settings_layer.layer = 14
+	settings_layer.layer = 17
 	add_child(settings_layer)
 	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
 	settings_layer.add_child(settings_ui)
@@ -2188,6 +2188,8 @@ func _on_settings_panel_toggled(is_open: bool) -> void:
 		return
 	if is_open:
 		_clear_input_buffers()
+		if is_instance_valid(level_up_ui):
+			level_up_ui.set_external_overlay_active(true)
 		if pause_menu.is_pause_open():
 			pause_menu.visible = false
 		return
@@ -2223,7 +2225,7 @@ func close_pause_menu() -> bool:
 	var closed: bool = pause_menu.close_pause()
 	if closed and is_instance_valid(level_up_ui):
 		level_up_ui.set_external_overlay_active(false)
-		if level_up_ui.visible and is_inside_tree():
+		if level_up_ui.is_open() and is_inside_tree():
 			get_tree().paused = true
 	return closed
 
@@ -2242,7 +2244,7 @@ func _on_pause_replay_requested() -> void:
 		return
 
 	close_pause_menu()
-	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
 		_open_core_chest = null
 		level_up_ui.close_choices()
 	var replay_result: Dictionary = start_run_with_seed(replay_seed, "", true)
@@ -2256,7 +2258,7 @@ func _on_pause_back_to_menu_requested() -> void:
 		return
 
 	close_pause_menu()
-	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
 		_open_core_chest = null
 		level_up_ui.close_choices()
 	var leave_result: Dictionary = _leave_run_to_main_menu()
@@ -4069,7 +4071,7 @@ func _non_pausable_loot_modal_open() -> bool:
 
 func _loot_modal_open() -> bool:
 	return _non_pausable_loot_modal_open() \
-		or (is_instance_valid(level_up_ui) and level_up_ui.visible)
+		or (is_instance_valid(level_up_ui) and level_up_ui.is_open())
 
 
 func _can_choose_core() -> bool:
@@ -4086,7 +4088,7 @@ func _core_offers() -> Array[String]:
 func _maybe_open_level_up() -> void:
 	if _replay_mode or not _can_choose_core() or not is_instance_valid(level_up_ui):
 		return
-	if not level_up_ui.visible:
+	if not level_up_ui.is_open():
 		if sound_manager != null:
 			sound_manager.play("level_up")
 		level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,

@@ -105,6 +105,37 @@ func test_chest_with_every_core_maxed_heals() -> void:
 	check(not main.level_up_ui.visible, "Closed")
 
 
+func test_chest_core_selection_preserves_across_pause_and_settings() -> void:
+	await _start()
+	_stand_by_chest()
+	check(main.try_interact_with_chest()["ok"], "Open chest")
+	main.level_up_ui._process(1.0)
+	var offers_before: Array[String] = main.level_up_ui._offers.duplicate()
+	check(main.level_up_ui.visible and main.level_up_ui.is_open() and main.get_tree().paused, "Chest core modal open")
+	# ESC opens PauseMenu and hides Chest Core modal
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	main.level_up_ui._input(esc)
+	check(main.pause_menu.is_pause_open() and main.pause_menu.visible, "PauseMenu open")
+	check(not main.level_up_ui.visible and main.level_up_ui.is_open() and main.get_tree().paused, "Chest core modal hidden and paused")
+	# Open Settings -> Chest core modal stays hidden
+	main._on_pause_settings_requested()
+	check(main.settings_ui.is_panel_open() and not main.level_up_ui.visible and main.get_tree().paused, "Settings open, chest core hidden")
+	# Close Settings -> PauseMenu visible, Chest core modal stays hidden
+	main.handle_escape()
+	check(main.pause_menu.visible and not main.level_up_ui.visible and main.get_tree().paused, "Back to PauseMenu")
+	# Continue -> Chest core modal restored with exact same offers
+	main._on_pause_continue_requested()
+	check(main.level_up_ui.visible and main.level_up_ui.is_open() and main.get_tree().paused, "Chest core modal restored")
+	check_eq(main.level_up_ui._offers, offers_before, "Chest offers unchanged")
+	# Select core 0 -> applies once and resumes
+	main.level_up_ui._select(0)
+	main.level_up_ui._process(0.5)
+	check_eq(main.player.get_core_levels(), {offers_before[0]: 1}, "Chosen chest core applied once")
+	check(not main.level_up_ui.visible and not main.get_tree().paused, "Game resumes after chest core choice")
+
+
 func test_chest_cards_are_seeded_and_differ_from_level_up() -> void:
 	var same := 0
 	for run_seed in 200:
