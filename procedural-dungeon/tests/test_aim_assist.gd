@@ -172,7 +172,14 @@ func test_aim_assist_cones_and_off_raw_mouse_vector() -> void:
 	var light_vec := player.get_aim_vector()
 	check(player.get_locked_target() == null, "Light Aim Assist must not engage Auto-Aim lock")
 	check(not player.has_lock_on_reticle(), "Light Aim Assist must not show Auto-Aim reticle")
-	check(player.has_mouse_crosshair(), "Mouse crosshair must stay active in Light Aim Assist")
+	check(player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair must not be rendered in Light Aim Assist")
+	player._process(0.0)
+	var weapon := player.get_node("VisualSprite/WeaponSprite") as Sprite2D
+	check(weapon != null and weapon.visible, "Ranger bow weapon sprite must be visible in Light Aim Assist")
+	if weapon != null:
+		check(is_equal_approx(wrapf(weapon.rotation - light_vec.angle(), -PI, PI), 0.0),
+			"Bow sprite must rotate to match Light Aim Assist vector")
+		check_eq(weapon.flip_v, light_vec.x < 0.0, "Bow flip_v must match assisted aim side")
 	check(absf(light_vec.angle_to(to_enemy)) < absf(raw_7.angle_to(to_enemy)) - 0.01,
 		"Light Aim Assist must pull aim vector inside 10 deg cone toward visible enemy")
 	var light_shot := player.fire_projectile()

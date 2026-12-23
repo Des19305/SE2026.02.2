@@ -62,31 +62,73 @@ func test_equipping_and_unequipping_chain_mail_updates_current_animation_frame()
 
 func test_weapon_sprite_tracks_slot_priority_and_facing() -> void:
 	_start_run()
-	check(not weapon.visible, "no weapon is visible at start")
+	check(weapon.is_visible_in_tree(), "ranger always holds the bow visually at start")
+	check_eq(player.get_equipment_visual()["weapon_id"], "bow", "ranger defaults to bow weapon")
+	check_eq(weapon.region_rect, Atlas.WEAPON_BOW, "ranger bow uses Atlas.WEAPON_BOW")
+
 	_register_weapon("axe")
 	_register_weapon("dagger")
 	_register_weapon("bow", 2)
 	_equip("axe", "weapon_2")
-	check(weapon.visible, "weapon in slot two is visible when slot one is empty")
-	check_eq(player.get_equipment_visual()["weapon_id"], "axe", "slot two supplies the weapon")
-	check_eq(weapon.region_rect, Rect2(323, 10, 10, 21), "other weapons use the sword sprite")
+	check_eq(player.get_equipment_visual()["weapon_id"], "bow", "ranger keeps bow when equipping axe")
+	check_eq(weapon.region_rect, Atlas.WEAPON_BOW, "bow sprite remains Atlas.WEAPON_BOW")
 	_equip("dagger", "weapon_1")
-	check_eq(player.get_equipment_visual()["weapon_id"], "dagger", "slot one takes priority")
+	check_eq(player.get_equipment_visual()["weapon_id"], "bow", "ranger keeps bow when equipping dagger")
 
-	_equip("bow", "weapon_1")
-	check(weapon.is_visible_in_tree(), "equipping bow shows its sprite")
-	check_eq(weapon.region_rect, Rect2(289, 195, 14, 26), "bow uses the bow sprite")
 	player.set_facing_direction(Vector2i.RIGHT)
 	player._process(0.0)
 	var right_offset := weapon.position.x
-	check(not weapon.flip_h and not body.flip_h and right_offset > 0.0, "weapon faces right")
+	check(not weapon.flip_h and not weapon.flip_v and not body.flip_h and right_offset > 0.0,
+		"bow faces right without vertical flip")
+	check(is_equal_approx(wrapf(weapon.rotation, -PI, PI), 0.0), "bow rotation is 0 when aiming right")
+
 	player.set_facing_direction(Vector2i.LEFT)
 	player._process(0.0)
-	check(weapon.flip_h and body.flip_h, "weapon flips with the player")
-	check_eq(weapon.position.x, -right_offset, "weapon mirrors to the left hand position")
+	check(not weapon.flip_h and weapon.flip_v and body.flip_h,
+		"bow flips vertically when aiming left so it is never upside down")
+	check(is_equal_approx(weapon.position.x, -right_offset), "bow orbits to the left hand position")
+	check(is_equal_approx(absf(wrapf(weapon.rotation, -PI, PI)), PI), "bow rotation is +/-PI when aiming left")
 
-	check(main.equipment_manager.unequip_item("weapon_2")["ok"], "unequip two-handed bow")
-	check(not weapon.visible, "unequipping the last weapon hides its sprite")
+	# Continuous 360-degree aim (not snapped to 8 directions).
+	var angle_right_up := deg_to_rad(-37.0)
+	player.set_mouse_aim_world_position(player.position + Vector2.from_angle(angle_right_up) * 120.0)
+	player._process(0.0)
+	check(is_equal_approx(wrapf(weapon.rotation - angle_right_up, -PI, PI), 0.0),
+		"bow rotation follows continuous angle -37 deg without 8-dir snapping")
+	check(not weapon.flip_v, "bow is not flipped vertically when cos(angle) > 0")
+
+	var angle_left_down := deg_to_rad(143.0)
+	player.set_mouse_aim_world_position(player.position + Vector2.from_angle(angle_left_down) * 120.0)
+	player._process(0.0)
+	check(is_equal_approx(wrapf(weapon.rotation - angle_left_down, -PI, PI), 0.0),
+		"bow rotation follows continuous angle +143 deg without 8-dir snapping")
+	check(weapon.flip_v, "bow flips vertically when aiming left (cos(angle) < 0)")
+
+	# Bow recoil plays visually on shot without changing gameplay state, then recovers.
+	var rest_pos := weapon.position
+	var shot := player.fire_projectile()
+	check(bool(shot.get("ok", false)), "ranger shot fires")
+	if shot.get("projectile", null) != null and is_instance_valid(shot["projectile"]):
+		shot["projectile"].free()
+	player._process(0.0)
+	var expected_recoil_dir := -Vector2.from_angle(angle_left_down)
+	check((weapon.position - rest_pos).dot(expected_recoil_dir) > 0.5,
+		"bow kicks back opposite aim direction on shot")
+	player._process(Player.BOW_RECOIL_DURATION + 0.02)
+	check(weapon.position.is_equal_approx(rest_pos), "bow returns smoothly to rest after recoil")
+
+	# Dashing while aiming left keeps continuous bow rotation and flip_v smooth without snapping.
+	player.step_tick(1.0 / 60.0, Vector2i.RIGHT, false, true, Vector2i.ZERO, Vector2.from_angle(angle_left_down))
+	for _i in range(4):
+		player._process(0.02)
+		var world_bow_rot := wrapf(body.rotation + weapon.rotation, -PI, PI)
+		check(is_equal_approx(wrapf(world_bow_rot - angle_left_down, -PI, PI), 0.0),
+			"bow world rotation stays aimed during dash without snapping")
+		check(weapon.flip_v, "bow stays vertically flipped while aiming left during dash")
+
+	check(main.equipment_manager.unequip_item("weapon_1")["ok"], "unequip dagger")
+	check(weapon.visible and weapon.region_rect == Atlas.WEAPON_BOW,
+		"unequipping slot item keeps ranger holding Atlas.WEAPON_BOW")
 
 
 func test_new_run_resets_skin_and_weapon_immediately() -> void:
@@ -94,13 +136,13 @@ func test_new_run_resets_skin_and_weapon_immediately() -> void:
 	_register_weapon("axe")
 	_equip("chain_mail", "armor")
 	_equip("axe", "weapon_2")
-	check_eq(player.get_equipment_visual(), {"skin_id": "knight_m", "weapon_id": "axe"}, "equipped")
+	check_eq(player.get_equipment_visual(), {"skin_id": "knight_m", "weapon_id": "bow"}, "equipped armor with ranger bow")
 	check(weapon.visible, "weapon is visible before restarting")
 
 	check(main.start_run_with_seed(99)["ok"], "start another run")
-	check_eq(player.get_equipment_visual(), {"skin_id": "elf_m", "weapon_id": ""}, "run reset")
+	check_eq(player.get_equipment_visual(), {"skin_id": "elf_m", "weapon_id": "bow"}, "run reset")
 	check_eq(body.region_rect, Rect2(128, 36, 16, 28), "new run starts on the first elf frame")
-	check(not weapon.visible, "new run hides the weapon")
+	check(weapon.visible and weapon.region_rect == Atlas.WEAPON_BOW, "new run keeps ranger holding bow")
 	await main.get_tree().process_frame
 
 

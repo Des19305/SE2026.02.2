@@ -315,29 +315,29 @@ func get_pose_transform() -> Dictionary:
 			pose_rot = (-0.12 * facing_sign) if not vertical_only else 0.0
 			pose_offset = -dir_vec * 2.0 + Vector2(0.0, 2.0)
 			pose_tint = Color.WHITE.lerp(accent, 0.12)
-			weapon_rot = (-0.95 if _is_melee else -0.45) * facing_sign
-			weapon_off = Vector2(-2.0 * facing_sign, 1.0)
+			weapon_rot = -0.95 * facing_sign if _is_melee else 0.0
+			weapon_off = Vector2(-2.0 * facing_sign, 1.0) if _is_melee else -dir_vec * 1.5
 		1:  # Launch burst
 			pose_scale = Vector2(0.84, 1.24) if vertical_only else Vector2(1.30, 0.78)
 			pose_rot = (0.24 * facing_sign) if not vertical_only else 0.0
 			pose_offset = dir_vec * (5.0 if _in_place_lunge else 1.5)
 			pose_tint = Color.WHITE.lerp(accent, 0.25)
-			weapon_rot = (1.15 if _is_melee else -0.60) * facing_sign
-			weapon_off = Vector2((3.5 if _is_melee else -2.5) * facing_sign, -1.0)
+			weapon_rot = 1.15 * facing_sign if _is_melee else 0.0
+			weapon_off = Vector2(3.5 * facing_sign, -1.0) if _is_melee else -dir_vec * 2.5
 		2:  # Peak dash streak
 			pose_scale = Vector2(0.80, 1.30) if vertical_only else Vector2(1.38, 0.74)
 			pose_rot = (0.30 * facing_sign) if not vertical_only else 0.0
 			pose_offset = dir_vec * (7.0 if _in_place_lunge else 2.5)
 			pose_tint = Color.WHITE.lerp(accent, 0.34)
-			weapon_rot = (1.65 if _is_melee else -0.75) * facing_sign
-			weapon_off = Vector2((4.5 if _is_melee else -3.0) * facing_sign, -1.5)
+			weapon_rot = 1.65 * facing_sign if _is_melee else 0.0
+			weapon_off = Vector2(4.5 * facing_sign, -1.5) if _is_melee else -dir_vec * 3.0
 		3:  # Deceleration brace
 			pose_scale = Vector2(0.92, 1.12) if vertical_only else Vector2(1.14, 0.88)
 			pose_rot = (0.14 * facing_sign) if not vertical_only else 0.0
 			pose_offset = dir_vec * (3.0 if _in_place_lunge else 0.5)
 			pose_tint = Color.WHITE.lerp(accent, 0.18)
-			weapon_rot = (0.85 if _is_melee else -0.25) * facing_sign
-			weapon_off = Vector2((2.0 if _is_melee else -1.0) * facing_sign, 0.0)
+			weapon_rot = 0.85 * facing_sign if _is_melee else 0.0
+			weapon_off = Vector2(2.0 * facing_sign, 0.0) if _is_melee else -dir_vec * 1.0
 		4:  # Landing recovery
 			pose_scale = Vector2(1.12, 0.88)
 			pose_rot = 0.0

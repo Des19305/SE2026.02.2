@@ -170,7 +170,13 @@ func test_off_axis_mouse_free_aim_hits_exact_non_8dir_and_corner_enemies() -> vo
 	check(not player.is_auto_target_enabled(), "Auto-Aim must default to false")
 	check(player.get_locked_target() == null, "Free mouse aim must NOT auto-lock onto closer enemy")
 	check(not player.has_lock_on_reticle(), "Lock-on reticle must stay hidden when Auto-Aim is OFF")
-	check(player.has_mouse_crosshair(), "Mouse crosshair must be active when Auto-Aim is OFF")
+	check(player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair must not be rendered")
+	var weapon := player.get_node("VisualSprite/WeaponSprite") as Sprite2D
+	check(weapon != null and weapon.visible, "Ranger bow weapon sprite must be visible")
+	if weapon != null:
+		check(is_equal_approx(wrapf(weapon.rotation - expected_vec.angle(), -PI, PI), 0.0),
+			"Bow sprite must rotate smoothly to match continuous mouse aim angle")
+		check_eq(weapon.flip_v, expected_vec.x < 0.0, "Bow vertical flip must match horizontal aim side")
 	check(player.get_aim_vector().is_equal_approx(expected_vec), "get_aim_vector() must return exact non-8-dir mouse vector")
 
 	var fire_res: Dictionary = player.fire_projectile()
@@ -203,11 +209,14 @@ func test_off_axis_mouse_free_aim_hits_exact_non_8dir_and_corner_enemies() -> vo
 		if is_instance_valid(corner_proj):
 			corner_proj.free()
 
-	# Toggle Auto-Aim ON: now player auto-locks onto closer_enemy at (2, 3) and hides crosshair.
+	# Toggle Auto-Aim ON: now player auto-locks onto closer_enemy at (2, 3) and weapon tracks locked target.
 	player.set_auto_target_enabled(true)
 	check_eq(player.get_locked_target(), closer_enemy, "Turning Auto-Aim ON must lock onto nearest visible enemy")
 	check(player.has_lock_on_reticle(), "Turning Auto-Aim ON must show lock-on reticle")
-	check(not player.has_mouse_crosshair(), "Turning Auto-Aim ON must hide mouse crosshair")
+	check(player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair must not be rendered in Auto-Aim mode")
+	if weapon != null:
+		check(is_equal_approx(wrapf(weapon.rotation - Vector2.DOWN.angle(), -PI, PI), 0.0),
+			"Bow sprite must rotate toward auto-aim locked target")
 
 	closer_enemy.free()
 	off_axis_enemy.free()
@@ -243,23 +252,23 @@ func test_mouse_crosshair_independent_of_fog_of_war_without_revealing_enemies() 
 		main.player.set_mouse_aim_world_position(enemy_world)
 		await tree.process_frame
 
-		var crosshair_node: Node2D = main.player.get_crosshair_node()
-		check(main.player.has_mouse_crosshair(), "Mouse crosshair must stay active in free-aim mode")
-		check(main.player.get_crosshair_world_position().is_equal_approx(enemy_world),
-			"Crosshair world position must track hovered point even inside Fog of War")
-		check(crosshair_node != null and crosshair_node.visible, "Crosshair node must be visible")
-		check(not crosshair_node.z_as_relative and crosshair_node.z_index > main.dungeon_renderer._fog.z_index,
-			"Crosshair z_index must render above RoomFog independently of Fog of War")
+		var weapon := main.player.get_node("VisualSprite/WeaponSprite") as Sprite2D
+		var expected_angle := (enemy_world - main.player.position).angle()
+		check(main.player.get_node_or_null("MouseCrosshair") == null, "MouseCrosshair must not be rendered")
+		check(weapon != null and weapon.visible, "Ranger bow weapon sprite must be visible")
+		if weapon != null:
+			check(is_equal_approx(wrapf(weapon.rotation - expected_angle, -PI, PI), 0.0),
+				"Bow weapon must rotate toward hovered point even inside Fog of War")
 
 		# Fog of War and hidden enemy must remain completely hidden & unrevealed!
 		check_eq(main.room_controller.get_state(room_idx), RoomControllerScript.State.UNVISITED,
-			"Hovering mouse crosshair over unvisited room must NOT reveal the room")
+			"Hovering mouse aim over unvisited room must NOT reveal the room")
 		check(not main.dungeon_renderer.is_cell_visible_in_fog(enemy.get_cell()),
 			"Enemy cell must remain hidden by Fog of War")
 		check(not enemy.is_visible_in_tree(),
-			"Hidden enemy inside Fog of War must remain invisible while crosshair hovers over it")
+			"Hidden enemy inside Fog of War must remain invisible while mouse hovers over it")
 		check(main.player.get_locked_target() == null,
-			"Hovering crosshair over fogged enemy must NOT auto-lock")
+			"Hovering mouse aim over fogged enemy must NOT auto-lock")
 
 	main.queue_free()
 	await tree.process_frame
