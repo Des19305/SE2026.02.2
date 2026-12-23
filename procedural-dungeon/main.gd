@@ -1010,8 +1010,11 @@ func advance_fixed_tick() -> void:
 		if is_instance_valid(target) and not enemy_target_ids.has(target.get_instance_id()):
 			enemy_targets.append(target)
 	# Bosses can already be listed in the room or combat group.
-	if is_instance_valid(boss) and not enemy_target_ids.has(boss.get_instance_id()):
-		enemy_targets.append(boss)
+	if is_instance_valid(boss):
+		if boss.has_method("set_intro_locked"):
+			boss.set_intro_locked(camera_director != null and camera_director.intro_active)
+		if not enemy_target_ids.has(boss.get_instance_id()):
+			enemy_targets.append(boss)
 	for enemy_target in enemy_targets:
 		if is_instance_valid(enemy_target) and enemy_target.has_method("step_tick"):
 			if enemy_target.process_mode != Node.PROCESS_MODE_DISABLED:
@@ -1307,7 +1310,7 @@ func get_floor_damage_multiplier() -> float:
 
 
 func get_floor_boss_hp() -> int:
-	return int(ceil(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
+	return int(floor(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
 
 
 func is_last_floor() -> bool:
@@ -1921,6 +1924,8 @@ func _start_boss_intro(room_index: int) -> void:
 func _finish_boss_intro() -> void:
 	if camera_director.intro_active:
 		_advance_boss_intro(CameraDirectorScript.BOSS_INTRO_DURATION)
+	if is_instance_valid(boss) and boss.has_method("set_intro_locked"):
+		boss.set_intro_locked(false)
 	_clear_input_buffers()
 	_attack_blocked_until_release = Input.is_action_pressed("attack")
 	if _overview_held:
@@ -2064,8 +2069,11 @@ func _on_boss_died(_source: Node) -> void:
 			hud.hide_boss_health_bar()
 		if is_instance_valid(boss):
 			if room_reward_manager != null:
-				room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
-				room_reward_manager.drop_boss_coins(boss.get_cell(), is_last_floor())
+				if boss.has_method("grant_custom_boss_rewards"):
+					boss.grant_custom_boss_rewards(room_reward_manager, boss.get_cell(), is_last_floor())
+				else:
+					room_reward_manager.try_drop_potion(boss.get_cell(), RoomRewardManagerScript.RoomReward.BOSS_POTION_CHANCE)
+					room_reward_manager.drop_boss_coins(boss.get_cell(), is_last_floor())
 			boss.process_mode = Node.PROCESS_MODE_DISABLED
 			boss.visible = false
 			_pending_defeated_boss = boss

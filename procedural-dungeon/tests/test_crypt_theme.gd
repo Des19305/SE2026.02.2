@@ -129,7 +129,10 @@ func test_look_does_not_change_the_fight() -> void:
 	var with_crypt := _play_floor_two(42)
 	check_eq(main.dungeon_renderer.theme, "crypt", "first run used the crypt")
 	await _close()
-	FloorRoster.floors = {}
+	# Keep the same Floor 2 boss/roster and switch only the visual theme to "default".
+	var plain_row: Dictionary = FloorRoster.FLOORS[2].duplicate()
+	plain_row["theme"] = "default"
+	FloorRoster.floors = {2: plain_row}
 	var plain := _play_floor_two(42)
 	check_eq(main.dungeon_renderer.theme, "default", "second run did not")
 	check(with_crypt.size() > 24, "enemies took part")
