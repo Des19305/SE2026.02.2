@@ -496,7 +496,7 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.visible):
+	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.is_open()):
 		return
 	if _result_reveal_pending:
 		get_viewport().set_input_as_handled()
@@ -1974,7 +1974,7 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 
 func _on_run_ended(won: bool, reason: String) -> void:
 	_clear_input_buffers()
-	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
 		level_up_ui.close_choices()
 	_open_core_chest = null
 	if camera_director.intro_active:
