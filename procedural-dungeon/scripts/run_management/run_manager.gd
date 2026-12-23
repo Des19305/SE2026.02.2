@@ -35,7 +35,8 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## 15: boss HP per floor and the ranged spread warning.
 ## 16: lõi Mưa tên (arrow_rain, phím C) dành riêng cho Cung thủ.
 ## 17: Địa chấn (earthshatter, phím C) dành riêng cho Chiến binh và quái hầm mộ tầng 2.
-const GAMEPLAY_VERSION := 17
+## 18: boss Crypt Warden ở tầng 2.
+const GAMEPLAY_VERSION := 18
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.

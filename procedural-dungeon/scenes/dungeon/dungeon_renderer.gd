@@ -507,12 +507,21 @@ func _room_type(room_index: int) -> int:
 	return rooms.room_types[room_index]
 
 
+const CRYPT_BOSS_TINT := Color(0.22, 0.32, 0.64, 0.24)
+
+
+func _room_type_tint(type: int) -> Color:
+	if theme == "crypt" and type == RoomTypes.Type.BOSS:
+		return CRYPT_BOSS_TINT
+	return TYPE_TINTS[type]
+
+
 func _draw_floor(cell: Vector2i, room_index: int) -> void:
 	var type := _room_type(room_index)
 	if tileset == null:
 		_terrain.draw_rect(_cell_rect(cell), FLOOR_COLOR)
 		if TYPE_TINTS.has(type) and room_index >= 0:
-			_terrain.draw_rect(_cell_rect(cell), TYPE_TINTS[type])
+			_terrain.draw_rect(_cell_rect(cell), _room_type_tint(type))
 		return
 	# Mostly plain stone floor with subtle weathered tile variants (deterministic hash).
 	var h := _cell_hash(cell) % 24
@@ -521,7 +530,7 @@ func _draw_floor(cell: Vector2i, room_index: int) -> void:
 	if theme == "crypt" and room_index >= 0:
 		_draw_crypt_decal(cell)
 	if TYPE_TINTS.has(type) and room_index >= 0:
-		_terrain.draw_rect(_cell_rect(cell), TYPE_TINTS[type])
+		_terrain.draw_rect(_cell_rect(cell), _room_type_tint(type))
 
 
 ## Cracks, moss and bone chips. Placement comes from the cell hash, not an RNG.
@@ -566,7 +575,7 @@ func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:
 				RoomTypes.Type.TREASURE:
 					return Atlas.WALL_BANNER_YELLOW
 				RoomTypes.Type.BOSS:
-					return Atlas.WALL_BANNER_RED
+					return Atlas.WALL_BANNER_BLUE if theme == "crypt" else Atlas.WALL_BANNER_RED
 				RoomTypes.Type.SHOP:
 					return Atlas.WALL_BANNER_GREEN
 	var h := _cell_hash(cell) % 17

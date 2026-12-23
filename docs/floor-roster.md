@@ -25,6 +25,9 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 
 ```gdscript
 2: {
+	"boss": CryptWardenScript,
+	"boss_max_hp": CryptWardenScript.WARDEN_BASE_HP,
+	"boss_name": "boss.crypt_warden",
 	"theme": "crypt",
 	"floor_name": "floor.crypt",
 	"enemies": [

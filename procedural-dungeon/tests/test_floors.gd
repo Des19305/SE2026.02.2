@@ -42,7 +42,8 @@ func _kill_boss() -> void:
 		var boss_cell: Vector2i = main.boss.get_cell()
 		for dir in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
 			var adj: Vector2i = boss_cell + dir
-			if main.dungeon_grid.is_walkable(adj) and main._get_attack_target_at_cell(adj) == null \
+			var occupant: Node = main._get_attack_target_at_cell(adj)
+			if main.dungeon_grid.is_walkable(adj) and (occupant == null or occupant == main.boss) \
 					and main.room_controller.room_at(adj) == main.room_controller.room_at(boss_cell):
 				main.player.cell = adj
 				main.player.position = main.dungeon_grid.cell_center(adj)
@@ -187,7 +188,7 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.player.get_attack_damage(), damage_before, "run boons carry over")
 	check_eq(main.room_reward_manager.coins, 17, "coins and ten boss coins carry over")
 	check(main.player.get_current_hp() >= hp_before, "player heals on the stairs")
-	check_eq(main.boss.get_max_hp(), int(ceil(BossScript.BOSS_MAX_HP * 1.3)), "floor 2 boss is tougher")
+	check_eq(main.boss.get_max_hp(), 2500, "floor 2 boss has 2500 effective HP")
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
 
 

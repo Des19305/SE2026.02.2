@@ -68,6 +68,18 @@ const NAMES: Array[String] = [
 	"bone_archer_impact",
 	"crypt_guard_death",
 	"bone_archer_death",
+	"warden_spawn",
+	"warden_step",
+	"warden_slash",
+	"warden_slam",
+	"warden_projectile",
+	"warden_projectile_bounce",
+	"warden_spikes",
+	"warden_spirit_summon",
+	"warden_spirit_chase",
+	"warden_phase2",
+	"warden_death",
+	"warden_ambience",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -217,6 +229,30 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 145.0, 42.0, 0.28, 0.42], [Wave.NOISE, 0.0, 0.0, 0.12, 0.3]]
 		"bone_archer_death":
 			segments = [[Wave.SINE, 620.0, 105.0, 0.28, 0.34], [Wave.NOISE, 0.0, 0.0, 0.07, 0.24]]
+		"warden_spawn":
+			segments = [[Wave.SINE, 120.0, 260.0, 0.28, 0.32], [Wave.TRIANGLE, 260.0, 180.0, 0.22, 0.24]]
+		"warden_step":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.045, 0.14], [Wave.TRIANGLE, 78.0, 48.0, 0.06, 0.16]]
+		"warden_slash":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.10, 0.30], [Wave.SAW, 540.0, 170.0, 0.12, 0.28]]
+		"warden_slam":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.14, 0.48], [Wave.SAW, 88.0, 36.0, 0.28, 0.48]]
+		"warden_projectile":
+			segments = [[Wave.SINE, 520.0, 760.0, 0.11, 0.26], [Wave.TRIANGLE, 640.0, 320.0, 0.10, 0.20]]
+		"warden_projectile_bounce":
+			segments = [[Wave.TRIANGLE, 780.0, 420.0, 0.08, 0.24], [Wave.SINE, 980.0, 620.0, 0.07, 0.18]]
+		"warden_spikes":
+			segments = [[Wave.SQUARE, 260.0, 520.0, 0.09, 0.28], [Wave.NOISE, 0.0, 0.0, 0.08, 0.26]]
+		"warden_spirit_summon":
+			segments = [[Wave.SINE, 380.0, 720.0, 0.20, 0.28], [Wave.TRIANGLE, 720.0, 460.0, 0.20, 0.24]]
+		"warden_spirit_chase":
+			segments = [[Wave.SINE, 480.0, 620.0, 0.16, 0.16], [Wave.SINE, 620.0, 440.0, 0.16, 0.14]]
+		"warden_phase2":
+			segments = [[Wave.SAW, 110.0, 480.0, 0.32, 0.40], [Wave.SINE, 720.0, 540.0, 0.28, 0.30]]
+		"warden_death":
+			segments = [[Wave.SAW, 280.0, 42.0, 0.65, 0.48], [Wave.NOISE, 0.0, 0.0, 0.30, 0.32]]
+		"warden_ambience":
+			segments = [[Wave.SINE, 68.0, 82.0, 0.45, 0.12], [Wave.TRIANGLE, 136.0, 118.0, 0.40, 0.08]]
 		_:
 			return null
 	return _render(segments)
