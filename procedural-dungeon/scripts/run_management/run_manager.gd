@@ -32,7 +32,8 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## 12: enemy types and counts depend on the seed only, not on player position.
 ## 13: active skills (fan_shot, explosive_arrow) and updated inventory/attack bindings.
 ## 14: boss encounter, room layout, burst, enlarged hurtbox and Warrior combat changes.
-const GAMEPLAY_VERSION := 14
+## 15: ranger-only active skill core arrow_rain (C).
+const GAMEPLAY_VERSION := 15
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.

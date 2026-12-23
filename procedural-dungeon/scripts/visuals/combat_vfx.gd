@@ -7,6 +7,7 @@ const PORTAL_LIFETIME: float = 0.7
 const EXPLOSION_LIFETIME: float = 1.8
 const VICTORY_LIFETIME: float = 2.4
 const SLASH_LIFETIME: float = 0.2
+const ARROW_RAIN_LIFETIME: float = 0.36
 const STEEL_COLOR := Color("#e8f4ff")
 
 const ACID_COLOR := Color("#a5e65a")
@@ -68,6 +69,8 @@ static func _lifetime_for(kind: StringName) -> float:
 			return VICTORY_LIFETIME
 		&"slash", &"slash_finisher":
 			return SLASH_LIFETIME
+		&"arrow_rain":
+			return ARROW_RAIN_LIFETIME
 		&"explosion":
 			return EXPLOSION_LIFETIME
 		&"slam":
@@ -119,6 +122,8 @@ func _draw() -> void:
 			_draw_slash(progress, ENERGY_COLOR)
 		&"dash_trail":
 			_draw_dash_trail(progress)
+		&"arrow_rain":
+			_draw_arrow_rain(progress)
 		_:
 			_draw_impact(progress, DUST_COLOR)
 
@@ -310,6 +315,35 @@ func _draw_dash_trail(progress: float) -> void:
 		var lane := side * (float(i) - 2.0) * 5.0
 		var tail := (34.0 + float(i % 2) * 18.0) * fade * effect_scale
 		draw_line(lane - direction * 6.0, lane - direction * (6.0 + tail), Color(0.6, 0.88, 1.0, fade * 0.7), 2.0)
+
+
+func _draw_arrow_rain(progress: float) -> void:
+	var fade := 1.0 - progress
+	var radius_px := float(DungeonGrid.CELL_SIZE) * effect_scale
+	# Phase 1: ground telegraph ring + soft sky-tint fill.
+	var ring_radius := radius_px * (0.85 + 0.15 * minf(progress * 2.5, 1.0))
+	draw_circle(Vector2.ZERO, radius_px * 0.92, Color(0.45, 0.82, 1.0, fade * 0.12))
+	draw_arc(Vector2.ZERO, ring_radius, 0.0, TAU, 36, Color(0.55, 0.88, 1.0, fade * 0.75), 2.0, true)
+	draw_arc(Vector2.ZERO, radius_px * 0.52 * progress, 0.0, TAU, 28, Color(ENERGY_COLOR, fade * 0.45), 1.4, true)
+	# Phase 2 & 3: diagonal falling arrows -> subtle impact dust.
+	var fall_offset := Vector2(18.0, -54.0)
+	var arrow_dir := (-fall_offset).normalized()
+	for i in 7:
+		var angle := TAU * float(i) / 7.0 + 0.35
+		var dist_ratio := 0.20 + 0.56 * (float((i * 3) % 5) / 4.0)
+		var landing := Vector2.from_angle(angle) * (radius_px * dist_ratio)
+		var local_t := clampf((progress - float(i % 3) * 0.08) / 0.62, 0.0, 1.0)
+		if local_t > 0.0 and local_t < 0.85:
+			var tip := landing + fall_offset * (1.0 - local_t)
+			var tail := tip - arrow_dir * 13.0
+			var arrow_alpha := clampf((1.0 - local_t * 0.6) * fade * 1.4, 0.0, 0.95)
+			draw_line(tail, tip, Color(0.76, 0.93, 1.0, arrow_alpha), 2.0, true)
+			draw_circle(tip, 1.6, Color(1.0, 0.96, 0.82, arrow_alpha))
+		if local_t >= 0.62:
+			var impact_t := clampf((local_t - 0.62) / 0.38, 0.0, 1.0)
+			var dust_alpha := (1.0 - impact_t) * fade * 0.85
+			draw_circle(landing, 2.2 + impact_t * 4.5, Color(DUST_COLOR, dust_alpha * 0.65))
+			draw_arc(landing, 2.5 + impact_t * 7.5, 0.0, TAU, 14, Color(STEEL_COLOR, dust_alpha * 0.85), 1.2, true)
 
 
 func _draw_cracks(progress: float, color: Color) -> void:

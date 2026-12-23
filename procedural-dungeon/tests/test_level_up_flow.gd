@@ -161,6 +161,8 @@ func _enter_combat() -> bool:
 	for room in main.room_types.size():
 		if main.room_types[room] != RoomTypes.Type.COMBAT:
 			continue
+		if main.room_controller.get_state(room) == main.room_controller.State.CLEARED:
+			continue
 		var path := _path_to(main.room_controller.get_room_rect(room).get_center())
 		if not path.is_empty() and (shortest.is_empty() or path.size() < shortest.size()):
 			shortest = path
@@ -217,12 +219,22 @@ func test_replay_core_choices_from_disk() -> void:
 		if not main.player.is_alive():
 			break
 		var target := main.player.find_nearest_valid_target()
+		if target == null and main.room_controller != null:
+			for candidate in main._enemies_by_room.get(main.room_controller.get_current_room(), []):
+				if is_instance_valid(candidate) and candidate.is_alive():
+					target = candidate
+					break
+		if target == null:
+			if not _enter_combat():
+				break
+			continue
 		var move := Vector2i.ZERO
 		if target != null:
 			var path := _path_to(target.get_cell())
 			if not path.is_empty():
 				move = path[0] - main.player.cell
-		main.set_tick_input(move, main.enemies_defeated == 0)
+		var should_attack: bool = main.enemies_defeated == 0 or (target is Enemy and (target as Enemy).get_archetype() == Enemy.Archetype.POISON_SLIME)
+		main.set_tick_input(move, should_attack)
 		main.advance_fixed_tick()
 	check(not main.player.is_alive(), "Complete the run through combat")
 	check(main.enemies_defeated > 0, "Defeated enemies in the recorded run")

@@ -133,7 +133,7 @@ func _press_key(keycode: Key) -> void:
 func test_schema_fields_and_read_only_getters() -> void:
 	await _spawn_main()
 	var skills: Array[Dictionary] = main.player.get_active_skills()
-	check_eq(skills.size(), 2, "player exposes 2 active skills")
+	check_eq(skills.size(), 3, "ranger exposes 3 active skills")
 	var expected_keys := [
 		"id", "name", "description", "key",
 		"cooldown_ticks", "cooldown_seconds", "icon", "charges", "target_type",
@@ -158,10 +158,13 @@ func test_schema_fields_and_read_only_getters() -> void:
 	check_eq(skills[0]["key"], "Q", "fan_shot bound to Q")
 	check_eq(skills[1]["id"], ActiveSkillsScript.EXPLOSIVE_ARROW_ID, "skill 2 is explosive_arrow")
 	check_eq(skills[1]["key"], "E", "explosive_arrow bound to E")
+	check_eq(skills[2]["id"], ActiveSkillsScript.ARROW_RAIN_ID, "skill 3 is arrow_rain")
+	check_eq(skills[2]["key"], "C", "arrow_rain bound to C")
 	check_eq(main.player.get_skill_cooldown_remaining(&"fan_shot"), 0.0, "fan_shot starts ready")
 	check_eq(main.player.get_skill_cooldown_ratio(&"fan_shot"), 0.0, "fan_shot cooldown ratio starts at 0.0")
 	check(main.player.is_skill_ready(&"fan_shot"), "fan_shot is_skill_ready true")
 	check(main.player.is_skill_ready(&"explosive_arrow"), "explosive_arrow is_skill_ready true")
+	check(main.player.is_skill_ready(&"arrow_rain"), "arrow_rain is_skill_ready true")
 
 
 func test_fan_shot_q_fires_three_and_stacks_with_triple_shot() -> void:
@@ -344,7 +347,7 @@ func test_skills_work_for_both_ranger_and_warrior() -> void:
 func test_deterministic_60hz_replay_parity() -> void:
 	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER)
 	var dummy := _spawn_arena_enemy(origin + Vector2i(3, 0), 120)
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 14, "GAMEPLAY_VERSION bumped to 14")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 15, "GAMEPLAY_VERSION bumped to 15")
 
 	# Tick 0: press Q (fan_shot) aimed right, step right.
 	main.set_tick_input(Vector2i.RIGHT, false, false, Vector2i.RIGHT, Vector2.RIGHT, [&"fan_shot"])

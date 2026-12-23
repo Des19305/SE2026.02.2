@@ -61,6 +61,7 @@ const NAMES: Array[String] = [
 	"spitter_death",
 	"rusher_death",
 	"poison_slime_death",
+	"arrow_rain",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -191,6 +192,13 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 250.0, 58.0, 0.20, 0.36], [Wave.NOISE, 0.0, 0.0, 0.06, 0.18]]
 		"poison_slime_death":
 			segments = [[Wave.SINE, 390.0, 115.0, 0.24, 0.3], [Wave.SINE, 510.0, 170.0, 0.18, 0.18]]
+		"arrow_rain":
+			segments = [
+				[Wave.NOISE, 0.0, 0.0, 0.14, 0.24],
+				[Wave.TRIANGLE, 760.0, 320.0, 0.08, 0.22],
+				[Wave.NOISE, 0.0, 0.0, 0.10, 0.20],
+				[Wave.TRIANGLE, 640.0, 260.0, 0.08, 0.18],
+			]
 		_:
 			return null
 	return _render(segments)
