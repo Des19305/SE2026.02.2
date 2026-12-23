@@ -33,7 +33,7 @@ Không làm ở bản này: tiến hóa vũ khí, đổi lại lựa chọn, lo�
 | `haste` | Nhanh tay | Cả hai | 5 | +10% tốc độ đánh |
 | `swiftness` | Nhanh chân | Cả hai | 3 | +8% tốc độ chạy |
 | `respite` | Hồi phục | Cả hai | 3 | Hồi 10 / 15 / 20 máu sau mỗi phòng |
-| `focus` | Tập trung | Cả hai, khi đã có Q hoặc E | 3 | −10% thời gian hồi của Q và E |
+| `focus` | Tập trung | Cả hai, khi đã có kỹ năng chủ động | 3 | −10% thời gian hồi kỹ năng |
 | `poison` | Tẩm độc | Cả hai | 3 | Độc 3 / 5 / 7 sát thương mỗi 0,5 giây |
 | `multishot` | Thêm tia | Cung thủ | 2 | 3 tia, rồi 5 tia |
 | `pierce` | Tên xuyên | Cung thủ | 3 | Xuyên thêm 1 quái |
@@ -42,6 +42,7 @@ Không làm ở bản này: tiến hóa vũ khí, đổi lại lựa chọn, lo�
 | `dash_slash` | Lướt chém | Chiến binh | 3 | +40% sát thương lướt |
 | `fan_shot` | Bắn quạt (Q) | Cả hai | 3 | Mở Q, mỗi cấp sau +25% sát thương |
 | `explosive_arrow` | Mũi tên nổ (E) | Cả hai | 3 | Mở E, mỗi cấp sau +25% sát thương |
+| `earthshatter` | Địa chấn (X) | Chiến binh | 3 | Gây sát thương quanh người, mỗi cấp sau +25% |
 
 `multishot` tăng 2 tia mỗi cấp vì số tia chẵn không có tia nào bay thẳng vào chỗ đang ngắm.
 
@@ -78,6 +79,6 @@ Lõi riêng của một nhân vật cũng làm theo cách này. Ví dụ với I
 4. Tác dụng: đọc `player.get_core_level("my_core")` ở chỗ tính chỉ số hoặc ra đòn. Hàm trả về 0 khi chưa có lõi.
 5. Hiệu ứng hình: `scripts/visuals/`. Âm thanh: thêm tên vào `NAMES` trong `scripts/audio/sfx_library.gd` rồi gọi `sound_manager.play("tên")`.
 
-Kỹ năng bấm phím còn cần khai báo trong `scripts/combat/active_skills.gd` với **cùng ID** với lõi, khi đó kỹ năng tự khóa tới lúc chọn lõi. Phím Q và E đang dùng chung cho cả hai nhân vật; muốn mỗi nhân vật một bộ kỹ năng thì `skill_id_for_key()` cần biết nhân vật.
+Kỹ năng bấm phím còn cần khai báo trong `scripts/combat/active_skills.gd` với **cùng ID** với lõi, khi đó kỹ năng tự khóa tới lúc chọn lõi. Phím Q và E đang dùng chung cho cả hai nhân vật; kỹ năng riêng dùng phím khác và chỉ mở cho đúng nhân vật.
 
 Quy tắc bắt buộc: thời gian tính bằng tick, ngẫu nhiên có ảnh hưởng tới trận đấu phải lấy từ seed, hiệu ứng hình và âm thanh không được làm thay đổi trận đấu. `tests/test_core_chest.gd` báo ngay nếu lõi mới thiếu tên, hình hoặc sai nhân vật.

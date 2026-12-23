@@ -35,6 +35,11 @@ const FLOORS := {
 	2: {
 		"theme": "crypt",
 		"floor_name": "floor.crypt",
+		"enemies": [
+			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.POISON_SLIME,
+		],
 	},
 }
 

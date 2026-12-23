@@ -61,6 +61,12 @@ const NAMES: Array[String] = [
 	"spitter_death",
 	"rusher_death",
 	"poison_slime_death",
+	"earthshatter",
+	"crypt_guard_swing",
+	"bone_archer_shot",
+	"bone_archer_impact",
+	"crypt_guard_death",
+	"bone_archer_death",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -191,6 +197,18 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 250.0, 58.0, 0.20, 0.36], [Wave.NOISE, 0.0, 0.0, 0.06, 0.18]]
 		"poison_slime_death":
 			segments = [[Wave.SINE, 390.0, 115.0, 0.24, 0.3], [Wave.SINE, 510.0, 170.0, 0.18, 0.18]]
+		"earthshatter":
+			segments = [[Wave.SAW, 170.0, 48.0, 0.22, 0.42], [Wave.NOISE, 0.0, 0.0, 0.18, 0.34]]
+		"crypt_guard_swing":
+			segments = [[Wave.TRIANGLE, 115.0, 62.0, 0.16, 0.42], [Wave.NOISE, 0.0, 0.0, 0.06, 0.28]]
+		"bone_archer_shot":
+			segments = [[Wave.SINE, 520.0, 270.0, 0.10, 0.28], [Wave.NOISE, 0.0, 0.0, 0.035, 0.18]]
+		"bone_archer_impact":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.07, 0.3], [Wave.TRIANGLE, 330.0, 110.0, 0.12, 0.24]]
+		"crypt_guard_death":
+			segments = [[Wave.SAW, 145.0, 42.0, 0.28, 0.42], [Wave.NOISE, 0.0, 0.0, 0.12, 0.3]]
+		"bone_archer_death":
+			segments = [[Wave.SINE, 620.0, 105.0, 0.28, 0.34], [Wave.NOISE, 0.0, 0.0, 0.07, 0.24]]
 		_:
 			return null
 	return _render(segments)

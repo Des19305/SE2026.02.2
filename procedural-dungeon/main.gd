@@ -347,6 +347,7 @@ func _ready() -> void:
 	player.projectile_fired.connect(_on_player_projectile_fired)
 	player.melee_swung.connect(_on_player_melee_swung)
 	player.melee_dashed.connect(_on_player_melee_dashed)
+	player.active_skill_attack_requested.connect(_on_player_active_skill_attack_requested)
 
 	ui_layer = CanvasLayer.new()
 	ui_layer.name = "InventoryAndHotbarUI"
@@ -601,6 +602,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
 			return
 		_queue_pending_skill(ActiveSkillsScript.EXPLOSIVE_ARROW_ID)
+		get_viewport().set_input_as_handled()
+	elif (key_event.is_action_pressed("skill_3") or key_event.keycode == KEY_X) and not _replay_mode:
+		if _loot_modal_open() or _is_help_panel_open() or (is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open()):
+			return
+		_queue_pending_skill(ActiveSkillsScript.EARTHSHATTER_ID)
 		get_viewport().set_input_as_handled()
 	elif (event.is_action_pressed("interact") or key_event.keycode == KEY_F) and not _replay_mode:
 		get_viewport().set_input_as_handled()
@@ -1481,6 +1487,15 @@ func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage
 			CombatVfxScript.spawn(dungeon_renderer, &"slash",
 				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), 0.8)
 	_resolve_melee_hits(cells, damage)
+
+
+func _on_player_active_skill_attack_requested(skill_id: StringName, cells: Array[Vector2i], damage: int) -> void:
+	if skill_id != ActiveSkillsScript.EARTHSHATTER_ID:
+		return
+	CombatVfxScript.spawn(dungeon_renderer, &"earthshatter", player.global_position, Vector2(player.facing_direction))
+	_resolve_melee_hits(cells, damage)
+	if sound_manager != null:
+		sound_manager.play("earthshatter")
 
 
 ## Hits every living enemy standing on [param cells] once. The victims are

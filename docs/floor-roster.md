@@ -18,9 +18,10 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 ## Thêm quái cho tầng 2
 
 1. `scenes/enemies/enemy.gd`: thêm loại mới vào **cuối** `enum Archetype`, một dòng trong `ARCHETYPE_STATS`, một nhánh trong `step_ai()` và một nhánh trong `get_archetype_frames()`.
-2. `scripts/audio/sound_manager.gd`: thêm tiếng chết vào **cuối** `ENEMY_DEATH_SOUNDS`, đúng thứ tự của enum.
-3. `scripts/loot/room_reward.gd`: quái khó hơn thì thêm vào danh sách rơi 1–2 xu trong `enemy_reward()`. Không thêm thì rơi 1 xu.
-4. `floor_roster.gd`: thêm `enemies` vào dòng của tầng 2. Ví dụ chỉ ra quái hầm mộ và slime độc:
+2. `scripts/audio/sfx_library.gd`: khai báo hiệu ứng âm thanh mới trong `NAMES` và `synthesize()`.
+3. `scripts/audio/sound_manager.gd`: thêm tiếng chết vào **cuối** `ENEMY_DEATH_SOUNDS`, đúng thứ tự của enum.
+4. `scripts/loot/room_reward.gd`: quái khó hơn thì thêm vào danh sách rơi 1–2 xu trong `enemy_reward()`. Không thêm thì rơi 1 xu.
+5. `floor_roster.gd`: thêm `enemies` vào dòng của tầng 2. Hiện tầng 2 dùng hai quái riêng là Crypt Guard và Bone Archer cùng Slime độc:
 
 ```gdscript
 2: {
