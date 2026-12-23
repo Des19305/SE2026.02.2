@@ -1906,6 +1906,8 @@ func _focus_room(room_index: int) -> void:
 		return
 	_camera_room = room_index
 	camera_director.room_size = room_controller.get_room_rect(room_index).size
+	camera_director.boss_view = room_index < room_types.size() \
+		and room_types[room_index] == RoomTypesScript.Type.BOSS
 	_set_follow_view(room_controller.get_room_rect(room_index).grow(1), false)
 
 
@@ -1995,7 +1997,13 @@ func _update_follow_camera(delta: float) -> void:
 		return
 	if not _camera_follow or dungeon_camera == null:
 		return
-	camera_director.update_follow(delta, _camera_player_center(), get_follow_zoom(), _camera_look_target())
+	var center := _camera_player_center()
+	# In a passage (-1) there is no room to lean towards.
+	var room := Rect2(room_controller.get_room_rect(_camera_room)) if _camera_room >= 0 else Rect2()
+	room.position *= DungeonGrid.CELL_SIZE
+	room.size *= DungeonGrid.CELL_SIZE
+	camera_director.update_follow(delta, center, get_follow_zoom(), _camera_look_target(),
+		camera_director.room_bias_target(center, room))
 
 
 func _refresh_camera_aim_visual() -> void:
@@ -3889,6 +3897,8 @@ func _on_target_damaged(amount: int, source: Node, target: Node) -> void:
 		var is_heavy := is_kill or amount >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD
 		screen_shake.add_impact(_impact_direction(source, target),
 			ScreenShakeScript.ENEMY_HEAVY_HIT_TRAUMA if is_heavy else ScreenShakeScript.ENEMY_HIT_TRAUMA)
+		if is_heavy:
+			camera_director.punch()
 
 
 func _impact_direction(source: Node, target: Node2D) -> Vector2:
