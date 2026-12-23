@@ -91,3 +91,26 @@ func test_skill_unlocked_by_core_hits_area_and_plays_feedback() -> void:
 		if effect.get_script() == CombatVfxScript and effect.get("effect_kind") == &"earthshatter":
 			has_vfx = true
 	check(has_vfx, "Earthshatter plays its shockwave VFX")
+
+
+func test_every_enemy_inside_the_shockwave_takes_damage() -> void:
+	await _start_warrior()
+	main.player._core_levels = {"earthshatter": 1}
+	var hit := 0
+	for offset in WarriorSkillsScript.earthshatter_cells(Vector2i.ZERO):
+		if offset == Vector2i.ZERO:
+			continue
+		var spawned := main.spawn_enemy(main.player.cell + offset, 100)
+		if not spawned["ok"]:
+			continue
+		var enemy: Enemy = spawned["enemy"]
+		main.player._skill_cooldown_ticks[ActiveSkillsScript.EARTHSHATTER_ID] = 0
+		main.player._skill_charges[ActiveSkillsScript.EARTHSHATTER_ID] = 1
+		var result := main.player.use_active_skill(ActiveSkillsScript.EARTHSHATTER_ID)
+		if result["cells"].has(enemy.get_cell()):
+			hit += 1
+			check_eq(enemy.get_current_hp(), 73, "enemy at %s takes the skill damage" % offset)
+		main._combat_targets_by_cell.erase(enemy.get_cell())
+		enemy.free()
+	check(hit > 4, "cells beyond the four neighbours were covered")
+	check(not main.player._resolving_skill_aoe, "area flag is cleared after the skill")

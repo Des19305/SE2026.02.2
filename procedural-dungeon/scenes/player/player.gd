@@ -2364,7 +2364,10 @@ func use_active_skill(
 	if id == ActiveSkillsScript.EARTHSHATTER_ID:
 		dmg = WarriorSkillsScript.earthshatter_damage(dmg, get_core_level(String(id)))
 		skill_cells = WarriorSkillsScript.earthshatter_cells(cell, Callable(self, "_can_earthshatter_reach"))
+		# The skill already picked its cells; without this only adjacent enemies are hit.
+		_resolving_skill_aoe = true
 		active_skill_attack_requested.emit(id, skill_cells, dmg)
+		_resolving_skill_aoe = false
 	else:
 		var spawn_res := _spawn_projectile_spread(
 			fire_vector,
