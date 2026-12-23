@@ -197,15 +197,17 @@ func test_one_two_three_cards_and_input() -> void:
 		check(tree.root.get_visible_rect().encloses(panel.get_global_rect()), "Panel fits viewport")
 		for card in cards.get_children():
 			check(panel.get_global_rect().encloses(card.get_global_rect()), "Card fits panel")
-		ui._process(1.0)
 		for key in [KEY_1, KEY_2, KEY_3, KEY_4]:
+			ui.open_choices(9, offers, levels)
+			ui._process(1.0)
 			var event := InputEventKey.new()
 			event.pressed = true
 			event.keycode = key
 			ui._input(event)
+			ui._process(0.5)
+			ui.close_choices()
 		check_eq(selected, range(count), "Only existing cards accept number keys")
 		selected.clear()
-		ui.close_choices()
 	ui.queue_free()
 	await tree.process_frame
 

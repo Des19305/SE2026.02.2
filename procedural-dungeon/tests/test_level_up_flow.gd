@@ -95,6 +95,42 @@ func test_help_panel_stays_closed_during_core_choice() -> void:
 	check(not main.hud.get_help_panel().is_panel_open(), "H ignored while choosing")
 	check(main.get_tree().paused, "Still paused")
 
+
+func test_pause_menu_preserves_core_selection() -> void:
+	await _start()
+	_coins(5)
+	main.advance_fixed_tick()
+	check(main.level_up_ui.visible and main.get_tree().paused, "Core modal open and paused")
+	# Open PauseMenu via ESC on LevelUpUI
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	main.level_up_ui._input(esc)
+	check(main.pause_menu.is_pause_open(), "PauseMenu opens over core modal")
+	check(main.level_up_ui.visible and main.get_tree().paused, "Core modal preserved and paused")
+	# Pressing 1 while PauseMenu is open must not pick a core
+	main.level_up_ui._process(0.5)
+	var key1 := InputEventKey.new()
+	key1.keycode = KEY_1
+	key1.pressed = true
+	main.level_up_ui._input(key1)
+	main.level_up_ui._process(0.5)
+	check_eq(main.level_progress.pending, 1, "Pending core unchanged while paused")
+	# Open Settings from PauseMenu and close it back to PauseMenu
+	main._on_pause_settings_requested()
+	check(main.settings_ui.is_panel_open(), "Settings opens from PauseMenu")
+	main.handle_escape()
+	check(not main.settings_ui.is_panel_open() and main.pause_menu.is_pause_open(), "Settings returns to PauseMenu")
+	# Close PauseMenu: gameplay must remain paused and core modal must remain active
+	main._on_pause_continue_requested()
+	check(not main.pause_menu.is_pause_open(), "PauseMenu closed")
+	check(main.level_up_ui.visible and main.get_tree().paused, "Core modal still active and paused")
+	# Now select the core: applies once and resumes gameplay
+	main.level_up_ui._input(key1)
+	main.level_up_ui._process(0.5)
+	check_eq(main.level_progress.pending, 0, "Pending core consumed")
+	check(not main.level_up_ui.visible and not main.get_tree().paused, "Resumes after selection")
+
 func test_action_validation() -> void:
 	for index in [-1, 3, 0.5]:
 		check(not RunManager._is_valid_action({"tick": 1, "type": "core", "index": index}, 2), "Invalid index")

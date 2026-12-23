@@ -66,6 +66,7 @@ func test_chest_gives_one_core_to_both_characters() -> void:
 			check(UpgradeCores.CORES[id]["character"] in ["", character], "Card fits %s" % character)
 		main.level_up_ui._process(1.0)
 		main.level_up_ui._select(1)
+		main.level_up_ui._process(0.5)
 		check_eq(main.player.get_core_levels(), {offers[1]: 1}, "Exactly the chosen core")
 		check(not main.level_up_ui.visible and not main.get_tree().paused, "Game resumes")
 		check_eq([main.level_progress.level, main.level_progress.pending], [1, 0], "Chest does not use up a level")
@@ -99,6 +100,7 @@ func test_chest_with_every_core_maxed_heals() -> void:
 	check_eq(main.level_up_ui._offers, ["heal"], "Only the heal card")
 	main.level_up_ui._process(1.0)
 	main.level_up_ui._select(0)
+	main.level_up_ui._process(0.5)
 	check_eq(main.player.get_current_hp(), 70, "Heals 30")
 	check(not main.level_up_ui.visible, "Closed")
 
@@ -171,6 +173,7 @@ func test_chest_choice_replays_from_disk() -> void:
 	check(main.try_interact_with_chest()["ok"], "Open chest")
 	main.level_up_ui._process(1.0)
 	main.level_up_ui._select(2)
+	main.level_up_ui._process(0.5)
 	main.advance_fixed_ticks(20)
 	var cores := main.player.get_core_levels()
 	check_eq(cores.size(), 1, "Got a core")
