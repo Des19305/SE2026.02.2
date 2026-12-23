@@ -29,23 +29,24 @@ const ATTACK_RANGE: int = 1
 const BASE_ATTACK_DAMAGE: int = 10
 const MOVE_INTERVAL: float = 0.5
 const ATTACK_INTERVAL: float = 1.0
-const RUSHER_TELEGRAPH_DURATION: float = 0.6
-const RUSHER_STUN_DURATION: float = 1.0
-const EXPLODER_WARNING_DURATION: float = 1.5
-const EXPLODER_BASE_DAMAGE: float = 10.0
+const RUSHER_TELEGRAPH_DURATION: float = 0.5
+const RUSHER_STUN_DURATION: float = 0.8
+const EXPLODER_WARNING_DURATION: float = 1.1
+const EXPLODER_BASE_DAMAGE: float = 14.0
 const POISON_POOL_DURATION: float = 5.0
+const SPITTER_ATTACK_RANGE: int = 4
 ## Per-archetype balance. Player reference: 100 HP, 10 damage per hit, 0.35 s attack
 ## interval, 0.12 s move interval. "attack_speed" is attacks per second.
 const ARCHETYPE_STATS: Dictionary = {
-	Archetype.CRAWLER: {"hp": 30, "damage": 10, "attack_speed": 1.0, "move_interval": 0.5},
-	Archetype.SPITTER: {"hp": 20, "damage": 8, "attack_speed": 0.5, "move_interval": 0.6},
-	Archetype.RUSHER: {"hp": 20, "damage": 15, "attack_speed": 1.0, "move_interval": 0.4},
-	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
-	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
+	Archetype.CRAWLER: {"hp": 42, "damage": 12, "attack_speed": 1.18, "move_interval": 0.42},
+	Archetype.SPITTER: {"hp": 28, "damage": 10, "attack_speed": 0.72, "move_interval": 0.55},
+	Archetype.RUSHER: {"hp": 32, "damage": 18, "attack_speed": 1.0, "move_interval": 0.35},
+	Archetype.POISON_SLIME: {"hp": 34, "damage": 0, "attack_speed": 1.0, "move_interval": 0.65},
+	Archetype.EXPLODER: {"hp": 30, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
-const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
-const SPITTER_PROJECTILE_RANGE_CELLS: float = 4.0
+const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5
+const SPITTER_PROJECTILE_RANGE_CELLS: float = 6.0
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -318,7 +319,7 @@ func get_attack_damage() -> int:
 
 func get_attack_range() -> int:
 	if _archetype == Archetype.SPITTER:
-		return 2
+		return SPITTER_ATTACK_RANGE
 	return ATTACK_RANGE
 
 
@@ -340,7 +341,7 @@ func is_attack_target_in_range(target: Node) -> bool:
 	var target_cell: Vector2i = _read_entity_cell(target)
 	if _archetype == Archetype.SPITTER:
 		return (
-			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= SPITTER_ATTACK_RANGE
 			and _has_line_of_sight(target_cell)
 		)
 	if _archetype == Archetype.EXPLODER:
@@ -524,15 +525,14 @@ func _start_hit_stun(source: Node) -> void:
 		return
 	if source != null and is_instance_valid(source) and source.is_in_group(PoisonPoolScript.GROUP_NAME):
 		return
+	if _state == State.WARNING or _state == State.TELEGRAPH:
+		return
 	_hit_stun_timer = HIT_STUN_DURATION
 	_hit_stun_immunity_timer = HIT_STUN_IMMUNITY_DURATION
-	if _state == State.TELEGRAPH or _state == State.CHARGING or _state == State.WARNING:
+	if _state == State.CHARGING:
 		_state = State.AGGRO
-		_rusher_telegraph_timer = 0.0
 		_rusher_charge_direction = Vector2i.ZERO
 		_rusher_overlapping = false
-		_exploder_warning_timer = 0.0
-		_exploder_warning_flash_timer = 0.0
 	queue_redraw()
 
 
@@ -789,7 +789,7 @@ func _step_spitter(
 		else:
 			return
 
-	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
+	if chebyshev_distance <= SPITTER_ATTACK_RANGE and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
 		_set_facing(_closest_eight_direction(player_cell))
 		queue_redraw()

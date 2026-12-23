@@ -346,7 +346,7 @@ func _run_spitter_shot(schedule: Array) -> Dictionary:
 	check(not is_instance_valid(enemy), "the Spitter must be freed before the shot lands")
 	check(hits.is_empty(), "the shot must land after the Spitter is freed")
 	_advance_spitter_frames(main, 30, schedule)
-	check_eq(main.player.get_current_hp(), initial_hp - 8, "the shot should still damage the player")
+	check_eq(main.player.get_current_hp(), initial_hp - 10, "the shot should still damage the player")
 	check_eq(hits.size(), 1, "CombatManager should resolve exactly one hit")
 	var result := {"position_at_death": position_at_death, "hits": hits, "hp": main.player.get_current_hp()}
 	main.free()
@@ -384,7 +384,7 @@ func test_spitter_shot_hits_with_freed_shooter_and_combat_manager() -> void:
 	if shots.size() == 1:
 		for tick in 30:
 			shots[0].step_tick(Main.FIXED_TICK_SECONDS)
-	check_eq(player.get_current_hp(), 92, "the shot should safely apply damage directly")
+	check_eq(player.get_current_hp(), 90, "the shot should safely apply damage directly")
 	parent.free()
 	player.free()
 
@@ -397,24 +397,20 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	var combat := CombatManagerScript.new()
 	var parent := Node2D.new()
 	var enemy := EnemyScript.new()
-	enemy.setup(grid, Vector2i(9, 5), 30)
+	enemy.setup(grid, Vector2i(10, 5), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
 	parent.add_child(enemy)
-	check(enemy.get_attack_speed() == 0.5,
-		"Spitter should retain a 0.50 AS attack speed")
-	check(enemy.get_attack_interval() == 2.0,
-		"0.50 AS should derive the existing 1-AS-per-second interval convention")
+	check(is_equal_approx(enemy.get_attack_speed(), 0.72),
+		"Spitter should use a 0.72 AS attack speed")
+	check(is_equal_approx(enemy.get_attack_interval(), 1.0 / 0.72),
+		"0.72 AS should derive the existing 1-AS-per-second interval convention")
 
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.AGGRO,
 		"Spitter should aggro within detection range")
-	check(enemy.get_cell() == Vector2i(8, 5),
+	check(enemy.get_cell() == Vector2i(9, 5),
 		"Spitter should move closer on activation if outside shooting range")
-
-	enemy.step_ai(0.6)
-	check(enemy.get_cell() == Vector2i(7, 5),
-		"Spitter should keep moving until it reaches square shooting range")
 
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.SHOOTING,
@@ -422,26 +418,26 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 	check(player.get_current_hp() == 100,
 		"Spitter shot must not damage the Player instantly")
 	var shots: Array = _active_projectiles(parent)
-	check(shots.size() == 1, "Spitter should fire one projectile within 5x5 square range")
+	check(shots.size() == 1, "Spitter should fire one projectile within 9x9 square range")
 	if shots.size() == 1:
 		check(shots[0].direction == Vector2i.LEFT,
 			"Spitter projectile should fly toward the Player")
-		shots[0].advance(0.5)
-	check(player.get_current_hp() == 92,
-		"Spitter projectile should deal its balanced 8 damage when it hits")
+		shots[0].advance(0.8)
+	check(player.get_current_hp() == 90,
+		"Spitter projectile should deal its balanced 10 damage when it hits")
 
 	enemy.step_ai(1.0)
 	check(_active_projectiles(parent).is_empty(),
-		"Spitter should not fire before the 2.0 s attack interval elapses")
+		"Spitter should not fire before the ~1.39 s attack interval elapses")
 
-	enemy.step_ai(1.0)
+	enemy.step_ai(0.5)
 	shots = _active_projectiles(parent)
 	check(shots.size() == 1,
 		"Spitter should shoot again after its independent interval")
 	if shots.size() == 1:
-		shots[0].advance(0.5)
-	check(player.get_current_hp() == 84,
-		"Second Spitter projectile should also deal its balanced 8 damage")
+		shots[0].advance(0.8)
+	check(player.get_current_hp() == 80,
+		"Second Spitter projectile should also deal its balanced 10 damage")
 
 	parent.free()
 	player.free()
@@ -543,18 +539,18 @@ func test_spitter_square_range_uses_chebyshev_distance() -> void:
 	player.setup(grid)
 	var combat := CombatManagerScript.new()
 	var enemy := EnemyScript.new()
-	enemy.setup(grid, Vector2i(7, 7), 30)
+	enemy.setup(grid, Vector2i(9, 9), 30)
 	enemy._set_archetype(EnemyScript.Archetype.SPITTER)
 	enemy.setup_ai(player, combat)
 
 	check(enemy.is_attack_target_in_range(player),
-		"5x5 square should include the diagonal at Chebyshev distance 2")
+		"9x9 square should include the diagonal at Chebyshev distance 4")
 	var outside_player: Player = PlayerScript.new()
 	outside_player.setup(grid)
-	outside_player.cell = Vector2i(10, 10)
+	outside_player.cell = Vector2i(14, 14)
 	outside_player.position = grid.cell_center(outside_player.cell)
 	check(not enemy.is_attack_target_in_range(outside_player),
-		"5x5 square should exclude Chebyshev distance 3")
+		"9x9 square should exclude Chebyshev distance 5")
 
 	enemy.free()
 	outside_player.free()
@@ -661,21 +657,21 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	check(enemy.get_state() == EnemyScript.State.TELEGRAPH,
 		"Rusher should telegraph when Player is in the same row")
 
-	enemy.step_ai(0.6)
+	enemy.step_ai(EnemyScript.RUSHER_TELEGRAPH_DURATION)
 	check(enemy.get_state() == EnemyScript.State.CHARGING,
-		"Rusher should begin charging after 0.6 seconds")
+		"Rusher should begin charging after telegraph")
 
 	enemy.step_ai(0.1)
 	enemy.step_ai(0.05)
 	enemy.step_ai(0.05)
-	check(player.get_current_hp() == 85,
-		"Rusher charge should deal 15 damage on hitting the Player")
+	check(player.get_current_hp() == 82,
+		"Rusher charge should deal 18 damage on hitting the Player")
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Rusher should become stunned after its charge")
 
-	enemy.step_ai(0.9)
+	enemy.step_ai(EnemyScript.RUSHER_STUN_DURATION - 0.1)
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
-		"Rusher should remain stunned for 1 second")
+		"Rusher should remain stunned until RUSHER_STUN_DURATION elapses")
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.AGGRO,
 		"Rusher should resume hunting after the stun ends")
@@ -797,7 +793,7 @@ func test_rusher_pursues_diagonally_aligns_and_charges() -> void:
 	check(aggro_events.size() == 1,
 		"Alignment should not re-emit aggro_entered")
 
-	enemy.step_ai(0.6)
+	enemy.step_ai(EnemyScript.RUSHER_TELEGRAPH_DURATION)
 	check(
 		enemy.get_state() == EnemyScript.State.CHARGING
 			or enemy.get_state() == EnemyScript.State.STUNNED,
@@ -805,8 +801,8 @@ func test_rusher_pursues_diagonally_aligns_and_charges() -> void:
 
 	if enemy.get_state() == EnemyScript.State.CHARGING:
 		enemy.step_ai(0.05)
-	check(player.get_current_hp() == 85,
-		"Aligned Rusher charge should deal 15 damage")
+	check(player.get_current_hp() == 82,
+		"Aligned Rusher charge should deal 18 damage")
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Aligned Rusher charge should preserve stun behavior")
 
@@ -1183,15 +1179,15 @@ func test_exploder_warning_and_square_explosion() -> void:
 
 	enemy.step_ai(0.1)
 	check(enemy.get_state() == EnemyScript.State.WARNING,
-		"Exploder should begin its 1.5-second warning adjacent to the Player")
+		"Exploder should begin its warning adjacent to the Player")
 
-	enemy.step_ai(1.5)
-	check(player.get_current_hp() == 90,
-		"Exploder should deal the base 10 damage outside lost-HP scaling")
+	enemy.step_ai(EnemyScript.EXPLODER_WARNING_DURATION)
+	check(player.get_current_hp() == 86,
+		"Exploder should deal the base 14 damage outside lost-HP scaling")
 	check(resolved_hits.size() == 1,
 		"Exploder damage should resolve through CombatManager")
-	check(resolved_hits[0] == [enemy, player, 10],
-		"Exploder CombatManager hit should report the enemy, Player, and 10 damage")
+	check(resolved_hits[0] == [enemy, player, 14],
+		"Exploder CombatManager hit should report the enemy, Player, and 14 damage")
 	check(not enemy.is_alive(),
 		"Exploder should disappear after exploding")
 
@@ -1224,8 +1220,8 @@ func test_exploder_chebyshev_range_and_player_iframes() -> void:
 		"Exploder should begin warning on diagonal adjacency")
 
 	enemy._explode(player)
-	check(player.get_current_hp() == 90,
-		"Exploder should deal 10 damage on the first diagonal explosion")
+	check(player.get_current_hp() == 86,
+		"Exploder should deal 14 damage on the first diagonal explosion")
 	check(resolved_hits.size() == 1,
 		"First explosion should emit one CombatManager attack_resolved hit")
 
@@ -1234,7 +1230,7 @@ func test_exploder_chebyshev_range_and_player_iframes() -> void:
 	invulnerable_enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
 	invulnerable_enemy.setup_ai(player, combat)
 	invulnerable_enemy._explode(player)
-	check(player.get_current_hp() == 90,
+	check(player.get_current_hp() == 86,
 		"Repeated explosion damage during Player i-frames should be ignored")
 	check(resolved_hits.size() == 1,
 		"Invulnerable repeated damage should not emit attack_resolved")
@@ -1248,7 +1244,7 @@ func test_exploder_chebyshev_range_and_player_iframes() -> void:
 	post_iframe_enemy._set_archetype(EnemyScript.Archetype.EXPLODER)
 	post_iframe_enemy.setup_ai(player, combat)
 	post_iframe_enemy._explode(player)
-	check(player.get_current_hp() == 78,
+	check(player.get_current_hp() == 69,
 		"Explosion should deal lost-HP-scaled damage after i-frames expire")
 	check(resolved_hits.size() == 2,
 		"Post-iframe explosion should emit a second CombatManager attack_resolved hit")
@@ -1330,8 +1326,8 @@ func test_poison_pool_damage_slow_leave_and_clear() -> void:
 	check(pool != null, "Poison Slime should create a pool on death")
 	if pool != null:
 		pool.step_tick(1.0)
-		check(player.get_current_hp() == 95,
-			"Poison pool should deal 5 damage after one full second")
+		check(player.get_current_hp() == 93,
+			"Poison pool should deal 7 damage after one full second")
 		check(player.get_movement_speed_multiplier() == 0.7,
 			"Poison pool should apply 30% movement slow")
 
@@ -1749,17 +1745,17 @@ func test_seeded_enemy_type_selection() -> void:
 	check(sequence_a == sequence_b,
 		"identical seed and archetype stream should produce identical type sequences")
 
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.SPITTER) == 20,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.SPITTER) == 28,
 		"Spitter should use the balanced HP baseline")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 20,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 32,
 		"Rusher should use the balanced HP baseline")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 20,
-		"Poison Slime should use approved HP 20")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 20,
-		"Exploder should use approved HP 20")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 37,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 34,
+		"Poison Slime should use approved HP 34")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 30,
+		"Exploder should use approved HP 30")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 52,
 		"Boss-adjacent Crawler HP should use the approved 25% floor scaling")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 25,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 40,
 		"Boss-adjacent Rusher HP should use the approved 25% floor scaling")
 
 	main.queue_free()
@@ -1770,16 +1766,16 @@ func test_seeded_enemy_type_selection() -> void:
 func test_archetype_stats_apply_damage_and_move_speed() -> void:
 	var grid := _create_open_grid(30, Vector2i(5, 5))
 	var expected_move_intervals := {
-		EnemyScript.Archetype.CRAWLER: 0.5,
-		EnemyScript.Archetype.SPITTER: 0.6,
-		EnemyScript.Archetype.RUSHER: 0.4,
-		EnemyScript.Archetype.POISON_SLIME: 0.8,
-		EnemyScript.Archetype.EXPLODER: 0.4,
+		EnemyScript.Archetype.CRAWLER: 0.42,
+		EnemyScript.Archetype.SPITTER: 0.55,
+		EnemyScript.Archetype.RUSHER: 0.35,
+		EnemyScript.Archetype.POISON_SLIME: 0.65,
+		EnemyScript.Archetype.EXPLODER: 0.35,
 	}
 	var expected_damage := {
-		EnemyScript.Archetype.CRAWLER: 10,
-		EnemyScript.Archetype.SPITTER: 8,
-		EnemyScript.Archetype.RUSHER: 15,
+		EnemyScript.Archetype.CRAWLER: 12,
+		EnemyScript.Archetype.SPITTER: 10,
+		EnemyScript.Archetype.RUSHER: 18,
 		EnemyScript.Archetype.POISON_SLIME: 0,
 		EnemyScript.Archetype.EXPLODER: 0,
 	}

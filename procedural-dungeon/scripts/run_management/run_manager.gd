@@ -33,7 +33,9 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## 13: active skills (fan_shot, explosive_arrow) and updated inventory/attack bindings.
 ## 14: boss encounter, room layout, burst, enlarged hurtbox and Warrior combat changes.
 ## 15: boss HP per floor and the ranged spread warning.
-const GAMEPLAY_VERSION := 15
+## 16: enlarge shaped combat rooms, wire floor wave scaling, and rebalance regular enemies
+##     (will re-bump when rebasing after PR #165/#170 merge).
+const GAMEPLAY_VERSION := 16
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
