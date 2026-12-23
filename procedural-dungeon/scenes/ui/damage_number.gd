@@ -4,6 +4,8 @@ extends Control
 ## Purely visual: ignores mouse input and advances in _process without affecting
 ## deterministic 60 Hz gameplay ticks or replays.
 
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+
 const DEFAULT_LIFETIME: float = 0.55
 const DEFAULT_FLOAT_DISTANCE: float = 24.0
 const LABEL_WIDTH: float = 64.0
@@ -93,6 +95,7 @@ func get_elapsed() -> float:
 
 
 func _process(delta: float) -> void:
+	delta = HitstopControllerScript.visual_delta(delta)
 	if _finished or delta <= 0.0:
 		return
 	_elapsed += delta

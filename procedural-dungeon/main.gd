@@ -685,6 +685,7 @@ func _on_potion_pickup_blocked() -> void:
 
 
 func _process(delta: float) -> void:
+	HitstopControllerScript.visual_scale = 1.0
 	if get_tree().paused:
 		_tick_accumulator = 0.0
 		return
@@ -700,6 +701,7 @@ func _process(delta: float) -> void:
 		and _pending_run_result.is_empty()
 	var tick_budget := camera_director.tick_delta(delta, run_active)
 	var visual_remaining := delta
+	var held_time := 0.0
 	var previous_accumulator := _tick_accumulator
 	_tick_accumulator += tick_budget
 	var steps_this_frame: int = 0
@@ -714,7 +716,11 @@ func _process(delta: float) -> void:
 		var visual_slice := 0.0
 		if tick_budget > 0.0:
 			visual_slice = clampf(delta * until_tick / tick_budget - (delta - visual_remaining), 0.0, visual_remaining)
-		player.advance_visual_movement(visual_slice)
+		# A tick that hitstop will swallow must not move the picture either.
+		var held := _is_picture_held()
+		if held:
+			held_time += visual_slice
+		player.advance_visual_movement(0.0 if held else visual_slice)
 		visual_remaining -= visual_slice
 		_tick_accumulator -= FIXED_TICK_SECONDS
 		advance_fixed_tick()
@@ -724,15 +730,35 @@ func _process(delta: float) -> void:
 			_tick_accumulator = 0.0
 			break
 	_tick_lagging = hit_budget
-	player.advance_visual_frame(delta, visual_remaining)
+	if _is_picture_held():
+		held_time += visual_remaining
+		visual_remaining = 0.0
+	var visual_delta := maxf(delta - held_time, 0.0)
+	# Children process after Main, so they read the scale of this same frame.
+	if delta > 0.0:
+		HitstopControllerScript.visual_scale = visual_delta / delta
+	player.advance_visual_frame(visual_delta, visual_remaining, delta)
 	if camera_director.intro_active:
 		_refresh_camera_aim_visual()
 		return
-	_update_follow_camera(delta)
-	_update_screen_shake(delta)
+	_update_follow_camera(visual_delta)
+	# Zero time keeps the kick at its peak while the jitter still rattles.
+	_update_screen_shake(visual_delta)
 	_refresh_camera_aim_visual()
 	if _result_reveal_pending and camera_director.defeat_remaining <= 0.0:
 		_reveal_run_result()
+
+
+## True while hitstop should also hold every combat visual still. The boss defeat
+## slow motion and a finished run own the picture themselves (a finished run no
+## longer steps the hitstop, so holding there would never end).
+func _is_picture_held() -> bool:
+	return is_hitstop_active() and _pending_run_result.is_empty() \
+		and camera_director.defeat_remaining <= 0.0
+
+
+func _exit_tree() -> void:
+	HitstopControllerScript.visual_scale = 1.0
 
 
 func _notification(what: int) -> void:
@@ -3855,11 +3881,14 @@ func _on_target_damaged(amount: int, source: Node, target: Node) -> void:
 	if target == null or not is_instance_valid(target):
 		return
 	spawn_damage_number(amount, target.position, DamageNumberScript.ENEMY_HIT_COLOR)
-	if not _applying_poison_damage:
-		var is_kill: bool = target.has_method("is_alive") and not bool(target.is_alive())
-		_trigger_hitstop_from_damage_in_tick(amount, is_kill)
+	if _applying_poison_damage:
+		return  # Poison ticks are not blows: no hitstop and no camera kick.
+	var is_kill: bool = target.has_method("is_alive") and not bool(target.is_alive())
+	_trigger_hitstop_from_damage_in_tick(amount, is_kill)
 	if screen_shake != null and (source == player or (source is Projectile and source.owner_actor == player)):
-		screen_shake.add_impact(_impact_direction(source, target), ScreenShakeScript.ENEMY_HIT_TRAUMA)
+		var is_heavy := is_kill or amount >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD
+		screen_shake.add_impact(_impact_direction(source, target),
+			ScreenShakeScript.ENEMY_HEAVY_HIT_TRAUMA if is_heavy else ScreenShakeScript.ENEMY_HIT_TRAUMA)
 
 
 func _impact_direction(source: Node, target: Node2D) -> Vector2:

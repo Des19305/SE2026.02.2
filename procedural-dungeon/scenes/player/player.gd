@@ -2514,7 +2514,9 @@ func refresh_aim_visual() -> void:
 	_update_visual_sprite()
 
 
-func advance_visual_frame(delta: float, movement_delta: float) -> void:
+## [param delta] stops during hitstop; [param swing_delta] is real time, because the
+## blade still has to reach the target while the picture holds (Issue #175).
+func advance_visual_frame(delta: float, movement_delta: float, swing_delta: float = -1.0) -> void:
 	advance_visual_movement(movement_delta)
 	_update_invulnerability_blink()
 	var previous_region := _sprite_region
@@ -2522,7 +2524,7 @@ func advance_visual_frame(delta: float, movement_delta: float) -> void:
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
-	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
+	_swing_visual_timer = maxf(_swing_visual_timer - (delta if swing_delta < 0.0 else swing_delta), 0.0)
 	_bow_recoil_timer = maxf(_bow_recoil_timer - delta, 0.0)
 	if not is_dashing() and (_has_active_mouse_aim() or auto_target_enabled or _explicit_aim_vector_active or _replay_aim_locked):
 		var aim_vec := _get_weapon_aim_vector()

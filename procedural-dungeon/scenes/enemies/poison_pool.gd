@@ -1,6 +1,8 @@
 class_name PoisonPool
 extends Node2D
 
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+
 const DAMAGE_PER_SECOND: int = 7
 const POOL_DURATION: float = 5.0
 const GROUP_NAME: StringName = &"poison_pools"
@@ -55,7 +57,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	_visual_time += delta
+	_visual_time += HitstopControllerScript.visual_delta(delta)
 	queue_redraw()
 	# Preserve direct-characterization behavior outside Main fixed-tick mode.
 	if not _fixed_tick_managed:

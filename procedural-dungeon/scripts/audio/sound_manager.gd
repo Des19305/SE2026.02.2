@@ -15,6 +15,7 @@ extends Node
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
 const MusicPlayerScript := preload("res://scripts/audio/music_player.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 
 signal played(sound_name: String)
@@ -55,6 +56,8 @@ var _players: Array[AudioStreamPlayer] = []
 var _player_priorities: Array[int] = []
 var _ui_player: AudioStreamPlayer = null
 var _next_player := 0
+var _last_impact_sound := ""
+var _last_impact_frame := -1
 var _sound_play_counts: Dictionary = {}
 var _player_node: Node = null
 var _player_last_hp := -1
@@ -103,6 +106,14 @@ func play(sound_name: String) -> bool:
 	played.emit(sound_name)
 	if gameplay_sfx_suppressed or muted or _players.is_empty() or _streams[sound_name] == null:
 		return true
+	if sound_name == "hit" or sound_name == "hit_heavy":
+		# One sweep or volley can hit many enemies at once: one thump is enough,
+		# several identical ones would only add up and clip.
+		var frame := Engine.get_process_frames()
+		if _last_impact_sound == sound_name and _last_impact_frame == frame:
+			return true
+		_last_impact_sound = sound_name
+		_last_impact_frame = frame
 	var player_index := _select_player(sound_name)
 	if player_index < 0:
 		return true
@@ -130,7 +141,10 @@ func _priority_for(sound_name: String) -> int:
 		return 90
 	if sound_name.begins_with("boss_") or sound_name == "boss_death":
 		return 50
-	if sound_name == "hit" or sound_name == "dash" or sound_name == "heal":
+	# The blow lands on top of the swing, so it must not lose its voice to enemy cues.
+	if sound_name == "hit" or sound_name == "hit_heavy":
+		return 60
+	if sound_name == "dash" or sound_name == "heal":
 		return 35
 	if sound_name in ["rusher_warning", "exploder_warning"]:
 		return 30
@@ -492,15 +506,18 @@ func _on_player_health_changed(current_hp: int, _max_hp: int) -> void:
 	_player_last_hp = current_hp
 
 
-func _on_attack_resolved(_attacker: Node, target: Node, _damage: int) -> void:
+func _on_attack_resolved(_attacker: Node, target: Node, damage: int) -> void:
 	if target == null or target == _player_node:
 		return  # Player damage is played from health_changed (covers poison too).
 	var alive := true
 	if is_instance_valid(target) and target.has_method("is_alive"):
 		alive = bool(target.is_alive())
+	# A killing blow keeps its thump; the death cry plays over it.
+	var is_heavy := not alive or damage >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD
+	play("hit_heavy" if is_heavy else "hit")
 	if alive:
-		play("hit")
-	elif is_instance_valid(target) and not _watched_actors.has(target.get_instance_id()):
+		return
+	if is_instance_valid(target) and not _watched_actors.has(target.get_instance_id()):
 		if target is Boss:
 			play("boss_death")
 		else:
