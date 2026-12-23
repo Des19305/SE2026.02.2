@@ -131,7 +131,7 @@ func test_arrow_rain_is_ranger_only_in_cores_and_active_skills() -> void:
 		"ActiveSkills marks arrow_rain available for ranger")
 	check(not ActiveSkillsScript.is_skill_available_for_character(&"arrow_rain", PlayerCharacters.WARRIOR),
 		"ActiveSkills blocks arrow_rain for warrior")
-	check_eq(ActiveSkillsScript.skill_id_for_key(KEY_C), ActiveSkillsScript.ARROW_RAIN_ID,
+	check_eq(ActiveSkillsScript.skill_id_for_key(KEY_C, PlayerCharacters.RANGER), ActiveSkillsScript.ARROW_RAIN_ID,
 		"KEY_C maps to arrow_rain")
 
 	# Descriptions list 3 / 4 / 5 waves cleanly without unreplaced placeholders.
@@ -352,7 +352,7 @@ func test_vfx_sfx_isolation_and_no_global_rng() -> void:
 
 func test_deterministic_60hz_replay_parity() -> void:
 	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER, true)
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 16, "GAMEPLAY_VERSION bumped to 16")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 17, "GAMEPLAY_VERSION bumped to 17")
 	check(main.player.gain_core("arrow_rain")["ok"], "unlock arrow_rain level 1")
 	check(main.player.gain_core("arrow_rain")["ok"], "upgrade arrow_rain level 2")
 	# Record the core gains as actions at tick 0 so replay mirrors the same level 2 core.

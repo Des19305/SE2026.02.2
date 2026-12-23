@@ -21,7 +21,7 @@ signal attacked(target: Node, damage: int)
 signal sound_requested(sound_name: StringName)
 
 enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
-enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER }
+enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER }
 
 const DEFAULT_MAX_HP: int = 30
 const DETECTION_RANGE: int = 5
@@ -42,6 +42,8 @@ const ARCHETYPE_STATS: Dictionary = {
 	Archetype.RUSHER: {"hp": 20, "damage": 15, "attack_speed": 1.0, "move_interval": 0.4},
 	Archetype.POISON_SLIME: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.8},
 	Archetype.EXPLODER: {"hp": 20, "damage": 0, "attack_speed": 1.0, "move_interval": 0.4},
+	Archetype.CRYPT_GUARD: {"hp": 38, "damage": 14, "attack_speed": 0.75, "move_interval": 0.7},
+	Archetype.BONE_ARCHER: {"hp": 22, "damage": 9, "attack_speed": 0.45, "move_interval": 0.65},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
@@ -176,6 +178,11 @@ func _update_visual_sprite() -> void:
 	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
 		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
 		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
+	match _archetype:
+		Archetype.CRYPT_GUARD:
+			mod *= Color("#c8c7d9")
+		Archetype.BONE_ARCHER:
+			mod *= Color("#9dd8d2")
 	if _archetype == Archetype.EXPLODER and _state == State.WARNING:
 		var swelling := 1.0 + 0.16 * (1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION)
 		scale_factor *= swelling
@@ -319,6 +326,8 @@ func get_attack_damage() -> int:
 func get_attack_range() -> int:
 	if _archetype == Archetype.SPITTER:
 		return 2
+	if _archetype == Archetype.BONE_ARCHER:
+		return 4
 	return ATTACK_RANGE
 
 
@@ -338,9 +347,9 @@ func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
-	if _archetype == Archetype.SPITTER:
+	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER]:
 		return (
-			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= 2
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= get_attack_range()
 			and _has_line_of_sight(target_cell)
 		)
 	if _archetype == Archetype.EXPLODER:
@@ -676,7 +685,7 @@ func step_ai(
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 
 	match _archetype:
-		Archetype.SPITTER:
+		Archetype.SPITTER, Archetype.BONE_ARCHER:
 			_step_spitter(
 				delta,
 				target_player,
@@ -689,6 +698,9 @@ func step_ai(
 			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
 			return
 		Archetype.POISON_SLIME:
+			_step_crawler(target_player, player_cell, occupancy_override)
+			return
+		Archetype.CRYPT_GUARD:
 			_step_crawler(target_player, player_cell, occupancy_override)
 			return
 		Archetype.EXPLODER:
@@ -761,7 +773,11 @@ func _step_crawler(
 				if res.get("ok", false):
 					_attack_cooldown = _attack_interval
 					attacked.emit(_target_player, int(res.get("damage", attack_damage)))
-					sound_requested.emit(&"crawler_bite")
+					if _archetype == Archetype.CRYPT_GUARD:
+						CombatVfxScript.spawn(get_parent(), &"crypt_guard_swing", global_position, Vector2(facing_direction))
+						sound_requested.emit(&"crypt_guard_swing")
+					else:
+						sound_requested.emit(&"crawler_bite")
 		return
 
 	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
@@ -789,7 +805,7 @@ func _step_spitter(
 		else:
 			return
 
-	if chebyshev_distance <= 2 and _has_line_of_sight(player_cell):
+	if chebyshev_distance <= get_attack_range() and _has_line_of_sight(player_cell):
 		_state = State.SHOOTING
 		_set_facing(_closest_eight_direction(player_cell))
 		queue_redraw()
@@ -836,12 +852,17 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	projectile.set_fixed_tick_managed(true)
 	projectile.speed = SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 	projectile.set_fixed_tick_managed(_fixed_tick_managed)
-	projectile.modulate = ENEMY_PROJECTILE_COLOR
-	projectile.hit_target.connect(_on_projectile_hit_target)
-	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle)
+	var bone_arrow := _archetype == Archetype.BONE_ARCHER
+	projectile.modulate = Color("#9dd8d2") if bone_arrow else ENEMY_PROJECTILE_COLOR
+	projectile.hit_target.connect(_on_projectile_hit_target.bind(bone_arrow))
+	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle.bind(bone_arrow))
 	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
 	parent_node.add_child(projectile)
-	sound_requested.emit(&"spitter_spit")
+	if bone_arrow:
+		CombatVfxScript.spawn(parent_node, &"bone_arrow", global_position, Vector2(facing_direction))
+		sound_requested.emit(&"bone_archer_shot")
+	else:
+		sound_requested.emit(&"spitter_spit")
 	return true
 
 
@@ -854,14 +875,14 @@ static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) ->
 	return target_player
 
 
-func _on_projectile_hit_target(target: Node, result: Dictionary) -> void:
+func _on_projectile_hit_target(target: Node, result: Dictionary, bone_arrow: bool = false) -> void:
 	if result.get("ok", false):
 		attacked.emit(target, int(result.get("damage", 0)))
-		sound_requested.emit(&"spitter_impact")
+		sound_requested.emit(&"bone_archer_impact" if bone_arrow else &"spitter_impact")
 
 
-func _on_spitter_projectile_hit_obstacle(_obstacle_cell: Vector2i) -> void:
-	sound_requested.emit(&"spitter_impact")
+func _on_spitter_projectile_hit_obstacle(_obstacle_cell: Vector2i, bone_arrow: bool = false) -> void:
+	sound_requested.emit(&"bone_archer_impact" if bone_arrow else &"spitter_impact")
 
 
 func _step_rusher(
@@ -1331,8 +1352,12 @@ static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> 
 	match archetype:
 		Archetype.SPITTER:
 			return Atlas.NECROMANCER_FRAMES
+		Archetype.BONE_ARCHER:
+			return Atlas.NECROMANCER_FRAMES
 		Archetype.RUSHER:
 			return Atlas.WOGOL_RUN_FRAMES if moving else Atlas.WOGOL_IDLE_FRAMES
+		Archetype.CRYPT_GUARD:
+			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
 		Archetype.POISON_SLIME:
 			return Atlas.SWAMPY_FRAMES
 		Archetype.EXPLODER:

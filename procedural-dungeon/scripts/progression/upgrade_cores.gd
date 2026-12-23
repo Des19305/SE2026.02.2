@@ -7,7 +7,7 @@ const HEAL_CARD_HP := 30
 const CORE_IDS: Array[String] = [
 	"vitality", "power", "haste", "swiftness", "respite", "focus",
 	"poison", "multishot", "pierce", "ricochet", "wide_slash", "dash_slash",
-	"fan_shot", "explosive_arrow", "arrow_rain",
+	"fan_shot", "explosive_arrow", "arrow_rain", "earthshatter",
 ]
 ## One entry per core. "character": the PlayerCharacters ID that can get it, ""
 ## for everyone. "attack": counts as an attack or skill core, and every roll
@@ -29,6 +29,7 @@ const CORES: Dictionary = {
 	"fan_shot": {"max_level": 3, "character": "", "attack": true},
 	"explosive_arrow": {"max_level": 3, "character": "", "attack": true},
 	"arrow_rain": {"max_level": 3, "character": "ranger", "attack": true},
+	"earthshatter": {"max_level": 3, "character": "warrior", "attack": true},
 }
 const OFFER_CORES := {
 	"sharp_arrows": "power",
@@ -59,7 +60,10 @@ static func available(character: String, levels: Dictionary) -> Array[String]:
 			continue
 		if int(levels.get(id, 0)) >= max_level(id):
 			continue
-		if id == "focus" and int(levels.get("fan_shot", 0)) == 0 and int(levels.get("explosive_arrow", 0)) == 0 and int(levels.get("arrow_rain", 0)) == 0:
+		if id == "focus" and int(levels.get("fan_shot", 0)) == 0 \
+				and int(levels.get("explosive_arrow", 0)) == 0 \
+				and int(levels.get("arrow_rain", 0)) == 0 \
+				and int(levels.get("earthshatter", 0)) == 0:
 			continue
 		result.append(id)
 	return result
@@ -107,7 +111,7 @@ static func describe(id: String, next_level: int) -> String:
 		"poison": return L10nScript.t(key, [1 + 2 * next_level])
 		"multishot": return L10nScript.t(key, [1 + 2 * next_level])
 		"wide_slash": return L10nScript.t(key, [5 if next_level == 1 else 8])
-		"fan_shot", "explosive_arrow":
+		"fan_shot", "explosive_arrow", "earthshatter":
 			if next_level == 1:
 				return L10nScript.t("core." + id + ".unlock")
 		"arrow_rain":

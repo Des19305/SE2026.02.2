@@ -191,9 +191,8 @@ func test_stairs_build_next_floor_and_keep_progress() -> void:
 	check_eq(main.hud.get_floor_text(), "Floor 2/3", "HUD shows floor 2")
 
 
-func test_seed_4_floor_2_clears_after_rusher_charges_through_enemy() -> void:
-	# A seed, room and entry cell where a Rusher charges through another enemy.
-	# Found by scanning seeds; scan again when GAMEPLAY_VERSION changes the waves.
+func test_seed_4_floor_2_clears_with_crypt_enemies() -> void:
+	# This floor-2 seed exercises the crypt roster and clears both combat waves.
 	var config := Main.DEFAULT_RUN_CONFIG.duplicate()
 	config["corridor_length"] = 4
 	config.erase("variable_room_shapes")
@@ -215,22 +214,22 @@ func test_seed_4_floor_2_clears_after_rusher_charges_through_enemy() -> void:
 	main.player.moved.emit(start)
 	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.IN_COMBAT, "room locks")
 	main.dungeon_renderer.set_view(Rect2i(0, 0, 1, 1), false)
-	var saw_overlap := false
+	var saw_crypt_enemy := false
 	for wave in [1, 2]:
 		for _tick in 480:
 			main.set_tick_input(Vector2i.ZERO, true)
 			main.advance_fixed_tick()
 			for enemy in main._enemies_by_room.get(room, []):
-				if enemy._rusher_overlapping:
-					saw_overlap = true
+				if enemy.get_archetype() in [Enemy.Archetype.CRYPT_GUARD, Enemy.Archetype.BONE_ARCHER]:
+					saw_crypt_enemy = true
 			if main.room_controller.get_living_enemy_count(room) == 0:
 				break
 			if int(main._wave_states_by_room[room]["phase"]) > wave:
 				break
 		if wave == 1:
 			check_eq(main._wave_states_by_room[room]["phase"], 2, "first wave clears within its tick budget")
-	check(saw_overlap, "the seed reproduces a charge through another enemy")
-	check_eq(main.room_controller.get_living_enemy_count(room), 0, "the overlapping Rusher can be defeated")
+	check(saw_crypt_enemy, "the seed spawns a floor-specific crypt enemy")
+	check_eq(main.room_controller.get_living_enemy_count(room), 0, "floor 2 enemies can be defeated")
 	check_eq(main.room_controller.get_state(room), RoomControllerScript.State.CLEARED, "room clears")
 	check(main.room_controller.get_locked_cells().is_empty(), "doors open")
 

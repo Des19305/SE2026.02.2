@@ -106,7 +106,7 @@ func after_each() -> void:
 func test_skill_bar_renders_active_skills_with_icons_keys_and_tooltips() -> void:
 	var skill_bar: Node = hud.get_skill_bar()
 	check(skill_bar != null, "HUD contains SkillBarUI")
-	check_eq(skill_bar.get_skill_slot_count(), ActiveSkillsScript.SKILL_ORDER.size(), "slot count matches active skills")
+	check_eq(skill_bar.get_skill_slot_count(), player.get_active_skills().size(), "slot count matches active skills")
 
 	var first: Dictionary = skill_bar.get_skill_slot_state(0)
 	check_eq(first["id"], ActiveSkillsScript.FAN_SHOT_ID, "first slot is fan_shot")
@@ -134,7 +134,7 @@ func test_skill_bar_dynamically_grows_and_shrinks_slots() -> void:
 
 	mock.skills = ActiveSkillsScript.all_definitions()
 	mock.active_skills_changed.emit()
-	check_eq(bar.get_skill_slot_count(), ActiveSkillsScript.SKILL_ORDER.size(), "3 skills expands to 3 slots")
+	check_eq(bar.get_skill_slot_count(), ActiveSkillsScript.all_definitions().size(), "all skills expand to their own slots")
 
 	mock.skills = []
 	mock.active_skills_changed.emit()
@@ -178,8 +178,14 @@ func test_character_switch_refreshes_skill_bar_and_help_panel() -> void:
 
 	player.set_character(PlayerCharactersScript.WARRIOR)
 	skill_bar._process(0.016)
+	check_eq(skill_bar.get_skill_slot_count(), 2, "warrior skill slots exclude arrow_rain and locked earthshatter")
+	check_eq(skill_bar.get_skill_slot_count(), player.get_active_skills().size(), "warrior skill slots populated")
+	player._core_levels = {"earthshatter": 1}
+	player.active_skills_changed.emit()
 	check_eq(skill_bar.get_skill_slot_count(), ActiveSkillsScript.definitions_for_character(PlayerCharactersScript.WARRIOR).size(),
-		"warrior skill slots exclude ranger-only arrow_rain")
+		"warrior skill slots include unlocked earthshatter")
+	check_eq(skill_bar.get_skill_slot_state(2)["id"], ActiveSkillsScript.EARTHSHATTER_ID, "third warrior slot is earthshatter")
+	check_eq(skill_bar.get_skill_slot_state(2)["key"], "C", "third warrior slot uses C")
 
 	var help_panel: Node = hud.get_help_panel()
 	help_panel.open_panel()

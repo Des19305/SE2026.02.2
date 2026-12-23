@@ -255,7 +255,7 @@ func test_smooth_transition_into_run_when_movement_held_after_landing() -> void:
 
 
 func test_gameplay_version_and_deterministic_dash_behavior_unchanged() -> void:
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 16, "GAMEPLAY_VERSION is 16 with active skills, arrow_rain, and the boss rebalance")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 17, "GAMEPLAY_VERSION is 17 with both character skills and floor 2 enemies")
 	var grid := _open_grid(12, 12)
 
 	var archer: Player = PlayerScript.new()

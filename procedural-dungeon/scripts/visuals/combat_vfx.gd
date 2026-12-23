@@ -77,6 +77,8 @@ static func _lifetime_for(kind: StringName) -> float:
 			return BURST_LIFETIME
 		&"enemy_death":
 			return BURST_LIFETIME
+		&"earthshatter":
+			return BURST_LIFETIME
 		&"acid_impact", &"boss_impact":
 			return IMPACT_LIFETIME
 		_:
@@ -108,6 +110,12 @@ func _draw() -> void:
 			_draw_boss_victory(progress)
 		&"enemy_death":
 			_draw_enemy_death(progress)
+		&"earthshatter":
+			_draw_earthshatter(progress)
+		&"crypt_guard_swing":
+			_draw_crypt_guard_swing(progress)
+		&"bone_arrow":
+			_draw_bone_arrow(progress)
 		&"acid_impact":
 			_draw_acid_impact(progress)
 		&"boss_impact":
@@ -152,6 +160,30 @@ func _draw_slam(progress: float) -> void:
 	_draw_particles(progress, DUST_COLOR, 14, 25.0)
 
 
+func _draw_earthshatter(progress: float) -> void:
+	var fade := 1.0 - progress
+	var color := Color("#f0c674")
+	_draw_ring(progress, 70.0 * effect_scale, Color(color, fade * 0.9), 3.0)
+	_draw_ring(progress, 43.0 * effect_scale, Color("#b87555", fade * 0.75), 2.0)
+	_draw_cracks(progress, Color(color, fade))
+	_draw_particles(progress, color, 16, 30.0)
+
+
+func _draw_crypt_guard_swing(progress: float) -> void:
+	_draw_slash(progress, Color("#d9d7ee"))
+	_draw_ring(progress, 22.0 * effect_scale, Color("#b9b8d5", 1.0 - progress), 2.0)
+
+
+func _draw_bone_arrow(progress: float) -> void:
+	var fade := 1.0 - progress
+	var shaft := direction * (18.0 + progress * 10.0) * effect_scale
+	var side := Vector2(-direction.y, direction.x)
+	draw_line(-direction * 10.0 * effect_scale, shaft, Color("#d9f3e8", fade), 2.2)
+	draw_line(shaft, shaft - direction * 6.0 * effect_scale + side * 3.0, Color("#d9f3e8", fade), 1.6)
+	draw_line(shaft, shaft - direction * 6.0 * effect_scale - side * 3.0, Color("#d9f3e8", fade), 1.6)
+	_draw_particles(progress, Color("#85d7d1"), 6, 15.0)
+
+
 func _draw_portal(progress: float, color: Color) -> void:
 	var fade := 1.0 - progress
 	var radius := (10.0 + sin(progress * PI) * 13.0) * effect_scale
@@ -165,7 +197,7 @@ func _draw_portal(progress: float, color: Color) -> void:
 
 
 func _draw_enemy_spawn(progress: float) -> void:
-	var kind_index := clampi(roundi(effect_scale) - 1, 0, 4)
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 6)
 	match kind_index:
 		1:
 			_draw_portal(progress, Color("#d8a6ff"))
@@ -190,6 +222,12 @@ func _draw_enemy_spawn(progress: float) -> void:
 		4:
 			_draw_ring(progress, 29.0, Color(FIRE_COLOR, 1.0 - progress), 3.0)
 			_draw_particles(progress, FIRE_COLOR, 10, 19.0)
+		5:
+			_draw_ring(progress, 28.0, Color("#b9b8d5", 1.0 - progress), 3.0)
+			_draw_particles(progress, Color("#d9d7ee"), 10, 18.0)
+		6:
+			_draw_ring(progress, 25.0, Color("#85d7d1", 1.0 - progress), 2.5)
+			_draw_bone_arrow(progress)
 		_:
 			_draw_portal(progress, DUST_COLOR)
 
@@ -220,7 +258,7 @@ func _draw_boss_victory(progress: float) -> void:
 
 
 func _draw_enemy_death(progress: float) -> void:
-	var kind_index := clampi(roundi(effect_scale) - 1, 0, 4)
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 6)
 	var fade := 1.0 - progress
 	match kind_index:
 		1:
@@ -240,6 +278,12 @@ func _draw_enemy_death(progress: float) -> void:
 			_draw_acid_impact(progress)
 		4:
 			_draw_explosion(progress)
+		5:
+			_draw_cracks(progress, Color("#c8c7d9", fade))
+			_draw_particles(progress, Color("#b9b8d5"), 12, 22.0)
+		6:
+			_draw_particles(progress, Color("#9dd8d2"), 12, 22.0)
+			_draw_bone_arrow(progress)
 		_:
 			_draw_particles(progress, DUST_COLOR, 9, 18.0)
 
