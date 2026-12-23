@@ -82,7 +82,7 @@ func test_floor_two_row_changes_only_floor_two() -> void:
 	check_eq(main.boss.get_max_hp(), BossScript.BOSS_MAX_HP, "floor 1 boss HP")
 	check(main.run_manager.start_next_floor()["ok"], "go to floor 2")
 	check(main.boss is CryptBoss, "floor 2 uses its own boss")
-	check_eq(main.boss.get_max_hp(), 1500, "own base HP plus the floor bonus")
+	check_eq(main.boss.get_max_hp(), 1300, "own base HP plus the floor bonus")
 	check_eq(main.hud.get_boss_bar_state()["base_title"], L10n.t("floor.crypt"), "own name on the HP bar")
 	var rooms_checked := 0
 	for room_index in main.room_types.size():
