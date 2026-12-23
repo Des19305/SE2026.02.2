@@ -408,7 +408,7 @@ func _ready() -> void:
 
 	var settings_layer := CanvasLayer.new()
 	settings_layer.name = "SettingsUILayer"
-	settings_layer.layer = 14
+	settings_layer.layer = 17
 	add_child(settings_layer)
 	settings_ui = SettingsUIScene.instantiate() as SettingsUIScript
 	settings_layer.add_child(settings_ui)
@@ -475,6 +475,7 @@ func _ready() -> void:
 	level_up_ui = preload("res://scenes/ui/level_up_ui.tscn").instantiate()
 	chest_ui_layer.add_child(level_up_ui)
 	level_up_ui.choice_selected.connect(_on_core_card_selected)
+	level_up_ui.pause_requested.connect(handle_escape)
 	UISoundControllerScript.bind_root(level_up_ui, sound_manager)
 	hud.bind_level_progress(level_progress)
 
@@ -496,7 +497,7 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.visible):
+	if _is_help_panel_open() or (is_instance_valid(level_up_ui) and level_up_ui.is_open()):
 		return
 	if _result_reveal_pending:
 		get_viewport().set_input_as_handled()
@@ -1979,7 +1980,7 @@ func _focus_rect(rect: Rect2i, duration: float) -> void:
 
 func _on_run_ended(won: bool, reason: String) -> void:
 	_clear_input_buffers()
-	if is_instance_valid(level_up_ui) and level_up_ui.visible:
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
 		level_up_ui.close_choices()
 	_open_core_chest = null
 	if camera_director.intro_active:
@@ -2169,7 +2170,7 @@ func handle_escape() -> void:
 	if _is_help_panel_open():
 		_close_help_panel()
 		return
-	if _loot_modal_open():
+	if _non_pausable_loot_modal_open():
 		return
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return
@@ -2178,7 +2179,7 @@ func handle_escape() -> void:
 	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
 		settings_ui.close_panel()  # panel_toggled(false) returns to the pause menu
 	elif is_instance_valid(pause_menu) and pause_menu.is_pause_open():
-		pause_menu.close_pause()
+		close_pause_menu()
 	elif not _replay_mode:
 		open_pause_menu()
 
@@ -2193,6 +2194,8 @@ func _on_settings_panel_toggled(is_open: bool) -> void:
 		return
 	if is_open:
 		_clear_input_buffers()
+		if is_instance_valid(level_up_ui):
+			level_up_ui.set_external_overlay_active(true)
 		if pause_menu.is_pause_open():
 			pause_menu.visible = false
 		return
@@ -2207,7 +2210,7 @@ func open_pause_menu() -> bool:
 		return false
 	if _replay_mode or not _pending_run_result.is_empty() or _result_reveal_pending or camera_director.intro_active:
 		return false
-	if _loot_modal_open() or _is_help_panel_open():
+	if _non_pausable_loot_modal_open() or _is_help_panel_open():
 		return false
 	if is_instance_valid(inventory_ui) and inventory_ui.is_inventory_open():
 		return false
@@ -2216,13 +2219,21 @@ func open_pause_menu() -> bool:
 	if is_instance_valid(settings_ui) and settings_ui.is_panel_open():
 		return false
 	pause_menu.get_node("PanelContainer/VBoxContainer/SeedLabel").text = "Seed: %s" % hud.get_display_state()["seed"]
-	return pause_menu.open_pause()
+	var opened: bool = pause_menu.open_pause()
+	if opened and is_instance_valid(level_up_ui):
+		level_up_ui.set_external_overlay_active(true)
+	return opened
 
 
 func close_pause_menu() -> bool:
 	if not is_instance_valid(pause_menu):
 		return false
-	return pause_menu.close_pause()
+	var closed: bool = pause_menu.close_pause()
+	if closed and is_instance_valid(level_up_ui):
+		level_up_ui.set_external_overlay_active(false)
+		if level_up_ui.is_open() and is_inside_tree():
+			get_tree().paused = true
+	return closed
 
 
 func _on_pause_continue_requested() -> void:
@@ -2239,6 +2250,9 @@ func _on_pause_replay_requested() -> void:
 		return
 
 	close_pause_menu()
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
+		_open_core_chest = null
+		level_up_ui.close_choices()
 	var replay_result: Dictionary = start_run_with_seed(replay_seed, "", true)
 	if not bool(replay_result.get("ok", false)):
 		open_pause_menu()
@@ -2250,6 +2264,9 @@ func _on_pause_back_to_menu_requested() -> void:
 		return
 
 	close_pause_menu()
+	if is_instance_valid(level_up_ui) and level_up_ui.is_open():
+		_open_core_chest = null
+		level_up_ui.close_choices()
 	var leave_result: Dictionary = _leave_run_to_main_menu()
 	if not bool(leave_result.get("ok", false)):
 		open_pause_menu()
@@ -4040,10 +4057,14 @@ func _core_chests_enabled() -> bool:
 	return player.cores_enabled and not _equipment_enabled()
 
 
-func _loot_modal_open() -> bool:
+func _non_pausable_loot_modal_open() -> bool:
 	return (is_instance_valid(chest_loot_ui) and chest_loot_ui.is_chest_open()) \
-		or (is_instance_valid(shop_ui) and shop_ui.is_shop_open()) \
-		or (is_instance_valid(level_up_ui) and level_up_ui.visible)
+		or (is_instance_valid(shop_ui) and shop_ui.is_shop_open())
+
+
+func _loot_modal_open() -> bool:
+	return _non_pausable_loot_modal_open() \
+		or (is_instance_valid(level_up_ui) and level_up_ui.is_open())
 
 
 func _can_choose_core() -> bool:
@@ -4060,7 +4081,7 @@ func _core_offers() -> Array[String]:
 func _maybe_open_level_up() -> void:
 	if _replay_mode or not _can_choose_core() or not is_instance_valid(level_up_ui):
 		return
-	if not level_up_ui.visible:
+	if not level_up_ui.is_open():
 		if sound_manager != null:
 			sound_manager.play("level_up")
 		level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,

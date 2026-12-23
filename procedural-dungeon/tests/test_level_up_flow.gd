@@ -95,6 +95,71 @@ func test_help_panel_stays_closed_during_core_choice() -> void:
 	check(not main.hud.get_help_panel().is_panel_open(), "H ignored while choosing")
 	check(main.get_tree().paused, "Still paused")
 
+
+func test_pause_menu_preserves_core_selection() -> void:
+	await _start()
+	_coins(5)
+	main.advance_fixed_tick()
+	check(main.level_up_ui.visible and main.level_up_ui.is_open() and main.get_tree().paused, "Core modal open and paused")
+	# Advance past input guard and appear animation
+	main.level_up_ui._process(0.5)
+	var offers_before: Array[String] = main.level_up_ui._offers.duplicate()
+	var appear_before: float = main.level_up_ui._appear_elapsed
+	# Verify layer ordering: Settings > PauseMenu > LevelUpUI
+	var settings_layer := main.settings_ui.get_parent() as CanvasLayer
+	var pause_layer := main.pause_menu.get_parent() as CanvasLayer
+	var core_layer := main.level_up_ui.get_parent() as CanvasLayer
+	check(settings_layer.layer > pause_layer.layer and pause_layer.layer > core_layer.layer, "Layer order Settings > Pause > Core")
+	# 1. Open PauseMenu via ESC on LevelUpUI -> LevelUpUI hides
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	main.level_up_ui._input(esc)
+	check(main.pause_menu.is_pause_open() and main.pause_menu.visible, "PauseMenu opens over core modal")
+	check(not main.level_up_ui.visible and main.level_up_ui.is_open(), "Core modal hidden but logically open")
+	check(main.get_tree().paused, "Gameplay remains paused")
+	# Keys 1/2/3 and mouse clicks must not select a core while PauseMenu is open
+	var key1 := InputEventKey.new()
+	key1.keycode = KEY_1
+	key1.pressed = true
+	main.level_up_ui._input(key1)
+	main.level_up_ui.get_node("%Cards").get_child(0).pressed.emit()
+	main.level_up_ui._process(0.5)
+	check_eq(main.level_progress.pending, 1, "Pending core unchanged while PauseMenu open")
+	# 2. Open Settings from PauseMenu -> Core modal stays hidden
+	main._on_pause_settings_requested()
+	check(main.settings_ui.is_panel_open(), "Settings opens from PauseMenu")
+	check(not main.pause_menu.visible and not main.level_up_ui.visible, "PauseMenu and Core modal hidden while Settings open")
+	check(main.get_tree().paused, "Gameplay remains paused in Settings")
+	# Keys 1/2/3 and mouse clicks must not select a core while Settings is open
+	main.level_up_ui._input(key1)
+	main.level_up_ui.get_node("%Cards").get_child(1).pressed.emit()
+	main.level_up_ui._process(0.5)
+	check_eq(main.level_progress.pending, 1, "Pending core unchanged while Settings open")
+	# Change language in Settings while Core modal is hidden
+	var L10nScript := preload("res://scripts/localization/l10n.gd")
+	var prev_locale := L10nScript.get_locale()
+	var next_locale := "en" if prev_locale != "en" else "vi"
+	L10nScript.set_locale(next_locale, false)
+	check(not main.level_up_ui.visible, "Locale change does not reveal hidden Core modal")
+	# 3. Close Settings -> returns to PauseMenu, Core modal stays hidden
+	main.handle_escape()
+	check(not main.settings_ui.is_panel_open() and main.pause_menu.is_pause_open() and main.pause_menu.visible, "Settings returns to PauseMenu")
+	check(not main.level_up_ui.visible and main.get_tree().paused, "Core modal still hidden and game paused")
+	# 4. Close PauseMenu (Continue) -> Core modal reappears with identical offers, updated locale, no animation reset
+	main._on_pause_continue_requested()
+	check(not main.pause_menu.is_pause_open() and not main.pause_menu.visible, "PauseMenu closed")
+	check(main.level_up_ui.visible and main.level_up_ui.is_open() and main.get_tree().paused, "Core modal restored and paused")
+	check_eq(main.level_up_ui._offers, offers_before, "Offers unchanged after Pause/Settings round-trip")
+	check_eq(main.level_up_ui._appear_elapsed, appear_before, "Appear animation not replayed")
+	check_eq(main.level_up_ui.get_node("%Title").text, L10nScript.t("core.level_up", [2]), "Locale updated on hidden Core modal")
+	# 5. Now select the core: applies once and resumes gameplay
+	main.level_up_ui._input(key1)
+	main.level_up_ui._process(0.5)
+	check_eq(main.level_progress.pending, 0, "Pending core consumed")
+	check(not main.level_up_ui.visible and not main.level_up_ui.is_open() and not main.get_tree().paused, "Resumes after selection")
+	L10nScript.set_locale(prev_locale, false)
+
 func test_action_validation() -> void:
 	for index in [-1, 3, 0.5]:
 		check(not RunManager._is_valid_action({"tick": 1, "type": "core", "index": index}, 2), "Invalid index")
