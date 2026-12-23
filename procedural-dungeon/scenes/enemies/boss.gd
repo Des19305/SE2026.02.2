@@ -17,13 +17,13 @@ signal burst_attack_fired(projectiles: Array)
 signal summon_minions_requested(spawn_cells: Array[Vector2i], seed_value: int)
 
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
-const BOSS_MAX_HP: int = 1500
+const BOSS_MAX_HP: int = 1900
 const BOSS_ATTACK_DAMAGE: int = 15
 const BOSS_DETECTION_RANGE: int = 16
 const BOSS_RANGED_MIN_RANGE: int = 1
 const BOSS_RANGED_MAX_RANGE: int = 7
 const BOSS_RANGED_COOLDOWN: float = 2.4
-const BOSS_RANGED_TELEGRAPH_DURATION: float = 0.35
+const BOSS_RANGED_TELEGRAPH_DURATION: float = 0.5
 const BOSS_RANGED_DAMAGE: int = 12
 const BOSS_RANGED_PROJECTILE_RANGE: float = 8.0
 const BOSS_SLAM_TELEGRAPH_TICKS: int = 42

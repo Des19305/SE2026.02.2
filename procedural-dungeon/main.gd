@@ -222,7 +222,7 @@ const NEW_RUN_OPTIONS := {"shop_rooms": true, "upgrade_cores": true, "merchants"
 ## Difficulty added per floor after the first (floor 1 is unchanged).
 const FLOOR_ENEMY_HP_STEP := 0.4
 const FLOOR_ENEMY_DAMAGE_STEP := 0.25
-const FLOOR_BOSS_HP_STEP := 0.5
+const FLOOR_BOSS_HP_STEP := 0.3
 ## Extra enemies rolled per combat room for each floor after the first.
 const FLOOR_EXTRA_ENEMIES := 1
 ## Share of max HP healed when the player takes the stairs.

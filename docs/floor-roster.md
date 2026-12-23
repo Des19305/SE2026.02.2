@@ -10,7 +10,7 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 | `enemies` | Các loại quái ra trong phòng, chọn đều theo seed |
 | `minions` | Lính boss gọi ở giai đoạn 2 |
 | `boss` | Script của boss |
-| `boss_max_hp` | Máu gốc của boss. Tầng 2 tự cộng 50%, tầng 3 cộng 100% |
+| `boss_max_hp` | Máu gốc của boss. Tầng 2 tự cộng 30%, tầng 3 cộng 60% |
 | `boss_name` | Khóa dịch cho tên boss, để trống thì hiện "BOSS" |
 | `theme` | Giao diện: `default` hoặc `crypt` |
 | `floor_name` | Khóa dịch cho tên tầng |
