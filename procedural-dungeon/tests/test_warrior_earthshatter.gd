@@ -30,7 +30,7 @@ func _start_warrior() -> void:
 	var config := Main.DEFAULT_RUN_CONFIG.merged(Main.NEW_RUN_OPTIONS, true)
 	config["character"] = PlayerCharacters.WARRIOR
 	check(main.start_run(42, config)["ok"], "warrior run starts")
-	check_eq(main.player.get_active_skills().size(), 2, "Earthshatter starts locked")
+	check_eq(main.player.get_active_skills().size(), 0, "all core skills start locked")
 	check_eq(main.player.use_active_skill(ActiveSkillsScript.EARTHSHATTER_ID)["error"], "skill_locked",
 		"unlocked only by its core")
 
@@ -72,7 +72,7 @@ func test_skill_unlocked_by_core_hits_area_and_plays_feedback() -> void:
 	var skill := main.player.get_skill_definition(ActiveSkillsScript.EARTHSHATTER_ID)
 	check_eq(skill["key"], "X", "HUD shows the skill key")
 	check_eq(skill["cooldown_ticks"], 360, "base cooldown is measured in 60 Hz ticks")
-	check_eq(main.player.get_active_skills().size(), 3, "Warrior sees the unlocked skill")
+	check_eq(main.player.get_active_skills().size(), 1, "Warrior sees the unlocked Earthshatter skill")
 	var key_event := InputEventKey.new()
 	key_event.keycode = KEY_X
 	key_event.physical_keycode = KEY_X
