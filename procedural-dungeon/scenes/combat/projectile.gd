@@ -49,6 +49,7 @@ var is_enemy_projectile: bool = false
 var vfx_style: StringName = &"arrow"
 var _hit_target_ids: Dictionary = {}
 var _left_start_cell: bool = false
+var _has_detonated: bool = false
 
 
 ## Initializes the projectile at owner_actor's cell along an 8-directional step
@@ -116,6 +117,7 @@ func setup(
 
 	_origin_cell = cell
 	_left_start_cell = false
+	_has_detonated = false
 	position = new_grid.cell_center(cell)
 	_active = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -185,6 +187,20 @@ static func target_cells(target: Node) -> Array[Vector2i]:
 		if single != Vector2i(-1, -1):
 			cells.append(single)
 	return cells
+
+
+## Allows CombatManager range checks to honor multi-cell hurtboxes and validated AoE blasts.
+func is_attack_target_in_range(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if explosion_radius_cells > 0.0:
+		return true
+	var max_range := get_attack_range()
+	for target_cell in target_cells(target):
+		var dist := absi(cell.x - target_cell.x) + absi(cell.y - target_cell.y)
+		if dist <= max_range:
+			return true
+	return false
 
 
 func get_flight_direction() -> Vector2:
@@ -264,7 +280,7 @@ func advance(delta: float) -> void:
 			if target != null:
 				_hit_target_ids[target.get_instance_id()] = true
 				if explosion_radius_cells > 0.0:
-					detonated.emit(cell)
+					_emit_detonation_once(cell)
 					_despawn()
 					return
 				_resolve_hit(target)
@@ -277,7 +293,7 @@ func advance(delta: float) -> void:
 	if _active and traveled_px >= max_range_px - 0.0001:
 		expired.emit()
 		if explosion_radius_cells > 0.0:
-			detonated.emit(cell)
+			_emit_detonation_once(cell)
 		_despawn()
 
 
@@ -361,10 +377,17 @@ func _straight_transition(
 	return {"ok": true, "pos": next_pos}
 
 
+func _emit_detonation_once(impact_cell: Vector2i) -> void:
+	if _has_detonated:
+		return
+	_has_detonated = true
+	detonated.emit(impact_cell)
+
+
 func _hit_blocker(hit_cell: Vector2i, impact_position: Vector2) -> void:
 	if explosion_radius_cells > 0.0:
 		# Detonate from the last passable cell, on the near side of the wall.
-		detonated.emit(hit_cell)
+		_emit_detonation_once(hit_cell)
 	else:
 		hit_obstacle.emit(hit_cell)
 		_spawn_impact(impact_position)
@@ -534,12 +557,29 @@ func _draw() -> void:
 			)
 			draw_circle(Vector2.ZERO, 2.0, glow_color)
 		return
+	if vfx_style == &"blade_fan":
+		var perp := Vector2(-velocity_dir.y, velocity_dir.x)
+		var arc := PackedVector2Array([
+			velocity_dir * 7.0,
+			velocity_dir * 2.0 + perp * 6.0,
+			-velocity_dir * 2.0 + perp * 4.0,
+			-velocity_dir * 1.0,
+			-velocity_dir * 2.0 - perp * 4.0,
+			velocity_dir * 2.0 - perp * 6.0,
+		])
+		draw_colored_polygon(arc, Color("#e8f4ff"))
+		draw_polyline(arc, Color("#88c0d0"), 1.5, true)
+		return
 	if _sprite_sheet != null:
-		var region := Atlas.FLASK_BIG_YELLOW if explosion_radius_cells > 0.0 else Atlas.WEAPON_ARROW
+		var use_flask_sprite := explosion_radius_cells > 0.0 and vfx_style != &"explosive_arrow"
+		var region := Atlas.FLASK_BIG_YELLOW if use_flask_sprite else Atlas.WEAPON_ARROW
 		var draw_size := region.size * 1.15
 		var rect := Rect2(-draw_size * 0.5, draw_size)
 		draw_set_transform(Vector2.ZERO, _get_sprite_rotation(), Vector2.ONE)
 		draw_texture_rect_region(_sprite_sheet, rect, region)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if vfx_style == &"explosive_arrow":
+			draw_circle(velocity_dir * 5.0, 3.2, Color(1.0, 0.5, 0.15, 0.9))
+			draw_circle(velocity_dir * 5.0, 1.6, Color(1.0, 0.92, 0.55, 0.95))
 	else:
 		draw_circle(Vector2.ZERO, RADIUS, BODY_COLOR)

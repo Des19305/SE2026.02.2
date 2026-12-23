@@ -14,6 +14,7 @@ signal charge_finished(stop_cell: Vector2i)
 signal charge_stunned(stop_cell: Vector2i, obstacle_cell: Vector2i, stun_ticks: int)
 signal summon_minions_requested(spawn_cells: Array[Vector2i], seed_value: int)
 
+const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
 const BOSS_MAX_HP: int = 1500
 const BOSS_ATTACK_DAMAGE: int = 15
 const BOSS_DETECTION_RANGE: int = 16
@@ -402,38 +403,22 @@ func _select_minion_spawn_cells(count: int, seed_value: int) -> Array[Vector2i]:
 	if grid == null or count <= 0 or not _room_bounds.has_area():
 		return chosen
 
-	var min_x: int = maxi(_room_bounds.position.x, 0)
-	var min_y: int = maxi(_room_bounds.position.y, 0)
-	var max_x: int = mini(_room_bounds.end.x, grid.width)
-	var max_y: int = mini(_room_bounds.end.y, grid.height)
-
 	var player_cell := Vector2i(-999, -999)
 	if _player != null and is_instance_valid(_player):
 		player_cell = _read_entity_cell(_player)
 
-	var candidates: Array[Vector2i] = []
-	for y in range(min_y, max_y):
-		for x in range(min_x, max_x):
-			var candidate := Vector2i(x, y)
-			if candidate == cell or candidate == player_cell:
-				continue
-			if not grid.is_walkable(candidate):
-				continue
-			if _occupancy_checker.is_valid() and bool(_occupancy_checker.call(candidate)):
-				continue
-			candidates.append(candidate)
-
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	for i in range(candidates.size() - 1, 0, -1):
-		var j: int = rng.randi_range(0, i)
-		var tmp: Vector2i = candidates[i]
-		candidates[i] = candidates[j]
-		candidates[j] = tmp
-
-	var limit: int = mini(count, candidates.size())
-	for i in range(limit):
-		chosen.append(candidates[i])
+	for candidate in SeedUtils.shuffled_cells(_room_bounds, rng):
+		if chosen.size() >= count:
+			break
+		if candidate == cell or candidate == player_cell:
+			continue
+		if not grid.is_walkable(candidate):
+			continue
+		if _occupancy_checker.is_valid() and bool(_occupancy_checker.call(candidate)):
+			continue
+		chosen.append(candidate)
 	return chosen
 
 

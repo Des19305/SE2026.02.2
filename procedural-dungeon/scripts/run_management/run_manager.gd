@@ -17,6 +17,7 @@ const RunConfigValidator := preload("res://scripts/run_management/run_config_val
 const RunRecordRepository := preload("res://scripts/run_management/run_record_repository.gd")
 const ActiveCheckpointRepository := preload("res://scripts/run_management/active_checkpoint_repository.gd")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 
 const RECORD_RETENTION_DAYS := 70
 const SECONDS_PER_DAY := 86400
@@ -28,7 +29,10 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## (projectile paths, enemies, waves, rewards). Visual-only changes keep it.
 ## Variable room shapes and shops opt in via the saved config, so older runs keep
 ## the original spawn, obstacle and reward rules with this version.
-const GAMEPLAY_VERSION := 12
+## 12: enemy types and counts depend on the seed only, not on player position.
+## 13: active skills (fan_shot, explosive_arrow) and updated inventory/attack bindings.
+## 14: Boss 2-phase rework, obstacle charge stun, 15x11 Boss room, and Warrior reach/combo tuning.
+const GAMEPLAY_VERSION := 14
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so
 ## configs and run records from before floors existed keep one floor.
@@ -250,6 +254,14 @@ func validate_replay_record(record: Dictionary) -> Dictionary:
 			var aim_dir: Variant = entry.get("aim_dir")
 			if not _is_valid_aim_dir(aim_dir):
 				return {"ok": false, "error": "Invalid replay record: aim_dir at tick %d must be a valid 8-dir vector" % tick}
+
+		if entry.has("skills"):
+			var skills_val: Variant = entry["skills"]
+			if not (skills_val is Array):
+				return {"ok": false, "error": "Invalid replay record: skills at tick %d must be an array" % tick}
+			for raw_skill in (skills_val as Array):
+				if not (raw_skill is String or raw_skill is StringName) or not ActiveSkillsScript.has_skill(raw_skill):
+					return {"ok": false, "error": "Invalid replay record: unknown skill at tick %d" % tick}
 
 	# An absent action list represents a run with no actions.
 	var actions: Variant = record.get("actions", [])
@@ -477,6 +489,30 @@ func record_input(tick: int, input: Dictionary) -> bool:
 		if not (mode in ["off", "light", "strong"]):
 			return false
 		normalized["aim_assist"] = mode
+	var normalized_skills: Array[String] = []
+	if input.has("skills"):
+		var raw_skills: Variant = input["skills"]
+		if not (raw_skills is Array):
+			return false
+		for raw_skill in (raw_skills as Array):
+			if not (raw_skill is String or raw_skill is StringName):
+				return false
+			var normalized_skill_id := ActiveSkillsScript.normalize_skill_id(raw_skill)
+			if normalized_skill_id == &"":
+				return false
+			var skill_str := String(normalized_skill_id)
+			if not normalized_skills.has(skill_str):
+				normalized_skills.append(skill_str)
+	elif input.has("skill") and input["skill"] != null and str(input["skill"]) != "":
+		var raw_single: Variant = input["skill"]
+		if not (raw_single is String or raw_single is StringName):
+			return false
+		var single_id := ActiveSkillsScript.normalize_skill_id(raw_single)
+		if single_id == &"":
+			return false
+		normalized_skills.append(String(single_id))
+	if not normalized_skills.is_empty():
+		normalized["skills"] = normalized_skills
 	# The run owns this array. Replay and saved records take their own copies.
 	var inputs: Array = current_run.get("inputs_by_tick", [])
 	if inputs.size() <= tick:
@@ -510,20 +546,21 @@ func record_tick_input(
 	aim_dir: Vector2i = Vector2i.ZERO,
 	aim_input: Variant = Vector2.ZERO,
 	auto_aim: bool = false,
-	aim_assist: String = ""
+	aim_assist: String = "",
+	skills: Array = []
 ) -> bool:
-	return record_input(
-		tick,
-		{
-			"move": {"x": movement.x, "y": movement.y},
-			"attack": attack_pressed,
-			"dash": dash_pressed,
-			"aim": {"x": aim_dir.x, "y": aim_dir.y},
-			"aim_vec": aim_input,
-			"auto_aim": auto_aim,
-			"aim_assist": aim_assist,
-		}
-	)
+	var payload := {
+		"move": {"x": movement.x, "y": movement.y},
+		"attack": attack_pressed,
+		"dash": dash_pressed,
+		"aim": {"x": aim_dir.x, "y": aim_dir.y},
+		"aim_vec": aim_input,
+		"auto_aim": auto_aim,
+		"aim_assist": aim_assist,
+	}
+	if not skills.is_empty():
+		payload["skills"] = skills
+	return record_input(tick, payload)
 
 
 func get_replay_inputs() -> Array:

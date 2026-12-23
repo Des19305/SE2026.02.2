@@ -13,6 +13,8 @@ signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
 signal attack_triggered(direction: Vector2i)
+## combo_step = -1 khi bắn, từ 0 đến 2 khi chém.
+signal attack_succeeded(combo_step: int)
 signal projectile_fired(projectile: Node, direction: Vector2i)
 signal dash_started(direction: Vector2i)
 ## A melee character swung at [param cells]. Main resolves the hits.
@@ -21,6 +23,8 @@ signal melee_swung(direction: Vector2i, cells: Array[Vector2i], damage: int, com
 signal melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int)
 signal run_boons_changed()
 signal movement_speed_changed(speed_multiplier: float)
+signal active_skill_triggered(skill_id: StringName, aim_vector: Vector2)
+signal active_skills_changed()
 
 const MOVE_INTERVAL: float = 0.12  # seconds between steps while a key is held
 const ATTACK_INTERVAL: float = 0.35  # seconds between attacks
@@ -68,6 +72,7 @@ const VISUAL_BOB_FREQUENCY: float = 10.0
 const WEAPON_HAND_OFFSET := Vector2(11.0, 4.0)
 const Characters := preload("res://scripts/combat/player_characters.gd")
 const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
+const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
 const DASH_BAR_COLOR := Color(0.55, 0.85, 1.0, 0.9)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
@@ -131,6 +136,18 @@ var _manual_aim_direction: Vector2i = Vector2i.ZERO
 var _dash_active_ticks_remaining: int = 0
 var _dash_cooldown_ticks_remaining: int = 0
 var _dash_bar_visible: bool = false
+var _skill_cooldown_ticks: Dictionary = {
+	ActiveSkillsScript.FAN_SHOT_ID: 0,
+	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 0,
+}
+var _skill_charges: Dictionary = {
+	ActiveSkillsScript.FAN_SHOT_ID: 1,
+	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 1,
+}
+var _skill_max_charges: Dictionary = {
+	ActiveSkillsScript.FAN_SHOT_ID: 1,
+	ActiveSkillsScript.EXPLOSIVE_ARROW_ID: 1,
+}
 var _aim_vector: Vector2 = Vector2.DOWN
 var _last_tick_aim_vector: Vector2 = Vector2.DOWN
 var _live_mouse_aim_enabled: bool = false
@@ -150,6 +167,7 @@ var _locked_doors: Dictionary = {}
 var _is_cell_blocked: Callable = Callable()
 var _projectile_boundary_checker: Callable = Callable()
 var _fixed_tick_managed: bool = false
+var _stepping_tick: bool = false
 var _visual_sprite: Sprite2D = null
 var _weapon_sprite: Sprite2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
@@ -158,6 +176,7 @@ var _visual_move_to: Vector2 = Vector2.ZERO
 var _visual_move_elapsed: float = 0.0
 var _visual_move_duration: float = 0.0
 var _visual_move_active: bool = false
+var _visual_fixed_walk: bool = false
 var _visual_move_ease_out: bool = false
 var _visual_bob_time: float = 0.0
 var _redraw_request_count: int = 0
@@ -278,6 +297,7 @@ func _throw_pending_flasks(aim: Vector2) -> void:
 		shot.set_fixed_tick_managed(true)
 		get_parent().add_child(shot)
 		projectile_fired.emit(shot, snap_vector_to_8dir(aim))
+		attack_succeeded.emit(-1)
 	_pending_flasks.clear()
 
 
@@ -578,6 +598,14 @@ func can_attack() -> bool:
 	return is_alive() and _attack_cooldown <= 0.0
 
 
+func can_attack_next_tick(delta: float) -> bool:
+	return is_alive() and grid != null and _attack_cooldown <= delta
+
+
+func can_dash_next_tick() -> bool:
+	return is_alive() and grid != null and _dash_active_ticks_remaining == 0 and _dash_cooldown_ticks_remaining <= 1
+
+
 func set_facing_direction(direction: Vector2i) -> bool:
 	if direction == Vector2i.ZERO or absi(direction.x) > 1 or absi(direction.y) > 1:
 		return false
@@ -670,6 +698,7 @@ func begin_dash_visual_move(duration: float) -> void:
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = maxf(duration, 0.001)
 	_visual_move_active = not _visual_move_from.is_equal_approx(_visual_move_to)
+	_visual_fixed_walk = false
 	_visual_move_ease_out = _visual_move_active
 	_visual_bob_time = 0.0
 	_move_anim_timer = 0.0
@@ -1091,6 +1120,11 @@ func has_mouse_crosshair() -> bool:
 
 
 func get_crosshair_world_position() -> Vector2:
+	if _replay_aim_locked:
+		var direction := _explicit_aim_vector if _explicit_aim_vector_active else _last_tick_aim_vector
+		return position + direction.normalized() * (float(DungeonGrid.CELL_SIZE) * 2.5)
+	if not _mouse_aim_override_active and _live_mouse_aim_enabled and is_inside_tree():
+		return get_global_mouse_position()
 	return get_mouse_aim_world_position()
 
 
@@ -1128,7 +1162,6 @@ static func ensure_attack_input_action() -> void:
 		InputMap.add_action("attack", 0.2)
 	var events: Array[InputEvent] = InputMap.action_get_events("attack")
 	var has_left_click := false
-	var has_j_key := false
 	var has_space_key := false
 	for event in events:
 		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
@@ -1136,18 +1169,13 @@ static func ensure_attack_input_action() -> void:
 		elif event is InputEventKey:
 			var key_event := event as InputEventKey
 			if key_event.physical_keycode == KEY_J or key_event.keycode == KEY_J:
-				has_j_key = true
-			if key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
+				InputMap.action_erase_event("attack", event)
+			elif key_event.physical_keycode == KEY_SPACE or key_event.keycode == KEY_SPACE:
 				has_space_key = true
 	if not has_left_click:
 		var mouse_ev := InputEventMouseButton.new()
 		mouse_ev.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("attack", mouse_ev)
-	if not has_j_key:
-		var j_ev := InputEventKey.new()
-		j_ev.physical_keycode = KEY_J
-		j_ev.keycode = KEY_J
-		InputMap.action_add_event("attack", j_ev)
 	if not has_space_key:
 		var space_ev := InputEventKey.new()
 		space_ev.physical_keycode = KEY_SPACE
@@ -1167,6 +1195,29 @@ static func ensure_dash_input_action() -> void:
 	InputMap.action_add_event("dash", right_mouse)
 
 
+static func ensure_skill_input_actions() -> void:
+	var bindings := {
+		"skill_1": KEY_Q,
+		"skill_2": KEY_E,
+	}
+	for action_name in bindings:
+		if not InputMap.has_action(action_name):
+			InputMap.add_action(action_name, 0.2)
+		var target_key: Key = bindings[action_name]
+		var already_bound := false
+		for event in InputMap.action_get_events(action_name):
+			if event is InputEventKey:
+				var key_ev := event as InputEventKey
+				if key_ev.physical_keycode == target_key or key_ev.keycode == target_key:
+					already_bound = true
+					break
+		if not already_bound:
+			var key_event := InputEventKey.new()
+			key_event.keycode = target_key
+			key_event.physical_keycode = target_key
+			InputMap.action_add_event(action_name, key_event)
+
+
 func get_aim_direction() -> Vector2i:
 	return update_aim()
 
@@ -1181,6 +1232,95 @@ func get_dash_cooldown_remaining() -> float:
 
 func get_dash_cooldown_ticks() -> int:
 	return _dash_cooldown_ticks_remaining
+
+
+## Returns read-only copies of all active skill schema dictionaries for HUD (#129) and Shop (#132).
+func get_active_skills() -> Array[Dictionary]:
+	var skills: Array[Dictionary] = []
+	for skill_id in ActiveSkillsScript.SKILL_ORDER:
+		skills.append(get_skill_definition(skill_id))
+	return skills
+
+
+## Returns a read-only schema dictionary for [param skill_id], or {} if unknown.
+func get_skill_definition(skill_id: Variant) -> Dictionary:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return {}
+	var def := ActiveSkillsScript.get_definition(id)
+	def["charges"] = get_skill_charges(id)
+	def.make_read_only()
+	return def
+
+
+func get_skill_cooldown_ticks_remaining(skill_id: Variant) -> int:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return 0
+	return maxi(int(_skill_cooldown_ticks.get(id, 0)), 0)
+
+
+func get_skill_cooldown_remaining(skill_id: Variant) -> float:
+	return float(get_skill_cooldown_ticks_remaining(skill_id)) / float(ActiveSkillsScript.TICK_HZ)
+
+
+func get_skill_cooldown_ratio(skill_id: Variant) -> float:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return 0.0
+	var def := ActiveSkillsScript.get_definition(id)
+	var total_ticks := int(def.get("cooldown_ticks", 0))
+	if total_ticks <= 0:
+		return 0.0
+	var remaining := get_skill_cooldown_ticks_remaining(id)
+	return clampf(float(remaining) / float(total_ticks), 0.0, 1.0)
+
+
+func get_skill_charges(skill_id: Variant) -> int:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return 0
+	return maxi(int(_skill_charges.get(id, 0)), 0)
+
+
+func get_skill_max_charges(skill_id: Variant) -> int:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return 0
+	return maxi(int(_skill_max_charges.get(id, 1)), 1)
+
+
+func is_skill_ready(skill_id: Variant) -> bool:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"" or not is_alive() or grid == null:
+		return false
+	return get_skill_charges(id) > 0 and get_skill_cooldown_ticks_remaining(id) <= 0
+
+
+func reset_active_skill_cooldowns() -> void:
+	var changed := false
+	for skill_id in ActiveSkillsScript.SKILL_ORDER:
+		var max_c := get_skill_max_charges(skill_id)
+		if int(_skill_cooldown_ticks.get(skill_id, 0)) != 0 or int(_skill_charges.get(skill_id, max_c)) != max_c:
+			changed = true
+		_skill_cooldown_ticks[skill_id] = 0
+		_skill_charges[skill_id] = max_c
+	if changed:
+		active_skills_changed.emit()
+
+
+func _step_skill_cooldowns_tick() -> void:
+	var changed := false
+	for skill_id in ActiveSkillsScript.SKILL_ORDER:
+		var remaining := int(_skill_cooldown_ticks.get(skill_id, 0))
+		if remaining > 0:
+			remaining -= 1
+			_skill_cooldown_ticks[skill_id] = remaining
+			if remaining == 0:
+				_skill_charges[skill_id] = get_skill_max_charges(skill_id)
+			changed = true
+	if changed:
+		active_skills_changed.emit()
 
 
 static func snap_vector_to_8dir(delta: Vector2) -> Vector2i:
@@ -1380,7 +1520,7 @@ func update_aim() -> Vector2i:
 				return _aim_direction
 	else:
 		_locked_target = null
-		if _has_active_mouse_aim():
+		if not _stepping_tick and not _replay_aim_locked and _has_active_mouse_aim():
 			var delta := get_mouse_aim_world_position() - position
 			if not delta.is_zero_approx():
 				_aim_vector = resolve_aim_assist_vector(delta.normalized())
@@ -1546,6 +1686,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_manual_aim_direction = Vector2i.ZERO
 	_dash_active_ticks_remaining = 0
 	_dash_cooldown_ticks_remaining = 0
+	reset_active_skill_cooldowns()
 	if _dash_visuals != null and is_instance_valid(_dash_visuals):
 		_dash_visuals.reset()
 	modulate.a = 1.0
@@ -1652,6 +1793,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_manual_aim_direction = Vector2i.ZERO
 	_dash_active_ticks_remaining = 0
 	_dash_cooldown_ticks_remaining = 0
+	reset_active_skill_cooldowns()
 	_aim_vector = Vector2(facing_direction).normalized()
 	_last_tick_aim_vector = _aim_vector
 	_explicit_aim_vector_active = false
@@ -1663,6 +1805,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	position = grid.cell_center(cell)
 	_visual_world_position = position
 	_visual_move_active = false
+	_visual_fixed_walk = false
 	_visual_move_ease_out = false
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = 0.0
@@ -1773,6 +1916,7 @@ func try_attack(
 		_attack_cooldown = get_attack_interval()
 		_trigger_attack_flash(facing_direction)
 		attack_triggered.emit(facing_direction)
+		attack_succeeded.emit(0 if is_melee() else -1)
 	return result
 
 
@@ -1808,6 +1952,7 @@ func swing_melee() -> Dictionary:
 	_resolving_melee = true
 	melee_swung.emit(direction, cells, damage, _combo_step)
 	_resolving_melee = false
+	attack_succeeded.emit(_combo_step)
 	return {"ok": true, "error": "", "damage": damage, "cells": cells, "combo_step": _combo_step}
 
 
@@ -1869,12 +2014,58 @@ func fire_projectile(
 	var pierce: int = get_projectile_pierce_count()
 	var bounce: int = get_projectile_bounce_count()
 	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
-	var spawned: Array = []
+	var spawned_res := _spawn_projectile_spread(
+		fire_vector,
+		_spread_angles_for_count(count),
+		dmg,
+		PROJECTILE_RANGE,
+		pierce,
+		bounce,
+		active_combat,
+		active_provider,
+		parent_node
+	)
+	if not bool(spawned_res.get("ok", false)):
+		return {
+			"ok": false,
+			"error": str(spawned_res.get("error", "projectile_setup_failed")),
+			"projectile": null,
+			"projectiles": [],
+		}
+	var spawned: Array = spawned_res["projectiles"]
+	var primary_projectile: Node = spawned[spawned.size() / 2]
+	_attack_cooldown = get_attack_interval()
+	attack_triggered.emit(fire_dir)
+	for proj in spawned:
+		projectile_fired.emit(proj, fire_dir)
+	attack_succeeded.emit(-1)
+	return {"ok": true, "error": "", "projectile": primary_projectile, "projectiles": spawned}
 
+
+func _spread_angles_for_count(count: int) -> Array[float]:
+	var angles: Array[float] = []
 	for i in range(count):
 		var offset_index: float = float(i) - float(count - 1) * 0.5
-		var angle_offset: float = offset_index * MULTISHOT_SPREAD_STEP_RAD
-		var shot_velocity_dir := fire_vector.rotated(angle_offset)
+		angles.append(offset_index * MULTISHOT_SPREAD_STEP_RAD)
+	return angles
+
+
+func _spawn_projectile_spread(
+	base_vector: Vector2,
+	angles: Array[float],
+	dmg: int,
+	range_cells: float,
+	pierce: int,
+	bounce: int,
+	active_combat: Node,
+	active_provider: Callable,
+	parent_node: Node,
+	explosion_radius: float = 0.0,
+	vfx_style: StringName = &"arrow"
+) -> Dictionary:
+	var spawned: Array = []
+	for angle_offset in angles:
+		var shot_velocity_dir := base_vector.rotated(angle_offset)
 		var projectile := ProjectileScript.new()
 		var setup_res: Dictionary = projectile.setup(
 			self,
@@ -1882,7 +2073,7 @@ func fire_projectile(
 			grid,
 			active_combat,
 			dmg,
-			PROJECTILE_RANGE,
+			range_cells,
 			active_provider,
 			Callable(self, "is_cell_passable"),
 			_projectile_boundary_checker,
@@ -1897,22 +2088,138 @@ func fire_projectile(
 			return {
 				"ok": false,
 				"error": str(setup_res.get("error", "projectile_setup_failed")),
-				"projectile": null,
 				"projectiles": [],
 			}
-
+		projectile.explosion_radius_cells = explosion_radius
+		projectile.vfx_style = vfx_style
 		projectile.poisonous = _boon_poison_arrows
 		projectile.set_fixed_tick_managed(true)
 		if parent_node != null:
 			parent_node.add_child(projectile)
 		spawned.append(projectile)
+	return {"ok": true, "error": "", "projectiles": spawned}
 
-	var primary_projectile: Node = spawned[spawned.size() / 2]
-	_attack_cooldown = get_attack_interval()
-	attack_triggered.emit(fire_dir)
+
+func _resolve_skill_aim() -> Dictionary:
+	var fire_dir: Vector2i = update_aim()
+	if fire_dir == Vector2i.ZERO or absi(fire_dir.x) > 1 or absi(fire_dir.y) > 1:
+		return {"ok": false, "dir": Vector2i.ZERO, "vec": Vector2.ZERO}
+	var fire_vector := get_aim_vector()
+	if is_instance_valid(_locked_target):
+		var aim_offset: Vector2i = _read_node_cell(_locked_target) - cell
+		if aim_offset != Vector2i.ZERO:
+			fire_vector = Vector2(aim_offset).normalized()
+	if fire_vector.is_zero_approx():
+		fire_vector = Vector2(fire_dir).normalized()
+	var snapped := snap_vector_to_8dir(fire_vector)
+	if snapped != Vector2i.ZERO:
+		fire_dir = snapped
+	return {"ok": true, "dir": fire_dir, "vec": fire_vector.normalized()}
+
+
+## Triggers an active skill by ID (e.g., &"fan_shot" or &"explosive_arrow").
+## Enforces cooldowns strictly on 60 Hz fixed ticks and supports both Ranger and Warrior.
+func use_active_skill(
+	skill_id: Variant,
+	combat_manager: Node = null,
+	target_provider: Callable = Callable(),
+	projectile_parent: Node = null
+) -> Dictionary:
+	var id := ActiveSkillsScript.normalize_skill_id(skill_id)
+	if id == &"":
+		return {"ok": false, "error": "unknown_skill", "skill_id": id, "projectiles": []}
+	if not is_alive():
+		return {"ok": false, "error": "player is defeated", "skill_id": id, "projectiles": []}
+	if grid == null:
+		return {"ok": false, "error": "player is not set up", "skill_id": id, "projectiles": []}
+	if get_skill_cooldown_ticks_remaining(id) > 0 or get_skill_charges(id) <= 0:
+		return {"ok": false, "error": "skill_on_cooldown", "skill_id": id, "projectiles": []}
+
+	var aim_res := _resolve_skill_aim()
+	if not bool(aim_res["ok"]):
+		return {"ok": false, "error": "invalid_direction", "skill_id": id, "projectiles": []}
+	var fire_dir: Vector2i = aim_res["dir"]
+	var fire_vector: Vector2 = aim_res["vec"]
+	if fire_dir.x != 0:
+		_sprite_flip_h = fire_dir.x < 0
+
+	var active_combat: Node = combat_manager if combat_manager != null else _combat_manager
+	var active_provider: Callable = target_provider if target_provider.is_valid() else _attack_target_provider
+	var parent_node: Node = projectile_parent if projectile_parent != null else get_parent()
+
+	var melee_class := is_melee()
+	var dmg: int = get_attack_damage()
+	var angles: Array[float] = []
+	var range_cells: float = PROJECTILE_RANGE
+	var pierce: int = 0
+	var bounce: int = 0
+	var explosion_radius: float = 0.0
+	var vfx_style: StringName = &"arrow"
+
+	if id == ActiveSkillsScript.FAN_SHOT_ID:
+		var extra_projectiles := maxi(get_projectile_count() - 1, 0)
+		angles = ActiveSkillsScript.fan_shot_angles(ActiveSkillsScript.FAN_SHOT_BASE_COUNT, extra_projectiles)
+		if melee_class:
+			range_cells = ActiveSkillsScript.FAN_SHOT_WARRIOR_RANGE_CELLS
+			vfx_style = &"blade_fan"
+			_swing_visual_timer = SWING_VISUAL_DURATION
+			CombatVfxScript.spawn(self, &"slash", get_visual_center(), fire_vector, 1.1)
+		else:
+			range_cells = PROJECTILE_RANGE
+			pierce = get_projectile_pierce_count()
+			bounce = get_projectile_bounce_count()
+			vfx_style = &"arrow"
+	elif id == ActiveSkillsScript.EXPLOSIVE_ARROW_ID:
+		angles = [0.0]
+		dmg = ActiveSkillsScript.explosive_arrow_damage(dmg, melee_class)
+		explosion_radius = ActiveSkillsScript.EXPLOSIVE_ARROW_RADIUS_CELLS
+		if melee_class:
+			range_cells = ActiveSkillsScript.EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS
+			vfx_style = &"bomb"
+			_swing_visual_timer = SWING_VISUAL_DURATION
+		else:
+			range_cells = PROJECTILE_RANGE
+			vfx_style = &"explosive_arrow"
+
+	var spawn_res := _spawn_projectile_spread(
+		fire_vector,
+		angles,
+		dmg,
+		range_cells,
+		pierce,
+		bounce,
+		active_combat,
+		active_provider,
+		parent_node,
+		explosion_radius,
+		vfx_style
+	)
+	if not bool(spawn_res.get("ok", false)):
+		return {
+			"ok": false,
+			"error": str(spawn_res.get("error", "projectile_setup_failed")),
+			"skill_id": id,
+			"projectiles": [],
+		}
+
+	var spawned: Array = spawn_res["projectiles"]
+	var def := ActiveSkillsScript.get_definition(id)
+	var remaining_charges := maxi(get_skill_charges(id) - 1, 0)
+	_skill_charges[id] = remaining_charges
+	if remaining_charges == 0:
+		_skill_cooldown_ticks[id] = int(def["cooldown_ticks"])
+	active_skill_triggered.emit(id, fire_vector)
+	active_skills_changed.emit()
 	for proj in spawned:
 		projectile_fired.emit(proj, fire_dir)
-	return {"ok": true, "error": "", "projectile": primary_projectile, "projectiles": spawned}
+	attack_succeeded.emit(-1)
+	return {
+		"ok": true,
+		"error": "",
+		"skill_id": id,
+		"projectile": spawned[spawned.size() / 2],
+		"projectiles": spawned,
+	}
 
 
 func _input(event: InputEvent) -> void:
@@ -1946,25 +2253,9 @@ func _process(delta: float) -> void:
 		if _move_anim_timer > 0.0:
 			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 
-	# Gameplay timers and movement run from Main.fixed ticks. This callback is visual-only.
-	_sync_visual_position_after_external_reset()
-	_update_visual_move(delta)
-	if _dash_visuals != null and is_instance_valid(_dash_visuals):
-		_dash_visuals.advance(delta)
-	_update_invulnerability_blink()
-	var previous_region := _sprite_region
-	_anim_time += delta
-	_update_active_sprite_frame()
-	if _sprite_sheet != null and _sprite_region != previous_region:
-		_request_redraw()
-	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
-	_update_visual_sprite()
-	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
-		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
-		queue_redraw()
-	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
-		queue_redraw()
+	advance_visual_frame(delta, delta)
 	if _fixed_tick_managed:
+		_update_crosshair_visual()
 		return
 	var prev_target := _locked_target
 	var prev_aim := _aim_direction
@@ -1986,6 +2277,31 @@ func _process(delta: float) -> void:
 			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
 
 
+func advance_visual_frame(delta: float, movement_delta: float) -> void:
+	advance_visual_movement(movement_delta)
+	_update_invulnerability_blink()
+	var previous_region := _sprite_region
+	_anim_time += delta
+	_update_active_sprite_frame()
+	if _sprite_sheet != null and _sprite_region != previous_region:
+		_request_redraw()
+	_swing_visual_timer = maxf(_swing_visual_timer - delta, 0.0)
+	_update_visual_sprite()
+	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
+		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
+		queue_redraw()
+	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
+		queue_redraw()
+
+
+func advance_visual_movement(delta: float) -> void:
+	_sync_visual_position_after_external_reset()
+	_update_visual_move(delta)
+	# Dash poses and effects follow the same frame slices as dash movement.
+	if _dash_visuals != null and is_instance_valid(_dash_visuals):
+		_dash_visuals.advance(delta)
+
+
 func set_fixed_tick_managed(enabled: bool) -> void:
 	_fixed_tick_managed = enabled
 
@@ -1996,6 +2312,7 @@ func _start_visual_move(from_world: Vector2, target_world: Vector2, duration: fl
 	_visual_move_elapsed = 0.0
 	_visual_move_duration = maxf(duration, 0.001)
 	_visual_move_active = true
+	_visual_fixed_walk = false
 	_visual_move_ease_out = false
 	_visual_world_position = _visual_move_from
 	_update_visual_sprite()
@@ -2011,7 +2328,8 @@ func _update_visual_move(delta: float) -> void:
 			_visual_world_position = _visual_move_to
 			_visual_move_active = false
 			_visual_move_ease_out = false
-			_visual_bob_time = 0.0
+			if not _visual_fixed_walk:
+				_visual_bob_time = 0.0
 	if _is_dash_visual_active():
 		if _visual_bob_time != 0.0:
 			_visual_bob_time = 0.0
@@ -2038,6 +2356,7 @@ func _sync_visual_position_after_external_reset() -> void:
 		if position != _visual_move_to:
 			_visual_world_position = position
 			_visual_move_active = false
+			_visual_fixed_walk = false
 			_visual_move_ease_out = false
 			_visual_move_elapsed = 0.0
 			_visual_move_duration = 0.0
@@ -2122,12 +2441,15 @@ func step_tick(
 	attack_pressed: bool = false,
 	dash_pressed: bool = false,
 	aim_dir: Vector2i = Vector2i.ZERO,
-	aim_input: Variant = null
+	aim_input: Variant = null,
+	skills_input: Array = []
 ) -> Dictionary:
 	if delta <= 0.0:
+		_stepping_tick = false
 		return {"ok": false, "error": "invalid_tick_delta"}
 
 	_fixed_tick_managed = true
+	_stepping_tick = true
 	if aim_input != null:
 		set_explicit_aim_vector(aim_input)
 	_cooldown = maxf(_cooldown - delta, 0.0)
@@ -2135,6 +2457,7 @@ func step_tick(
 	var was_dashing := _dash_active_ticks_remaining > 0
 	if _dash_cooldown_ticks_remaining > 0:
 		_dash_cooldown_ticks_remaining -= 1
+	_step_skill_cooldowns_tick()
 	if _attack_flash_timer > 0.0:
 		_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		_request_redraw()
@@ -2153,13 +2476,9 @@ func step_tick(
 		_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
 	if _combo_ticks_remaining > 0:
 		_combo_ticks_remaining -= 1
-	var previous_region := _sprite_region
-	_anim_time += delta
-	_update_active_sprite_frame()
-	if _sprite_sheet != null and _sprite_region != previous_region:
-		_request_redraw()
 	if not is_alive():
 		_update_crosshair_visual()
+		_stepping_tick = false
 		return {"ok": false, "error": "player is defeated"}
 
 	var normalized_aim := Vector2i(
@@ -2200,6 +2519,15 @@ func step_tick(
 		did_move = bool(move_result.get("ok", false))
 		if did_move:
 			_cooldown = MOVE_INTERVAL / get_movement_speed_multiplier()
+			# Khớp phép trừ hồi bước của tick, kể cả sai số ở bội số của delta.
+			var remaining := _cooldown
+			var duration := 0.0
+			while remaining > 0.0:
+				remaining -= delta
+				duration += delta
+			_visual_move_duration = duration
+			_visual_fixed_walk = true
+			_move_anim_timer = duration + delta
 
 	var resolved_vec := get_aim_vector()
 	if not _explicit_aim_vector_active:
@@ -2238,6 +2566,19 @@ func step_tick(
 			_explicit_aim_vector_active = false
 			_explicit_aim_vector = prev_explicit
 
+	var skill_results: Array = []
+	if not skills_input.is_empty():
+		var was_explicit_skill := _explicit_aim_vector_active
+		var prev_explicit_skill := _explicit_aim_vector
+		if not was_explicit_skill and not resolved_vec.is_zero_approx():
+			_explicit_aim_vector_active = true
+			_explicit_aim_vector = resolved_vec
+		for raw_skill in skills_input:
+			skill_results.append(use_active_skill(raw_skill))
+		if not was_explicit_skill:
+			_explicit_aim_vector_active = false
+			_explicit_aim_vector = prev_explicit_skill
+
 	if dash_result or was_dashing:
 		if _dash_active_ticks_remaining > 0:
 			_dash_active_ticks_remaining -= 1
@@ -2247,6 +2588,7 @@ func step_tick(
 		_update_visual_sprite()
 
 	step_speed_boost_tick()
+	_stepping_tick = false
 	return {
 		"ok": true,
 		"error": "",
@@ -2255,6 +2597,7 @@ func step_tick(
 		"dashing": is_dashing(),
 		"dash_cooldown_ticks": get_dash_cooldown_ticks(),
 		"attack": attack_result,
+		"skills": skill_results,
 	}
 
 
@@ -2289,6 +2632,7 @@ static func combine_direction_inputs(
 func _ready() -> void:
 	ensure_attack_input_action()
 	ensure_dash_input_action()
+	ensure_skill_input_actions()
 	_ensure_dash_visuals()
 	_refresh_sprite_texture()
 	_ensure_crosshair_node()
@@ -2307,7 +2651,7 @@ func _ensure_crosshair_node() -> void:
 
 
 func _update_crosshair_visual() -> void:
-	if _crosshair_node == null or not is_instance_valid(_crosshair_node):
+	if _stepping_tick or _crosshair_node == null or not is_instance_valid(_crosshair_node):
 		return
 	var should_show := has_mouse_crosshair()
 	var local_pos := get_crosshair_world_position() - position if should_show else Vector2.ZERO

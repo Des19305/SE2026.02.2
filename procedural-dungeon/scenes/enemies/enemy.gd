@@ -95,6 +95,9 @@ var _is_dead: bool = false
 var _initialized: bool = false
 var _state: State = State.IDLE
 var _archetype: Archetype = Archetype.CRAWLER
+## Which loot roll of the floor belongs to this enemy, whenever it dies.
+## Main sets it from the room, wave and place in the wave.
+var loot_index := 0
 var _move_cooldown: float = 0.0
 var _attack_cooldown: float = 0.0
 var _attack_damage: int = BASE_ATTACK_DAMAGE
