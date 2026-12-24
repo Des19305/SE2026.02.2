@@ -347,8 +347,8 @@ func test_no_old_boss_sprite_rendered_and_phase_textures_distinct() -> void:
 
 
 func test_dash_speeds_3x3_wall_collision_180_arc_and_moved_signal() -> void:
-	check(is_equal_approx(InfernalOverlordScript.TRAIL_DASH_SPEED_TILES, 7.0), "Trail Dash speed is 7 tiles/s")
-	check(is_equal_approx(InfernalOverlordScript.WALLBREAKER_SPEED_TILES, 9.0), "Wallbreaker speed is 9 tiles/s")
+	check(is_equal_approx(InfernalOverlordScript.TRAIL_DASH_SPEED_TILES, 11.0), "Trail Dash speed is 11 tiles/s")
+	check(is_equal_approx(InfernalOverlordScript.WALLBREAKER_SPEED_TILES, 13.0), "Wallbreaker speed is 13 tiles/s")
 
 	var arena := _make_open_arena()
 	var boss: InfernalOverlord = arena["boss"]
@@ -443,3 +443,93 @@ func test_phase2_teleport_to_boss_room_center_and_instant_visual_snap() -> void:
 	check_eq(boss.position, p2_pos, "Phase 2 boss remains stationary at center")
 	check(boss.get_current_attack() != InfernalOverlordScript.AttackKind.TRAIL_DASH, "No Trail Dash in Phase 2")
 	check(boss.get_current_attack() != InfernalOverlordScript.AttackKind.WALLBREAKER, "No Wallbreaker in Phase 2")
+
+
+func test_lava_entry_leave_reenter_and_walking_across_tiles() -> void:
+	var arena := _make_open_arena()
+	var grid: DungeonGrid = arena["grid"]
+	var player: Player = arena["player"]
+	var boss: InfernalOverlord = arena["boss"]
+	boss.set_intro_locked(true)
+	var root: Node = arena["root"]
+
+	var lava_cell := Vector2i(6, 6)
+	var safe_cell := Vector2i(3, 3)
+	player.cell = safe_cell
+	player.position = grid.cell_center(safe_cell)
+
+	var z: LavaZone = LavaZoneScript.new()
+	check(z.setup(grid, lava_cell, player, boss)["ok"], "lava setup")
+	z.set_fixed_tick_managed(true)
+	root.add_child(z)
+
+	# Step onto lava -> immediate 2 damage on entry
+	var hp0 := player.get_current_hp()
+	player.cell = lava_cell
+	player.position = grid.cell_center(lava_cell)
+	_step_arena(arena, 0.05)
+	check_eq(hp0 - player.get_current_hp(), 2, "Stepping onto LavaZone deals 2 damage immediately")
+	check(not player.is_invulnerable(), "Lava does not grant combat i-frames")
+
+	# Stand continuously for 0.55s -> second tick (+2, total 4)
+	_step_arena(arena, 0.55)
+	check_eq(hp0 - player.get_current_hp(), 4, "Standing on LavaZone deals second tick after 0.5s")
+
+	# Leave lava -> no further damage
+	var hp_on_leave := player.get_current_hp()
+	player.cell = safe_cell
+	player.position = grid.cell_center(safe_cell)
+	_step_arena(arena, 0.7)
+	check_eq(player.get_current_hp(), hp_on_leave, "Leaving LavaZone stops damage")
+
+	# Re-enter lava -> damage resumes
+	player.cell = lava_cell
+	player.position = grid.cell_center(lava_cell)
+	_step_arena(arena, 0.05)
+	check_eq(hp_on_leave - player.get_current_hp(), 2, "Re-entering LavaZone resumes damage")
+
+
+func test_dash_telegraph_trajectory_and_vfx_bursts_zero_damage() -> void:
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	var grid: DungeonGrid = arena["grid"]
+
+	var dash_vfx := [0]
+	var wall_vfx := [0]
+	boss.dash_vfx_triggered.connect(func(_p: Vector2, _d: Vector2): dash_vfx[0] += 1)
+	boss.wall_impact_vfx_triggered.connect(func(_p: Vector2): wall_vfx[0] += 1)
+
+	# Verify trajectory calculation stops at valid 3x3 wall boundary
+	var end_pos := boss.compute_dash_trajectory(boss.position, Vector2.RIGHT)
+	var end_cell := Vector2i(int(floor(end_pos.x / float(DungeonGrid.CELL_SIZE))), int(floor(end_pos.y / float(DungeonGrid.CELL_SIZE))))
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			check(grid.is_walkable(end_cell + Vector2i(dx, dy)), "Telegraph trajectory endpoint respects 3x3 wall boundary")
+
+	# Step through Trail Dash + 3-dash Wallbreaker
+	_step_arena(arena, 8.5)
+	check(dash_vfx[0] >= 4, "Dash VFX triggered for Trail Dash + 3 Wallbreaker dashes (got %d)" % dash_vfx[0])
+	check(wall_vfx[0] >= 3, "Wall impact explosion/shockwave VFX triggered for all 3 Wallbreaker impacts (got %d)" % wall_vfx[0])
+
+
+func test_phase2_blazing_palette_red_orange_pale_yellow() -> void:
+	var p2_tex := InfernalSprites.get_phase2_frame(&"idle", 0)
+	check(p2_tex != null, "Phase 2 idle texture exists")
+	var img := p2_tex.get_image()
+	var has_bright_red := false
+	var has_bright_orange := false
+	var has_pale_yellow := false
+	for y in img.get_height():
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			if c.a < 0.5:
+				continue
+			if c.is_equal_approx(InfernalSprites.P2_RED_BRIGHT):
+				has_bright_red = true
+			elif c.is_equal_approx(InfernalSprites.P2_ORANGE_BRIGHT):
+				has_bright_orange = true
+			elif c.is_equal_approx(InfernalSprites.P2_YELLOW_PALE):
+				has_pale_yellow = true
+	check(has_bright_red, "Phase 2 sprite uses bright red")
+	check(has_bright_orange, "Phase 2 sprite uses bright orange")
+	check(has_pale_yellow, "Phase 2 sprite uses pale yellow highlights")
