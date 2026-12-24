@@ -100,12 +100,15 @@ func test_hp_transition_and_invulnerability() -> void:
 
 	# Drop to 1750 HP -> triggers transition
 	var transitions := [0]
+	var summons := [0]
 	boss.phase_transition_started.connect(func(_d: float): transitions[0] += 1)
+	boss.summon_minions_requested.connect(func(_cells: Array[Vector2i], _s: int): summons[0] += 1)
 	boss.take_damage(1)
 	check_eq(boss.get_current_hp(), 1750, "HP preserved at 1750 without restore")
 	check(boss.is_transitioning_phase(), "enters transition at 1750 HP")
 	check(boss.is_invulnerable(), "invulnerable during transition")
 	check_eq(transitions[0], 1, "transition started once")
+	check_eq(summons[0], 0, "InfernalOverlord never summons Floor 1 minions on transition")
 
 	# Damage during transition is ignored
 	var invuln_res := boss.take_damage(500)

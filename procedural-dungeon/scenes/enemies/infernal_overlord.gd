@@ -211,6 +211,7 @@ func setup(
 		_transition_timer = 0.0
 		_phase2_triggered = false
 		_phase_two = false
+		_phase2_summoned = true
 		_last_cooldown_scale = get_cooldown_scale()
 		_trail_dash_cd = 1.0 * _last_cooldown_scale
 		_wallbreaker_cd = 2.0 * _last_cooldown_scale
@@ -381,6 +382,28 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 		_start_phase_transition()
 
 	queue_redraw()
+	return result
+
+
+## Disable inherited Floor 1 Boss phase-2 minion summoning completely.
+func _update_phase_after_damage(_result: Dictionary) -> void:
+	pass
+
+
+func take_damage_over_time(amount: int, source: Node = null) -> Dictionary:
+	if not _initialized or not is_alive():
+		return {"ok": false, "error": "not alive", "hp": _current_hp, "defeated": not is_alive()}
+	if is_invulnerable():
+		return {"ok": false, "error": "invulnerable", "hp": _current_hp, "defeated": false}
+	var result := super.take_damage_over_time(amount, source)
+	if not result.get("ok", false):
+		return result
+	_rescale_running_cooldowns()
+	if not is_alive():
+		_enter_death_state()
+		return result
+	if not _phase2_triggered and _current_hp > 0 and _current_hp * 2 <= _max_hp:
+		_start_phase_transition()
 	return result
 
 
@@ -563,7 +586,7 @@ func step_tick(delta: float) -> void:
 		var dist := _chebyshev_to_target()
 		if dist <= get_detection_range():
 			_aggro_active = true
-			aggro_entered.emit()
+			aggro_entered.emit(self)
 		else:
 			queue_redraw()
 			return
