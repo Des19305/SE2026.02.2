@@ -172,11 +172,20 @@ func test_shake_is_reproducible_for_the_same_seed() -> void:
 
 func test_death_fades_the_ghost_and_spawns_dust() -> void:
 	var effects: HitEffects = HitEffectsScript.new(HitEffectsScript.effects_rng(1))
-	effects.spawn_death(Vector2(10, 10), _death_visual())
+	var visual := _death_visual()
+	visual["velocity"] = Vector2(100.0, 0.0)
+	effects.spawn_death(Vector2(10, 10), visual)
 	check_eq(effects.get_ghost_count(), 1, "death should leave a fading ghost")
 	check_eq(effects.get_dust_count(), HitEffectsScript.DUST_COUNT, "death should spawn dust")
+	var ghost_sprite: Sprite2D = effects._ghosts[0]["sprite"]
+	check(ghost_sprite.material is ShaderMaterial, "death ghost should use the white flash shader")
+	check_eq((ghost_sprite.material as ShaderMaterial).get_shader_parameter("flash"), 1.0,
+		"death should start with a white flash")
+	var start_position := ghost_sprite.position
 	effects.advance(HitEffectsScript.DEATH_FADE_DURATION * 0.5)
 	check_eq(effects.get_ghost_count(), 1, "ghost should still be fading halfway")
+	check(ghost_sprite.position.x > start_position.x, "death ghost should fly in the attack direction")
+	check(ghost_sprite.modulate.a < 1.0, "death ghost should fade while flying")
 	effects.advance(1.0)
 	check(not effects.is_active(), "all death effects should end")
 	effects.free()
@@ -223,11 +232,16 @@ func test_hit_flashes_and_knocks_back_away_from_the_source() -> void:
 	check(not enemy.is_hit_flashing(), "a fresh enemy should not flash")
 	enemy.take_damage(5, source)
 	check(enemy.is_hit_flashing(), "a hit should make the enemy flash")
+	check_eq(enemy.get_hit_knockback_offset(), Vector2.ZERO,
+		"the hit reaction should begin before the squash-and-rebound")
+	enemy.advance_hit_feedback(EnemyScript.HIT_KNOCKBACK_DURATION * EnemyScript.HIT_REACTION_RAMP)
 	var knockback: Vector2 = enemy.get_hit_knockback_offset()
 	check(knockback.x > 0.0 and is_zero_approx(knockback.y),
 		"knockback should push away from a source on the left")
-	check(knockback.length() <= EnemyScript.HIT_KNOCKBACK_PX + 0.001,
-		"knockback should only be a few pixels")
+	check(absf(knockback.length() - 9.0) < 0.001,
+		"ordinary enemy should snap back by about nine pixels")
+	check(enemy.get_hit_squash_scale().y < 0.8 and enemy.get_hit_squash_scale().x > 1.1,
+		"ordinary enemy should squash and stretch on impact")
 
 	enemy.advance_hit_feedback(HitFlashScript.DURATION * 0.5)
 	check(enemy.is_hit_flashing(), "flash should last its full duration")
@@ -355,11 +369,17 @@ func test_flash_shader_is_applied_to_the_sprite_only_while_flashing() -> void:
 	enemy._update_visual_sprite()
 	check(enemy._visual_sprite.material == null, "no flash material before a hit")
 	var rest_position: Vector2 = enemy._visual_sprite.position
+	var rest_scale: Vector2 = enemy._visual_sprite.scale
 
 	enemy.take_damage(5, null)
 	enemy._update_visual_sprite()
 	check(enemy._visual_sprite.material is ShaderMaterial, "hit sprite should use the flash shader")
+	enemy.advance_hit_feedback(
+		EnemyScript.HIT_KNOCKBACK_DURATION * EnemyScript.HIT_REACTION_RAMP
+	)
+	enemy._update_visual_sprite()
 	check(enemy._visual_sprite.position != rest_position, "hit sprite should be knocked back")
+	check(enemy._visual_sprite.scale.y < rest_scale.y, "hit sprite should visibly squash")
 
 	enemy.advance_hit_feedback(1.0)
 	enemy._update_visual_sprite()
@@ -383,6 +403,12 @@ func test_death_visual_describes_the_last_frame() -> void:
 	check(not visual.is_empty(), "an enemy with a sprite should have a death visual")
 	check(visual.get("texture") != null, "death visual should carry the sprite sheet")
 	check_eq(visual.get("region"), enemy._visual_sprite.region_rect, "death visual should keep the frame")
+	var source := Node2D.new()
+	source.position = enemy.position + Vector2(-20.0, 0.0)
+	var hit_visual: Dictionary = enemy.get_death_visual(source)
+	check(Vector2(hit_visual.get("velocity", Vector2.ZERO)).x > 0.0,
+		"death visual should be launched away from its attacker")
+	source.free()
 
 	enemy.queue_free()
 	await tree.process_frame

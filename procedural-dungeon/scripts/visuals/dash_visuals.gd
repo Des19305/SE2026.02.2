@@ -99,6 +99,10 @@ func get_duration() -> float:
 	return _duration
 
 
+func get_dash_direction() -> Vector2i:
+	return _direction
+
+
 func get_progress() -> float:
 	if not _active or _duration <= 0.0:
 		return 1.0

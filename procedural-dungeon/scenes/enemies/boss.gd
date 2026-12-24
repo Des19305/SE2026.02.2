@@ -457,6 +457,10 @@ func get_hit_knockback_offset() -> Vector2:
 	return Vector2.ZERO
 
 
+func get_hit_squash_scale() -> Vector2:
+	return Vector2.ONE
+
+
 func get_boss_hit_shake_offset() -> Vector2:
 	if _boss_hit_shake_timer <= 0.0 or _boss_hit_shake_amplitude <= 0.0:
 		return Vector2.ZERO

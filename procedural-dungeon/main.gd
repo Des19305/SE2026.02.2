@@ -3784,11 +3784,11 @@ func _reset_hit_effects(floor_seed: int) -> void:
 
 
 ## A defeated enemy fades out where it stood, with a puff of dust.
-func _on_enemy_died_effects(_source: Node, enemy: Node) -> void:
+func _on_enemy_died_effects(source: Node, enemy: Node) -> void:
 	if hit_effects == null or not is_instance_valid(enemy) \
 			or not enemy.has_method("get_death_visual"):
 		return
-	var visual: Dictionary = enemy.get_death_visual()
+	var visual: Dictionary = enemy.get_death_visual(source)
 	# Empty for an Exploder: its blast has its own dust (_on_enemy_exploded).
 	if visual.is_empty():
 		return
