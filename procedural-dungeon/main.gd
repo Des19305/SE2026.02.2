@@ -37,6 +37,7 @@ const SpikeTrapsScript := preload("res://scripts/rooms/spike_traps.gd")
 const InventoryUIScene := preload("res://scenes/ui/inventory_ui.tscn")
 const HotbarUIScene := preload("res://scenes/ui/hotbar_ui.tscn")
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
+const StoryLayerScript := preload("res://scripts/ui/story_layer.gd")
 const ChestLootUIScene := preload("res://scenes/ui/chest_loot_ui.tscn")
 const ShopUIScene := preload("res://scenes/ui/shop_ui.tscn")
 const PauseMenuScene := preload("res://scenes/ui/pause_menu.tscn")
@@ -177,6 +178,7 @@ var current_tick: int = 0
 var _tick_accumulator: float = 0.0
 var _tick_lagging: bool = false
 var _replay_mode: bool = false
+var story: StoryLayerScript = null
 var _continue_fast_forwarding: bool = false
 var _continue_prev_sfx_suppressed: bool = false
 var _continue_sfx_suppression_active: bool = false
@@ -350,6 +352,10 @@ func _ready() -> void:
 		var help_panel: Node = hud.get_help_panel()
 		if help_panel != null:
 			help_panel.panel_opened.connect(_on_help_panel_opened)
+
+	story = StoryLayerScript.new()
+	add_child(story)
+	story.setup(records_dir, hud.get_node("MarginContainer"))
 
 	run_manager.run_started.connect(_on_run_started)
 	run_manager.run_ended.connect(_on_run_ended)
@@ -666,6 +672,8 @@ func _on_hotbar_use_failed(error: String) -> void:
 func _on_coins_earned(amount: int) -> void:
 	if player.cores_enabled:
 		level_progress.add(amount)
+		if _story_can_speak():
+			story.hint_once("coin")
 
 
 func _on_reward_collected(kind: int, _amount: int) -> void:
@@ -1418,6 +1426,7 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 		hud.set_floor(current_floor, floor_count)
 	floor_changed.emit(current_floor, floor_count)
 	_show_floor_title()
+	_tell_floor_story()
 	_hold_until_revealed()
 
 
@@ -1429,6 +1438,45 @@ func _show_floor_title() -> void:
 	var floor_name: String = FloorRosterScript.value(current_floor, "floor_name")
 	overlay.set_titles(L10nScript.t("hud.floor_banner", [current_floor, floor_count]),
 		L10nScript.t(floor_name) if not floor_name.is_empty() else "")
+	if current_floor == 1 and not _replay_mode and story.remember("intro"):
+		overlay.set_story(L10nScript.t("story.intro"), L10nScript.t("story.skip"))
+
+
+## --- Story (text only, see story_layer.gd) -----------------------------------
+func _story_can_speak() -> bool:
+	return not _replay_mode and not _continue_fast_forwarding
+
+
+func _tell_floor_story() -> void:
+	story.silence()
+	story.set_goal("story.goal.find_last" if is_last_floor() else "story.goal.find",
+		[] if is_last_floor() else [current_floor])
+	if not _story_can_speak():
+		return
+	if current_floor == 1 and story.get_deaths() > 0:
+		story.say("story.floor.again")
+	else:
+		story.say("story.floor.%d" % clampi(current_floor, 1, 3))
+
+
+func _tell_boss_story() -> void:
+	story.set_goal("story.goal.fight_last" if is_last_floor() else "story.goal.fight")
+	if _story_can_speak():
+		story.say("story.boss.last" if is_last_floor() else "story.boss.%d" % clampi(current_floor, 1, 2))
+
+
+func _tell_result_story(won: bool, reason: String) -> void:
+	story.silence()
+	if _replay_mode:
+		return
+	if won:
+		result_popup.set_story(L10nScript.t("story.victory"))
+	elif reason == "player died":
+		var deaths := story.add_death()
+		var line: String = L10nScript.t("story.death.%d" % clampi(current_floor, 1, 3))
+		if deaths % 2 == 0:
+			line = L10nScript.t("story.death.again", [deaths])
+		result_popup.set_story(line, L10nScript.t("story.wake_up"))
 
 
 ## --- Floors ------------------------------------------------------------------
@@ -1465,6 +1513,9 @@ func _open_staircase() -> void:
 	staircase.setup(_floor_boss_cell)
 	if is_instance_valid(hud) and hud.has_method("show_loot_status"):
 		hud.show_loot_status(L10nScript.t("hud.stairs_unlocked", [current_floor + 1]))
+	story.set_goal("story.goal.descend", [current_floor + 1])
+	if _story_can_speak():
+		story.say("story.boss_down.%d" % clampi(current_floor, 1, 2))
 	if player != null and player.cell == _floor_boss_cell:
 		_descend_pending = true
 
@@ -1933,7 +1984,14 @@ func _on_room_entered(room_index: int) -> void:
 	):
 		if hud != null and hud.has_method("show_boss_health_bar"):
 			hud.show_boss_health_bar()
+		_tell_boss_story()
 		_start_boss_intro(room_index)
+	elif _story_can_speak():
+		# The doors lock right after this signal, so the room is not IN_COMBAT yet.
+		if _is_wave_combat_room(room_index) and room_controller.get_state(room_index) != RoomControllerScript.State.CLEARED:
+			story.hint_once("locked")
+		elif room_types[room_index] == RoomTypesScript.Type.TREASURE and player.cores_enabled:
+			story.hint_once("chest")
 	if dungeon_renderer != null:
 		dungeon_renderer.refresh_obstacles()
 		dungeon_renderer.queue_redraw()
@@ -2209,6 +2267,7 @@ func _on_run_ended(won: bool, reason: String) -> void:
 		items_collected,
 		room_reward_manager.coins if room_reward_manager != null else 0
 	)
+	_tell_result_story(won, reason)
 	if _result_reveal_pending:
 		# An overview or floor zoom tween must not override the defeat zoom.
 		if is_room_grid_run() and not _camera_follow:

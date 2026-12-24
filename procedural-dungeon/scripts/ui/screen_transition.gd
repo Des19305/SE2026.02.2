@@ -11,6 +11,9 @@ const DEFAULT_DURATION := 0.24
 const REVEAL_DURATION := 0.45
 ## Long enough to read the floor name on the black screen.
 const TITLE_HOLD := 0.75
+## The opening story leaves on any key, or by itself after this long.
+const STORY_HOLD := 15.0
+const STORY_WIDTH := 900.0
 ## A frame longer than this is still loading: revealing during it would skip the fade.
 const SETTLED_FRAME_SECONDS := 0.05
 const MAX_SETTLE_FRAMES := 30
@@ -29,6 +32,10 @@ var _covering := false
 var _titles: VBoxContainer
 var _title: Label
 var _subtitle: Label
+var _story_box: VBoxContainer
+var _story: Label
+var _story_hint: Label
+var _story_open := false
 
 
 func _init() -> void:
@@ -43,31 +50,45 @@ func _init() -> void:
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_veil.color = Color(0.0, 0.0, 0.0, 0.0)
 	add_child(_veil)
-	_titles = VBoxContainer.new()
-	_titles.theme = PixelTheme
-	_titles.alignment = BoxContainer.ALIGNMENT_CENTER
-	_titles.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_titles.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_titles.modulate.a = 0.0
-	add_child(_titles)
-	_title = _add_title(44, Color("#ffd65c"))
-	_subtitle = _add_title(26, Color("#e8dcc4"))
+	_titles = _add_box()
+	_title = _add_title(_titles, 44, Color("#ffd65c"))
+	_subtitle = _add_title(_titles, 26, Color("#e8dcc4"))
+	_story_box = _add_box()
+	_story_box.add_theme_constant_override("separation", 36)
+	_story = _add_title(_story_box, 26, Color("#e8dcc4"))
+	_story.custom_minimum_size.x = STORY_WIDTH
+	_story.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_story_hint = _add_title(_story_box, 18, Color("#9a8c78"))
 	visible = false
 
 
-func _add_title(font_size: int, color: Color) -> Label:
+func _add_box() -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.theme = PixelTheme
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.modulate.a = 0.0
+	add_child(box)
+	return box
+
+
+func _add_title(box: VBoxContainer, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
-	_titles.add_child(label)
+	box.add_child(label)
 	return label
 
 
 ## Clicks and keys must not reach a screen that is on its way out.
-func _input(_event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if _covering:
+		if (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed() and not event.is_echo():
+			_story_open = false
 		get_viewport().set_input_as_handled()
 
 
@@ -128,12 +149,32 @@ func set_titles(title: String, subtitle: String = "") -> void:
 	_subtitle.visible = not subtitle.is_empty()
 
 
+## The opening story, read on the black screen before the titles.
+func set_story(text: String, hint: String) -> void:
+	_story.text = text
+	_story_hint.text = hint
+
+
+func _tell_story() -> void:
+	_story_open = true
+	_start_tween().tween_property(_story_box, "modulate:a", 1.0, 0.5)
+	var left := STORY_HOLD
+	while _story_open and left > 0.0:
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+	_story_open = false
+	_start_tween().tween_property(_story_box, "modulate:a", 0.0, 0.25)
+	await _tween.finished
+
+
 func _cover_and_run(change: Callable, duration: float) -> void:
 	_kill_tween()
 	_covering = true
 	visible = true
 	set_titles("")
+	set_story("", "")
 	_titles.modulate.a = 0.0
+	_story_box.modulate.a = 0.0
 	_start_tween().tween_property(_veil, "color:a", 1.0, maxf(duration, 0.01)) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await _tween.finished
@@ -141,6 +182,8 @@ func _cover_and_run(change: Callable, duration: float) -> void:
 	if change.is_valid():
 		change.call()
 	await _wait_until_settled()
+	if not _story.text.is_empty():
+		await _tell_story()
 	if not _title.text.is_empty():
 		_start_tween().tween_property(_titles, "modulate:a", 1.0, 0.18)
 		_tween.tween_interval(TITLE_HOLD)

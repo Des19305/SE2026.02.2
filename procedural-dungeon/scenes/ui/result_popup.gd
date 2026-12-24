@@ -12,6 +12,8 @@ const SeedUtilsScript := preload(
 const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 
+const STORY_COLOR := Color("#ffe9c8")
+
 var _won := false
 var _reason := ""
 var _seed := 0
@@ -21,6 +23,9 @@ var _play_time_seconds := 0.0
 var _enemies_defeated := 0
 var _items_collected := 0
 var _coins := 0
+## What the dungeon says about the result, shown instead of the bare reason.
+var _story_line := ""
+var _story_again := ""
 
 
 func _ready() -> void:
@@ -66,6 +71,8 @@ func setup(
 	_enemies_defeated = maxi(enemies_defeated, 0)
 	_items_collected = maxi(items_collected, 0)
 	_coins = maxi(coins, 0)
+	_story_line = ""
+	_story_again = ""
 	_refresh_ui()
 
 
@@ -80,6 +87,12 @@ func show_result(
 ) -> void:
 	setup(won, reason, run_seed, play_time_seconds, enemies_defeated, items_collected, coins)
 	visible = true
+
+
+func set_story(line: String, again_text: String = "") -> void:
+	_story_line = line
+	_story_again = again_text
+	_refresh_ui()
 
 
 func hide_result() -> void:
@@ -161,6 +174,8 @@ func _refresh_save_state() -> void:
 	var new_run_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/NewRunButton") as Button
 	if new_run_button != null:
 		new_run_button.text = L10nScript.t("result.discard_and_play" if save_retry_pending else "result.play_again")
+		if not save_retry_pending and not _story_again.is_empty():
+			new_run_button.text = _story_again
 		if _discard_confirmation_pending:
 			new_run_button.text = L10nScript.t("result.confirm_discard")
 	var back_to_menu_button := get_node_or_null("PanelContainer/VBoxContainer/Buttons/BackToMenuButton") as Button
@@ -179,7 +194,12 @@ func _refresh_ui() -> void:
 
 	var reason_label := get_node_or_null("PanelContainer/VBoxContainer/ReasonLabel") as Label
 	if reason_label != null:
-		reason_label.text = L10nScript.t("result.reason", [_reason])
+		reason_label.text = L10nScript.t("result.reason", [_reason]) if _story_line.is_empty() else _story_line
+		if _story_line.is_empty():
+			reason_label.remove_theme_color_override("font_color")
+		else:
+			reason_label.add_theme_color_override("font_color", STORY_COLOR)
+		reason_label.autowrap_mode = TextServer.AUTOWRAP_OFF if _story_line.is_empty() else TextServer.AUTOWRAP_WORD_SMART
 
 	var seed_label := get_node_or_null("PanelContainer/VBoxContainer/SeedLabel") as Label
 	if seed_label != null:

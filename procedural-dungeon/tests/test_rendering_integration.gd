@@ -337,7 +337,7 @@ func test_player_defeat_save_failure_shows_result_and_retries_same_record() -> v
 	check(main.result_popup.visible and not error_label.visible, "saving clears the error and keeps the result")
 	check(not new_run_button.disabled, "new run is available again after saving")
 	check_eq(retry_button.text, "Xem phát lại", "saving restores the replay action")
-	check_eq(new_run_button.text, "Chơi lại", "saving restores the Play Again action")
+	check_eq(new_run_button.text, "Tỉnh dậy", "saving restores the Play Again action")
 
 	attacker.queue_free()
 	await _remove_fixture(fixture)
