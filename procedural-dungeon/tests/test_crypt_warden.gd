@@ -73,7 +73,7 @@ func _make_arena() -> Node2D:
 
 func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(2, "boss"), CryptWardenScript, "Floor 2 boss is CryptWarden")
-	check_eq(FloorRoster.boss_max_hp(2), 1923, "Floor 2 base boss HP is 1923 (ceil(1923*1.3) = 2500)")
+	check_eq(FloorRoster.boss_max_hp(2), 1250, "Floor 2 base boss HP is 1250 (1250 * 1.3 = 1625)")
 	check_eq(FloorRoster.value(2, "boss_name"), "boss.crypt_warden", "Floor 2 boss name key")
 	check_eq(FloorRoster.value(1, "boss"), BossScript, "Floor 1 keeps default Boss")
 	check_eq(FloorRoster.value(3, "boss"), BossScript, "Floor 3 keeps default Boss")
@@ -97,7 +97,7 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check(not (_main.boss is CryptWarden), "floor 1 is not CryptWarden")
 	check(_main.run_manager.start_next_floor()["ok"], "advance to floor 2")
 	check(_main.boss is CryptWarden, "floor 2 spawns CryptWarden")
-	check_eq(_main.boss.get_max_hp(), 2500, "floor 2 effective HP is exact 2500")
+	check_eq(_main.boss.get_max_hp(), 1625, "floor 2 effective HP is exact 1625")
 	check_eq(_main.boss.get_hurtbox_cells().size(), 9, "3x3 hurtbox has 9 cells")
 	check_eq(_main.boss.get_phase_label(), "Phase 1", "Phase 1 label")
 	for anim in [&"p1_idle", &"p1_move", &"p1_slash", &"p1_slam", &"p2_idle", &"p2_move", &"p2_slash", &"p2_slam", &"transition"]:
@@ -174,12 +174,12 @@ func test_phase1_slash_geometry_and_timings() -> void:
 	check_eq(warden.cell, start_cell, "boss remains stationary during slash")
 	check_eq(warden._get_current_animation_state()["frame"], 1, "windup progresses to coiled frame 1")
 
-	# Enter Active window (0.15s = 9 ticks): frames 2..4 sweep, deals 15 damage once.
+	# Enter Active window (0.15s = 9 ticks): frames 2..4 sweep, deals 12 damage once.
 	for _i in 6:
 		warden.step_ai(1.0 / 60.0)
 	check(int(warden._get_current_animation_state()["frame"]) >= 2, "active sweep uses sweep frames 2..4")
 	check_eq(player.damage_events.size(), 1, "slash hits player once during active window")
-	check_eq(player.damage_events[0], 15, "Phase 1 slash deals 15 damage")
+	check_eq(player.damage_events[0], 12, "Phase 1 slash deals 12 damage")
 
 	# Advance into Recovery (0.40s): frame 5, hitbox off (0 additional damage), still stationary.
 	for _i in 10:
@@ -220,11 +220,11 @@ func test_phase1_slam_and_one_bounce_projectiles() -> void:
 		warden.step_ai(1.0 / 60.0)
 	check_eq(spawned_projs.size(), 8, "slam spawns exactly 8 radial projectiles")
 	check_eq(player.damage_events.size(), 1, "direct slam impact hits player")
-	check_eq(player.damage_events[0], 18, "Phase 1 slam direct impact deals 18 damage")
+	check_eq(player.damage_events[0], 15, "Phase 1 slam direct impact deals 15 damage")
 
 	# Verify projectile properties and 1-bounce + post-bounce range extension behavior.
 	var p0: Projectile = spawned_projs[0]
-	check_eq(p0.damage, 12, "Phase 1 slam projectile deals 12 damage")
+	check_eq(p0.damage, 10, "Phase 1 slam projectile deals 10 damage")
 	check_eq(p0.bounce_count, 1, "slam projectile starts with bounce_count = 1")
 	check_eq(p0.max_range_cells, 8.0, "slam projectile base max range is 8 tiles")
 	check_eq(p0.post_bounce_bonus_range_cells, 6.0, "slam projectile has 6-tile post-bounce bonus range")
@@ -293,9 +293,9 @@ func test_phase2_transition_invulnerability_and_modifiers() -> void:
 	check_eq(transition_state["count"], 1, "transition never re-triggers")
 
 	# Verify Phase 2 multipliers (x1.25 damage, x0.75 cooldown) applied once.
-	check_eq(warden.get_slash_damage(), int(round(15.0 * 1.25)), "Phase 2 slash damage x1.25")
-	check_eq(warden.get_slam_impact_damage(), int(round(18.0 * 1.25)), "Phase 2 slam impact x1.25")
-	check_eq(warden.get_slam_projectile_damage(), int(round(12.0 * 1.25)), "Phase 2 slam proj x1.25")
+	check_eq(warden.get_slash_damage(), int(round(12.0 * 1.25)), "Phase 2 slash damage x1.25")
+	check_eq(warden.get_slam_impact_damage(), int(round(15.0 * 1.25)), "Phase 2 slam impact x1.25")
+	check_eq(warden.get_slam_projectile_damage(), int(round(10.0 * 1.25)), "Phase 2 slam proj x1.25")
 	check(absf(warden.get_slash_cooldown() - 1.8 * 0.75) < 0.001, "Phase 2 slash cooldown x0.75")
 	check(absf(warden.get_effective_slam_cooldown() - 4.0 * 0.75) < 0.001, "Phase 2 slam cooldown x0.75")
 
@@ -446,7 +446,7 @@ func test_rewards_determinism_and_dedicated_sfx() -> void:
 	var r2 := CryptWardenScript.roll_boss_rewards(12345)
 	check_eq(r1["potions"], r2["potions"], "same seed produces identical potion rolls")
 	check_eq(r1["potions"].size(), 2, "exactly 2 potions rolled")
-	check_eq(r1["coins"], 3, "exactly 3 coins granted")
+	check_eq(r1["coins"], 10, "exactly 10 coins granted")
 
 	var valid_pool := CryptWardenScript.get_valid_potion_ids()
 	var saw_duplicate := false

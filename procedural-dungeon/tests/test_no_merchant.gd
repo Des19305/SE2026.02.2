@@ -139,6 +139,25 @@ func _coin_total(room: int) -> int:
 	return total
 
 
+func test_level_runs_pay_more_coins_than_shop_runs() -> void:
+	await _load_main()
+	var totals := {}
+	for config in [_config(), Main.DEFAULT_RUN_CONFIG]:
+		if not totals.is_empty():
+			check(main.run_manager.abandon_run()["ok"], "Leave the first run")
+		check(main.start_run(42, config)["ok"], "Start")
+		var room := main.room_types.find(RoomTypes.Type.COMBAT)
+		main.room_controller.room_locked.emit(room)
+		main.room_controller.room_cleared.emit(room)
+		var room_coins := _coin_total(room)
+		var boss_cell: Vector2i = main.boss.get_cell()
+		main.room_reward_manager.drop_boss_coins(boss_cell, false)
+		totals[config.get("merchants", true)] = [room_coins, _coin_total(main.room_controller.room_at(boss_cell))]
+	check_eq(totals[true][1], 10, "shop runs keep ten boss coins")
+	check_eq(totals[false][1], 15, "level runs get fifteen boss coins")
+	check_eq(totals[false][0], totals[true][0] + 1, "same room pays one more coin")
+
+
 func test_enemy_coins_and_sweep_still_level_up() -> void:
 	await _load_main()
 	check(main.start_run(42, _config())["ok"], "Start")
@@ -150,7 +169,8 @@ func test_enemy_coins_and_sweep_still_level_up() -> void:
 	var first_wave: Array = main._enemies_by_room[room].duplicate()
 	var expected_enemy_coins := 0
 	for enemy: Enemy in first_wave:
-		for drop in RoomReward.enemy_reward(42, enemy.loot_index, enemy.get_archetype()):
+		for drop in RoomReward.enemy_reward(42, enemy.loot_index, enemy.get_archetype(),
+				RoomReward.LEVEL_RUN_ENEMY_COIN_CHANCE):
 			if drop["kind"] == RoomReward.Kind.COIN:
 				expected_enemy_coins += int(drop["amount"])
 		enemy.take_damage(99999, main.player)

@@ -127,7 +127,7 @@ func test_burst_respects_stun_recovery_and_other_attacks_and_shares_phase_two() 
 	check(boss.is_burst_telegraphing(), "burst warns throughout the first 59 ticks")
 	check(fired_damage.is_empty(), "no projectile during warning")
 	boss.step_tick(TICK)
-	check_eq(fired_damage, [21, 21, 21, 21, 21, 21], "six burst projectiles scale with floor damage")
+	check_eq(fired_damage, [16, 16, 16, 16, 16, 16], "six burst projectiles scale with floor damage")
 	check_eq(boss.get_recovery_ticks_remaining(), 21, "burst enters Phase 2 recovery")
 	for tick in 21:
 		check(not boss.start_energy_burst(), "burst rejected on recovery tick %d" % tick)

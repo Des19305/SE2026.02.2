@@ -243,7 +243,7 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 
 The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 77–85 tiles wide and 65–73 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid uses `GENERATOR_VERSION = 2`. RunManager uses `GAMEPLAY_VERSION = 19` after the active skills, floor 2 roster, Crypt Warden, shaped-room dimensions and wave balance changed. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Các bản ghi cũ bị từ chối khi khác phiên bản gameplay. Cấu hình không có khóa shape và có `corridor_length: 4` vẫn sinh lưới 91 × 71 ô với preset 5 × 5. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
+Room-grid uses `GENERATOR_VERSION = 2`. RunManager uses `GAMEPLAY_VERSION = 20` after the active skills, floor 2 roster, Crypt Warden, shaped-room dimensions and wave balance changed. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Các bản ghi cũ bị từ chối khi khác phiên bản gameplay. Cấu hình không có khóa shape và có `corridor_length: 4` vẫn sinh lưới 91 × 71 ô với preset 5 × 5. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
@@ -316,6 +316,9 @@ dropping coins. Crawlers and Spitters drop one coin, while Rushers, Poison Slime
 and Exploders drop one or two. Each eligible death also rolls a small heart
 (8%, 15 HP) or healing potion (6%), with at most one healing drop. Deaths use a
 separate floor-seeded RNG stream indexed by eligible death events.
+Runs without merchants (`merchants: false`, every new game from the menu) spend
+coins only on levels, so they pay more: a 75% enemy coin chance, one more coin
+per cleared room and five more per boss (`LEVEL_RUN_*` in `room_reward.gd`).
 Self-detonating Exploders and boss-summoned minions skip enemy loot.
 
 Every cleared combat room drops 1–3 coins and retains the seeded healing and

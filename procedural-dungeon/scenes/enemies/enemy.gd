@@ -38,13 +38,13 @@ const SPITTER_ATTACK_RANGE: int = 4
 ## Per-archetype balance. Player reference: 100 HP, 10 damage per hit, 0.35 s attack
 ## interval, 0.12 s move interval. "attack_speed" is attacks per second.
 const ARCHETYPE_STATS: Dictionary = {
-	Archetype.CRAWLER: {"hp": 42, "damage": 12, "attack_speed": 1.18, "move_interval": 0.42},
-	Archetype.SPITTER: {"hp": 28, "damage": 10, "attack_speed": 0.72, "move_interval": 0.55},
-	Archetype.RUSHER: {"hp": 32, "damage": 18, "attack_speed": 1.0, "move_interval": 0.35},
-	Archetype.POISON_SLIME: {"hp": 34, "damage": 0, "attack_speed": 1.0, "move_interval": 0.65},
-	Archetype.EXPLODER: {"hp": 30, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
-	Archetype.CRYPT_GUARD: {"hp": 38, "damage": 14, "attack_speed": 0.75, "move_interval": 0.7},
-	Archetype.BONE_ARCHER: {"hp": 22, "damage": 9, "attack_speed": 0.45, "move_interval": 0.65},
+	Archetype.CRAWLER: {"hp": 36, "damage": 10, "attack_speed": 1.18, "move_interval": 0.42},
+	Archetype.SPITTER: {"hp": 24, "damage": 9, "attack_speed": 0.72, "move_interval": 0.55},
+	Archetype.RUSHER: {"hp": 28, "damage": 15, "attack_speed": 1.0, "move_interval": 0.35},
+	Archetype.POISON_SLIME: {"hp": 30, "damage": 0, "attack_speed": 1.0, "move_interval": 0.65},
+	Archetype.EXPLODER: {"hp": 26, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
+	Archetype.CRYPT_GUARD: {"hp": 34, "damage": 12, "attack_speed": 0.75, "move_interval": 0.7},
+	Archetype.BONE_ARCHER: {"hp": 20, "damage": 8, "attack_speed": 0.45, "move_interval": 0.65},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5

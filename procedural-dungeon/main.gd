@@ -222,8 +222,8 @@ const DEFAULT_RUN_CONFIG := {
 ## controls enemy drops and the coin sweep that feed the level bar.
 const NEW_RUN_OPTIONS := {"shop_rooms": true, "upgrade_cores": true, "merchants": false, "equipment": false}
 ## Difficulty added per floor after the first (floor 1 is unchanged).
-const FLOOR_ENEMY_HP_STEP := 0.5
-const FLOOR_ENEMY_DAMAGE_STEP := 0.3
+const FLOOR_ENEMY_HP_STEP := 0.3
+const FLOOR_ENEMY_DAMAGE_STEP := 0.15
 const FLOOR_BOSS_HP_STEP := 0.3
 ## Extra enemies rolled per combat room for each floor after the first.
 const FLOOR_EXTRA_ENEMIES := 1
@@ -1447,7 +1447,8 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 	if sound_manager != null:
 		sound_manager.watch_rooms(room_controller)
 	if room_reward_manager != null:
-		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins, _shops_enabled(), _equipment_enabled())
+		room_reward_manager.setup(run_seed, room_controller, grid, player, keep_coins, _shops_enabled(), _equipment_enabled(),
+			not _merchants_enabled())
 		inventory_ui.set_equipment_shown(_equipment_enabled())
 
 

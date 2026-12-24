@@ -2,7 +2,7 @@ class_name CryptWarden
 extends Boss
 ## Floor 2 Boss — The Crypt Warden (Cursed Crypt).
 ## Implements the approved design baseline:
-## - 3x3 footprint, 1923 base HP (2500 effective on Floor 2 via +30% FloorRoster + Main).
+## - 3x3 footprint, 1250 base HP (1625 effective on Floor 2 via +30% FloorRoster + Main).
 ## - Preferred spacing 2 tiles, attack band 2-3 tiles, 0.30 s/tile Phase 1 / 0.25 s/tile 8-dir Phase 2, zero body-contact damage.
 ## - Phase 1: Slash (stationary 3.5-tile 180-deg arc) & grounded Slam (8 radial 1-bounce soul-fire projectiles).
 ## - Phase 2 (<50% HP): 1.5s invulnerable transition, x1.25 Slash/Slam damage, x0.75 Slash/Slam cooldown,
@@ -24,8 +24,8 @@ signal spikes_cast(spike_node: Node, target_cell: Vector2i)
 signal spikes_wave_cast(spikes: Array, target_cells: Array[Vector2i])
 signal spirits_summoned(spirits: Array)
 
-## Base HP tuned for Floor 2 (+30% FLOOR_BOSS_HP_STEP in Main.get_floor_boss_hp -> ceil(1923 * 1.3) = exact 2,500 effective HP).
-const WARDEN_BASE_HP: int = 1923
+## Base HP tuned for Floor 2 (+30% FLOOR_BOSS_HP_STEP in Main.get_floor_boss_hp -> 1250 * 1.3 = 1,625 effective HP).
+const WARDEN_BASE_HP: int = 1250
 const WARDEN_MOVE_INTERVAL: float = 0.30
 ## Phase 2 movement is 120% speed (interval / 1.2 = 0.25 s/tile).
 const WARDEN_PHASE2_MOVE_SPEED_MULTIPLIER: float = 1.2
@@ -37,7 +37,7 @@ const PREFERRED_ATTACK_MAX_TILES: int = 3
 # Phase 1 Slash (180-deg arc, exact 3.5-tile radius)
 const SLASH_RANGE_TILES: float = 3.5
 const SLASH_FAN_ANGLE_DEG: float = 180.0
-const SLASH_DAMAGE: int = 15
+const SLASH_DAMAGE: int = 12
 const SLASH_WINDUP_DURATION: float = 0.55
 const SLASH_ACTIVE_DURATION: float = 0.15
 const SLASH_RECOVERY_DURATION: float = 0.40
@@ -48,11 +48,11 @@ const SLAM_WINDUP_DURATION: float = 0.90
 const SLAM_ACTIVE_DURATION: float = 0.15
 const SLAM_RECOVERY_DURATION: float = 0.55
 const SLAM_COOLDOWN: float = 4.0
-const SLAM_IMPACT_DAMAGE: int = 18
+const SLAM_IMPACT_DAMAGE: int = 15
 const SLAM_IMPACT_RANGE_TILES: float = 2.2
 const SLAM_PROJECTILE_COUNT: int = 8
 const SLAM_PROJECTILE_SPEED_TILES: float = 6.0
-const SLAM_PROJECTILE_DAMAGE: int = 12
+const SLAM_PROJECTILE_DAMAGE: int = 10
 const SLAM_PROJECTILE_RANGE_TILES: float = 8.0
 const SLAM_PROJECTILE_POST_BOUNCE_BONUS_TILES: float = 6.0
 const SLAM_PROJECTILE_BOUNCES: int = 1
@@ -68,20 +68,20 @@ const SPIKES_SECONDARY_MIN_SPACING: int = 3
 const SPIKES_SECONDARY_MAX_RADIUS: int = 5
 const SPIKES_TELEGRAPH_DURATION: float = CryptSpikesScript.TELEGRAPH_DURATION
 const SPIKES_ACTIVE_DURATION: float = CryptSpikesScript.ACTIVE_DURATION
-const SPIKES_DAMAGE: int = 15
+const SPIKES_DAMAGE: int = 12
 const SPIKES_COOLDOWN: float = 5.5
 const SPIKES_RNG_SALT: int = 0x5B2E91C3
 
 # Phase 2 Spirit Summon
 const SPIRIT_COUNT: int = 4
 const SPIRIT_SPEED_TILES: float = 4.5
-const SPIRIT_DAMAGE: int = 12
+const SPIRIT_DAMAGE: int = 10
 const SPIRIT_LIFETIME: float = 5.0
 const SPIRIT_COOLDOWN: float = 8.0
 
 # Fairness & Rewards
 const SPECIAL_OVERLAP_GUARD_SECONDS: float = 1.2
-const REWARD_COINS: int = 3
+const REWARD_COINS: int = 10
 const REWARD_POTION_COUNT: int = 2
 const WARDEN_REWARD_RNG_SALT: int = 0x3A9C7E15
 
@@ -425,7 +425,7 @@ func grant_custom_boss_rewards(room_reward_manager: Node, drop_cell: Vector2i, l
 		if not last_floor:
 			room_reward_manager.drop_loot(drop_cell, {
 				"kind": room_reward_manager.RoomReward.Kind.COIN,
-				"amount": coins_amount,
+				"amount": coins_amount + room_reward_manager.get_boss_coin_bonus(),
 			})
 		if room_reward_manager.has_method("_queue_coin_room") and room_reward_manager._room_controller != null:
 			room_reward_manager._queue_coin_room(room_reward_manager._room_controller.room_at(drop_cell))

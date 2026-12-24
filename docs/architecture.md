@@ -945,7 +945,7 @@ The project follows the following architectural principles:
 
 The optional boolean run config key `upgrade_cores` enables the progression rules
 for new games from the menu. Configurations without the key or with false keep
-the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is 19, see section 6.
+the legacy combat boons and initially available Q/E skills. GAMEPLAY_VERSION is 20, see section 6.
 
 - `scripts/progression/level_progress.gd` tracks level, XP and pending choices.
   Starting at level 1, each level costs 5 + 2 × (level − 1) earned coins.
