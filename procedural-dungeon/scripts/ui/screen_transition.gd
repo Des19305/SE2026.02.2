@@ -1,17 +1,34 @@
 class_name ScreenTransition
 extends CanvasLayer
-## Non-blocking fade-to-black screen transition helper (Issue #129).
+## Black fade between screens (Issue #129): out, change behind the black, back in.
 ##
-## Used strictly for actual screen / scene transitions (e.g., Main Menu <-> Main).
-## In-game modals, panels, and popups preserve lightweight open/close behavior.
-## Never blocks mouse/keyboard input (MOUSE_FILTER_IGNORE) and never alters fixed ticks.
+## Used strictly for actual screen changes (Main Menu <-> Main, a new floor, a
+## restarted run). In-game modals, panels, and popups animate themselves.
+## Never alters fixed ticks: Main holds its own timeline while it is covered.
 
 const OVERLAY_NAME := "ScreenTransitionOverlay"
 const DEFAULT_DURATION := 0.24
+const REVEAL_DURATION := 0.45
+## Long enough to read the floor name on the black screen.
+const TITLE_HOLD := 0.75
+## A frame longer than this is still loading: revealing during it would skip the fade.
+const SETTLED_FRAME_SECONDS := 0.05
+const MAX_SETTLE_FRAMES := 30
 const TRANSITION_LAYER := 120
+const PixelTheme := preload("res://assets/ui/pixel_ui_theme.tres")
+
+## The black is about to lift and the picture behind it may start moving.
+signal revealing
+
+## Changes at once, without the fade. Headless runs have no picture to fade.
+static var instant := DisplayServer.get_name() == "headless"
 
 var _veil: ColorRect = null
 var _tween: Tween = null
+var _covering := false
+var _titles: VBoxContainer
+var _title: Label
+var _subtitle: Label
 
 
 func _init() -> void:
@@ -26,7 +43,32 @@ func _init() -> void:
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_veil.color = Color(0.0, 0.0, 0.0, 0.0)
 	add_child(_veil)
+	_titles = VBoxContainer.new()
+	_titles.theme = PixelTheme
+	_titles.alignment = BoxContainer.ALIGNMENT_CENTER
+	_titles.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_titles.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_titles.modulate.a = 0.0
+	add_child(_titles)
+	_title = _add_title(44, Color("#ffd65c"))
+	_subtitle = _add_title(26, Color("#e8dcc4"))
 	visible = false
+
+
+func _add_title(font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	_titles.add_child(label)
+	return label
+
+
+## Clicks and keys must not reach a screen that is on its way out.
+func _input(_event: InputEvent) -> void:
+	if _covering:
+		get_viewport().set_input_as_handled()
 
 
 static func ensure_overlay(tree: SceneTree) -> ScreenTransition:
@@ -40,6 +82,14 @@ static func ensure_overlay(tree: SceneTree) -> ScreenTransition:
 	return overlay
 
 
+## The overlay while it hides a change, null when the screen is visible.
+static func covering_overlay(tree: SceneTree) -> ScreenTransition:
+	if tree == null or tree.root == null:
+		return null
+	var overlay := tree.root.get_node_or_null(OVERLAY_NAME) as ScreenTransition
+	return overlay if overlay != null and overlay._covering else null
+
+
 static func change_scene_with_fade(
 	tree: SceneTree,
 	scene_path: String,
@@ -49,15 +99,65 @@ static func change_scene_with_fade(
 		return ERR_UNCONFIGURED
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		return ERR_CANT_OPEN
-	var overlay := ensure_overlay(tree)
-	var err := tree.change_scene_to_file(scene_path)
-	if err != OK:
-		if overlay != null:
-			overlay.cancel_fade()
-		return err
-	if overlay != null:
-		overlay.play_fade_from_black(duration)
+	if instant:
+		return tree.change_scene_to_file(scene_path)
+	# Load first, so a broken scene is reported while the caller can still react.
+	var scene := load(scene_path) as PackedScene
+	if scene == null or not scene.can_instantiate():
+		return ERR_CANT_OPEN
+	run_covered(tree, func() -> void: tree.change_scene_to_packed(scene), duration)
 	return OK
+
+
+## Fades to black, runs [param change] behind it, then fades back in. Ignored
+## while another change is still covered.
+static func run_covered(tree: SceneTree, change: Callable, duration: float = DEFAULT_DURATION) -> void:
+	if instant:
+		change.call()
+		return
+	var overlay := ensure_overlay(tree)
+	if overlay._covering:
+		return
+	overlay._cover_and_run(change, duration)
+
+
+## Text on the black screen; it also keeps the black up long enough to read it.
+func set_titles(title: String, subtitle: String = "") -> void:
+	_title.text = title
+	_subtitle.text = subtitle
+	_subtitle.visible = not subtitle.is_empty()
+
+
+func _cover_and_run(change: Callable, duration: float) -> void:
+	_kill_tween()
+	_covering = true
+	visible = true
+	set_titles("")
+	_titles.modulate.a = 0.0
+	_start_tween().tween_property(_veil, "color:a", 1.0, maxf(duration, 0.01)) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await _tween.finished
+	await get_tree().process_frame
+	if change.is_valid():
+		change.call()
+	await _wait_until_settled()
+	if not _title.text.is_empty():
+		_start_tween().tween_property(_titles, "modulate:a", 1.0, 0.18)
+		_tween.tween_interval(TITLE_HOLD)
+		await _tween.finished
+	_covering = false
+	revealing.emit()
+	_fade_out(REVEAL_DURATION, Tween.TRANS_SINE, Tween.EASE_IN_OUT)
+
+
+## Building a screen stalls a frame or two, and a fade started there would be
+## over before the first picture.
+func _wait_until_settled() -> void:
+	await get_tree().process_frame
+	for i in MAX_SETTLE_FRAMES:
+		await get_tree().process_frame
+		if i > 0 and get_process_delta_time() < SETTLED_FRAME_SECONDS:
+			return
 
 
 func play_fade_from_black(duration: float = DEFAULT_DURATION) -> void:
@@ -67,13 +167,14 @@ func play_fade_from_black(duration: float = DEFAULT_DURATION) -> void:
 	visible = true
 	_veil.position = Vector2.ZERO
 	_veil.color = Color(0.0, 0.0, 0.0, 1.0)
-	var safe_duration := maxf(duration, 0.01)
 	if not is_inside_tree():
 		return
-	_tween = create_tween()
-	_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	_tween.tween_property(_veil, "color:a", 0.0, safe_duration) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fade_out(maxf(duration, 0.01), Tween.TRANS_QUAD, Tween.EASE_OUT)
+
+
+func _fade_out(duration: float, transition: Tween.TransitionType, easing: Tween.EaseType) -> void:
+	_start_tween().tween_property(_veil, "color:a", 0.0, duration).set_trans(transition).set_ease(easing)
+	_tween.parallel().tween_property(_titles, "modulate:a", 0.0, duration * 0.6)
 	_tween.tween_callback(
 		func() -> void:
 			_tween = null
@@ -81,12 +182,25 @@ func play_fade_from_black(duration: float = DEFAULT_DURATION) -> void:
 	)
 
 
-func cancel_fade() -> void:
+func _start_tween() -> Tween:
+	_kill_tween()
+	_tween = create_tween()
+	_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	return _tween
+
+
+func _kill_tween() -> void:
 	if _tween != null:
 		_tween.kill()
 		_tween = null
+
+
+func cancel_fade() -> void:
+	_kill_tween()
+	_covering = false
 	if _veil != null:
 		_veil.color = Color(0.0, 0.0, 0.0, 0.0)
+		_titles.modulate.a = 0.0
 	visible = false
 
 

@@ -6,6 +6,7 @@ const RunManagerScript := preload("res://scripts/run_management/run_manager.gd")
 const SoundManagerScript := preload("res://scripts/audio/sound_manager.gd")
 const SettingsUIScene := preload("res://scenes/ui/settings_ui.tscn")
 const SettingsUIScript := preload("res://scenes/ui/settings_ui.gd")
+const MusicLibraryScript := preload("res://scripts/audio/music_library.gd")
 const UISoundControllerScript := preload("res://scripts/ui/ui_sound_controller.gd")
 const ScreenTransitionScript := preload("res://scripts/ui/screen_transition.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
@@ -99,6 +100,7 @@ func _ready() -> void:
 	if is_instance_valid(background):
 		background.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
 	if not is_headless:
+		MusicLibraryScript.prepare_all()
 		sound_manager.set_ui_sound_enabled(settings_ui.is_ui_sound_enabled())
 	if not settings_ui.ui_sound_changed.is_connected(sound_manager.set_ui_sound_enabled):
 		settings_ui.ui_sound_changed.connect(sound_manager.set_ui_sound_enabled)

@@ -26,6 +26,8 @@ var _targets: Array[float] = [0.0, 0.0]
 var _active := 0
 var _duck_remaining := 0.0
 var _duck_gain := 1.0
+## The current track is still being built; it starts once it is ready.
+var _waiting_for_stream := false
 
 
 func _ready() -> void:
@@ -47,17 +49,24 @@ func play_track(track: String) -> bool:
 		return true
 	current_track = track
 	_targets[_active] = 0.0
-	if track != "" and not _players.is_empty():
-		_active = 1 - _active
-		var audio_player := _players[_active]
-		_weights[_active] = 0.0
-		audio_player.stream = MusicLibrary.load_stream(track)
-		audio_player.play()
-		audio_player.stream_paused = muted
-		_targets[_active] = 1.0
+	_waiting_for_stream = track != "" and MusicLibrary.is_preparing(track)
+	if track != "" and not _waiting_for_stream:
+		_start_current_track()
 	track_changed.emit(track)
 	_apply_volume()
 	return true
+
+
+func _start_current_track() -> void:
+	if _players.is_empty():
+		return
+	_active = 1 - _active
+	var audio_player := _players[_active]
+	_weights[_active] = 0.0
+	audio_player.stream = MusicLibrary.load_stream(current_track)
+	audio_player.play()
+	audio_player.stream_paused = muted
+	_targets[_active] = 1.0
 
 
 func stop() -> void:
@@ -88,6 +97,9 @@ func is_fading() -> bool:
 
 
 func _process(delta: float) -> void:
+	if _waiting_for_stream and not MusicLibrary.is_preparing(current_track):
+		_waiting_for_stream = false
+		_start_current_track()
 	var was_ducked := _duck_gain < 0.999
 	_duck_remaining = maxf(_duck_remaining - delta, 0.0)
 	var duck_target := TELEGRAPH_DUCK_GAIN if _duck_remaining > 0.0 else 1.0

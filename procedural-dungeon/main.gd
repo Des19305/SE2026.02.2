@@ -150,6 +150,10 @@ var _camera_follow := false
 const ROOM_ZOOM_TIME := 0.35
 const DOORWAY_ZOOM_TIME := 0.3
 const FLOOR_INTRO_HOLD := 0.9
+## Time eases down before the core cards open and back up once one is picked.
+const CORE_SLOWDOWN_SECONDS := 0.32
+const CORE_SPEEDUP_SECONDS := 0.30
+const CORE_SLOWEST := 0.06
 ## Folder for run records. Set it before the node enters the tree (tests use a
 ## temporary folder); _ready() passes it to RunManager before the first run.
 var records_dir := "user://runs"
@@ -239,6 +243,14 @@ var staircase: Node2D = null
 var floor_tutorial: Node2D = null
 var _floor_boss_cell := Vector2i(-1, -1)
 var _descend_pending := false
+## The world stands still while a floor change is hidden behind the black fade.
+var _timeline_held := false
+## True while _process drives the ticks, false when they are stepped by hand.
+var _frame_driven := false
+## Slow motion around the core cards (visual time only): seconds into the slow
+## down before they open, and seconds left of the speed-up after the last pick.
+var _core_slowdown := -1.0
+var _core_speedup_left := 0.0
 ## Seed of the run started when main.tscn opens with no menu request.
 const DEFAULT_START_SEED := 42
 ## Pass to start_run_with_seed() / queue_start_seed() to pick a random seed.
@@ -480,6 +492,10 @@ func _ready() -> void:
 	chest_ui_layer.add_child(level_up_ui)
 	level_up_ui.choice_selected.connect(_on_core_card_selected)
 	level_up_ui.pause_requested.connect(handle_escape)
+	level_up_ui.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+	settings_ui.reduced_motion_changed.connect(level_up_ui.set_reduced_motion)
+	level_up_ui.card_landed.connect(sound_manager.play_ui.bind("core_card"))
+	level_up_ui.card_picked.connect(sound_manager.play_ui.bind("core_pick"))
 	UISoundControllerScript.bind_root(level_up_ui, sound_manager)
 	hud.bind_level_progress(level_progress)
 
@@ -689,6 +705,11 @@ func _process(delta: float) -> void:
 	if get_tree().paused:
 		_tick_accumulator = 0.0
 		return
+	if _timeline_held:
+		_tick_accumulator = 0.0
+		player.advance_visual_frame(delta, delta)
+		_update_follow_camera(delta)
+		return
 	if camera_director.intro_active:
 		_tick_accumulator = 0.0
 		player.advance_visual_frame(delta, delta)
@@ -696,6 +717,11 @@ func _process(delta: float) -> void:
 		if not camera_director.intro_active:
 			_finish_boss_intro()
 		_refresh_camera_aim_visual()
+		return
+	var frame_delta := delta
+	delta *= _advance_core_time_scale(delta)
+	if get_tree().paused:
+		_tick_accumulator = 0.0
 		return
 	var run_active: bool = run_manager.current_run.get("status", "") == "in_progress" \
 		and _pending_run_result.is_empty()
@@ -723,10 +749,12 @@ func _process(delta: float) -> void:
 		player.advance_visual_movement(0.0 if held else visual_slice)
 		visual_remaining -= visual_slice
 		_tick_accumulator -= FIXED_TICK_SECONDS
+		_frame_driven = true
 		advance_fixed_tick()
+		_frame_driven = false
 		steps_this_frame += 1
 		# Let the entry tick finish, then freeze the timeline until the pan ends.
-		if camera_director.intro_active or get_tree().paused:
+		if camera_director.intro_active or get_tree().paused or _timeline_held:
 			_tick_accumulator = 0.0
 			break
 	_tick_lagging = hit_budget
@@ -735,8 +763,8 @@ func _process(delta: float) -> void:
 		visual_remaining = 0.0
 	var visual_delta := maxf(delta - held_time, 0.0)
 	# Children process after Main, so they read the scale of this same frame.
-	if delta > 0.0:
-		HitstopControllerScript.visual_scale = visual_delta / delta
+	if frame_delta > 0.0:
+		HitstopControllerScript.visual_scale = visual_delta / frame_delta
 	player.advance_visual_frame(visual_delta, visual_remaining, delta)
 	if camera_director.intro_active:
 		_refresh_camera_aim_visual()
@@ -1065,12 +1093,64 @@ func advance_fixed_tick() -> void:
 	# Stairs are taken at the end of the tick the player stepped on them, so
 	# live play and replay switch floors on the same tick.
 	if _descend_pending:
+		if _frame_driven:
+			# The tick is finished behind the black screen; no tick runs before that.
+			_timeline_held = true
+			ScreenTransitionScript.run_covered(get_tree(), _finish_descend_tick)
+			return
 		descend_stairs()
+	_finish_tick()
 
+
+func _finish_descend_tick() -> void:
+	descend_stairs()
+	# Still a live tick: a level up waits for the picture instead of opening in the dark.
+	_frame_driven = true
+	_finish_tick()
+	_frame_driven = false
+	_hold_until_revealed()
+
+
+func _finish_tick() -> void:
 	_retry_pending_room_waves()
 	tick_counter += 1
 	current_tick = tick_counter
 	_maybe_open_level_up()
+
+
+## Keeps the world and the camera intro still until the black screen lifts.
+## Does nothing when no transition covers the screen.
+func _hold_until_revealed() -> void:
+	var overlay := ScreenTransitionScript.covering_overlay(get_tree())
+	_timeline_held = overlay != null
+	if overlay == null:
+		return
+	if _camera_tween != null:
+		_camera_tween.pause()
+	if not overlay.revealing.is_connected(_on_transition_revealing):
+		overlay.revealing.connect(_on_transition_revealing, CONNECT_ONE_SHOT)
+
+
+func _on_transition_revealing() -> void:
+	_timeline_held = false
+	if _camera_tween != null:
+		_camera_tween.play()
+
+
+## Speed of the rendered frame around the core cards. Fewer ticks run per
+## second, but every tick stays the same, so replays are not affected.
+func _advance_core_time_scale(delta: float) -> float:
+	if _core_slowdown >= 0.0:
+		_core_slowdown += delta
+		if _core_slowdown >= CORE_SLOWDOWN_SECONDS:
+			_core_slowdown = -1.0
+			_open_level_up_cards()
+			return CORE_SLOWEST
+		return lerpf(1.0, CORE_SLOWEST, smoothstep(0.0, 1.0, _core_slowdown / CORE_SLOWDOWN_SECONDS))
+	if _core_speedup_left > 0.0:
+		_core_speedup_left = maxf(_core_speedup_left - delta, 0.0)
+		return lerpf(1.0, CORE_SLOWEST, smoothstep(0.0, 1.0, _core_speedup_left / CORE_SPEEDUP_SECONDS))
+	return 1.0
 
 
 ## Compatibility aliases for fixed-tick callers and tests.
@@ -1209,6 +1289,9 @@ func _on_run_started(run_seed: int, dungeon: Dictionary) -> void:
 	if is_instance_valid(level_up_ui):
 		level_up_ui.close_choices()
 	_open_core_chest = null
+	_core_slowdown = -1.0
+	_core_speedup_left = 0.0
+	_timeline_held = false
 	level_progress.reset()
 	_arrow_rain_zones.clear()
 	_pending_run_result.clear()
@@ -1334,6 +1417,18 @@ func _load_floor(run_seed: int, dungeon: Dictionary, keep_run_progress: bool) ->
 	if is_instance_valid(hud) and hud.has_method("set_floor"):
 		hud.set_floor(current_floor, floor_count)
 	floor_changed.emit(current_floor, floor_count)
+	_show_floor_title()
+	_hold_until_revealed()
+
+
+## Floor number and name on the black screen of a floor change or run start.
+func _show_floor_title() -> void:
+	var overlay := ScreenTransitionScript.covering_overlay(get_tree())
+	if overlay == null:
+		return
+	var floor_name: String = FloorRosterScript.value(current_floor, "floor_name")
+	overlay.set_titles(L10nScript.t("hud.floor_banner", [current_floor, floor_count]),
+		L10nScript.t(floor_name) if not floor_name.is_empty() else "")
 
 
 ## --- Floors ------------------------------------------------------------------
@@ -2353,9 +2448,11 @@ func _on_pause_continue_requested() -> void:
 
 
 func _on_pause_replay_requested() -> void:
-	if not is_instance_valid(pause_menu):
-		return
+	if is_instance_valid(pause_menu):
+		ScreenTransitionScript.run_covered(get_tree(), _restart_from_pause)
 
+
+func _restart_from_pause() -> void:
 	var replay_seed := get_current_seed()
 	if replay_seed < 0:
 		pause_menu.set_error(L10nScript.t("pause.err_no_active_run"))
@@ -2399,6 +2496,7 @@ func _leave_run_to_main_menu() -> Dictionary:
 	)
 	if change_error != OK:
 		return {"ok": false, "error": "Could not open the Main Menu"}
+	_timeline_held = not ScreenTransitionScript.instant
 	return {"ok": true, "error": ""}
 
 
@@ -2605,16 +2703,22 @@ func replay_last_run() -> Dictionary:
 
 
 func _on_result_popup_replay_requested() -> void:
-	if not is_instance_valid(result_popup):
-		return
+	if is_instance_valid(result_popup):
+		ScreenTransitionScript.run_covered(get_tree(), _replay_from_result)
+
+
+func _replay_from_result() -> void:
 	var replay_result: Dictionary = replay_last_run()
 	if not bool(replay_result.get("ok", false)):
 		result_popup.set_error(String(replay_result.get("error", "Replay failed")))
 
 
 func _on_result_popup_new_run_requested() -> void:
-	if not is_instance_valid(result_popup):
-		return
+	if is_instance_valid(result_popup):
+		ScreenTransitionScript.run_covered(get_tree(), _new_run_from_result)
+
+
+func _new_run_from_result() -> void:
 	var play_again_seed := 0
 	var finished_run := {}
 	if run_manager != null:
@@ -4200,11 +4304,21 @@ func _core_offers() -> Array[String]:
 func _maybe_open_level_up() -> void:
 	if _replay_mode or not _can_choose_core() or not is_instance_valid(level_up_ui):
 		return
-	if not level_up_ui.is_open():
-		if sound_manager != null:
-			sound_manager.play("level_up")
-		level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,
-			_core_offers(), player.get_core_levels())
+	if level_up_ui.is_open() or _core_slowdown >= 0.0:
+		return
+	if sound_manager != null:
+		sound_manager.play("level_up")
+	if _frame_driven:
+		_core_slowdown = 0.0
+	else:
+		_open_level_up_cards()
+
+
+func _open_level_up_cards() -> void:
+	if not _can_choose_core() or level_up_ui.is_open():
+		return
+	level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,
+		_core_offers(), player.get_core_levels(), "", level_progress.pending > 1)
 
 
 func apply_core_action(action: Dictionary) -> Dictionary:
@@ -4229,9 +4343,10 @@ func apply_core_action(action: Dictionary) -> Dictionary:
 			if sound_manager != null:
 				sound_manager.play("level_up")
 			level_up_ui.open_choices(level_progress.level - level_progress.pending + 1,
-				_core_offers(), player.get_core_levels())
+				_core_offers(), player.get_core_levels(), "", level_progress.pending > 1)
 		else:
 			level_up_ui.close_choices()
+			_core_speedup_left = CORE_SPEEDUP_SECONDS
 	return {"ok": true, "error": ""}
 
 
@@ -4254,6 +4369,7 @@ func _on_core_card_selected(index: int) -> void:
 	_attack_blocked_until_release = true
 	_attack_pressed_pending = false
 	level_up_ui.close_choices()
+	_core_speedup_left = CORE_SPEEDUP_SECONDS
 
 
 ## Cards of a core chest. They depend only on the run seed, the floor, the room
