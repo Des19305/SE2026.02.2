@@ -194,6 +194,8 @@ var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
 var _burn_source: Node = null
 var _lava_damage_cooldown: float = 0.0
+## True while [signal damaged] reports burn or lava: a steady drain, not a blow.
+var is_damage_over_time: bool = false
 var _speed_boost_multiplier := 1.0
 var speed_boost_ticks_remaining := 0
 var _pending_flasks: Array[Dictionary] = []
@@ -331,7 +333,9 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 		return
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	is_damage_over_time = true
 	damaged.emit(amount, source)
+	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
 		_invulnerability_timer = 0.0
@@ -353,7 +357,9 @@ func apply_lava_damage(amount: int, interval: float = 0.5, source: Node = null) 
 	_lava_damage_cooldown = maxf(interval - 0.001, 0.05)
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
+	is_damage_over_time = true
 	damaged.emit(amount, source)
+	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
 		_invulnerability_timer = 0.0

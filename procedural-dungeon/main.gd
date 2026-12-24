@@ -2167,8 +2167,12 @@ func _update_follow_camera(delta: float) -> void:
 	var room := Rect2(room_controller.get_room_rect(_camera_room)) if _camera_room >= 0 else Rect2()
 	room.position *= DungeonGrid.CELL_SIZE
 	room.size *= DungeonGrid.CELL_SIZE
-	camera_director.update_follow(delta, center, get_follow_zoom(), _camera_look_target(),
-		camera_director.room_bias_target(center, room))
+	var bias := camera_director.room_bias_target(center, room)
+	if camera_director.boss_view and is_instance_valid(boss) and boss.has_method("is_rooted") and boss.is_rooted():
+		var body: Sprite2D = boss.get_visual_sprite()
+		var top := to_local(body.to_global(body.get_rect().position)).y
+		bias = camera_director.clear_boss_banner(bias, center, top, get_follow_zoom(), get_viewport().get_visible_rect().size)
+	camera_director.update_follow(delta, center, get_follow_zoom(), _camera_look_target(), bias)
 
 
 func _refresh_camera_aim_visual() -> void:
@@ -4062,6 +4066,8 @@ func _on_player_damaged(amount: int, source: Node) -> void:
 	if player == null or not is_instance_valid(player):
 		return
 	spawn_damage_number(amount, player.position, DamageNumberScript.PLAYER_HIT_COLOR)
+	if player.is_damage_over_time and player.is_alive():
+		return  # Burn and lava ticks are not blows: no camera shake.
 	if screen_shake != null:
 		screen_shake.add_impact(_impact_direction(source, player), ScreenShakeScript.PLAYER_HIT_TRAUMA)
 	if amount >= HitstopControllerScript.HEAVY_HIT_DAMAGE_THRESHOLD or not player.is_alive():

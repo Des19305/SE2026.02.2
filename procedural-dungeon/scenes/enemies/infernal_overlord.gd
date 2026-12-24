@@ -279,6 +279,11 @@ func get_phase_label() -> String:
 	return "Phase 2" if is_phase_two() else "Phase 1"
 
 
+## The fortress never leaves its spot, so the camera can make room for it.
+func is_rooted() -> bool:
+	return _phase2_triggered and is_alive()
+
+
 func is_transitioning_phase() -> bool:
 	return _is_transitioning
 

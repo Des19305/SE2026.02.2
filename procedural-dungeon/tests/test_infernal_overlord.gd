@@ -579,3 +579,45 @@ func test_ranged_damage_beyond_detection_range_aggros_once_and_reacts() -> void:
 	check(not dv.is_empty(), "Death visual is non-empty")
 	check_eq((dv["region"] as Rect2).size, Vector2(InfernalSprites.FRAME_SIZE, InfernalSprites.FRAME_SIZE),
 		"Death visual region has full 48x48 frame size")
+
+
+func test_burn_and_lava_do_not_shake_but_blows_and_a_burning_death_do() -> void:
+	var main := MainScene.instantiate() as Main
+	main.records_dir = "user://test_infernal_shake/%d" % Time.get_ticks_usec()
+	main.auto_start_run = false
+	(Engine.get_main_loop() as SceneTree).root.add_child(main)
+	_nodes_to_free.append(main)
+	main.set_process(false)
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG)["ok"], "run starts")
+	var hp := main.player.get_current_hp()
+	main.player._apply_burn_tick_damage(2, null)
+	check(main.player.apply_lava_damage(2, 0.5, null), "lava burns")
+	check_eq(main.player.get_current_hp(), hp - 4, "both still hurt")
+	check(not main.screen_shake.is_active(), "a steady drain keeps the picture still")
+	main.player.take_damage(2, null)
+	check(main.screen_shake.is_active(), "a real blow still shakes")
+	main.screen_shake.reset()
+	main.player._apply_burn_tick_damage(9999, null)
+	check(not main.player.is_alive() and main.screen_shake.is_active(), "burning to death still shakes")
+
+
+func test_fortress_stays_clear_of_the_health_bar() -> void:
+	var director := CameraDirector.new(Camera2D.new(), Engine.get_main_loop().root)
+	_nodes_to_free.append(director.camera)
+	director.frame_shaped_rooms = true
+	director.boss_view = true
+	director.room_size = Vector2i(17, 13)
+	for viewport in [Vector2(1280, 720), Vector2(960, 540)]:
+		var zoom := director.follow_zoom(viewport)
+		var middle: float = (viewport.y - CameraDirector.HOTBAR_RESERVED_HEIGHT) * 0.5
+		for tiles in range(-5, 7):
+			var player := Vector2(0.0, tiles * 32.0)
+			var bias := director.clear_boss_banner(Vector2.ZERO, player, -48.0, zoom, viewport)
+			var top: float = middle + (-48.0 - player.y - bias.y) * zoom
+			var player_y: float = middle - bias.y * zoom
+			check(player_y <= middle * 1.6 + 0.01, "player stays in the picture at %d" % tiles)
+			if tiles >= 0 and tiles <= 4:
+				check(top >= CameraDirector.BOSS_BANNER_HEIGHT - 0.01 or is_equal_approx(player_y, middle * 1.6),
+					"boss clears the bar at %d tiles: %.0f" % [tiles, top])
+			if tiles < 0:
+				check_eq(bias, Vector2.ZERO, "no push when the boss is below")
