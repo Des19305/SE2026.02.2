@@ -13,10 +13,7 @@ const TORCH_MIN_SPACING := 4
 const TORCHES_PER_ROOM := 4
 const BANNER_OFFSET := 3
 const GLOW_SIZE := 192.0
-const GLOW_COLOR := Color(0.30, 0.68, 0.92, 0.42)
 const GLOW_FLICKER: Array[float] = [1.0, 0.90, 1.0, 0.84]
-const MOTE_COUNT := 22
-const MOTE_COLOR := Color(0.66, 0.92, 1.0, 0.5)
 ## Above actors, below the fog (z 10). Relative to the terrain at z -2.
 const MOTE_Z := 6
 
@@ -46,6 +43,14 @@ const FLAME_FRAMES := [
 ]
 
 static var _glow_texture: ImageTexture
+
+## Look of this floor. InfernalAmbience sets its own values.
+var glow_color := Color(0.30, 0.68, 0.92, 0.42)
+var torch_palette: Dictionary = TORCH_PALETTE
+var mote_color := Color(0.66, 0.92, 1.0, 0.5)
+var mote_count := 22
+## Slowest and fastest rise, in pixels per second.
+var mote_speed := Vector2(5.0, 11.0)
 
 var _grid: DungeonGrid
 var _rooms = null
@@ -207,7 +212,7 @@ func _draw_mist() -> void:
 func _draw_glow() -> void:
 	for torch in _visible_torches():
 		var center := Vector2(torch[0] * TILE) + Vector2(TILE * 0.5, TILE * 0.5)
-		var color := GLOW_COLOR
+		var color := glow_color
 		color.a *= GLOW_FLICKER[torch[1]]
 		_glow.draw_texture_rect(_get_glow_texture(),
 			Rect2(center - Vector2.ONE * GLOW_SIZE * 0.5, Vector2.ONE * GLOW_SIZE), false, color)
@@ -221,27 +226,27 @@ func _draw_torches() -> void:
 		_draw_pixels(_torch_layer, TORCH_HOLDER, origin + Vector2(0.0, flame.size() * PIXEL))
 
 
-static func _draw_pixels(layer: Node2D, rows: Array, origin: Vector2) -> void:
+func _draw_pixels(layer: Node2D, rows: Array, origin: Vector2) -> void:
 	for y in rows.size():
 		var row: String = rows[y]
 		for x in row.length():
 			if row[x] != ".":
-				layer.draw_rect(Rect2(origin + Vector2(x, y) * PIXEL, Vector2.ONE * PIXEL), TORCH_PALETTE[row[x]])
+				layer.draw_rect(Rect2(origin + Vector2(x, y) * PIXEL, Vector2.ONE * PIXEL), torch_palette[row[x]])
 
 
 func _draw_motes() -> void:
 	if _grid == null or _reduced_motion or _overview or not _view.has_area():
 		return
-	for i in MOTE_COUNT:
+	for i in mote_count:
 		# Fixed per-mote numbers in [0, 1): no RNG needed.
 		var a := fposmod(i * 0.61803, 1.0)
 		var b := fposmod(i * 0.75488 + 0.13, 1.0)
-		var drift := Vector2(sin(_time * 0.4 + i) * 10.0, -_time * lerpf(5.0, 11.0, b))
+		var drift := Vector2(sin(_time * 0.4 + i) * 10.0, -_time * lerpf(mote_speed.x, mote_speed.y, b))
 		var spot := Vector2(a, b) * _view.size + drift
 		var at := _view.position + Vector2(fposmod(spot.x, _view.size.x), fposmod(spot.y, _view.size.y))
 		if not _grid.is_floor(Vector2i(at / TILE)):
 			continue
-		var color := MOTE_COLOR
+		var color := mote_color
 		color.a *= 0.5 + 0.5 * sin(_time * lerpf(0.9, 1.7, a) + i * 2.4)
 		_motes.draw_rect(Rect2((at / PIXEL).floor() * PIXEL, Vector2.ONE * PIXEL), color)
 

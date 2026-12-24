@@ -1,5 +1,6 @@
 extends "res://tests/test_case.gd"
-## Floor 2 looks like a crypt. The look must never leak into other floors or gameplay.
+## Floor 2 looks like a crypt, floor 3 like the infernal depths. A look must never
+## leak into other floors or gameplay.
 
 const MainScene := preload("res://main.tscn")
 
@@ -29,29 +30,31 @@ func _start(run_seed: int) -> void:
 	check(main.start_run(run_seed, config)["ok"], "run starts")
 
 
-func _check_look(label: String, crypt: bool) -> void:
+func _check_look(label: String, theme: String) -> void:
 	var renderer := main.dungeon_renderer
-	check_eq(renderer.theme, "crypt" if crypt else "default", label + " theme")
+	check_eq(renderer.theme, theme, label + " theme")
 	check_eq(RenderingServer.get_default_clear_color(), DungeonRenderer.THEMES[renderer.theme]["void"], label + " void")
-	var found := renderer._terrain.find_children("*", "CryptAmbience", true, false)
-	check_eq(found.size(), 1 if crypt else 0, label + " ambience nodes")
+	var found := renderer._terrain.get_children().filter(func(node: Node) -> bool: return node is CryptAmbience)
+	check_eq(found.size(), 0 if theme == "default" else 1, label + " ambience nodes")
+	if found.size() == 1:
+		check_eq(found[0] is InfernalAmbience, theme == "infernal", label + " ambience kind")
 
 
-func test_only_floor_two_is_a_crypt() -> void:
+func test_each_floor_has_its_own_look() -> void:
 	_start(42)
-	_check_look("floor 1", false)
+	_check_look("floor 1", "default")
 	check(main.run_manager.start_next_floor()["ok"], "go to floor 2")
-	_check_look("floor 2", true)
+	_check_look("floor 2", "crypt")
 	check(main.run_manager.start_next_floor()["ok"], "go to floor 3")
-	_check_look("floor 3", false)
+	_check_look("floor 3", "infernal")
 
 
 func test_new_run_from_floor_two_goes_back_to_normal() -> void:
 	_start(42)
 	main.run_manager.start_next_floor()
-	_check_look("floor 2", true)
+	_check_look("floor 2", "crypt")
 	check(main.start_run_with_seed(7)["ok"], "new run")
-	_check_look("new run", false)
+	_check_look("new run", "default")
 	main.run_manager.start_next_floor()
 	await _close()
 	check_eq(RenderingServer.get_default_clear_color(), DungeonRenderer.VOID_COLOR, "closing the game resets the void colour")
@@ -91,9 +94,10 @@ func test_ambience_sits_under_actors_and_fog() -> void:
 	check_eq(ambience._time, before, "reduced motion freezes the ambience")
 
 
-func _play_floor_two(run_seed: int) -> Array:
+func _play_floor(floor_number: int, run_seed: int) -> Array:
 	_start(run_seed)
-	main.run_manager.start_next_floor()
+	for i in floor_number - 1:
+		main.run_manager.start_next_floor()
 	for room_index in main.room_types.size():
 		if main._is_wave_combat_room(room_index):
 			var rect: Rect2i = main.room_controller.get_room_rect(room_index)
@@ -126,14 +130,48 @@ func _cells(rect: Rect2i) -> Array:
 
 
 func test_look_does_not_change_the_fight() -> void:
-	var with_crypt := _play_floor_two(42)
-	check_eq(main.dungeon_renderer.theme, "crypt", "first run used the crypt")
-	await _close()
-	var plain_roster: Dictionary = FloorRoster.FLOORS.duplicate(true)
-	plain_roster[2]["theme"] = "default"
-	plain_roster[2]["floor_name"] = ""
-	FloorRoster.floors = plain_roster
-	var plain := _play_floor_two(42)
-	check_eq(main.dungeon_renderer.theme, "default", "second run did not")
-	check(with_crypt.size() > 24, "enemies took part")
-	check_eq(with_crypt, plain, "same fight tick by tick")
+	for floor_number in [2, 3]:
+		FloorRoster.floors = FloorRoster.FLOORS
+		var themed := _play_floor(floor_number, 42)
+		check_eq(main.dungeon_renderer.theme, FloorRoster.FLOORS[floor_number]["theme"], "first run used the look")
+		await _close()
+		var plain_roster: Dictionary = FloorRoster.FLOORS.duplicate(true)
+		plain_roster[floor_number]["theme"] = "default"
+		plain_roster[floor_number]["floor_name"] = ""
+		FloorRoster.floors = plain_roster
+		var plain := _play_floor(floor_number, 42)
+		check_eq(main.dungeon_renderer.theme, "default", "second run did not")
+		check(themed.size() > 24, "enemies took part")
+		check_eq(themed, plain, "floor %d: same fight tick by tick" % floor_number)
+		await _close()
+
+
+func test_lava_stays_behind_the_walls() -> void:
+	for run_seed in [1, 42, 777]:
+		_start(run_seed)
+		for i in 2:
+			main.run_manager.start_next_floor()
+		var grid := main.dungeon_grid
+		var lava := 0
+		for y in grid.height:
+			for x in grid.width:
+				var cell := Vector2i(x, y)
+				if InfernalAmbience.is_lava_cell(grid, cell):
+					lava += 1
+					check(not grid.is_walkable(cell) and not main.dungeon_renderer._touches_floor(cell),
+						"seed %d: %s is out of reach" % [run_seed, cell])
+		check(lava > 0, "seed %d: the floor has lava" % run_seed)
+		await _close()
+
+
+func test_reduced_motion_freezes_the_lava() -> void:
+	_start(42)
+	for i in 2:
+		main.run_manager.start_next_floor()
+	var ambience := main.dungeon_renderer._ambience as InfernalAmbience
+	ambience._process(0.5)
+	var before: float = ambience._lava_material.get_shader_parameter("drift_time")
+	check(before > 0.0, "lava flows")
+	main.dungeon_renderer.set_reduced_motion(true)
+	ambience._process(1.0)
+	check_eq(ambience._lava_material.get_shader_parameter("drift_time"), before, "reduced motion stops it")

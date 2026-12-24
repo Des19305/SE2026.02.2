@@ -12,7 +12,7 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 | `boss` | Script của boss |
 | `boss_max_hp` | Máu gốc của boss. Tầng 2 tự cộng 30%, tầng 3 cộng 60% |
 | `boss_name` | Khóa dịch cho tên boss, để trống thì hiện "BOSS" |
-| `theme` | Giao diện: `default` hoặc `crypt` |
+| `theme` | Giao diện: `default`, `crypt` (tầng 2) hoặc `infernal` (tầng 3) |
 | `floor_name` | Khóa dịch cho tên tầng |
 
 ## Thêm quái cho tầng 2
@@ -38,7 +38,7 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 },
 ```
 
-Quái ở tầng 2 tự được cộng 50% máu và 30% sát thương, nên chỉ số gốc phải tính cả phần này.
+Quái ở tầng 2 tự được cộng 30% máu và 15% sát thương, nên chỉ số gốc phải tính cả phần này.
 
 ## Thêm boss cho tầng 2
 
@@ -48,10 +48,12 @@ Quái ở tầng 2 tự được cộng 50% máu và 30% sát thương, nên ch�
 
 GDScript không cho lớp con khai báo lại hằng của lớp cha, nên máu gốc đặt ở `boss_max_hp`, không đặt lại `BOSS_MAX_HP`.
 
+Boss tầng 3 làm y như vậy, thêm ba khóa đó vào dòng số 3. Dòng này đã có sẵn `theme` và `floor_name`.
+
 Vì là lớp con của `Boss`, boss mới tự có thanh máu, nhạc, cầu thang khi chết và lính giai đoạn 2.
 
 ## Quy tắc
 
 - Thứ tự trong `enemies` và `minions` quyết định seed ra quái nào. Thêm, bớt hoặc đổi chỗ đều phải tăng `GAMEPLAY_VERSION` trong `run_manager.gd`.
 - `tests/test_floor_roster.gd` so tầng 2 với luật cũ. Khi tầng 2 có quái riêng thì bỏ số 2 khỏi danh sách ở `test_default_rows_keep_every_seeded_roll`.
-- Giao diện và hiệu ứng tầng (`scripts/visuals/crypt_ambience.gd`) chỉ là hình, không được đọc hay đổi trận đấu.
+- Giao diện và hiệu ứng tầng (`scripts/visuals/crypt_ambience.gd`, `infernal_ambience.gd`) chỉ là hình, không được đọc hay đổi trận đấu.
