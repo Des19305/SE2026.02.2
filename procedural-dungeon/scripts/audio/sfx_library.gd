@@ -39,6 +39,8 @@ const NAMES: Array[String] = [
 	"victory",
 	"defeat",
 	"ui_click",
+	"core_card",
+	"core_pick",
 	"crawler_bite",
 	"spitter_spit",
 	"spitter_impact",
@@ -87,6 +89,9 @@ const NAMES: Array[String] = [
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
 
+## Streams already built, so entering the game does not build them again after the menu.
+static var _cache: Dictionary = {}
+
 
 ## Returns the stream for [param sound_name]: a file from AUDIO_DIR when one
 ## exists, otherwise the synthesised sound. Null for unknown names.
@@ -99,7 +104,9 @@ static func load_stream(sound_name: String) -> AudioStream:
 			var stream: Variant = load(path)
 			if stream is AudioStream:
 				return stream
-	return synthesize(sound_name)
+	if not _cache.has(sound_name):
+		_cache[sound_name] = synthesize(sound_name)
+	return _cache[sound_name]
 
 
 ## Builds the synthesised version of [param sound_name]. Null for unknown names.
@@ -163,6 +170,18 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SQUARE, 988.0, 988.0, 0.06, 0.3], [Wave.SQUARE, 1319.0, 1319.0, 0.12, 0.3]]
 		"level_up":
 			segments = [[Wave.TRIANGLE, 523.0, 523.0, 0.08, 0.4], [Wave.TRIANGLE, 784.0, 784.0, 0.08, 0.4], [Wave.SINE, 1047.0, 1047.0, 0.16, 0.4]]
+		"core_card":
+			segments = [
+				[Wave.NOISE, 5200.0, 1400.0, 0.09, 0.16, 0.0],
+				[Wave.TRIANGLE, 330.0, 165.0, 0.10, 0.30, 0.01],
+			]
+		"core_pick":
+			segments = [
+				[Wave.SINE, 130.0, 60.0, 0.20, 0.5, 0.0],
+				[Wave.TRIANGLE, 784.0, 784.0, 0.22, 0.26, 0.0],
+				[Wave.TRIANGLE, 1175.0, 1175.0, 0.26, 0.22, 0.05],
+				[Wave.SINE, 1568.0, 1568.0, 0.34, 0.20, 0.10],
+			]
 		"heal":
 			segments = [
 				[Wave.SINE, 523.0, 523.0, 0.08, 0.5],

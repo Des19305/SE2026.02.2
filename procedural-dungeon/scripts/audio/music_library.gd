@@ -25,6 +25,25 @@ const A2 := 45
 const D3 := 50
 
 static var _cache: Dictionary = {}
+## Loops being built in the background: track -> {"id": task id, "stream": result}.
+static var _tasks: Dictionary = {}
+
+
+## Builds every loop on worker threads, so the first one does not freeze the
+## game for a second when a run starts. The menu calls this.
+static func prepare_all() -> void:
+	if not OS.has_feature("threads"):
+		return
+	for track in TRACKS:
+		if _cache.has(track) or _tasks.has(track):
+			continue
+		var task := {"stream": null}
+		task["id"] = WorkerThreadPool.add_task(func() -> void: task["stream"] = _build(track))
+		_tasks[track] = task
+
+
+static func is_preparing(track: String) -> bool:
+	return _tasks.has(track) and not WorkerThreadPool.is_task_completed(_tasks[track]["id"])
 
 
 ## Returns the looping stream for [param track]: a file from AUDIO_DIR when one
@@ -47,20 +66,29 @@ static func load_stream(track: String) -> AudioStream:
 static func synthesize(track: String) -> AudioStreamWAV:
 	if not TRACKS.has(track):
 		return null
+	if _tasks.has(track):
+		var task: Dictionary = _tasks[track]
+		WorkerThreadPool.wait_for_task_completion(task["id"])
+		_tasks.erase(track)
+		_cache[track] = task["stream"]
 	if not _cache.has(track):
-		var notes: Array = []
-		var seconds := 0.0
-		match track:
-			"explore":
-				seconds = _explore_notes(notes)
-			"boss":
-				seconds = _boss_notes(notes)
-			"boss_phase2":
-				seconds = _boss_phase2_notes(notes)
-			"shop":
-				seconds = _shop_notes(notes)
-		_cache[track] = _render(notes, seconds)
+		_cache[track] = _build(track)
 	return _cache[track]
+
+
+static func _build(track: String) -> AudioStreamWAV:
+	var notes: Array = []
+	var seconds := 0.0
+	match track:
+		"explore":
+			seconds = _explore_notes(notes)
+		"boss":
+			seconds = _boss_notes(notes)
+		"boss_phase2":
+			seconds = _boss_phase2_notes(notes)
+		"shop":
+			seconds = _shop_notes(notes)
+	return _render(notes, seconds)
 
 
 static func _make_looping(stream: AudioStream) -> void:
