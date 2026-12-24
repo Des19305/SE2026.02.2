@@ -2,6 +2,7 @@ extends "res://tests/test_case.gd"
 ## Comprehensive tests for Floor 2 Boss — The Crypt Warden (Tasks 1-10).
 
 const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
+const InfernalOverlordScript := preload("res://scenes/enemies/infernal_overlord.gd")
 const CryptSpikesScript := preload("res://scenes/enemies/crypt_spikes.gd")
 const CryptSpiritScript := preload("res://scenes/enemies/crypt_spirit.gd")
 const CryptWardenSpritesScript := preload("res://scripts/visuals/crypt_warden_sprites.gd")
@@ -76,7 +77,7 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.boss_max_hp(2), 1250, "Floor 2 base boss HP is 1250 (1250 * 1.3 = 1625)")
 	check_eq(FloorRoster.value(2, "boss_name"), "boss.crypt_warden", "Floor 2 boss name key")
 	check_eq(FloorRoster.value(1, "boss"), BossScript, "Floor 1 keeps default Boss")
-	check_eq(FloorRoster.value(3, "boss"), BossScript, "Floor 3 keeps default Boss")
+	check_eq(FloorRoster.value(3, "boss"), InfernalOverlordScript, "Floor 3 uses InfernalOverlord")
 	check_eq(FloorRoster.value(2, "enemies"), [
 		EnemyScript.Archetype.CRYPT_GUARD, EnemyScript.Archetype.BONE_ARCHER, EnemyScript.Archetype.POISON_SLIME,
 	], "Floor 2 uses the seeded crypt enemy roster")

@@ -8,6 +8,7 @@ const LavaZoneScript := preload("res://scenes/enemies/lava_zone.gd")
 const MoltenOrbScript := preload("res://scenes/enemies/molten_pursuit_orb.gd")
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const DungeonGen := preload("res://scripts/generation/dungeon_generator.gd")
 
 const DT: float = 1.0 / 60.0
@@ -225,18 +226,20 @@ func test_phase2_barrage_burn_pursuit_and_sequence() -> void:
 	check(orbs_spawned.size() >= 1, "Molten Pursuit spawned orb")
 	check_eq(boss.position, anchored_pos, "Phase 2 boss still stationary")
 
-	# Test Burn does not stack and resets timer
+	# Test Burn does not stack and resets timer (2 damage every 0.25s for 3.0s)
+	boss.set_intro_locked(true)
+	player.clear_burn()
 	var hp_before := player.get_current_hp()
-	player.apply_burn(3.0, 6, 0.25, boss)
+	player.apply_burn(3.0, 2, 0.25, boss)
 	check(player.is_burning(), "player is burning")
 	_step_arena(arena, 0.5)
 	var hp_after_half := player.get_current_hp()
-	check_eq(hp_before - hp_after_half, 12, "Burn deals 6 damage every 0.25s (12 in 0.5s)")
+	check_eq(hp_before - hp_after_half, 4, "Burn deals 2 damage every 0.25s (4 in 0.5s)")
 	# Re-apply Burn resets timer to 3.0s without stacking
-	player.apply_burn(3.0, 6, 0.25, boss)
+	player.apply_burn(3.0, 2, 0.25, boss)
 	check(player.get_burn_remaining() > 2.9, "Burn timer reset to 3.0s")
 	_step_arena(arena, 0.25)
-	check_eq(hp_after_half - player.get_current_hp(), 6, "Burn damage does not stack")
+	check_eq(hp_after_half - player.get_current_hp(), 2, "Burn damage does not stack")
 
 
 func test_death_cleanup_removes_hazards_and_burn() -> void:
@@ -322,3 +325,121 @@ func test_floor3_boss_room_integration_no_obstacles_and_exact_hp() -> void:
 	check(boss_room_idx >= 0, "Boss Room exists on Floor 3")
 	for obs in main.room_obstacles:
 		check(int(obs.get("room", -1)) != boss_room_idx, "Boss Room has no obstacles on Floor 3")
+
+
+func test_no_old_boss_sprite_rendered_and_phase_textures_distinct() -> void:
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	var sprite: Sprite2D = boss.get_visual_sprite()
+	check(sprite != null, "InfernalOverlord has _visual_sprite")
+	check(sprite.texture != null, "Phase 1 sprite texture assigned")
+	check(sprite.texture != Atlas.get_texture(), "Does NOT render Floor 1 Boss atlas texture")
+	check(not sprite.region_enabled, "Uses dedicated sprite frame, not atlas region")
+	var p1_tex := sprite.texture
+
+	# Transition to Phase 2
+	boss.take_damage(1750)
+	_step_arena(arena, 1.6)
+	var p2_tex := sprite.texture
+	check(p2_tex != null, "Phase 2 sprite texture assigned")
+	check(p2_tex != Atlas.get_texture(), "Phase 2 does NOT render Floor 1 Boss atlas texture")
+	check(p2_tex != p1_tex, "Phase 2 fortress sprite is distinct from Phase 1 demon sprite")
+
+
+func test_dash_speeds_3x3_wall_collision_180_arc_and_moved_signal() -> void:
+	check(is_equal_approx(InfernalOverlordScript.TRAIL_DASH_SPEED_TILES, 7.0), "Trail Dash speed is 7 tiles/s")
+	check(is_equal_approx(InfernalOverlordScript.WALLBREAKER_SPEED_TILES, 9.0), "Wallbreaker speed is 9 tiles/s")
+
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	var grid: DungeonGrid = arena["grid"]
+	var moves: Array = []
+	boss.moved.connect(func(old_c: Vector2i, new_c: Vector2i): moves.append([old_c, new_c]))
+
+	var wall_impact_dirs: Array = []
+	boss.wallbreaker_impacted.connect(func(impact_cell: Vector2i, projs: Array):
+		# Verify full 3x3 footprint is walkable at wall impact (no wall clipping)
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				check(grid.is_walkable(impact_cell + Vector2i(dx, dy)), "3x3 footprint walkable at wall impact")
+		var dirs: Array[Vector2] = []
+		for p in projs:
+			dirs.append((p as Projectile).velocity_dir)
+		wall_impact_dirs.append({"dash_dir": boss._dash_dir, "dirs": dirs})
+	)
+
+	# Step through Trail Dash + Wallbreaker
+	_step_arena(arena, 9.0)
+	check(moves.size() > 0, "InfernalOverlord emits moved signal on cell transitions")
+	check(wall_impact_dirs.size() >= 3, "Wallbreaker completed 3 wall impacts")
+	for entry in wall_impact_dirs:
+		var opposite: Vector2 = -(entry["dash_dir"] as Vector2).normalized()
+		for d in entry["dirs"]:
+			check(opposite.dot((d as Vector2).normalized()) >= -0.01, "Wallbreaker projectile within 180-deg opposite arc")
+
+
+func test_lava_damage_2_independent_timers_no_overlap_stack_and_no_iframes() -> void:
+	var arena := _make_open_arena()
+	var grid: DungeonGrid = arena["grid"]
+	var player: Player = arena["player"]
+	var boss: InfernalOverlord = arena["boss"]
+	boss.set_intro_locked(true)
+	var root: Node = arena["root"]
+	var cell := Vector2i(5, 5)
+	player.cell = cell
+	player.position = grid.cell_center(cell)
+
+	# Spawn two overlapping LavaZones on the same cell at different times
+	var z1: LavaZone = LavaZoneScript.new()
+	check(z1.setup(grid, cell, player, boss)["ok"], "z1 setup")
+	z1.set_fixed_tick_managed(true)
+	root.add_child(z1)
+
+	_step_arena(arena, 1.0)
+	var z2: LavaZone = LavaZoneScript.new()
+	check(z2.setup(grid, cell, player, boss)["ok"], "z2 setup")
+	z2.set_fixed_tick_managed(true)
+	root.add_child(z2)
+
+	# Verify overlapping zones do NOT multiply damage (max 2 dmg per 0.5s) and do NOT grant combat i-frames
+	var hp_before := player.get_current_hp()
+	_step_arena(arena, 0.50)
+	check_eq(hp_before - player.get_current_hp(), 2, "Overlapping LavaZones deal 2 dmg per 0.5s (no stacking)")
+	check(not player.is_invulnerable(), "Lava damage does NOT grant combat i-frames")
+
+	# Verify independent lifetimes: after 1.6s more (total 3.15s for z1, 2.15s for z2), z1 expired but z2 still active
+	_step_arena(arena, 1.6)
+	check(not is_instance_valid(z1) or not z1.is_active(), "z1 expired after 3.0s")
+	check(is_instance_valid(z2) and z2.is_active(), "z2 still active with independent timer")
+
+
+func test_phase2_teleport_to_boss_room_center_and_instant_visual_snap() -> void:
+	var arena := _make_open_arena(19, 15)
+	var boss: InfernalOverlord = arena["boss"]
+	var player: Player = arena["player"]
+	var grid: DungeonGrid = arena["grid"]
+	var room_rect := Rect2i(1, 1, 17, 13)
+	boss.set_room_bounds(room_rect)
+	var expected_center := room_rect.position + room_rect.size / 2
+
+	# Move boss away from center before triggering Phase 2
+	boss.cell = Vector2i(4, 4)
+	boss.position = grid.cell_center(boss.cell)
+	var hp_before := player.get_current_hp()
+	var teleports: Array = []
+	boss.teleported_to_center.connect(func(from_c: Vector2i, to_c: Vector2i): teleports.append([from_c, to_c]))
+
+	boss.take_damage(1750)
+	_step_arena(arena, 1.6)
+
+	check_eq(teleports.size(), 1, "teleported_to_center emitted once")
+	check_eq(boss.cell, expected_center, "Phase 2 boss teleported to actual Boss Room center")
+	check(boss._visual_world_position.is_equal_approx(boss.position), "Teleport snaps visual position instantaneously")
+	check_eq(player.get_current_hp(), hp_before, "Teleport deals zero damage to player")
+
+	# Verify Phase 2 stays stationary and never enters Phase 1 attacks
+	var p2_pos := boss.position
+	_step_arena(arena, 4.0)
+	check_eq(boss.position, p2_pos, "Phase 2 boss remains stationary at center")
+	check(boss.get_current_attack() != InfernalOverlordScript.AttackKind.TRAIL_DASH, "No Trail Dash in Phase 2")
+	check(boss.get_current_attack() != InfernalOverlordScript.AttackKind.WALLBREAKER, "No Wallbreaker in Phase 2")
