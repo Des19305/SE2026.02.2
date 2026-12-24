@@ -185,9 +185,9 @@ the config, so replay works for both layouts.
 
 1. The floor is a `grid_cols x grid_rows` grid of slots. Legacy configs give
    every room the interior size `room_width x room_height`. With
-   `variable_room_shapes: true`, each column has width 9 or 11 and each row
-   has height 7 or 9, rolled from the floor seed. The boss column and row
-   use 13 and 9 respectively, so all doors remain centred and aligned.
+   `variable_room_shapes: true`, each column has width 11 or 13 and each row
+   has height 9 or 11, rolled from the floor seed. The boss column and row
+   use 15 and 11 respectively, so all doors remain centred and aligned.
 2. Target room count = `rng.randi_range(min_rooms, max_rooms)`.
 3. Start slot = grid centre. Queue expansion: for each slot, try its neighbours
    in the fixed order up, right, down, left. A neighbour is added when it is in

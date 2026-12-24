@@ -206,7 +206,7 @@ The generator should be implemented independently of Godot's visual scene system
 
 ### 5.2. Generation Configuration
 
-`Main.DEFAULT_RUN_CONFIG` uses a 5 × 5 slot grid with 13 × 9 tile room interiors and walled corridors 2 tiles long and 3 tiles wide. It sets `min_boss_distance` to 3 and `floors` to 3. Floor 1 has 7–9 rooms. `RunManager.floor_config()` adds one to both room-count limits per successive floor, capped by the number of slots.
+`Main.DEFAULT_RUN_CONFIG` uses a 5 × 5 slot grid with variable room shapes (11 or 13 × 9 or 11 tile bounds, 15 × 11 for the boss room) and walled corridors 2 tiles long and 3 tiles wide. It sets `min_boss_distance` to 3 and `floors` to 3. Floor 1 has 7–9 rooms. `RunManager.floor_config()` adds one to both room-count limits per successive floor, capped by the number of slots.
 
 | BSP configuration key | Medium benchmark preset |
 |---|---|
@@ -499,7 +499,7 @@ Cooldowns, attack range, and damage calculation must follow the gameplay rules a
 
 #### Boss Encounter Contract (Issue #35)
 
-- `Boss` (`scenes/enemies/boss.gd`, extending `Enemy`) represents the dungeon Boss with `BOSS_MAX_HP = 100`, `BOSS_ATTACK_DAMAGE = 15`, and `BOSS_DETECTION_RANGE = 5`, using the same `setup()`, `setup_ai()`, `take_damage()`, `CombatManager.resolve_attack()`, and single-emission `died(source)` contract.
+- `Boss` (`scenes/enemies/boss.gd`, extending `Enemy`) represents the dungeon Boss with `BOSS_MAX_HP = 1200`, `BOSS_ATTACK_DAMAGE = 12`, and `BOSS_DETECTION_RANGE = 16`, using the same `setup()`, `setup_ai()`, `take_damage()`, `CombatManager.resolve_attack()`, and single-emission `died(source)` contract.
 - `DungeonGrid.from_dungeon()` optionally reads `boss_cell` (defaulting to `Vector2i(-1, -1)` when omitted by minimal test fixtures) and validates walkability when provided.
 
 ### 7.5. Inventory API
