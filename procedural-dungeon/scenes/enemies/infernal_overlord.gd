@@ -367,6 +367,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	if not result.get("ok", false):
 		return result
 
+	_sync_aggro_after_damage()
 	_rescale_running_cooldowns()
 
 	if not is_alive():
@@ -385,6 +386,12 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	return result
 
 
+## Syncs _aggro_active when Enemy._apply_damage() transitions IDLE -> AGGRO on ranged hits.
+func _sync_aggro_after_damage() -> void:
+	if _state == State.AGGRO and not _aggro_active:
+		_aggro_active = true
+
+
 ## Disable inherited Floor 1 Boss phase-2 minion summoning completely.
 func _update_phase_after_damage(_result: Dictionary) -> void:
 	pass
@@ -398,6 +405,7 @@ func take_damage_over_time(amount: int, source: Node = null) -> Dictionary:
 	var result := super.take_damage_over_time(amount, source)
 	if not result.get("ok", false):
 		return result
+	_sync_aggro_after_damage()
 	_rescale_running_cooldowns()
 	if not is_alive():
 		_enter_death_state()
@@ -542,6 +550,10 @@ func cleanup_owned_effects() -> void:
 
 	if _player != null and is_instance_valid(_player) and _player.has_method("clear_burn"):
 		_player.clear_burn(self)
+
+
+func _exit_tree() -> void:
+	cleanup_owned_effects()
 
 
 func step_tick(delta: float) -> void:
@@ -1132,6 +1144,7 @@ func _update_visual_sprite() -> void:
 		return
 	_visual_sprite.texture = tex
 	_visual_sprite.region_enabled = false
+	_visual_sprite.region_rect = Rect2(Vector2.ZERO, tex.get_size())
 	_visual_sprite.flip_h = false
 	var target_px := float(DungeonGrid.CELL_SIZE) * 3.0
 	var scale_val := target_px / float(InfernalSprites.FRAME_SIZE)

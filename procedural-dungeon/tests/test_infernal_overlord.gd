@@ -536,3 +536,46 @@ func test_phase2_blazing_palette_red_orange_pale_yellow() -> void:
 	check(has_bright_red, "Phase 2 sprite uses bright red")
 	check(has_bright_orange, "Phase 2 sprite uses bright orange")
 	check(has_pale_yellow, "Phase 2 sprite uses pale yellow highlights")
+
+
+func test_ranged_damage_beyond_detection_range_aggros_once_and_reacts() -> void:
+	var arena := _make_open_arena(26, 15)
+	var grid: DungeonGrid = arena["grid"]
+	var player: Player = arena["player"]
+	var boss: InfernalOverlord = arena["boss"]
+
+	# Place player 19 tiles away (> BOSS_DETECTION_RANGE = 16)
+	player.cell = Vector2i(2, 7)
+	player.position = grid.cell_center(player.cell)
+	boss.cell = Vector2i(21, 7)
+	boss.position = grid.cell_center(boss.cell)
+	boss._visual_world_position = boss.position
+
+	var aggro_events: Array = []
+	boss.aggro_entered.connect(func(e: Node) -> void: aggro_events.append(e))
+
+	_step_arena(arena, 0.5)
+	check(aggro_events.is_empty(), "Boss beyond detection range does not emit aggro_entered before hit")
+	check_eq(boss.cell, Vector2i(21, 7), "Boss stays idle before hit")
+
+	var dmg_res := boss.take_damage(10, player)
+	check(bool(dmg_res.get("ok", false)), "Ranged hit succeeds")
+	check(boss.is_aggro(), "Boss enters State.AGGRO on ranged hit")
+	check(aggro_events == [boss], "aggro_entered emitted once on ranged hit")
+
+	# Boss reacts immediately in step_tick without waiting for player to enter 16 tiles
+	_step_arena(arena, 1.5)
+	check(boss.cell.x < 21, "Aggroed boss immediately pursues/acts toward player")
+	check_eq(aggro_events.size(), 1, "aggro_entered not re-emitted during pursuit")
+
+	# Player steps within 16 tiles -> aggro_entered must still only have been emitted once
+	player.cell = boss.cell - Vector2i(6, 0)
+	player.position = grid.cell_center(player.cell)
+	_step_arena(arena, 0.5)
+	check_eq(aggro_events.size(), 1, "aggro_entered remains strictly 1 after player enters detection range")
+
+	# Death visual region must match frame size (not 0x0)
+	var dv := boss.get_death_visual()
+	check(not dv.is_empty(), "Death visual is non-empty")
+	check_eq((dv["region"] as Rect2).size, Vector2(InfernalSprites.FRAME_SIZE, InfernalSprites.FRAME_SIZE),
+		"Death visual region has full 48x48 frame size")

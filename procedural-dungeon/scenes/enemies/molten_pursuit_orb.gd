@@ -4,8 +4,8 @@ extends Node2D
 ## - Speed: 2.5 tiles/second, smooth steering toward player.
 ## - Lifetime: 6.0 seconds.
 ## - Does NOT disappear on wall collision.
-## - Deals 20 direct damage + Burn (6 dmg / 0.25s for 3.0s) on player contact.
-## - Leaves LavaZone hazards (3.0s independent lifetime, 4 dmg / 0.5s) while moving.
+## - Deals 20 direct damage + Burn (2 dmg / 0.25s for 3.0s) on player contact.
+## - Leaves LavaZone hazards (3.0s independent lifetime, 2 dmg / 0.5s) while moving.
 ## - Multiple orbs may coexist.
 
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
