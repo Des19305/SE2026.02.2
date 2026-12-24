@@ -1,0 +1,236 @@
+extends "res://tests/test_case.gd"
+
+const DamageNumberScript := preload("res://scenes/ui/damage_number.gd")
+const PlayerScript := preload("res://scenes/player/player.gd")
+const BossScript := preload("res://scenes/enemies/boss.gd")
+const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
+const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+
+
+func _make_open_grid(width: int = 15, height: int = 15) -> DungeonGrid:
+	var tiles: Array = []
+	for y in range(height):
+		var row: Array = []
+		for x in range(width):
+			var is_border := x == 0 or y == 0 or x == width - 1 or y == height - 1
+			row.append(DungeonGrid.WALL if is_border else DungeonGrid.FLOOR)
+		tiles.append(row)
+	var res := DungeonGrid.from_dungeon({
+		"ok": true,
+		"width": width,
+		"height": height,
+		"tiles": tiles,
+		"start_cell": Vector2i(5, 5),
+	})
+	return res.get("grid") as DungeonGrid
+
+
+func test_damage_number_threshold_19_vs_20_and_pop_bounce() -> void:
+	var dmg19 := DamageNumberScript.new()
+	dmg19.setup(19, Vector2(100.0, 100.0), DamageNumberScript.ENEMY_HIT_COLOR)
+	check(not dmg19.is_heavy_damage(), "damage 19 must use normal size")
+	check_eq(dmg19.get_effective_font_size(), DamageNumberScript.FONT_SIZE,
+		"damage 19 font size should be normal FONT_SIZE")
+	check(dmg19.position.y < 100.0, "damage 19 should spawn above entity")
+	check(absf(dmg19.position.x - 100.0) <= DamageNumberScript.SPAWN_X_JITTER_MAX + 0.01,
+		"damage 19 horizontal jitter should stay within bounds")
+	dmg19._process(0.08)
+	check_eq(dmg19.scale, Vector2.ONE, "damage 19 should keep normal scale without pop/bounce")
+
+	var dmg20 := DamageNumberScript.new()
+	dmg20.setup(20, Vector2(100.0, 100.0), DamageNumberScript.ENEMY_HIT_COLOR)
+	check(dmg20.is_heavy_damage(), "damage 20 must use heavy enlarged size")
+	check_eq(dmg20.get_effective_font_size(), DamageNumberScript.HEAVY_FONT_SIZE,
+		"damage 20 font size should be 30% larger HEAVY_FONT_SIZE")
+	dmg20._process(DamageNumberScript.HEAVY_POP_DURATION * 0.5)
+	check(dmg20.scale.x > 1.05 and dmg20.scale.y > 1.05,
+		"damage >= 20 should pop/bounce above 1.0 scale during pop window")
+	dmg20._process(DamageNumberScript.HEAVY_POP_DURATION)
+	check_eq(dmg20.scale, Vector2.ONE,
+		"damage >= 20 should settle back to Vector2.ONE after pop/bounce")
+
+	# Color distinction
+	check(DamageNumberScript.PLAYER_HIT_COLOR != DamageNumberScript.ENEMY_HIT_COLOR,
+		"player and enemy damage numbers must use different colors")
+
+	dmg19.free()
+	dmg20.free()
+
+
+func test_damage_number_freezes_during_hitstop() -> void:
+	var dmg := DamageNumberScript.new()
+	dmg.setup(25, Vector2(50.0, 50.0), DamageNumberScript.ENEMY_HIT_COLOR)
+	var initial_pos := dmg.position
+	dmg.set_hitstop_frozen(true)
+	dmg._process(0.1)
+	check_eq(dmg.get_elapsed(), 0.0, "DamageNumber elapsed must freeze during hitstop")
+	check_eq(dmg.position, initial_pos, "DamageNumber position must freeze during hitstop")
+	dmg.set_hitstop_frozen(false)
+	dmg._process(0.1)
+	check(dmg.get_elapsed() > 0.0, "DamageNumber should resume after hitstop ends")
+	check(dmg.position.y < initial_pos.y, "DamageNumber should drift upward after hitstop ends")
+	dmg.free()
+
+
+func test_lock_on_reticle_four_corners_underneath_and_fade_out() -> void:
+	var grid := _make_open_grid()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.auto_target_enabled = true
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(7, 5), 50)
+	player._target_list_provider = func() -> Array: return [enemy] if enemy.is_alive() else []
+	player.update_aim()
+
+	check(player.has_lock_on_reticle(), "player should lock onto nearby enemy")
+	var corners: Array[Vector2] = player.get_lock_on_reticle_corners()
+	check_eq(corners.size(), 4, "lock-on reticle should consist of 4 corner indicators")
+
+	var enemy_offset := grid.cell_center(enemy.cell) - player.position
+	var avg_y := 0.0
+	for c in corners:
+		avg_y += c.y
+	avg_y /= 4.0
+	check(avg_y > enemy_offset.y,
+		"reticle corners should be positioned underneath the enemy sprite center")
+
+	# Trigger visual update to lock in last world pos and alpha
+	player.advance_visual_frame(0.016, 0.016)
+	check_eq(player.get_lock_on_reticle_alpha(), 1.0, "active reticle alpha should be 1.0")
+
+	# Lose target -> should fade out briefly instead of disappearing abruptly
+	enemy.take_damage(999)
+	player.update_aim()
+	check(not player.has_lock_on_reticle(), "lock-on target should be lost when enemy dies")
+	check(player.is_lock_on_reticle_visible(), "reticle should remain visible while fading out")
+
+	# Hitstop freezes reticle fade
+	player.set_hitstop_frozen(true)
+	var alpha_before_freeze := player.get_lock_on_reticle_alpha()
+	player.advance_visual_frame(0.05, 0.05)
+	check_eq(player.get_lock_on_reticle_alpha(), alpha_before_freeze,
+		"reticle fade should freeze during hitstop")
+	player.set_hitstop_frozen(false)
+
+	player.advance_visual_frame(PlayerScript.LOCK_RETICLE_FADE_DURATION * 0.5, 0.0)
+	var mid_alpha := player.get_lock_on_reticle_alpha()
+	check(mid_alpha > 0.0 and mid_alpha < 1.0,
+		"reticle alpha should smoothly fade between 0 and 1")
+
+	player.advance_visual_frame(PlayerScript.LOCK_RETICLE_FADE_DURATION, 0.0)
+	check_eq(player.get_lock_on_reticle_alpha(), 0.0,
+		"reticle alpha should reach 0.0 after fade duration")
+	check(not player.is_lock_on_reticle_visible(),
+		"reticle should no longer be visible after fade completes")
+
+	enemy.free()
+	player.free()
+
+
+func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
+	var grid := _make_open_grid()
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(7, 7), 1000)
+	var attacker := Node2D.new()
+	attacker.position = grid.cell_center(Vector2i(5, 7))
+
+	var initial_pos := boss.position
+	var initial_cell := boss.cell
+
+	# Phase 1 hit
+	var res1 := boss.take_damage(20, attacker)
+	check(res1.get("ok", false), "Boss Phase 1 hit should succeed")
+	check_eq(boss.position, initial_pos, "Boss world position must not change on hit")
+	check_eq(boss.cell, initial_cell, "Boss cell must not change on hit")
+	check_eq(boss.get_hit_knockback_offset(), Vector2.ZERO, "Boss must not receive knockback")
+	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 1 hit should trigger hit shake")
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+		"Boss hit shake amplitude must be capped")
+	var sparks_p1 := boss.get_boss_hit_spark_count()
+	check(sparks_p1 >= BossScript.BOSS_SPARK_MIN_COUNT and sparks_p1 <= BossScript.BOSS_SPARK_MAX_COUNT,
+		"Boss Phase 1 hit should spawn 3-5 impact sparks")
+
+	# Repeated hits must cap shake amplitude and not stack unlimitedly
+	for _i in range(5):
+		boss.take_damage(10, attacker)
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+		"Repeated Boss hits must cap shake amplitude")
+	check_eq(boss.position, initial_pos, "Repeated Boss hits must not move Boss world position")
+
+	# Hitstop freezes shake and sparks
+	boss.set_hitstop_frozen(true)
+	var shake_timer_frozen := boss.get_boss_hit_shake_timer()
+	var spark_count_frozen := boss.get_boss_hit_spark_count()
+	boss._process(0.20)
+	check_eq(boss.get_boss_hit_shake_timer(), shake_timer_frozen,
+		"Boss hit shake timer must freeze during hitstop")
+	check_eq(boss.get_boss_hit_spark_count(), spark_count_frozen,
+		"Boss impact sparks must freeze during hitstop")
+	boss.set_hitstop_frozen(false)
+
+	# Unfrozen progression clears shake and sparks cleanly
+	boss._process(0.25)
+	check_eq(boss.get_boss_hit_shake_offset(), Vector2.ZERO,
+		"Boss hit shake offset must reset to ZERO after completion")
+	check_eq(boss.get_boss_hit_spark_count(), 0,
+		"Boss impact sparks must expire cleanly after lifetime")
+
+	# Phase 2 hit
+	boss.take_damage(500, attacker)
+	check(boss.is_phase_two(), "Boss should enter Phase 2 below 50% HP")
+	boss._process(0.25)
+	var res_p2 := boss.take_damage(25, attacker)
+	check(res_p2.get("ok", false), "Boss Phase 2 hit should succeed")
+	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 2 hit should trigger hit shake")
+	check(boss.get_boss_hit_spark_count() >= BossScript.BOSS_SPARK_MIN_COUNT,
+		"Boss Phase 2 hit should spawn impact sparks")
+
+	attacker.free()
+	boss.free()
+
+
+func test_crypt_warden_hit_reaction_phases_and_cold_palette() -> void:
+	var grid := _make_open_grid()
+	var warden := CryptWardenScript.new()
+	warden.setup(grid, Vector2i(7, 7), 1000)
+	var attacker := Node2D.new()
+	attacker.position = grid.cell_center(Vector2i(5, 7))
+
+	var initial_pos := warden.position
+
+	# Phase 1 hit
+	var res1 := warden.take_damage(20, attacker)
+	check(res1.get("ok", false), "CryptWarden Phase 1 hit should succeed")
+	check_eq(warden.position, initial_pos, "CryptWarden world position must not change on hit")
+	check(warden.get_boss_hit_shake_timer() > 0.0, "CryptWarden Phase 1 hit should trigger shake")
+	var sparks := warden.get_boss_hit_sparks()
+	check(sparks.size() >= BossScript.BOSS_SPARK_MIN_COUNT and sparks.size() <= BossScript.BOSS_SPARK_MAX_COUNT,
+		"CryptWarden Phase 1 hit should spawn 3-5 sparks")
+	for s in sparks:
+		check(CryptWardenScript.WARDEN_HIT_SPARK_COLORS.has(s["color"]),
+			"CryptWarden sparks must use cold purple/blue palette")
+
+	# Drop below 50% -> enters invulnerable Phase 2 transition, clears stale shake/sparks
+	warden.take_damage(500, attacker)
+	check(warden.is_transitioning_phase(), "CryptWarden should enter invulnerable Phase 2 transition")
+	check_eq(warden.get_boss_hit_shake_offset(), Vector2.ZERO,
+		"Phase 2 transition should clear stale shake offset")
+	check_eq(warden.get_boss_hit_spark_count(), 0,
+		"Phase 2 transition should clear stale sparks")
+
+	# Invulnerable hit rejected -> no reaction
+	var invuln_res := warden.take_damage(20, attacker)
+	check(not invuln_res.get("ok", false), "Hit during invulnerable transition should be rejected")
+	check_eq(warden.get_boss_hit_spark_count(), 0, "Rejected hit must not spawn sparks")
+
+	# Finish transition -> Phase 2 hit works
+	warden._is_transitioning = false
+	var res_p2 := warden.take_damage(20, attacker)
+	check(res_p2.get("ok", false), "CryptWarden Phase 2 hit should succeed")
+	check(warden.get_boss_hit_shake_timer() > 0.0, "CryptWarden Phase 2 hit should trigger shake")
+	check(warden.get_boss_hit_spark_count() >= BossScript.BOSS_SPARK_MIN_COUNT,
+		"CryptWarden Phase 2 hit should spawn sparks")
+
+	attacker.free()
+	warden.free()

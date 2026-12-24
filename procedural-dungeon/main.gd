@@ -688,6 +688,7 @@ func _process(delta: float) -> void:
 	if get_tree().paused:
 		_tick_accumulator = 0.0
 		return
+	_sync_hitstop_visual_freeze()
 	if camera_director.intro_active:
 		_tick_accumulator = 0.0
 		player.advance_visual_frame(delta, delta)
@@ -3809,9 +3810,21 @@ func spawn_damage_number(
 		return null
 	var indicator := DamageNumberScript.new()
 	indicator.setup(amount, world_position, display_color)
+	indicator.set_hitstop_frozen(is_hitstop_active())
 	dungeon_renderer.add_child(indicator)
 	_damage_numbers.append(indicator)
 	return indicator
+
+
+func _sync_hitstop_visual_freeze() -> void:
+	var frozen := is_hitstop_active()
+	if player != null and is_instance_valid(player) and player.has_method("set_hitstop_frozen"):
+		player.set_hitstop_frozen(frozen)
+	if boss != null and is_instance_valid(boss) and boss.has_method("set_hitstop_frozen"):
+		boss.set_hitstop_frozen(frozen)
+	for node in _damage_numbers:
+		if is_instance_valid(node) and not node.is_queued_for_deletion() and node.has_method("set_hitstop_frozen"):
+			node.set_hitstop_frozen(frozen)
 
 
 ## Returns currently alive floating damage number nodes (excluding freed/queued ones).
@@ -3834,11 +3847,13 @@ func _clear_damage_numbers() -> void:
 func _trigger_heavy_hitstop_in_tick() -> void:
 	if _in_fixed_tick and hitstop_controller != null:
 		hitstop_controller.trigger_hit(true)
+		_sync_hitstop_visual_freeze()
 
 
 func _trigger_hitstop_from_damage_in_tick(amount: int, is_kill: bool) -> void:
 	if _in_fixed_tick and hitstop_controller != null:
 		hitstop_controller.trigger_hit_from_damage(amount, is_kill)
+		_sync_hitstop_visual_freeze()
 
 
 func _on_player_damaged(amount: int, source: Node) -> void:

@@ -49,6 +49,14 @@ const FACING_INDICATOR_COLOR := Color(1.0, 1.0, 1.0, 0.92)
 const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
+const LOCK_RETICLE_LINE_WIDTH: float = 1.5
+const LOCK_RETICLE_CORNER_LENGTH: float = 5.0
+const LOCK_RETICLE_FADE_DURATION: float = 0.14
+const LOCK_RETICLE_PULSE_SPEED: float = 5.0
+const LOCK_RETICLE_PULSE_AMPLITUDE: float = 0.06
+const LOCK_RETICLE_Y_OFFSET_CELLS: float = 0.24
+const LOCK_RETICLE_HALF_WIDTH_CELLS: float = 0.44
+const LOCK_RETICLE_HALF_HEIGHT_CELLS: float = 0.20
 const AIM_VECTOR_QUANTIZE_SCALE: float = 1000000.0
 const AIM_ASSIST_OFF := "off"
 const AIM_ASSIST_LIGHT := "light"
@@ -142,6 +150,11 @@ var _target_visibility_checker: Callable = Callable()
 var _reticle_visibility_checker: Callable = Callable()
 var _locked_target: Node = null
 var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
+var _reticle_fade_alpha: float = 0.0
+var _reticle_last_world_pos: Vector2 = Vector2.ZERO
+var _reticle_has_last_pos: bool = false
+var _reticle_anim_time: float = 0.0
+var _hitstop_frozen: bool = false
 var _aim_direction: Vector2i = DEFAULT_FACING_DIRECTION
 var _manual_aim_direction: Vector2i = Vector2i.ZERO
 var _dash_active_ticks_remaining: int = 0
@@ -2537,6 +2550,41 @@ func advance_visual_frame(delta: float, movement_delta: float) -> void:
 		queue_redraw()
 	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
 		queue_redraw()
+	_update_lock_on_reticle_visual(delta)
+
+
+func set_hitstop_frozen(frozen: bool) -> void:
+	_hitstop_frozen = frozen
+
+
+func is_hitstop_frozen() -> bool:
+	return _hitstop_frozen
+
+
+func get_lock_on_reticle_alpha() -> float:
+	if has_lock_on_reticle():
+		return 1.0
+	return _reticle_fade_alpha
+
+
+func is_lock_on_reticle_visible() -> bool:
+	return has_lock_on_reticle() or (_reticle_fade_alpha > 0.0 and _reticle_has_last_pos)
+
+
+func _update_lock_on_reticle_visual(delta: float) -> void:
+	if _hitstop_frozen or delta <= 0.0:
+		return
+	if has_lock_on_reticle():
+		_reticle_fade_alpha = 1.0
+		_reticle_last_world_pos = grid.cell_center(get_lock_on_reticle_cell())
+		_reticle_has_last_pos = true
+		_reticle_anim_time += delta
+		queue_redraw()
+	elif _reticle_fade_alpha > 0.0:
+		_reticle_fade_alpha = maxf(_reticle_fade_alpha - delta / LOCK_RETICLE_FADE_DURATION, 0.0)
+		if _reticle_fade_alpha <= 0.0:
+			_reticle_has_last_pos = false
+		queue_redraw()
 
 
 func advance_visual_movement(delta: float) -> void:
@@ -2924,17 +2972,59 @@ func _draw_facing_indicator() -> void:
 	draw_polyline(outline, FACING_INDICATOR_OUTLINE_COLOR, 1.5, true)
 
 
+func get_lock_on_reticle_corners() -> Array[Vector2]:
+	var target_world := Vector2.ZERO
+	if has_lock_on_reticle():
+		target_world = grid.cell_center(get_lock_on_reticle_cell())
+	elif _reticle_fade_alpha > 0.0 and _reticle_has_last_pos:
+		target_world = _reticle_last_world_pos
+	else:
+		return []
+	var cell_px := float(DungeonGrid.CELL_SIZE)
+	var center := (target_world - position) + Vector2(0.0, cell_px * LOCK_RETICLE_Y_OFFSET_CELLS)
+	var pulse := 1.0 + LOCK_RETICLE_PULSE_AMPLITUDE * sin(_reticle_anim_time * LOCK_RETICLE_PULSE_SPEED)
+	var half_w := cell_px * LOCK_RETICLE_HALF_WIDTH_CELLS * pulse
+	var half_h := cell_px * LOCK_RETICLE_HALF_HEIGHT_CELLS * pulse
+	return [
+		center + Vector2(-half_w, -half_h),
+		center + Vector2(half_w, -half_h),
+		center + Vector2(-half_w, half_h),
+		center + Vector2(half_w, half_h),
+	]
+
+
 func _draw_lock_on_reticle() -> void:
-	if not has_lock_on_reticle():
+	var alpha: float = 0.0
+	if has_lock_on_reticle():
+		_reticle_last_world_pos = grid.cell_center(get_lock_on_reticle_cell())
+		_reticle_has_last_pos = true
+		_reticle_fade_alpha = 1.0
+		alpha = 1.0
+	elif _reticle_fade_alpha > 0.0 and _reticle_has_last_pos:
+		alpha = _reticle_fade_alpha
+	else:
 		return
-	var target_cell := get_lock_on_reticle_cell()
-	var offset := grid.cell_center(target_cell) - position
-	var radius := float(DungeonGrid.CELL_SIZE) * 0.46
-	draw_arc(offset, radius, 0.0, TAU, 32, LOCK_RETICLE_COLOR, 2.0, true)
-	var tick_inner := radius - 3.0
-	var tick_outer := radius + 4.0
-	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
-		draw_line(offset + dir * tick_inner, offset + dir * tick_outer, LOCK_RETICLE_COLOR, 2.0, true)
+	var corners := get_lock_on_reticle_corners()
+	if corners.size() != 4:
+		return
+	var reticle_color := Color(
+		LOCK_RETICLE_COLOR.r,
+		LOCK_RETICLE_COLOR.g,
+		LOCK_RETICLE_COLOR.b,
+		LOCK_RETICLE_COLOR.a * alpha
+	)
+	var arm := LOCK_RETICLE_CORNER_LENGTH
+	var signs: Array[Vector2] = [
+		Vector2(1.0, 1.0),
+		Vector2(-1.0, 1.0),
+		Vector2(1.0, -1.0),
+		Vector2(-1.0, -1.0),
+	]
+	for i in 4:
+		var corner: Vector2 = corners[i]
+		var s: Vector2 = signs[i]
+		draw_line(corner, corner + Vector2(s.x * arm, 0.0), reticle_color, LOCK_RETICLE_LINE_WIDTH, true)
+		draw_line(corner, corner + Vector2(0.0, s.y * arm), reticle_color, LOCK_RETICLE_LINE_WIDTH, true)
 
 
 func _draw() -> void:

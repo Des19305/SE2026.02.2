@@ -6,14 +6,23 @@ extends Control
 
 const DEFAULT_LIFETIME: float = 0.55
 const DEFAULT_FLOAT_DISTANCE: float = 24.0
-const LABEL_WIDTH: float = 64.0
-const LABEL_HEIGHT: float = 20.0
+const LABEL_WIDTH: float = 84.0
+const LABEL_HEIGHT: float = 26.0
 const FONT_SIZE: int = 13
+const HEAVY_DAMAGE_THRESHOLD: int = 20
+const HEAVY_SCALE_MULTIPLIER: float = 1.3
+const HEAVY_FONT_SIZE: int = 17
+const HEAVY_POP_DURATION: float = 0.16
+const HEAVY_POP_PEAK_SCALE: float = 1.28
+const SPAWN_Y_OFFSET: float = -14.0
+const SPAWN_X_JITTER_MAX: float = 8.0
 const OUTLINE_SIZE: int = 3
 const ENEMY_HIT_COLOR := Color("#FFE066")
 const PLAYER_HIT_COLOR := Color("#FF4D4D")
 const OUTLINE_COLOR := Color(0.06, 0.07, 0.1, 0.95)
 const FADE_DELAY_FRACTION: float = 0.25
+
+static var _cosmetic_rng: RandomNumberGenerator = null
 
 var amount: int = 0
 var text: String = ""
@@ -23,7 +32,16 @@ var float_distance: float = DEFAULT_FLOAT_DISTANCE
 var spawn_position: Vector2 = Vector2.ZERO
 var _elapsed: float = 0.0
 var _finished: bool = false
+var _is_heavy: bool = false
+var _hitstop_frozen: bool = false
 var _label: Label = null
+
+
+static func _get_cosmetic_rng() -> RandomNumberGenerator:
+	if _cosmetic_rng == null:
+		_cosmetic_rng = RandomNumberGenerator.new()
+		_cosmetic_rng.randomize()
+	return _cosmetic_rng
 
 
 func _ready() -> void:
@@ -45,10 +63,13 @@ func setup(
 	color = display_color
 	lifetime = maxf(duration, 0.05)
 	float_distance = distance
-	spawn_position = world_position
+	_is_heavy = amount >= HEAVY_DAMAGE_THRESHOLD
+	var jitter_x: float = _get_cosmetic_rng().randf_range(-SPAWN_X_JITTER_MAX, SPAWN_X_JITTER_MAX)
+	spawn_position = world_position + Vector2(jitter_x, SPAWN_Y_OFFSET)
 	_elapsed = 0.0
 	_finished = false
 	position = spawn_position
+	scale = Vector2.ONE
 	modulate = Color(1.0, 1.0, 1.0, 1.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	z_index = 20
@@ -77,7 +98,24 @@ func _apply_visuals() -> void:
 	if _label == null or not is_instance_valid(_label):
 		return
 	_label.text = text
+	_label.add_theme_font_size_override("font_size", get_effective_font_size())
 	_label.add_theme_color_override("font_color", color)
+
+
+func is_heavy_damage() -> bool:
+	return _is_heavy
+
+
+func get_effective_font_size() -> int:
+	return HEAVY_FONT_SIZE if _is_heavy else FONT_SIZE
+
+
+func set_hitstop_frozen(frozen: bool) -> void:
+	_hitstop_frozen = frozen
+
+
+func is_hitstop_frozen() -> bool:
+	return _hitstop_frozen
 
 
 func get_label() -> Label:
@@ -93,12 +131,23 @@ func get_elapsed() -> float:
 
 
 func _process(delta: float) -> void:
-	if _finished or delta <= 0.0:
+	if _finished or _hitstop_frozen or delta <= 0.0:
 		return
 	_elapsed += delta
 	var t: float = clampf(_elapsed / lifetime, 0.0, 1.0)
 	var eased_t: float = 1.0 - (1.0 - t) * (1.0 - t)
 	position = spawn_position + Vector2(0.0, -float_distance * eased_t)
+	if _is_heavy:
+		if _elapsed < HEAVY_POP_DURATION:
+			var pop_t: float = clampf(_elapsed / HEAVY_POP_DURATION, 0.0, 1.0)
+			# Quick pop up to peak then settle back to 1.0 with a slight bounce.
+			var bounce: float = sin(pop_t * PI)
+			var s: float = 1.0 + (HEAVY_POP_PEAK_SCALE - 1.0) * bounce
+			scale = Vector2(s, s)
+		else:
+			scale = Vector2.ONE
+	else:
+		scale = Vector2.ONE
 	if t <= FADE_DELAY_FRACTION:
 		modulate.a = 1.0
 	else:
