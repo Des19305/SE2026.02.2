@@ -6,6 +6,7 @@ extends RefCounted
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
+const InfernalOverlordScript := preload("res://scenes/enemies/infernal_overlord.gd")
 
 ## Floors without a row of their own use DEFAULT. A row only lists what differs.
 ##
@@ -24,8 +25,10 @@ const DEFAULT := {
 		EnemyScript.Archetype.SPITTER,
 	],
 	"boss": BossScript,
-	## HP on floor 1 terms; Main adds the per-floor bonus on top.
+	## HP on floor 1 terms; Main adds the per-floor bonus on top unless boss_hp_exact is true.
 	"boss_max_hp": BossScript.BOSS_MAX_HP,
+	"boss_hp_exact": false,
+	"boss_room_obstacles": true,
 	## Translation key of the name on the HP bar and intro; "" shows "BOSS".
 	"boss_name": "",
 	"theme": "default",
@@ -46,6 +49,11 @@ const FLOORS := {
 		],
 	},
 	3: {
+		"boss": InfernalOverlordScript,
+		"boss_max_hp": InfernalOverlordScript.OVERLORD_MAX_HP,
+		"boss_hp_exact": true,
+		"boss_name": "boss.infernal_overlord",
+		"boss_room_obstacles": false,
 		"theme": "infernal",
 		"floor_name": "floor.infernal",
 	},

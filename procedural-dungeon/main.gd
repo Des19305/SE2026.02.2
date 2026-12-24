@@ -12,6 +12,8 @@ const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const FloorRosterScript := preload("res://scripts/progression/floor_roster.gd")
 const PoisonPoolScript := preload("res://scenes/enemies/poison_pool.gd")
+const LavaZoneScript := preload("res://scenes/enemies/lava_zone.gd")
+const MoltenOrbScript := preload("res://scenes/enemies/molten_pursuit_orb.gd")
 const PlayerScript := preload("res://scenes/player/player.gd")
 const PlayerRunResetScript := preload(
 	"res://scripts/run_management/player_run_reset.gd"
@@ -1049,6 +1051,12 @@ func advance_fixed_tick() -> void:
 				continue
 			if pool.has_method("step_tick"):
 				pool.step_tick(FIXED_TICK_SECONDS)
+		for lava in get_tree().get_nodes_in_group(LavaZoneScript.GROUP_NAME):
+			if is_instance_valid(lava) and not lava.is_queued_for_deletion() and lava.has_method("step_tick"):
+				lava.step_tick(FIXED_TICK_SECONDS)
+		for orb in get_tree().get_nodes_in_group(MoltenOrbScript.GROUP_NAME):
+			if is_instance_valid(orb) and not orb.is_queued_for_deletion() and orb.has_method("step_tick"):
+				orb.step_tick(FIXED_TICK_SECONDS)
 
 	var enemy_targets: Array = []
 	var enemy_target_ids: Dictionary = {}
@@ -1490,6 +1498,8 @@ func get_floor_damage_multiplier() -> float:
 
 
 func get_floor_boss_hp() -> int:
+	if bool(FloorRosterScript.value(current_floor, "boss_hp_exact")):
+		return FloorRosterScript.boss_max_hp(current_floor)
 	return int(ceil(FloorRosterScript.boss_max_hp(current_floor) * (1.0 + FLOOR_BOSS_HP_STEP * float(current_floor - 1))))
 
 
@@ -1625,8 +1635,9 @@ func _setup_rooms(run_seed: int, dungeon: Dictionary, grid: DungeonGrid, keep_co
 
 
 func _setup_obstacles(run_seed: int, dungeon: Dictionary, grid: DungeonGrid) -> void:
+	var allow_boss_obstacles: bool = bool(FloorRosterScript.value(current_floor, "boss_room_obstacles"))
 	room_obstacles = RoomObstaclesScript.build(dungeon, room_types,
-		RoomObstaclesScript.obstacle_rng(run_seed))
+		RoomObstaclesScript.obstacle_rng(run_seed), allow_boss_obstacles)
 	_obstacle_at.clear()
 	for entry in room_obstacles:
 		grid.set_cell_solid(entry["cell"], true)
@@ -3934,8 +3945,16 @@ func _clear_poison_pools() -> void:
 		for pool in get_tree().get_nodes_in_group(PoisonPoolScript.GROUP_NAME):
 			if is_instance_valid(pool) and pool.has_method("clear_and_free"):
 				pool.clear_and_free()
+		for lava in get_tree().get_nodes_in_group(LavaZoneScript.GROUP_NAME):
+			if is_instance_valid(lava) and lava.has_method("clear_and_free"):
+				lava.clear_and_free()
+		for orb in get_tree().get_nodes_in_group(MoltenOrbScript.GROUP_NAME):
+			if is_instance_valid(orb) and orb.has_method("clear_and_free"):
+				orb.clear_and_free()
 	if player != null and is_instance_valid(player):
 		player.clear_all_movement_slows()
+		if player.has_method("clear_burn"):
+			player.clear_burn()
 
 
 func _clear_combat_targets() -> void:

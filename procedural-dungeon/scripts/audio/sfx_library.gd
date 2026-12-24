@@ -84,6 +84,14 @@ const NAMES: Array[String] = [
 	"warden_spirit_chase",
 	"warden_phase2",
 	"warden_death",
+	"infernal_spawn",
+	"infernal_transition",
+	"infernal_dash_windup",
+	"infernal_dash",
+	"infernal_wall_impact",
+	"infernal_barrage",
+	"infernal_pursuit",
+	"infernal_death",
 	"warden_ambience",
 ]
 
@@ -279,6 +287,22 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SINE, 620.0, 105.0, 0.28, 0.34], [Wave.NOISE, 0.0, 0.0, 0.07, 0.24]]
 		"warden_spawn":
 			segments = [[Wave.SINE, 120.0, 260.0, 0.28, 0.32], [Wave.TRIANGLE, 260.0, 180.0, 0.22, 0.24]]
+		"infernal_spawn":
+			segments = [[Wave.SAW, 95.0, 180.0, 0.30, 0.34], [Wave.NOISE, 0.0, 0.0, 0.18, 0.26]]
+		"infernal_transition":
+			segments = [[Wave.SAW, 80.0, 240.0, 0.35, 0.44], [Wave.NOISE, 0.0, 0.0, 0.28, 0.42]]
+		"infernal_dash_windup":
+			segments = [[Wave.TRIANGLE, 190.0, 420.0, 0.18, 0.28]]
+		"infernal_dash":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.14, 0.34], [Wave.SAW, 260.0, 110.0, 0.16, 0.30]]
+		"infernal_wall_impact":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.18, 0.48], [Wave.SAW, 110.0, 42.0, 0.24, 0.46]]
+		"infernal_barrage":
+			segments = [[Wave.SAW, 420.0, 220.0, 0.12, 0.28], [Wave.NOISE, 0.0, 0.0, 0.08, 0.20]]
+		"infernal_pursuit":
+			segments = [[Wave.SINE, 160.0, 320.0, 0.24, 0.34], [Wave.TRIANGLE, 240.0, 140.0, 0.18, 0.26]]
+		"infernal_death":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.36, 0.46], [Wave.SAW, 140.0, 38.0, 0.42, 0.44]]
 		"warden_step":
 			segments = [[Wave.NOISE, 0.0, 0.0, 0.045, 0.14], [Wave.TRIANGLE, 78.0, 48.0, 0.06, 0.16]]
 		"warden_slash":

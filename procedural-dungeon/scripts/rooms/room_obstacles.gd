@@ -81,7 +81,7 @@ static func obstacle_rng(run_seed: int) -> RandomNumberGenerator:
 ## "loot": {"kind": RoomReward.Kind, "amount": int} or {}}], rooms in index order.
 ## "hits" is how many projectile hits a crate still takes (0 for pillars, which
 ## never break).
-static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator) -> Array:
+static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator, allow_boss_obstacles: bool = true) -> Array:
 	var rooms: Array = dungeon.get("rooms", [])
 	var door_cells: Array = []
 	for door in dungeon.get("doors", []):
@@ -101,7 +101,8 @@ static func build(dungeon: Dictionary, types: Array, rng: RandomNumberGenerator)
 			var layouts := COMPACT_PILLARS if shaped else PILLAR_LAYOUTS
 			pillars = layouts[rng.randi_range(0, layouts.size() - 1)]
 		elif type == RoomTypes.Type.BOSS:
-			pillars = BOSS_PILLARS
+			if allow_boss_obstacles:
+				pillars = BOSS_PILLARS
 		var center := rect.position + rect.size / 2
 		var pillar_limit := 4 if type == RoomTypes.Type.BOSS else 2
 		var placed_pillars := 0
