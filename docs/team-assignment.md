@@ -16,7 +16,7 @@ Quy trình branch, pull request và CI xem ở [`workflow.md`](workflow.md).
 | Đầu ra | Người phụ trách |
 | --- | --- |
 | Generator tất định, property test 1.000 seed cho cả ba tầng mặc định, CI | @n4tuh |
-| Combat, Inventory, 5 loại quái, Boss và điều kiện thắng | @duy-tranvan, @Des19305 |
+| Combat, Inventory, 7 loại quái, Boss và điều kiện thắng | @duy-tranvan, @Des19305 |
 | Boss có cơ chế riêng | @duy-tranvan |
 | Replay theo seed và input theo tick | @Des19305 |
 | Lưu và nạp run record | @n4tuh |

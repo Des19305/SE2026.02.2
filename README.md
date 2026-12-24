@@ -6,19 +6,28 @@
 Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố cục dungeon.
 
 - Generator kiểm tra tính hợp lệ của dungeon và thử lại theo một chuỗi seed tất định nếu lần sinh trước thất bại.
-- Game mặc định dùng bố cục room-grid với sáu hình phòng sinh theo seed gồm chữ nhật, bát giác bậc thang, chữ L, T, Z và chữ thập. Các phòng thường nhỏ gọn hơn (rộng 9 hoặc 11 ô, cao 7 hoặc 9 ô), còn phòng Boss có khung 13×9 ô. Sương mù xám xanh trong mờ có mép chuyển mềm và trôi chậm. Sương tan trong 0,3 giây khi bước vào phòng mới, biến mất hoàn toàn ở phòng đã ghé, tường quanh phòng và hành lang đã đi qua, kể cả khi xem toàn tầng. Sương đặt lại khi sang tầng mới hoặc bắt đầu lượt chơi mới (kể cả replay). Quái, thanh máu, rương và vật phẩm ở phòng chưa khám phá bị ẩn cho tới khi người chơi bước vào.
+- Game mặc định dùng bố cục room-grid với sáu hình phòng sinh theo seed gồm chữ nhật, bát giác bậc thang, chữ L, T, Z và chữ thập. Các phòng thường rộng 11 hoặc 13 ô, cao 9 hoặc 11 ô, còn phòng Boss có khung 15×11 ô. Sương mù xám xanh trong mờ có mép chuyển mềm và trôi chậm. Sương tan trong 0,3 giây khi bước vào phòng mới, biến mất hoàn toàn ở phòng đã ghé, tường quanh phòng và hành lang đã đi qua, kể cả khi xem toàn tầng. Sương đặt lại khi sang tầng mới hoặc bắt đầu lượt chơi mới (kể cả replay). Quái, thanh máu, rương và vật phẩm ở phòng chưa khám phá bị ẩn cho tới khi người chơi bước vào.
 - Camera bám giữa nhân vật, nhìn chếch mượt về phía chuột tối đa một ô khi ngắm tự do và tự điều chỉnh zoom theo kích thước phòng, có khoảng đệm để thấy hình dáng phòng và quái. Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát. Các đòn đánh có rung/giật theo hướng; lần đầu vào phòng boss mỗi tầng camera lia tới boss trong 1,8 giây (bấm phím hoặc chuột để bỏ qua), còn khi hạ boss có hiệu ứng zoom gần và chậm 0,7 giây. Các hiệu ứng không thay đổi nội dung fixed tick hoặc replay.
 - Cốt truyện: bạn bị nhốt trong một hầm ngục sống, mỗi lần gục ngã nó xếp lại mọi căn phòng. Muốn thoát phải hạ ba kẻ canh giữ và phá Trái Tim Hầm Ngục ở tầng 3. Lần chơi đầu có đoạn mở đầu ngắn, mục tiêu hiện tại luôn nằm dưới bảng máu, và mỗi gợi ý cách chơi chỉ hiện một lần (nhớ trong `user://runs/story.cfg`). Phần này chỉ là chữ, không ảnh hưởng seed hay replay.
 - Trong Settings, tùy chọn **Reduce Shake** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss, đồng thời giữ sương mù đứng yên. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
-- Có năm loại quái thường (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`) và một Boss. Bước vào phòng có quái thì cửa gỗ có ổ khóa đóng lại và rung khi người chơi cố đi qua. Hai đợt có 2–4 quái, điều chỉnh số lượng theo diện tích sàn và sinh cách người chơi ít nhất ba ô theo một trong hai trục. Bảng ở giữa phía trên hiển thị chân dung từng quái, số quái đã hạ và đợt hiện tại. Hạ hết quái thì cửa mở và hiện thông báo dọn sạch phòng.
+- Có bảy loại quái thường và hai Boss, chia theo tầng (xem [`docs/floor-roster.md`](docs/floor-roster.md)):
+
+  | Tầng | Giao diện | Quái thường | Boss (máu trong trận) |
+  |---|---|---|---|
+  | 1 | Hầm ngục | `Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder` | Boss gốc (1200) |
+  | 2 | Hầm mộ | `Crypt Guard` (cận chiến, chậm), `Bone Archer` (bắn xa), `Poison Slime` | The Crypt Warden (1625) |
+  | 3 | Vực sâu địa ngục | Như tầng 1 | Boss gốc (1920) |
+
+- Cả hai Boss có hai giai đoạn, sang giai đoạn 2 khi còn nửa máu. Mỗi tầng sau, quái thường thêm 30% máu và 15% sát thương so với tầng 1.
+- Bước vào phòng có quái thì cửa gỗ có ổ khóa đóng lại và rung khi người chơi cố đi qua. Hai đợt có 2–4 quái ở tầng 1, mỗi tầng sau thêm một con, điều chỉnh số lượng theo diện tích sàn và sinh cách người chơi ít nhất ba ô theo một trong hai trục. Bảng ở giữa phía trên hiển thị chân dung từng quái, số quái đã hạ và đợt hiện tại. Hạ hết quái thì cửa mở và hiện thông báo dọn sạch phòng.
 - Phòng chiến đấu có vật cản: cột đá có viền đậm và bệ sáng màu đánh dấu ô chặn đường đi và đạn. Thùng gỗ chặn tương tự nhưng bắn vỡ được và có thể rơi đồ.
 - Dọn xong phòng chiến đấu sẽ rơi 2–4 xu (luật cũ có cửa hàng: 1–3 xu), đôi khi có tim hồi máu, bình máu, mũ hoặc giáp. Boss tầng 1 và 2 rơi thêm 15 xu (luật cũ: 10 xu). Xu còn trên sàn phòng khi dọn xong tự bay về người chơi và được cộng ngay trong tick đó nếu người chơi còn sống. Tim, bình và trang bị cần đi tới ô chứa đồ để nhặt.
-- Lượt chơi mới dùng lõi nâng cấp thay cho cửa hàng và trang bị. Nhặt đủ 5, 7, 9, 11… xu từ sàn, dọn phòng và Boss để lên cấp. Game dừng và hiện tối đa 3 thẻ, chọn một bằng phím 1–3 hoặc chuột. Rương kho báu cho chọn thêm một lõi, không tính vào cấp. Q và E mở qua lõi. Lõi, cấp và xu dư giữ qua tầng, rồi đặt lại khi bắt đầu lượt mới. Túi đồ chỉ còn chứa bình.
+- Lượt chơi mới dùng lõi nâng cấp thay cho cửa hàng và trang bị. Nhặt đủ 5, 7, 9, 11… xu từ sàn, dọn phòng và Boss để lên cấp. Game dừng và hiện tối đa 3 thẻ, chọn một bằng phím 1–3 hoặc chuột. Rương kho báu cho chọn thêm một lõi, không tính vào cấp. Kỹ năng `Q`, `E` và `C` mở qua lõi. Lõi, cấp và xu dư giữ qua tầng, rồi đặt lại khi bắt đầu lượt mới. Túi đồ chỉ còn chứa bình.
 - Các mục về cửa hàng, mũ, giáp và rương vật phẩm bên dưới là luật cũ, chỉ còn dùng cho bản ghi và lượt lưu thiếu khóa `merchants`, `equipment`.
 - (Luật cũ) Mỗi tầng có một phòng cửa hàng yên bình, đánh dấu xanh lam ngọc trên minimap sau khi khám phá. Đứng cạnh người bán và nhấn `F` để mua bốn loại hàng ở tầng 1 gồm bình máu (10 xu, tối đa 2), bình nổ hoặc bình chạy nhanh theo seed (11 hoặc 10 xu, tối đa 2), một trang bị (15–26 xu) và một phần thưởng chiến đấu (20–35 xu). Mỗi tầng sau tăng 3 xu cho mỗi món. Hàng được sinh theo seed của tầng và giữ nguyên giá, số lượng còn lại khi mở lại cửa hàng.
 - (Luật cũ) Mở rương kho báu bằng `F` và chọn 1 trong 3 phần thưởng sinh theo seed. Khi bật lõi nâng cấp, bảy hiệu ứng chiến đấu tương ứng trong rương và cửa hàng tăng một cấp lõi, từ chối khi đủ cấp. Rương có thể cho vật phẩm, xu, hồi máu tức thời hoặc hiệu ứng chiến đấu giữ qua các tầng. Khi tắt hệ thống lõi, hiệu ứng cũ gồm bắn nhanh, tăng sát thương, xuyên thêm một quái, bắn thêm hai tia, nảy thêm một lần vào tường, gây độc (3 sát thương mỗi 30 tick, tối đa 3 lần, làm mới khi bắn trúng) hoặc hồi 10 HP khi dọn phòng chiến đấu.
-- Khi bật `shop_rooms`, mỗi quái thường do người chơi giết có 75% cơ hội rơi xu, luật cũ có cửa hàng là 60% (1 xu cho Crawler/Spitter, 1–2 xu cho Rusher/Poison Slime/Exploder), 8% rơi tim hồi 15 HP và 6% rơi bình máu, tối đa một món hồi máu mỗi con. Exploder tự nổ và lính do boss gọi không rơi đồ. Thùng gỗ vỡ có 15% cơ hội rơi bình máu, 6% rơi bình nổ và 6% rơi bình chạy nhanh, tối đa một bình mỗi thùng. Boss luôn rơi một bình máu. Bước lên ô có bình để nhặt vào túi. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả khi phát lại. Config thiếu `shop_rooms` hoặc đặt `false` giữ cơ chế cũ.
+- Khi bật `shop_rooms`, mỗi quái thường do người chơi giết có 75% cơ hội rơi xu, luật cũ có cửa hàng là 60% (1 xu cho Crawler/Spitter/Bone Archer, 1–2 xu cho Rusher/Poison Slime/Exploder/Crypt Guard), 8% rơi tim hồi 15 HP và 6% rơi bình máu, tối đa một món hồi máu mỗi con. Exploder tự nổ và lính do boss gọi không rơi đồ. Thùng gỗ vỡ có 15% cơ hội rơi bình máu, 6% rơi bình nổ và 6% rơi bình chạy nhanh, tối đa một bình mỗi thùng. Boss luôn rơi một bình máu. Bước lên ô có bình để nhặt vào túi. Nếu túi đầy, bình vẫn nằm trên sàn. Cùng seed và cùng thao tác sẽ cho cùng kết quả khi phát lại. Config thiếu `shop_rooms` hoặc đặt `false` giữ cơ chế cũ.
 - Bình máu hồi 35 HP. Bình nổ (`explosive_flask`) bay theo hướng ngắm của tick, tối đa 6 ô, nổ khi chạm quái, Boss, vật cản hoặc hết tầm. Nổ gây 30 sát thương trong bán kính 1,5 ô, bị tường và vật cản chắn, phá được thùng và không làm người chơi mất máu. Bình chạy nhanh (`speed_flask`) tăng tốc độ di chuyển 40% trong 480 tick (8 giây), uống thêm sẽ đặt lại thời gian, hệ số nhân với làm chậm của độc. Hiệu ứng hết khi sang tầng hoặc khởi động lượt mới. Mỗi chồng chứa tối đa 3 bình.
 - Trong lượt bật `shop_rooms`, nhặt hoặc mua bình sẽ tự gán vào ô hotbar trống đầu tiên nếu bình đó chưa được gán. Bấm ô để dùng ngay, hoặc chọn ô gán khi túi đang mở. Bình máu và bình chạy nhanh dùng trong túi sẽ có hiệu lực khi đóng túi. Bình nổ cần đóng túi trước khi ném.
 - Giao diện trong trận ưu tiên hình thay cho chữ: bốn ô nhanh hiện hình bình, phím bấm và số lượng; túi đồ và trang bị là các ô hình. Rê chuột hoặc chọn một món để xem tên và công dụng. Seed của lượt nằm trong menu tạm dừng.
@@ -55,7 +64,7 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 | Nhân vật | Máu | Sát thương | Nhịp đánh | Lối chơi |
 |---|---|---|---|---|
 | Cung thủ | 100 | 10 | 0,35 giây | Bắn xa, lướt 2 ô để né. |
-| Chiến binh | 140 | 18 | 0,45 giây | Chém 3 ô trước mặt, nhát thứ ba liên tiếp mạnh gấp rưỡi. Lướt 3 ô xuyên qua quái. |
+| Chiến binh | 160 | 18 | 0,45 giây | Chém 3 ô trước mặt, nhát thứ ba liên tiếp mạnh gấp rưỡi. Lướt 3 ô xuyên qua quái. |
 
 ### Điều khiển
 
@@ -66,7 +75,8 @@ Chọn trong màn **Chơi mới**. Chơi lại và phát lại giữ đúng nhâ
 | Chuột phải | Lướt né, không nhận sát thương trong lúc lướt. Chiến binh lướt xuyên qua quái và gây sát thương. |
 | `R` | Mở hoặc đóng túi đồ. |
 | `H` | Mở hoặc đóng bảng trợ giúp kỹ năng và vật phẩm. |
-| `Q`, `E` | Bắn quạt, mũi tên nổ sau khi mở lõi tương ứng. |
+| `Q`, `E` | Bắn quạt (hồi 3 giây), mũi tên nổ (hồi 6 giây) sau khi mở lõi tương ứng. |
+| `C` | Kỹ năng riêng sau khi mở lõi: cung thủ có Mưa tên (hồi 7 giây), chiến binh có Địa chấn (150% sát thương trong 2 ô quanh người, hồi 6 giây). |
 | `1`–`3` hoặc chuột | Chọn một lõi khi lên cấp. |
 | `F` | Mở rương hoặc cửa hàng khi đứng cạnh. Nhấn lại `F` hoặc `Esc` để đóng bảng mua đồ. |
 | `1`–`4` | Mua món tương ứng khi mở cửa hàng. Trong lúc chơi, dùng vật phẩm từ hotbar. Khi mở túi, bình máu và bình chạy nhanh chờ đến lúc đóng túi, bình nổ bị từ chối. Phím hotbar bị khóa khi mở rương, cửa hàng, hiện kết quả hoặc đang phát lại. |
@@ -86,7 +96,7 @@ Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CO
 | --- | --- |
 | `layout` | `room_grid` |
 | `grid_cols`, `grid_rows` | `5`, `5` |
-| `room_width`, `room_height` | `13`, `9` ô (khung phòng Boss) |
+| `room_width`, `room_height` | `13`, `9` ô (giá trị bắt buộc khi bật `variable_room_shapes`; khung phòng Boss thật là 15 × 11) |
 | `variable_room_shapes` | `true` (ngẫu nhiên hình dạng và kích thước phòng theo seed) |
 | `shop_rooms` | `true` (kinh tế dùng xu, đồ rơi của quái, và phòng cửa hàng nếu `merchants` bật) |
 | `upgrade_cores` | `true` ở lượt mới từ menu (thiếu khóa hoặc `false` giữ Q/E và phần thưởng cũ) |
@@ -133,9 +143,9 @@ Kết quả room-grid trên Godot 4.7.2 headless, Windows, Intel Core i5-11400H.
 
 | Kích thước | Ô mỗi tầng | TB (ms) | P95 (ms) | Mức tăng bộ nhớ TB (KB) |
 | --- | --- | ---: | ---: | ---: |
-| Nhỏ (mặc định) | 67–75 × 55–63 | 5,733 | 6,340 | 169,545 |
-| Vừa | 93–105 × 77–89 | 7,745 | 8,633 | 283,856 |
-| Lớn | 132–150 × 110–128 | 17,309 | 19,679 | 598,259 |
+| Nhỏ (mặc định) | 77–85 × 65–73 | 8,281 | 10,092 | 204,230 |
+| Vừa | 107–119 × 91–103 | 11,017 | 14,537 | 351,054 |
+| Lớn | 152–170 × 130–148 | 26,973 | 43,809 | 732,803 |
 
 CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeon-generation-benchmark`. Xem bảng đầy đủ, định nghĩa chỉ số và tùy chọn dòng lệnh trong tài liệu benchmark. [`docs/benchmark.md`](docs/benchmark.md)
 
@@ -153,6 +163,8 @@ CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeo
 | [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
 | [`docs/equipment_contract_decisions.md`](docs/equipment_contract_decisions.md) | Quy ước về ô trang bị, chuyển vật phẩm và hiệu ứng lên chỉ số. |
 | [`docs/benchmark.md`](docs/benchmark.md) | Cách đo và kết quả benchmark thời gian/bộ nhớ ở 3 kích thước. |
+| [`docs/floor-roster.md`](docs/floor-roster.md) | Quái, boss và giao diện của từng tầng, cách thêm mới. |
+| [`docs/upgrade-cores-design.md`](docs/upgrade-cores-design.md) | Thiết kế lõi nâng cấp, cấp độ và kỹ năng riêng của hai nhân vật. |
 | [`docs/team-assignment.md`](docs/team-assignment.md) | Bảng phân công và người chịu trách nhiệm từng đầu ra của đề. |
 
 ## 7. Cấu trúc thư mục
