@@ -11,6 +11,15 @@ extends Node2D
 const RoomReward := preload("res://scripts/loot/room_reward.gd")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const RoomTypes := preload("res://scripts/rooms/room_types.gd")
+const CoinFlightScript := preload("res://scripts/visuals/coin_flight.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+
+## A drop of several coins splits into at most this many flying ones.
+const MAX_FLYING_PIECES := 6
+const FLIGHT_STAGGER := 0.035
+## The last coin of a sweep leaves at most this long after the first.
+const MAX_FLIGHT_STAGGER := 0.2
 
 signal rewards_dropped(room_index: int, drops: Array)
 ## kind is RoomReward.Kind; amount is coins, HP healed or item count.
@@ -19,6 +28,8 @@ signal potion_pickup_blocked()
 signal potion_collected(item_id: String)
 signal coins_changed(coins: int)
 signal coins_earned(amount: int)
+## A flying coin reached the player (visual only; it was credited earlier).
+signal coin_landed()
 ## A helmet or armour piece went into the Inventory.
 signal equipment_collected(item_id: String)
 
@@ -37,6 +48,7 @@ var _equipment := true
 var _spending_coins := false
 var _coin_rooms: Array[int] = []
 var _coin_flights: Array[Node2D] = []
+var _reduced_motion := false
 var _potion_bob_phase := 0.0
 var _room_controller: Object = null
 var _grid: DungeonGrid = null
@@ -52,11 +64,68 @@ var _room_cleared_callback: Callable = Callable()
 class DropVisual:
 	extends Node2D
 
+	const POP_SECONDS := 0.32
+	const BOUNCE_SECONDS := 0.16
+	## Seconds between two glints of a coin lying on the floor.
+	const GLINT_PERIOD := 1.3
+	const GLINT_FPS := 14.0
+
 	var cell: Vector2i = Vector2i.ZERO
 	var kind: int = 0
 	var item_id: String = ""
 	var bob_offset_y: float = 0.0
 	var owner_manager: Node = null
+	var reduced_motion := false
+	var pop_from := Vector2.ZERO
+	var pop_age := POP_SECONDS + BOUNCE_SECONDS
+	var life := 0.0
+
+	## Tosses the drop from [param from] (relative to its own cell) to its place.
+	## Only the picture moves; the node stays put for Y-sorting and pickups.
+	func pop(from: Vector2) -> void:
+		if reduced_motion:
+			return
+		pop_from = from
+		pop_age = 0.0
+		queue_redraw()
+
+	func is_popping() -> bool:
+		return pop_age < POP_SECONDS + BOUNCE_SECONDS
+
+	func ground_offset() -> Vector2:
+		return pop_from.lerp(Vector2.ZERO, clampf(pop_age / POP_SECONDS, 0.0, 1.0))
+
+	## Height above the floor: the toss and one small bounce, then a slow hover.
+	func height() -> float:
+		if pop_age < POP_SECONDS:
+			var u := pop_age / POP_SECONDS
+			return 12.0 * (1.0 - u) + 72.0 * u * (1.0 - u)
+		if is_popping():
+			var u := (pop_age - POP_SECONDS) / BOUNCE_SECONDS
+			return 20.0 * u * (1.0 - u)
+		if kind == RoomReward.Kind.COIN and not reduced_motion:
+			return 2.0 - 2.0 * cos((pop_age - POP_SECONDS - BOUNCE_SECONDS) * 5.0)
+		return 0.0
+
+	func picture_position() -> Vector2:
+		return position + Vector2(0.0, 1.0) + ground_offset() - Vector2(0.0, height())
+
+	func _process(delta: float) -> void:
+		if reduced_motion or (kind != RoomReward.Kind.COIN and not is_popping()):
+			return
+		var visual_delta: float = HitstopControllerScript.visual_delta(delta)
+		pop_age += visual_delta
+		life += visual_delta
+		queue_redraw()
+
+	func _coin_region() -> Rect2:
+		if reduced_motion:
+			return RoomReward.COIN_REGION
+		if is_popping():
+			return RoomReward.coin_frame(int(life * GLINT_FPS))
+		# Neighbours glint at different moments.
+		var time := fposmod(life + (cell.x * 0.37 + cell.y * 0.61), GLINT_PERIOD)
+		return RoomReward.coin_frame(mini(int(time * GLINT_FPS), RoomReward.COIN_FRAMES))
 
 	func configure(p_cell: Vector2i, p_kind: int, p_item_id: String, p_manager: Node) -> void:
 		cell = p_cell
@@ -69,13 +138,16 @@ class DropVisual:
 		queue_redraw()
 
 	func _draw() -> void:
-		var center := Vector2(0.0, 1.0)
+		var center := picture_position() - position
+		if kind == RoomReward.Kind.COIN:
+			var lift := clampf(height() / 30.0, 0.0, 0.6)
+			CombatVfxScript.draw_shadow(self, ground_offset() + Vector2(0.0, 9.0), 12.0 * (1.0 - lift), 5.0 * (1.0 - lift))
 		if kind == RoomReward.Kind.EQUIPMENT:
 			if owner_manager != null:
 				owner_manager.call("_draw_equipment_on", self, center, item_id)
 			return
 		var texture := Atlas.get_texture()
-		var region := RoomReward.sprite_region(kind, item_id)
+		var region := _coin_region() if kind == RoomReward.Kind.COIN else RoomReward.sprite_region(kind, item_id)
 		var size := region.size * 2.0
 		var top_left := center - size * 0.5
 		if kind == RoomReward.Kind.POTION:
@@ -103,7 +175,10 @@ func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: No
 	for flight in _coin_flights:
 		if is_instance_valid(flight):
 			flight.free()
+	var had_flights := not _coin_flights.is_empty()
 	_coin_flights.clear()
+	if had_flights:
+		coin_landed.emit()
 	_potion_bob_phase = 0.0
 	_disconnect_room_controller()
 	_room_controller = room_controller
@@ -216,12 +291,14 @@ func collect_cleared_room_coins() -> void:
 	if not is_instance_valid(_player) or not _player.is_alive():
 		return
 	var amount := 0
+	var flying := 0
 	for cell in _drops.keys():
 		if _drops[cell]["kind"] != RoomReward.Kind.COIN or not rooms.has(_room_controller.room_at(cell)):
 			continue
-		amount += int(_drops[cell]["amount"])
+		var value := int(_drops[cell]["amount"])
+		amount += value
 		_drops.erase(cell)
-		_fly_coin(cell)
+		flying += _fly_coin(cell, value, flying)
 	if amount > 0:
 		add_coins(amount)
 		coins_earned.emit(amount)
@@ -230,21 +307,64 @@ func collect_cleared_room_coins() -> void:
 
 
 ## The flight is purely visual; it cannot grant coins or affect replay.
-func _fly_coin(cell: Vector2i) -> void:
-	var node: Node2D = _drop_nodes.get(cell)
+## [param order] staggers the coins of one sweep. [param close]: picked up by
+## walking over it, so it only has a step to go. Returns how many coins fly.
+func _fly_coin(cell: Vector2i, value: int, order: int = 0, close: bool = false) -> int:
+	var node: DropVisual = _drop_nodes.get(cell)
 	if not is_instance_valid(node):
-		return
+		return 0
 	_drop_nodes.erase(cell)
-	_coin_flights.append(node)
-	var origin := node.position
-	var tween := node.create_tween()
-	tween.tween_method(func(progress: float) -> void:
-		node.position = origin.lerp(_player.position, progress)
-	, 0.0, 1.0, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tween.tween_callback(func() -> void:
-		_coin_flights.erase(node)
-		node.queue_free()
-	)
+	var start := node.picture_position()
+	node.queue_free()
+	var pieces := 1 if _reduced_motion else clampi(value, 1, MAX_FLYING_PIECES)
+	for i in pieces:
+		var flight := CoinFlightScript.new()
+		flight.reduced_motion = _reduced_motion
+		# Whole coins, with the remainder on the first ones.
+		flight.value = value / pieces + (1 if i < value % pieces else 0)
+		flight.target = _coin_target
+		flight.start = start
+		# Fixed directions, not random ones: the picture repeats with the run.
+		var angle := (cell.x * 0.9 + cell.y * 1.7) + TAU * i / pieces
+		flight.rest = start + Vector2(cos(angle), sin(angle) * 0.6) * (0.0 if pieces == 1 else (9.0 if close else 16.0))
+		flight.side = 1.0 if (order + i) % 2 == 0 else -1.0
+		flight.delay = minf((order + i) * FLIGHT_STAGGER, MAX_FLIGHT_STAGGER)
+		if close:
+			flight.hop_seconds = 0.1
+			flight.fly_seconds = 0.2
+		_coin_flights.append(flight)
+		flight.landed.connect(_on_coin_landed.bind(flight))
+		add_child(flight)
+	return pieces
+
+
+func _coin_target() -> Vector2:
+	if not is_instance_valid(_player):
+		return Vector2.ZERO
+	return to_local(_player.get_visual_center()) if _player.has_method("get_visual_center") else _player.position
+
+
+func _on_coin_landed(flight: Node2D) -> void:
+	_coin_flights.erase(flight)
+	coin_landed.emit()
+
+
+## Coins already credited whose picture has not reached the player yet.
+func get_flying_coins() -> int:
+	var total := 0
+	for flight in _coin_flights:
+		if is_instance_valid(flight):
+			total += flight.value
+	return total
+
+
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
+	for node in _drop_nodes.values():
+		if is_instance_valid(node):
+			node.reduced_motion = enabled
+			node.pop_age = DropVisual.POP_SECONDS + DropVisual.BOUNCE_SECONDS
+			node.queue_redraw()
 
 
 ## Copy of the drops on the floor: cell -> {"kind", "amount"}.
@@ -280,6 +400,8 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 		placed.append(entry)
 	rewards_dropped.emit(room_index, placed)
 	_sync_drop_nodes()
+	for entry in placed:
+		_drop_nodes[entry["cell"]].pop(Vector2.ZERO)
 	queue_redraw()
 
 
@@ -296,6 +418,7 @@ func try_drop_potion(cell: Vector2i, chance: int, event_index: int = 0) -> bool:
 func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
 	if _grid == null:
 		return
+	var source := cell
 	if not _grid.is_walkable(cell) or _drops.has(cell):
 		var bounds := Rect2i(0, 0, _grid.width, _grid.height)
 		if _room_controller != null and (_shop_rooms or ("has_variable_shapes" in _room_controller and _room_controller.has_variable_shapes)):
@@ -308,6 +431,7 @@ func drop_loot(cell: Vector2i, drop: Dictionary) -> void:
 		cell = cells[0]
 	_drops[cell] = drop.duplicate()
 	_sync_drop_nodes()
+	_drop_nodes[cell].pop(Vector2(source - cell) * DungeonGrid.CELL_SIZE)
 	queue_redraw()
 
 
@@ -324,6 +448,7 @@ func _on_player_moved(cell: Vector2i) -> void:
 	var kind: int = drop["kind"]
 	var amount: int = drop["amount"]
 	if kind == RoomReward.Kind.COIN:
+		_fly_coin(cell, amount, 0, true)
 		coins += amount
 		coins_changed.emit(coins)
 		coins_earned.emit(amount)
@@ -399,6 +524,7 @@ func _sync_drop_nodes() -> void:
 			node.name = "Drop_%d_%d" % [cell.x, cell.y]
 			add_child(node)
 			_drop_nodes[cell] = node
+			node.reduced_motion = _reduced_motion
 			node.configure(cell, kind, item_id, self)
 		elif node.kind != kind or node.item_id != item_id:
 			node.configure(cell, kind, item_id, self)
