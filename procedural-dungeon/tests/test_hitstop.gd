@@ -365,3 +365,65 @@ func test_hitstop_and_buffered_inputs_match_under_60hz_replay() -> void:
 	check_eq(main.player.position, live_pos, "replay reaches identical player position")
 	check_eq(replay_enemy.get_current_hp(), live_enemy_hp, "replay deals identical enemy damage")
 	check_eq(replay_shots, live_shots, "replay fires on identical ticks")
+
+
+## Issue #175: during hitstop the whole picture holds, not only the simulation.
+func test_hitstop_holds_combat_visuals_for_exactly_the_frozen_ticks() -> void:
+	await _spawn_main()
+	main.set_process(false)
+	var tick: float = Main.FIXED_TICK_SECONDS
+	var number: Control = main.spawn_damage_number(5, main.player.position)
+	main.hitstop_controller.trigger_ticks(2)
+	main._tick_accumulator = 0.0
+
+	for frame in 2:
+		main._process(tick)
+		check_eq(HitstopControllerScript.visual_scale, 0.0, "frozen frame %d holds the picture" % frame)
+		number._process(tick)
+	check_eq(number.get_elapsed(), 0.0, "damage number does not move during hitstop")
+
+	main._process(tick)
+	check_eq(HitstopControllerScript.visual_scale, 1.0, "picture moves again with the simulation")
+	number._process(tick)
+	check(number.get_elapsed() > 0.0, "damage number resumes after hitstop")
+
+
+func test_hitstop_hold_does_not_depend_on_frame_rate() -> void:
+	await _spawn_main()
+	main.set_process(false)
+	var tick: float = Main.FIXED_TICK_SECONDS
+	for frames_per_tick in [1, 2, 4]:
+		main.hitstop_controller.reset()
+		main._tick_accumulator = 0.0
+		main.hitstop_controller.trigger_ticks(3)
+		var delta: float = tick / float(frames_per_tick)
+		var held := 0.0
+		for _frame in 6 * frames_per_tick:
+			main._process(delta)
+			held += delta * (1.0 - HitstopControllerScript.visual_scale)
+		check(absf(held - 3.0 * tick) < 0.0005,
+			"three ticks are held at %d frames per tick, got %f" % [frames_per_tick, held])
+
+
+func test_finished_run_never_holds_the_picture() -> void:
+	await _spawn_main()
+	main.set_process(false)
+	main.hitstop_controller.trigger_ticks(3)
+	main._pending_run_result = {"won": false}
+	check(not main._is_picture_held(), "a finished run no longer steps hitstop, so it must not hold")
+	main._pending_run_result = {}
+	check(main._is_picture_held(), "an active run holds")
+
+
+func test_new_effects_burst_during_hitstop_then_hold() -> void:
+	var CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
+	var effect: Node = CombatVfxScript.new()
+	HitstopControllerScript.visual_scale = 0.0
+	effect._process(0.03)
+	check(effect.age > 0.0, "an effect born on the hit tick still bursts out")
+	effect._process(0.03)
+	var held_age: float = effect.age
+	effect._process(0.03)
+	check_eq(effect.age, held_age, "an older effect holds still")
+	HitstopControllerScript.visual_scale = 1.0
+	effect.free()

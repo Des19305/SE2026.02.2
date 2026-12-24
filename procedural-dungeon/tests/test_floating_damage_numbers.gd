@@ -100,8 +100,10 @@ func test_enemy_hit_spawns_damage_number_at_position_with_enemy_color() -> void:
 	check(dmg != null, "spawned node should be a DamageNumber")
 	check_eq(dmg.text, "-%d" % main.player.get_attack_damage(),
 		"damage number should display exact negative damage amount")
-	check_eq(dmg.position, enemy.position,
-		"damage number should spawn at Enemy world position")
+	check(dmg.position.y < enemy.position.y,
+		"damage number should spawn above Enemy world position")
+	check(absf(dmg.position.x - enemy.position.x) <= DamageNumberScript.SPAWN_X_JITTER_MAX + 0.01,
+		"damage number horizontal offset should stay close to Enemy")
 	check_eq(dmg.get_color(), DamageNumberScript.ENEMY_HIT_COLOR,
 		"Enemy damage number should use enemy-hit color")
 	check_eq(dmg.mouse_filter, Control.MOUSE_FILTER_IGNORE,
@@ -148,8 +150,10 @@ func test_projectile_hit_spawns_damage_number_on_enemy() -> void:
 	var dmg: DamageNumber = numbers[0] as DamageNumber
 	check_eq(dmg.text, "-%d" % (Player.BASE_ATTACK_DAMAGE + 7),
 		"projectile damage number should include equipment attack damage")
-	check_eq(dmg.position, enemy.position,
-		"projectile damage number should spawn at Enemy world position")
+	check(dmg.position.y < enemy.position.y,
+		"projectile damage number should spawn above Enemy world position")
+	check(absf(dmg.position.x - enemy.position.x) <= DamageNumberScript.SPAWN_X_JITTER_MAX + 0.01,
+		"projectile damage number horizontal offset should stay close to Enemy")
 	check_eq(dmg.get_color(), DamageNumberScript.ENEMY_HIT_COLOR,
 		"projectile Enemy hit should use enemy-hit color")
 
@@ -181,8 +185,10 @@ func test_boss_hit_spawns_damage_number_with_exact_value() -> void:
 
 	var dmg: DamageNumber = numbers[0] as DamageNumber
 	check_eq(dmg.text, "-22", "Boss damage number should display exact 22 damage")
-	check_eq(dmg.position, main.boss.position,
-		"Boss damage number should spawn at Boss world position")
+	check(dmg.position.y < main.boss.position.y,
+		"Boss damage number should spawn above Boss world position")
+	check(absf(dmg.position.x - main.boss.position.x) <= DamageNumberScript.SPAWN_X_JITTER_MAX + 0.01,
+		"Boss damage number horizontal offset should stay close to Boss")
 	check_eq(dmg.get_color(), DamageNumberScript.ENEMY_HIT_COLOR,
 		"Boss hit should use enemy-hit color")
 
@@ -199,8 +205,10 @@ func test_player_damage_spawns_red_number_and_invulnerability_spawns_none() -> v
 
 	var dmg: DamageNumber = numbers[0] as DamageNumber
 	check_eq(dmg.text, "-15", "Player damage number should display -15")
-	check_eq(dmg.position, main.player.position,
-		"Player damage number should spawn at Player world position")
+	check(dmg.position.y < main.player.position.y,
+		"Player damage number should spawn above Player world position")
+	check(absf(dmg.position.x - main.player.position.x) <= DamageNumberScript.SPAWN_X_JITTER_MAX + 0.01,
+		"Player damage number horizontal offset should stay close to Player")
 	check_eq(dmg.get_color(), DamageNumberScript.PLAYER_HIT_COLOR,
 		"Player damage number should use distinct red player-hit color")
 	check(DamageNumberScript.PLAYER_HIT_COLOR != DamageNumberScript.ENEMY_HIT_COLOR,

@@ -77,6 +77,25 @@ const BOSS_TELEGRAPH_COLOR := Color("#f0c674")
 const BOSS_SLAM_WARNING_COLOR := Color(0.95, 0.2, 0.2, 1.0)
 const BOSS_CHARGE_TELEGRAPH_COLOR := Color(0.95, 0.28, 0.22, 1.0)
 const BOSS_BORDER_COLOR := Color("#eceff4")
+const BOSS_HIT_SHAKE_AMPLITUDE_PX: float = 2.5
+const BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX: float = 3.0
+const BOSS_HIT_SHAKE_DURATION: float = 0.10
+const BOSS_SPARK_MIN_COUNT: int = 3
+const BOSS_SPARK_MAX_COUNT: int = 5
+const BOSS_SPARK_LIFETIME: float = 0.15
+const BOSS_SPARK_MAX_ACTIVE: int = 40
+const BOSS_HIT_SPARK_COLORS: Array[Color] = [
+	Color("#ffd166"),
+	Color("#ff8c42"),
+	Color("#ff595e"),
+]
+
+static var _cosmetic_rng: RandomNumberGenerator = null
+
+var _boss_hit_shake_timer: float = 0.0
+var _boss_hit_shake_dir: Vector2 = Vector2.ZERO
+var _boss_hit_shake_amplitude: float = 0.0
+var _boss_hit_sparks: Array[Dictionary] = []
 
 var _phase_two: bool = false
 var _phase2_summoned: bool = false
@@ -174,6 +193,7 @@ func setup(
 		_burst_telegraph_timer = 0.0
 		_burst_rotation_index = 0
 		_is_telegraphing_burst = false
+		_clear_boss_hit_reaction()
 		if _current_hp > 0 and _current_hp * 2 < _max_hp:
 			_phase_two = true
 	return result
@@ -422,8 +442,151 @@ func _can_be_hit_stunned() -> bool:
 	return false
 
 
+static func _get_cosmetic_rng() -> RandomNumberGenerator:
+	if _cosmetic_rng == null:
+		_cosmetic_rng = RandomNumberGenerator.new()
+		_cosmetic_rng.randomize()
+	return _cosmetic_rng
+
+
+func _get_hit_spark_colors() -> Array[Color]:
+	return BOSS_HIT_SPARK_COLORS
+
+
+func get_hit_knockback_offset() -> Vector2:
+	return Vector2.ZERO
+
+
+func get_boss_hit_shake_offset() -> Vector2:
+	if _boss_hit_shake_timer <= 0.0 or _boss_hit_shake_amplitude <= 0.0:
+		return Vector2.ZERO
+	var t: float = clampf(_boss_hit_shake_timer / BOSS_HIT_SHAKE_DURATION, 0.0, 1.0)
+	var wave: float = cos((1.0 - t) * PI * 3.0)
+	return _boss_hit_shake_dir * (_boss_hit_shake_amplitude * t * wave)
+
+
+func get_boss_hit_shake_timer() -> float:
+	return _boss_hit_shake_timer
+
+
+func get_boss_hit_spark_count() -> int:
+	return _boss_hit_sparks.size()
+
+
+func get_boss_hit_sparks() -> Array[Dictionary]:
+	return _boss_hit_sparks.duplicate(true)
+
+
+func _apply_hit_feedback_to_sprite() -> void:
+	super._apply_hit_feedback_to_sprite()
+	if _visual_sprite != null and is_instance_valid(_visual_sprite):
+		_visual_sprite.position += get_boss_hit_shake_offset()
+
+
+func _clear_boss_hit_reaction() -> void:
+	_boss_hit_shake_timer = 0.0
+	_boss_hit_shake_dir = Vector2.ZERO
+	_boss_hit_shake_amplitude = 0.0
+	_boss_hit_sparks.clear()
+
+
+func _resolve_incoming_hit_direction(source: Node) -> Vector2:
+	var attack_dir := Vector2.ZERO
+	if source != null and is_instance_valid(source):
+		if source is Projectile:
+			attack_dir = (source as Projectile).velocity_dir
+		elif source is Node2D:
+			var src_2d := source as Node2D
+			if is_inside_tree() and src_2d.is_inside_tree():
+				attack_dir = global_position - src_2d.global_position
+			else:
+				attack_dir = position - src_2d.position
+		elif source.has_method("get_flight_direction"):
+			attack_dir = Vector2(source.get_flight_direction())
+	if attack_dir.length_squared() < 0.0001:
+		attack_dir = Vector2.RIGHT
+	return attack_dir.normalized()
+
+
+func _trigger_boss_hit_reaction(source: Node) -> void:
+	var attack_dir := _resolve_incoming_hit_direction(source)
+	_boss_hit_shake_dir = attack_dir
+	_boss_hit_shake_timer = BOSS_HIT_SHAKE_DURATION
+	_boss_hit_shake_amplitude = minf(BOSS_HIT_SHAKE_AMPLITUDE_PX, BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX)
+
+	var rng := _get_cosmetic_rng()
+	var spark_count: int = rng.randi_range(BOSS_SPARK_MIN_COUNT, BOSS_SPARK_MAX_COUNT)
+	var palette := _get_hit_spark_colors()
+	var impact_origin := -attack_dir * (float(DungeonGrid.CELL_SIZE) * 0.45)
+	for _i in spark_count:
+		if _boss_hit_sparks.size() >= BOSS_SPARK_MAX_ACTIVE:
+			_boss_hit_sparks.pop_front()
+		var spread_angle: float = rng.randf_range(-1.1, 1.1)
+		var base_dir := (-attack_dir).rotated(spread_angle)
+		var speed: float = rng.randf_range(55.0, 105.0)
+		var color: Color = palette[rng.randi_range(0, palette.size() - 1)] if not palette.is_empty() else Color.WHITE
+		_boss_hit_sparks.append({
+			"pos": impact_origin + Vector2(rng.randf_range(-4.0, 4.0), rng.randf_range(-4.0, 4.0)),
+			"vel": base_dir * speed,
+			"age": 0.0,
+			"lifetime": BOSS_SPARK_LIFETIME,
+			"size": rng.randf_range(2.0, 3.0),
+			"color": color,
+		})
+	_update_visual_sprite()
+	queue_redraw()
+
+
+func _advance_boss_hit_reaction(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var had_effect := _boss_hit_shake_timer > 0.0 or not _boss_hit_sparks.is_empty()
+	if _boss_hit_shake_timer > 0.0:
+		_boss_hit_shake_timer = maxf(_boss_hit_shake_timer - delta, 0.0)
+		if _boss_hit_shake_timer <= 0.0:
+			_boss_hit_shake_amplitude = 0.0
+			_boss_hit_shake_dir = Vector2.ZERO
+	if not _boss_hit_sparks.is_empty():
+		var remaining: Array[Dictionary] = []
+		for spark in _boss_hit_sparks:
+			var age: float = float(spark["age"]) + delta
+			var lifetime: float = float(spark["lifetime"])
+			if age < lifetime:
+				spark["age"] = age
+				spark["pos"] = spark["pos"] + spark["vel"] * delta
+				remaining.append(spark)
+		_boss_hit_sparks = remaining
+	if had_effect:
+		queue_redraw()
+
+
+func _draw_boss_hit_sparks() -> void:
+	if _boss_hit_sparks.is_empty():
+		return
+	for spark in _boss_hit_sparks:
+		var age: float = float(spark["age"])
+		var lifetime: float = maxf(float(spark["lifetime"]), 0.001)
+		var alpha: float = clampf(1.0 - (age / lifetime), 0.0, 1.0)
+		var col: Color = spark["color"]
+		var draw_col := Color(col.r, col.g, col.b, col.a * alpha)
+		var sz: float = float(spark["size"])
+		var pos: Vector2 = spark["pos"]
+		draw_rect(Rect2(pos - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz)), draw_col)
+
+
+func _process(delta: float) -> void:
+	super._process(delta)
+	_advance_boss_hit_reaction(HitstopControllerScript.visual_delta(delta))
+	_update_visual_sprite()
+
+
 func take_damage(amount: int, source: Node = null) -> Dictionary:
 	var result: Dictionary = super.take_damage(amount, source)
+	if result.get("ok", false) and amount > 0:
+		if is_alive():
+			_trigger_boss_hit_reaction(source)
+		else:
+			_clear_boss_hit_reaction()
 	_update_phase_after_damage(result)
 	return result
 
@@ -1592,3 +1755,4 @@ func _draw() -> void:
 	if is_stunned():
 		draw_arc(visual_offset, side * 0.56, 0.0, TAU, 24, Color(STUN_COLOR, 0.85), 2.0, true)
 		_draw_stun_effect(side)
+	_draw_boss_hit_sparks()

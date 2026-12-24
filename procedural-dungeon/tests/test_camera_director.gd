@@ -367,11 +367,58 @@ func test_shaped_room_zoom_fits_actual_room_and_wall_margin() -> void:
 	var viewport := Vector2(1280, 720)
 	var zoom := director.follow_zoom(viewport)
 	var height := (viewport.y - Director.HOTBAR_RESERVED_HEIGHT) / zoom
-	check(height >= (rect.size.y + 2) * DungeonGrid.CELL_SIZE - 0.01, "view includes room and wall margin")
-	director.room_size = Vector2i(13, 9)
+	check(height <= Director.SHAPED_TILES_HIGH * DungeonGrid.CELL_SIZE + 0.01, "view stays close to the player")
+	director.room_size = Vector2i(15, 11)
+	director.boss_view = true
 	var boss_zoom := director.follow_zoom(viewport)
+	director.boss_view = false
+	director.room_size = Vector2i(13, 11)
+	var large_zoom := director.follow_zoom(viewport)
+	check(large_zoom > boss_zoom, "regular rooms zoom in compared to boss")
+	# Regular enemies shoot from 4 tiles; half the view must cover that and their body.
+	var half_view := (viewport.y - Director.HOTBAR_RESERVED_HEIGHT) / large_zoom * 0.5
+	check(half_view >= 4.5 * DungeonGrid.CELL_SIZE, "ranged enemies stay in the picture")
 	director.room_size = Vector2i(9, 7)
-	check(director.follow_zoom(viewport) > boss_zoom, "compact rooms zoom in compared to boss")
+	check(director.follow_zoom(viewport) > large_zoom, "compact rooms are framed whole and closer")
+	for index in main.room_types.size():
+		main._focus_room(index)
+		check_eq(director.boss_view, main.room_types[index] == Main.RoomTypesScript.Type.BOSS, "only the boss room uses the wide view")
+	await _cleanup()
+
+
+func test_camera_leans_into_the_room_and_eases_between_rooms() -> void:
+	check(main.start_run(42, Main.DEFAULT_RUN_CONFIG)["ok"], "shaped floor starts")
+	var director := main.camera_director
+	var room := Rect2(0, 0, 11 * 32, 11 * 32)
+	var at_bottom := Vector2(176, 336)
+	var bias := director.room_bias_target(at_bottom, room)
+	check_eq(bias, Vector2(0.0, -160.0 * Director.ROOM_BIAS), "a player at the bottom wall sees more of the room above")
+	check_eq(director.room_bias_target(at_bottom, Rect2()), Vector2.ZERO, "no lean in a passage")
+	director.room_offset = Vector2.ZERO
+	director.update_follow(TICK, at_bottom, 2.0, Vector2.ZERO, bias)
+	check(director.room_offset.length() < bias.length() * 0.1, "changing rooms does not jerk the picture")
+	for _i in 120:
+		director.update_follow(TICK, at_bottom, 2.0, Vector2.ZERO, bias)
+	check(director.room_offset.distance_to(bias) < 0.1, "the lean settles")
+	await _cleanup()
+
+
+func test_heavy_blow_pushes_in_holds_during_hitstop_and_returns() -> void:
+	_start()
+	_follow_now()
+	var director := main.camera_director
+	var center := main._camera_player_center()
+	var base := main.get_follow_zoom()
+	director.punch()
+	director.update_follow(0.0, center, base, Vector2.ZERO)
+	director.update_follow(0.0, center, base, Vector2.ZERO)
+	check(is_equal_approx(director.camera.zoom.x, base * (1.0 + Director.PUNCH_ZOOM)), "push-in holds at its peak in hitstop")
+	for _i in 30:
+		director.update_follow(TICK, center, base, Vector2.ZERO)
+	check(is_equal_approx(director.camera.zoom.x, base), "zoom returns to exactly its base")
+	director.set_reduced_motion(true)
+	director.punch()
+	check_eq(director.punch_zoom_multiplier(), 1.0, "reduced motion has no push-in")
 	await _cleanup()
 
 

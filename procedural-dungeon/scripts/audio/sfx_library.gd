@@ -13,6 +13,8 @@ extends RefCounted
 const MIX_RATE := 22050
 const AUDIO_DIR := "res://assets/audio/"
 const NOISE_SEED := 69
+## Headroom for layered attack sounds: a swing, a blow and a death often overlap.
+const LAYERED_GAIN := 0.8
 
 ## Every sound the game plays. SoundManager accepts only these names.
 const NAMES: Array[String] = [
@@ -20,6 +22,7 @@ const NAMES: Array[String] = [
 	"slash",
 	"slash_finisher",
 	"hit",
+	"hit_heavy",
 	"enemy_death",
 	"player_hurt",
 	"footstep_1",
@@ -101,15 +104,31 @@ static func load_stream(sound_name: String) -> AudioStream:
 
 ## Builds the synthesised version of [param sound_name]. Null for unknown names.
 static func synthesize(sound_name: String) -> AudioStreamWAV:
-	# Each segment: [wave, start Hz, end Hz, seconds, volume 0..1].
+	# Each segment: [wave, start Hz, end Hz, seconds, volume 0..1]. Segments play one
+	# after another. A sixth value is a start time in seconds and makes the segment a
+	# layer that sounds together with the others (see _render_layers).
 	var segments: Array = []
 	match sound_name:
 		"shoot":
-			segments = [[Wave.SQUARE, 880.0, 440.0, 0.08, 0.35]]
+			# Bowstring snap over a low thump, then the arrow's hiss.
+			segments = [
+				[Wave.NOISE, 9000.0, 3000.0, 0.03, 0.5, 0.0],
+				[Wave.TRIANGLE, 420.0, 150.0, 0.12, 0.42, 0.0],
+				[Wave.SINE, 170.0, 62.0, 0.13, 0.6, 0.0],
+				[Wave.NOISE, 7000.0, 2500.0, 0.12, 0.14, 0.02],
+			]
 		"slash":
-			segments = [[Wave.NOISE, 0.0, 0.0, 0.09, 0.24], [Wave.TRIANGLE, 620.0, 190.0, 0.09, 0.2]]
+			segments = [
+				[Wave.NOISE, 8000.0, 1800.0, 0.15, 0.36, 0.0],
+				[Wave.TRIANGLE, 520.0, 150.0, 0.13, 0.22, 0.0],
+				[Wave.SINE, 150.0, 60.0, 0.13, 0.42, 0.01],
+			]
 		"slash_finisher":
-			segments = [[Wave.NOISE, 0.0, 0.0, 0.11, 0.34], [Wave.TRIANGLE, 380.0, 95.0, 0.13, 0.38]]
+			segments = [
+				[Wave.NOISE, 6500.0, 1000.0, 0.22, 0.44, 0.0],
+				[Wave.TRIANGLE, 380.0, 90.0, 0.2, 0.3, 0.0],
+				[Wave.SINE, 135.0, 42.0, 0.24, 0.72, 0.02],
+			]
 		"footstep_1":
 			segments = [[Wave.NOISE, 0.0, 0.0, 0.055, 0.14], [Wave.TRIANGLE, 95.0, 55.0, 0.05, 0.12]]
 		"footstep_2":
@@ -121,7 +140,17 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 		"stairs":
 			segments = [[Wave.TRIANGLE, 130.0, 190.0, 0.10, 0.16], [Wave.NOISE, 0.0, 0.0, 0.08, 0.10]]
 		"hit":
-			segments = [[Wave.NOISE, 0.0, 0.0, 0.03, 0.5], [Wave.SQUARE, 220.0, 140.0, 0.05, 0.4]]
+			segments = [
+				[Wave.NOISE, 6000.0, 1200.0, 0.05, 0.6, 0.0],
+				[Wave.SQUARE, 240.0, 90.0, 0.06, 0.2, 0.0],
+				[Wave.SINE, 185.0, 55.0, 0.15, 0.85, 0.0],
+			]
+		"hit_heavy":
+			segments = [
+				[Wave.NOISE, 5000.0, 600.0, 0.11, 0.7, 0.0],
+				[Wave.SQUARE, 180.0, 55.0, 0.1, 0.26, 0.0],
+				[Wave.SINE, 150.0, 36.0, 0.26, 1.0, 0.0],
+			]
 		"enemy_death":
 			segments = [[Wave.SQUARE, 420.0, 70.0, 0.22, 0.4], [Wave.NOISE, 0.0, 0.0, 0.08, 0.25]]
 		"player_hurt":
@@ -255,6 +284,8 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SINE, 68.0, 82.0, 0.45, 0.12], [Wave.TRIANGLE, 136.0, 118.0, 0.40, 0.08]]
 		_:
 			return null
+	if (segments[0] as Array).size() > 5:
+		return _render_layers(segments)
 	return _render(segments)
 
 
@@ -278,6 +309,48 @@ static func _render(segments: Array) -> AudioStreamWAV:
 			var value := clampi(int(sample * 32767.0), -32768, 32767)
 			data.append(value & 0xFF)
 			data.append((value >> 8) & 0xFF)
+	return _make_stream(data)
+
+
+## Mixes [param layers] so they sound together. Noise layers use their pitch as a
+## sample-and-hold rate, so a low one is a dull crunch instead of a hiss. The decay
+## is squared and the attack is short: the energy sits at the start, like a blow.
+static func _render_layers(layers: Array) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = NOISE_SEED
+	var total := 0
+	for layer in layers:
+		total = maxi(total, int((float(layer[5]) + float(layer[3])) * MIX_RATE))
+	var mix := PackedFloat32Array()
+	mix.resize(total)
+	for layer in layers:
+		var wave: int = layer[0]
+		var count := int(float(layer[3]) * MIX_RATE)
+		var start := int(float(layer[5]) * MIX_RATE)
+		var phase := 0.0
+		var held_noise := rng.randf_range(-1.0, 1.0)
+		for i in count:
+			if start + i >= total:
+				break
+			var t := float(i) / float(maxi(count - 1, 1))
+			# The pitch falls fast at first, which is what makes a thump.
+			var hz := lerpf(float(layer[2]), float(layer[1]), (1.0 - t) * (1.0 - t))
+			phase += hz / MIX_RATE
+			if phase >= 1.0:
+				phase = fmod(phase, 1.0)
+				held_noise = rng.randf_range(-1.0, 1.0)
+			var envelope := minf(1.0, float(i) / (MIX_RATE * 0.001)) * (1.0 - t) * (1.0 - t)
+			var sample := held_noise if wave == Wave.NOISE else _oscillator(wave, phase, rng)
+			mix[start + i] += sample * float(layer[4]) * envelope
+	var data := PackedByteArray()
+	data.resize(total * 2)
+	for i in total:
+		# tanh rounds loud peaks off instead of clipping them.
+		data.encode_s16(i * 2, int(tanh(mix[i]) * LAYERED_GAIN * 32767.0))
+	return _make_stream(data)
+
+
+static func _make_stream(data: PackedByteArray) -> AudioStreamWAV:
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = MIX_RATE

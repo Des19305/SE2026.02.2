@@ -5,6 +5,18 @@ extends RefCounted
 const ScreenShakeScript := preload("res://scripts/visuals/screen_shake.gd")
 const FOLLOW_TILES_HIGH := 6.0
 const FOLLOW_SMOOTH_SPEED := 16.0
+## Most tiles shown from top to bottom in shaped rooms. Regular enemies notice the
+## player within 5 tiles and shoot from 4, so every threat stays in the picture.
+const SHAPED_TILES_HIGH := 9.5
+## Boss attacks cross the whole room, so that view stays wider.
+const BOSS_TILES_HIGH := 11.0
+## Share of the player's vertical distance from the room centre that the camera
+## gives back, so a player at a wall sees more room and less void.
+const ROOM_BIAS := 0.25
+const ROOM_BIAS_SPEED := 5.0
+## Quick push-in on heavy blows and kills.
+const PUNCH_ZOOM := 0.03
+const PUNCH_DURATION := 0.16
 const HOTBAR_RESERVED_HEIGHT := 60.0
 const LOOK_DEAD_ZONE_PX := 24.0
 const LOOK_MAX_TILES := 1.0
@@ -22,6 +34,9 @@ var reduced_motion := false
 var look_offset := Vector2.ZERO
 var room_size := Vector2i(13, 9)
 var frame_shaped_rooms := false
+var boss_view := false
+var room_offset := Vector2.ZERO
+var punch_remaining := 0.0
 var boss_intro_seen := false
 var intro_active := false
 var defeat_remaining := 0.0
@@ -59,7 +74,10 @@ func reset(floor_seed: int) -> void:
 	cancel_intro()
 	defeat_remaining = 0.0
 	boss_intro_seen = false
+	boss_view = false
 	look_offset = Vector2.ZERO
+	room_offset = Vector2.ZERO
+	punch_remaining = 0.0
 	_last_zoom_multiplier = 1.0
 	room_size = Vector2i(13, 9)
 	shake = ScreenShakeScript.new(ScreenShakeScript.shake_rng(floor_seed))
@@ -73,14 +91,17 @@ func set_reduced_motion(enabled: bool) -> void:
 	if enabled:
 		look_offset = Vector2.ZERO
 		defeat_remaining = 0.0
+		punch_remaining = 0.0
 
 
 func follow_zoom(viewport_size: Vector2) -> float:
 	var usable_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
 	if frame_shaped_rooms:
-		# Keep the room silhouette and nearby enemies visible at its centre.
+		# Small rooms are framed whole; larger ones stay close to the player.
 		var fit := Vector2(room_size + Vector2i(2, 2)) * DungeonGrid.CELL_SIZE
-		return maxf(minf(viewport_size.x / fit.x, usable_height / fit.y), 0.01)
+		var room_zoom := minf(viewport_size.x / fit.x, usable_height / fit.y)
+		var tiles_high := BOSS_TILES_HIGH if boss_view else SHAPED_TILES_HIGH
+		return maxf(maxf(room_zoom, usable_height / (tiles_high * DungeonGrid.CELL_SIZE)), 0.01)
 	var base_zoom := usable_height / (FOLLOW_TILES_HIGH * DungeonGrid.CELL_SIZE)
 	var size_ratio := maxf(room_size.x / ROOM_REFERENCE_SIZE.x, room_size.y / ROOM_REFERENCE_SIZE.y)
 	return maxf(base_zoom * clampf(1.0 / maxf(size_ratio, 0.01), 0.7, 1.3), 0.01)
@@ -101,14 +122,38 @@ func mouse_look_target(mouse_position: Vector2, viewport_size: Vector2) -> Vecto
 	return displacement.normalized() * weight * LOOK_MAX_TILES * DungeonGrid.CELL_SIZE
 
 
-func update_follow(delta: float, player_center: Vector2, base_zoom: float, desired_look: Vector2) -> void:
+## Vertical pull towards the centre of [param room] (world pixels) in shaped rooms.
+func room_bias_target(player_center: Vector2, room: Rect2) -> Vector2:
+	if not frame_shaped_rooms or not room.has_area():
+		return Vector2.ZERO
+	return Vector2(0.0, (room.get_center().y - player_center.y) * ROOM_BIAS)
+
+
+func punch() -> void:
+	if not reduced_motion:
+		punch_remaining = PUNCH_DURATION
+
+
+## Eases out, so the push-in is strongest on the blow itself.
+func punch_zoom_multiplier() -> float:
+	var ratio := punch_remaining / PUNCH_DURATION
+	return 1.0 + PUNCH_ZOOM * ratio * ratio
+
+
+## [param desired_bias] eases more slowly than the look, so walking through a door
+## does not jerk the picture from one room's centre to the next.
+func update_follow(delta: float, player_center: Vector2, base_zoom: float, desired_look: Vector2,
+		desired_bias: Vector2 = Vector2.ZERO) -> void:
 	var weight := 1.0 - exp(-FOLLOW_SMOOTH_SPEED * maxf(delta, 0.0))
 	look_offset = look_offset.lerp(Vector2.ZERO if reduced_motion else desired_look, weight)
 	var smooth_base_zoom := lerpf(camera.zoom.x / _last_zoom_multiplier, base_zoom, weight)
-	_last_zoom_multiplier = defeat_zoom_multiplier()
+	room_offset = room_offset.lerp(desired_bias, 1.0 - exp(-ROOM_BIAS_SPEED * maxf(delta, 0.0)))
+	_last_zoom_multiplier = defeat_zoom_multiplier() * punch_zoom_multiplier()
+	# Aged after use: at zero delta (hitstop) the push-in holds at its peak.
+	punch_remaining = maxf(punch_remaining - maxf(delta, 0.0), 0.0)
 	var zoom_scale := smooth_base_zoom * _last_zoom_multiplier
 	camera.zoom = Vector2.ONE * zoom_scale
-	var target := centered_target(player_center + look_offset, zoom_scale)
+	var target := centered_target(player_center + look_offset + room_offset, zoom_scale)
 	camera.position = camera.position.lerp(target, weight)
 
 
@@ -154,6 +199,8 @@ func start_boss_intro(title: String) -> bool:
 		return false
 	boss_intro_seen = true
 	intro_active = true
+	room_offset = Vector2.ZERO
+	punch_remaining = 0.0
 	_intro_time = 0.0
 	_intro_start_position = camera.position
 	_intro_start_zoom = camera.zoom.x
@@ -196,6 +243,8 @@ func start_boss_defeat() -> void:
 
 func snap_follow(player_center: Vector2, zoom_scale: float) -> void:
 	_last_zoom_multiplier = 1.0
+	room_offset = Vector2.ZERO
+	punch_remaining = 0.0
 	camera.zoom = Vector2.ONE * zoom_scale
 	camera.position = centered_target(player_center, zoom_scale)
 

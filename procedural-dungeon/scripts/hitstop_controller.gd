@@ -15,6 +15,11 @@ const HEAVY_HIT_TICKS: int = 3
 const MAX_HITSTOP_TICKS: int = HEAVY_HIT_TICKS
 const HEAVY_HIT_DAMAGE_THRESHOLD: int = 20
 
+## Share of the current rendered frame that lies outside the hitstop (0..1).
+## Main sets it once per frame; combat visuals multiply their delta by it so the
+## whole picture holds still together. Visual only, never read by gameplay.
+static var visual_scale: float = 1.0
+
 var _remaining_ticks: int = 0
 var _buffered_movement: Vector2i = Vector2i.ZERO
 var _buffered_attack: bool = false
@@ -30,6 +35,17 @@ static func duration_to_ticks(duration_seconds: float, tick_hz: int = FIXED_TICK
 	if duration_seconds <= 0.0 or tick_hz <= 0:
 		return 0
 	return clampi(int(round(duration_seconds * float(tick_hz))), 1, MAX_HITSTOP_TICKS)
+
+
+## Render time a combat visual may advance this frame: [code]delta[/code] outside a
+## hitstop, 0 while the picture is held.
+static func visual_delta(delta: float) -> float:
+	return delta * visual_scale
+
+
+## True when the whole rendered frame lies inside a hitstop.
+static func is_picture_held() -> bool:
+	return visual_scale <= 0.0
 
 
 ## Triggers hitstop for [param ticks] fixed ticks without additive stacking.

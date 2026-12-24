@@ -4,6 +4,8 @@ extends Node2D
 ##
 ## Dust uses a separate RandomNumberGenerator seeded for each floor.
 
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+
 const EFFECTS_RNG_SALT := 5_233_000
 
 const DEATH_FADE_DURATION: float = 0.45
@@ -83,7 +85,7 @@ func is_active() -> bool:
 
 func _process(delta: float) -> void:
 	if is_active():
-		advance(delta)
+		advance(HitstopControllerScript.visual_delta(delta))
 
 
 ## Ages every effect by [param delta] seconds and drops the finished ones.
