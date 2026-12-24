@@ -72,7 +72,7 @@ func test_damage_number_freezes_during_hitstop() -> void:
 	dmg.free()
 
 
-func test_lock_on_reticle_four_corners_underneath_and_fade_out() -> void:
+func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 	var grid := _make_open_grid()
 	var player := PlayerScript.new()
 	player.setup(grid)
@@ -80,6 +80,13 @@ func test_lock_on_reticle_four_corners_underneath_and_fade_out() -> void:
 
 	var enemy := EnemyScript.new()
 	enemy.setup(grid, Vector2i(7, 5), 50)
+	enemy._ensure_visual_sprite()
+	enemy._visual_sprite.region_enabled = true
+	enemy._visual_sprite.region_rect = Rect2(0, 0, 16, 20)
+	enemy._visual_sprite.scale = Vector2(1.5, 1.5)
+	# Simulate mid-tile visual interpolation (detached from snapped grid cell center)
+	enemy._visual_sprite.position = Vector2(-11.0, -4.0)
+
 	player._target_list_provider = func() -> Array: return [enemy] if enemy.is_alive() else []
 	player.update_aim()
 
@@ -87,31 +94,42 @@ func test_lock_on_reticle_four_corners_underneath_and_fade_out() -> void:
 	var corners: Array[Vector2] = player.get_lock_on_reticle_corners()
 	check_eq(corners.size(), 4, "lock-on reticle should consist of 4 corner indicators")
 
-	var enemy_offset := grid.cell_center(enemy.cell) - player.position
-	var avg_y := 0.0
-	for c in corners:
-		avg_y += c.y
-	avg_y /= 4.0
-	check(avg_y > enemy_offset.y,
-		"reticle corners should be positioned underneath the enemy sprite center")
+	var reticle_center := (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25
+	var expected_enemy_sprite_local := (enemy.position + enemy._visual_sprite.position) - player.position
+	check(reticle_center.distance_to(expected_enemy_sprite_local) < 0.1,
+		"reticle center should track actual rendered VisualSprite position, not snapped grid cell")
+
+	var reticle_w := absf(corners[1].x - corners[0].x)
+	var reticle_h := absf(corners[2].y - corners[0].y)
+	check(reticle_w >= 16.0 * 1.5 and reticle_h >= 20.0 * 1.5,
+		"normal enemy reticle should surround the rendered sprite dimensions")
+
+	# Simulate enemy changing direction / moving further smoothly
+	enemy._visual_sprite.flip_h = true
+	enemy._visual_sprite.position = Vector2(6.5, -2.0)
+	var moved_corners := player.get_lock_on_reticle_corners()
+	var moved_center := (moved_corners[0] + moved_corners[1] + moved_corners[2] + moved_corners[3]) * 0.25
+	var expected_moved_local := (enemy.position + enemy._visual_sprite.position) - player.position
+	check(moved_center.distance_to(expected_moved_local) < 0.1,
+		"reticle should smoothly follow enemy sprite across movement and direction changes")
 
 	# Trigger visual update to lock in last world pos and alpha
 	player.advance_visual_frame(0.016, 0.016)
 	check_eq(player.get_lock_on_reticle_alpha(), 1.0, "active reticle alpha should be 1.0")
+
+	# Hitstop freezes reticle tracking & fade
+	player.set_hitstop_frozen(true)
+	var frozen_corners := player.get_lock_on_reticle_corners()
+	enemy._visual_sprite.position = Vector2(20.0, 20.0)
+	check_eq(player.get_lock_on_reticle_corners(), frozen_corners,
+		"reticle must freeze during hitstop")
+	player.set_hitstop_frozen(false)
 
 	# Lose target -> should fade out briefly instead of disappearing abruptly
 	enemy.take_damage(999)
 	player.update_aim()
 	check(not player.has_lock_on_reticle(), "lock-on target should be lost when enemy dies")
 	check(player.is_lock_on_reticle_visible(), "reticle should remain visible while fading out")
-
-	# Hitstop freezes reticle fade
-	player.set_hitstop_frozen(true)
-	var alpha_before_freeze := player.get_lock_on_reticle_alpha()
-	player.advance_visual_frame(0.05, 0.05)
-	check_eq(player.get_lock_on_reticle_alpha(), alpha_before_freeze,
-		"reticle fade should freeze during hitstop")
-	player.set_hitstop_frozen(false)
 
 	player.advance_visual_frame(PlayerScript.LOCK_RETICLE_FADE_DURATION * 0.5, 0.0)
 	var mid_alpha := player.get_lock_on_reticle_alpha()
@@ -124,6 +142,50 @@ func test_lock_on_reticle_four_corners_underneath_and_fade_out() -> void:
 	check(not player.is_lock_on_reticle_visible(),
 		"reticle should no longer be visible after fade completes")
 
+	# Floor 1 Boss reticle surrounds complete visible boss sprite
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(8, 5), 1000)
+	boss._ensure_visual_sprite()
+	boss._visual_sprite.region_enabled = true
+	boss._visual_sprite.region_rect = Rect2(0, 0, 32, 36)
+	boss._visual_sprite.scale = Vector2(2.0, 2.0)
+	boss._visual_sprite.position = Vector2(0.0, -18.0)
+	player._target_list_provider = func() -> Array: return [boss]
+	player.update_aim()
+	var boss_corners := player.get_lock_on_reticle_corners()
+	var boss_center := (boss_corners[0] + boss_corners[1] + boss_corners[2] + boss_corners[3]) * 0.25
+	var expected_boss_local := (boss.position + boss._visual_sprite.position) - player.position
+	check(boss_center.distance_to(expected_boss_local) < 0.1,
+		"Floor 1 Boss reticle should align with boss VisualSprite center")
+	check(absf(boss_corners[1].x - boss_corners[0].x) >= 64.0,
+		"Floor 1 Boss reticle width should surround full boss sprite")
+	check(absf(boss_corners[2].y - boss_corners[0].y) >= 72.0,
+		"Floor 1 Boss reticle height should surround full boss sprite")
+
+	# Crypt Warden reticle surrounds complete visible sprite (even with 3x3 hurtbox)
+	var warden := CryptWardenScript.new()
+	warden.setup(grid, Vector2i(8, 5), 1000)
+	warden._ensure_visual_sprite()
+	warden._visual_sprite.region_enabled = false
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	warden._visual_sprite.texture = ImageTexture.create_from_image(img)
+	var warden_scale := (float(DungeonGrid.CELL_SIZE) * 2.65) / 64.0
+	warden._visual_sprite.scale = Vector2(warden_scale, warden_scale)
+	warden._visual_sprite.position = Vector2(0.0, -28.0)
+	player._target_list_provider = func() -> Array: return [warden]
+	player.update_aim()
+	var warden_corners := player.get_lock_on_reticle_corners()
+	var warden_center := (warden_corners[0] + warden_corners[1] + warden_corners[2] + warden_corners[3]) * 0.25
+	var expected_warden_local := (warden.position + warden._visual_sprite.position) - player.position
+	check(warden_center.distance_to(expected_warden_local) < 0.1,
+		"Crypt Warden reticle should align with warden VisualSprite center, not hurtbox edge cell")
+	check(absf(warden_corners[1].x - warden_corners[0].x) >= float(DungeonGrid.CELL_SIZE) * 2.65,
+		"Crypt Warden reticle width should surround full warden sprite")
+	check(absf(warden_corners[2].y - warden_corners[0].y) >= float(DungeonGrid.CELL_SIZE) * 2.65,
+		"Crypt Warden reticle height should surround full warden sprite")
+
+	warden.free()
+	boss.free()
 	enemy.free()
 	player.free()
 

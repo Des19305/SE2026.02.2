@@ -51,12 +51,11 @@ const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
 const LOCK_RETICLE_LINE_WIDTH: float = 1.5
 const LOCK_RETICLE_CORNER_LENGTH: float = 5.0
+const LOCK_RETICLE_CORNER_MAX_LENGTH: float = 11.0
+const LOCK_RETICLE_MARGIN_PX: float = 4.0
 const LOCK_RETICLE_FADE_DURATION: float = 0.14
 const LOCK_RETICLE_PULSE_SPEED: float = 5.0
-const LOCK_RETICLE_PULSE_AMPLITUDE: float = 0.06
-const LOCK_RETICLE_Y_OFFSET_CELLS: float = 0.24
-const LOCK_RETICLE_HALF_WIDTH_CELLS: float = 0.44
-const LOCK_RETICLE_HALF_HEIGHT_CELLS: float = 0.20
+const LOCK_RETICLE_PULSE_AMPLITUDE: float = 0.04
 const AIM_VECTOR_QUANTIZE_SCALE: float = 1000000.0
 const AIM_ASSIST_OFF := "off"
 const AIM_ASSIST_LIGHT := "light"
@@ -152,6 +151,7 @@ var _locked_target: Node = null
 var _last_locked_target_cell: Vector2i = Vector2i(-1, -1)
 var _reticle_fade_alpha: float = 0.0
 var _reticle_last_world_pos: Vector2 = Vector2.ZERO
+var _reticle_last_half_extents: Vector2 = Vector2(14.0, 14.0)
 var _reticle_has_last_pos: bool = false
 var _reticle_anim_time: float = 0.0
 var _hitstop_frozen: bool = false
@@ -2571,12 +2571,75 @@ func is_lock_on_reticle_visible() -> bool:
 	return has_lock_on_reticle() or (_reticle_fade_alpha > 0.0 and _reticle_has_last_pos)
 
 
+func _compute_target_reticle_bounds(target: Node) -> Dictionary:
+	var cell_px := float(DungeonGrid.CELL_SIZE)
+	var world_center := Vector2.ZERO
+	var half_extents := Vector2(cell_px * 0.44, cell_px * 0.44)
+	if target == null or not is_instance_valid(target):
+		return {"center": world_center, "half_extents": half_extents}
+
+	var sprite: Sprite2D = target.get_node_or_null("VisualSprite") as Sprite2D
+	if sprite == null:
+		var raw_sprite: Variant = target.get("_visual_sprite")
+		if raw_sprite is Sprite2D and is_instance_valid(raw_sprite):
+			sprite = raw_sprite as Sprite2D
+
+	if sprite != null and is_instance_valid(sprite):
+		var sprite_scale := Vector2(absf(sprite.scale.x), absf(sprite.scale.y))
+		var tex_size := Vector2.ZERO
+		if sprite.region_enabled and sprite.region_rect.size.x > 0.0 and sprite.region_rect.size.y > 0.0:
+			tex_size = sprite.region_rect.size
+		elif sprite.texture != null:
+			tex_size = sprite.texture.get_size()
+
+		if sprite.is_inside_tree():
+			world_center = sprite.global_position
+		elif target is Node2D:
+			world_center = (target as Node2D).position + sprite.position
+
+		if sprite.offset != Vector2.ZERO:
+			var offset_scaled := Vector2(
+				sprite.offset.x * (-sprite_scale.x if sprite.flip_h else sprite_scale.x),
+				sprite.offset.y * (-sprite_scale.y if sprite.flip_v else sprite_scale.y)
+			)
+			world_center += offset_scaled
+
+		if not sprite.centered and tex_size != Vector2.ZERO:
+			world_center += Vector2(tex_size.x * sprite_scale.x * 0.5, tex_size.y * sprite_scale.y * 0.5)
+
+		if tex_size.x > 0.0 and tex_size.y > 0.0:
+			half_extents = Vector2(
+				tex_size.x * sprite_scale.x * 0.5 + LOCK_RETICLE_MARGIN_PX,
+				tex_size.y * sprite_scale.y * 0.5 + LOCK_RETICLE_MARGIN_PX
+			)
+			return {"center": world_center, "half_extents": half_extents}
+
+	# Fallback when no VisualSprite texture is loaded (e.g. headless unit tests before _ready).
+	var visual_world: Variant = target.get("_visual_world_position")
+	if visual_world is Vector2 and (visual_world as Vector2) != Vector2.ZERO:
+		world_center = visual_world as Vector2
+	elif target is Node2D:
+		var t2d := target as Node2D
+		world_center = t2d.global_position if t2d.is_inside_tree() else t2d.position
+	elif grid != null:
+		world_center = grid.cell_center(get_lock_on_reticle_cell())
+
+	if target.is_class("Node2D") and target.has_method("is_phase_two"):
+		var boss_size := cell_px * (2.65 if target.has_method("get_phase_label") else 2.25)
+		half_extents = Vector2(boss_size * 0.5 + LOCK_RETICLE_MARGIN_PX, boss_size * 0.5 + LOCK_RETICLE_MARGIN_PX)
+	else:
+		half_extents = Vector2(cell_px * 0.44 + LOCK_RETICLE_MARGIN_PX, cell_px * 0.44 + LOCK_RETICLE_MARGIN_PX)
+	return {"center": world_center, "half_extents": half_extents}
+
+
 func _update_lock_on_reticle_visual(delta: float) -> void:
 	if _hitstop_frozen or delta <= 0.0:
 		return
 	if has_lock_on_reticle():
+		var bounds := _compute_target_reticle_bounds(_locked_target)
 		_reticle_fade_alpha = 1.0
-		_reticle_last_world_pos = grid.cell_center(get_lock_on_reticle_cell())
+		_reticle_last_world_pos = bounds["center"]
+		_reticle_last_half_extents = bounds["half_extents"]
 		_reticle_has_last_pos = true
 		_reticle_anim_time += delta
 		queue_redraw()
@@ -2974,30 +3037,38 @@ func _draw_facing_indicator() -> void:
 
 func get_lock_on_reticle_corners() -> Array[Vector2]:
 	var target_world := Vector2.ZERO
+	var half_extents := _reticle_last_half_extents
 	if has_lock_on_reticle():
-		target_world = grid.cell_center(get_lock_on_reticle_cell())
+		if _hitstop_frozen and _reticle_has_last_pos:
+			target_world = _reticle_last_world_pos
+		else:
+			var bounds := _compute_target_reticle_bounds(_locked_target)
+			target_world = bounds["center"]
+			half_extents = bounds["half_extents"]
 	elif _reticle_fade_alpha > 0.0 and _reticle_has_last_pos:
 		target_world = _reticle_last_world_pos
 	else:
 		return []
-	var cell_px := float(DungeonGrid.CELL_SIZE)
-	var center := (target_world - position) + Vector2(0.0, cell_px * LOCK_RETICLE_Y_OFFSET_CELLS)
+	var local_center := to_local(target_world) if is_inside_tree() else (target_world - position)
 	var pulse := 1.0 + LOCK_RETICLE_PULSE_AMPLITUDE * sin(_reticle_anim_time * LOCK_RETICLE_PULSE_SPEED)
-	var half_w := cell_px * LOCK_RETICLE_HALF_WIDTH_CELLS * pulse
-	var half_h := cell_px * LOCK_RETICLE_HALF_HEIGHT_CELLS * pulse
+	var half_w := half_extents.x * pulse
+	var half_h := half_extents.y * pulse
 	return [
-		center + Vector2(-half_w, -half_h),
-		center + Vector2(half_w, -half_h),
-		center + Vector2(-half_w, half_h),
-		center + Vector2(half_w, half_h),
+		local_center + Vector2(-half_w, -half_h),
+		local_center + Vector2(half_w, -half_h),
+		local_center + Vector2(-half_w, half_h),
+		local_center + Vector2(half_w, half_h),
 	]
 
 
 func _draw_lock_on_reticle() -> void:
 	var alpha: float = 0.0
 	if has_lock_on_reticle():
-		_reticle_last_world_pos = grid.cell_center(get_lock_on_reticle_cell())
-		_reticle_has_last_pos = true
+		if not _hitstop_frozen or not _reticle_has_last_pos:
+			var bounds := _compute_target_reticle_bounds(_locked_target)
+			_reticle_last_world_pos = bounds["center"]
+			_reticle_last_half_extents = bounds["half_extents"]
+			_reticle_has_last_pos = true
 		_reticle_fade_alpha = 1.0
 		alpha = 1.0
 	elif _reticle_fade_alpha > 0.0 and _reticle_has_last_pos:
@@ -3013,7 +3084,9 @@ func _draw_lock_on_reticle() -> void:
 		LOCK_RETICLE_COLOR.b,
 		LOCK_RETICLE_COLOR.a * alpha
 	)
-	var arm := LOCK_RETICLE_CORNER_LENGTH
+	var span_x := absf(corners[1].x - corners[0].x) * 0.5
+	var span_y := absf(corners[2].y - corners[0].y) * 0.5
+	var arm := clampf(minf(span_x, span_y) * 0.30, LOCK_RETICLE_CORNER_LENGTH, LOCK_RETICLE_CORNER_MAX_LENGTH)
 	var signs: Array[Vector2] = [
 		Vector2(1.0, 1.0),
 		Vector2(-1.0, 1.0),
