@@ -7,6 +7,7 @@ const CryptSpikesScript := preload("res://scenes/enemies/crypt_spikes.gd")
 const CryptSpiritScript := preload("res://scenes/enemies/crypt_spirit.gd")
 const CryptWardenSpritesScript := preload("res://scripts/visuals/crypt_warden_sprites.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
+const BroodMotherScript := preload("res://scenes/enemies/brood_mother.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const SfxLibrary := preload("res://scripts/audio/sfx_library.gd")
 const MainScene := preload("res://main.tscn")
@@ -76,7 +77,8 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(2, "boss"), CryptWardenScript, "Floor 2 boss is CryptWarden")
 	check_eq(FloorRoster.boss_max_hp(2), 1250, "Floor 2 base boss HP is 1250 (1250 * 1.3 = 1625)")
 	check_eq(FloorRoster.value(2, "boss_name"), "boss.crypt_warden", "Floor 2 boss name key")
-	check_eq(FloorRoster.value(1, "boss"), BossScript, "Floor 1 keeps default Boss")
+	check_eq(FloorRoster.value(1, "boss"), BroodMotherScript, "Floor 1 boss is BroodMother")
+	check_eq(FloorRoster.value(1, "boss_name"), "boss.brood_mother", "Floor 1 boss name key")
 	check_eq(FloorRoster.value(3, "boss"), InfernalOverlordScript, "Floor 3 uses InfernalOverlord")
 	check_eq(FloorRoster.value(2, "enemies"), [
 		EnemyScript.Archetype.CRYPT_GUARD, EnemyScript.Archetype.BONE_ARCHER, EnemyScript.Archetype.POISON_SLIME,

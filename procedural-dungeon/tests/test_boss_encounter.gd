@@ -873,7 +873,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must start in Phase 1")
 	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar must start with Phase 1 fill color")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must start in Phase 1 color")
-	check_eq(title_label.text, "BOSS", "BossTitleLabel must start in Phase 1 text")
+	check_eq(title_label.text, "Brood Mother", "BossTitleLabel must start in Phase 1 text")
 	check_eq(main.hud.get_display_state()["boss_phase"], 1, "HUD display state must report boss_phase 1")
 	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE1_FILL_COLOR, "HUD display state must report Phase 1 bar color")
 	var p1_move: float = boss_ref.get_effective_move_interval()
@@ -898,7 +898,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check(phase_events.is_empty(), "phase_changed must not emit at exactly 50% HP")
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar stays in Phase 1 at exactly 50% HP")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar fill stays Phase 1 at 50% HP")
-	check_eq(title_label.text, "BOSS", "BossTitleLabel stays Phase 1 at 50% HP")
+	check_eq(title_label.text, "Brood Mother", "BossTitleLabel stays Phase 1 at 50% HP")
 
 	# Drop Boss strictly below 50% HP -> Phase 2 + HUD color & title update.
 	boss_ref.take_damage(1, main.player)
@@ -915,7 +915,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(main.hud.get_boss_bar_phase(), 2, "HUD Boss bar must switch to Phase 2")
 	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE2_FILL_COLOR, "HUD Boss bar fill getter must report Phase 2 color")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE2_FILL_COLOR, "BossHPBar StyleBox fill must switch to Phase 2 color")
-	check_eq(title_label.text, "BOSS [GIAI ĐOẠN 2]", "BossTitleLabel must display Phase 2 indicator")
+	check_eq(title_label.text, "Brood Mother [GIAI ĐOẠN 2]", "BossTitleLabel must display Phase 2 indicator")
 	check_eq(main.hud.get_display_state()["boss_phase"], 2, "HUD display state must report boss_phase 2")
 	check_eq(main.hud.get_display_state()["boss_bar_color"], HUD.BOSS_PHASE2_FILL_COLOR, "HUD display state must report Phase 2 bar color")
 
@@ -925,7 +925,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar phase must reset to Phase 1 after Boss dies")
 	check_eq(main.hud.get_boss_bar_fill_color(), HUD.BOSS_PHASE1_FILL_COLOR, "HUD Boss bar color must reset to Phase 1 after Boss dies")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must reset to Phase 1 after Boss dies")
-	check_eq(title_label.text, "BOSS", "BossTitleLabel must reset to Phase 1 text after Boss dies")
+	check_eq(title_label.text, "Brood Mother", "BossTitleLabel must reset to Phase 1 text after Boss dies")
 
 	# Replay -> BossHealthBanner remains hidden and Phase 1 styling stays intact until aggro again.
 	var replay_res: Dictionary = main.replay_last_run()
@@ -934,7 +934,7 @@ func test_boss_phase_two_and_health_bar_lifecycle() -> void:
 	check(not banner.visible, "BossHealthBanner must stay hidden after run replay until aggro")
 	check_eq(main.hud.get_boss_bar_phase(), 1, "HUD Boss bar must stay Phase 1 after replay")
 	check_eq((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color, HUD.BOSS_PHASE1_FILL_COLOR, "BossHPBar StyleBox fill must stay Phase 1 after replay")
-	check_eq(title_label.text, "BOSS", "BossTitleLabel must stay Phase 1 after replay")
+	check_eq(title_label.text, "Brood Mother", "BossTitleLabel must stay Phase 1 after replay")
 
 	# Replayed Boss aggro starts in Phase 1, then transitions cleanly to Phase 2 again.
 	main.boss._state = main.boss.State.AGGRO

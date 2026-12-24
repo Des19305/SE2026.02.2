@@ -135,7 +135,7 @@ func test_boss_intro_freezes_every_tick_and_returns_to_player() -> void:
 	_enter_boss()
 	var director := main.camera_director
 	check(director.intro_active and director.boss_intro_seen, "entering the boss room starts its intro")
-	check(director._intro_label.visible and director._intro_label.text == "BOSS", "intro shows the boss title")
+	check(director._intro_label.visible and director._intro_label.text == "Brood Mother", "intro shows the boss title")
 	check(director._intro_label.anchor_top > 0.2, "boss title sits below the boss health bar")
 	var tick := main.tick_counter
 	var inputs: Array = main.run_manager.current_run["inputs_by_tick"].duplicate(true)

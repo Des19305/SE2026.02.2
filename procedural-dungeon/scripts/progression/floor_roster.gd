@@ -5,6 +5,7 @@ extends RefCounted
 
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
+const BroodMotherScript := preload("res://scenes/enemies/brood_mother.gd")
 const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
 const InfernalOverlordScript := preload("res://scenes/enemies/infernal_overlord.gd")
 
@@ -36,6 +37,10 @@ const DEFAULT := {
 	"floor_name": "",
 }
 const FLOORS := {
+	1: {
+		"boss": BroodMotherScript,
+		"boss_name": "boss.brood_mother",
+	},
 	2: {
 		"boss": CryptWardenScript,
 		"boss_max_hp": CryptWardenScript.WARDEN_BASE_HP,
