@@ -1,6 +1,11 @@
 class_name CombatVfx
 extends Node2D
 
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+
+## Effects younger than this ignore hitstop: a slash or impact born on the hit
+## tick must burst out while the rest of the picture holds. Covers the longest hold.
+const HITSTOP_BURST_TIME: float = 0.05
 const IMPACT_LIFETIME: float = 0.34
 const BURST_LIFETIME: float = 0.8
 const PORTAL_LIFETIME: float = 0.7
@@ -86,7 +91,7 @@ static func _lifetime_for(kind: StringName) -> float:
 
 
 func _process(delta: float) -> void:
-	age += delta
+	age += delta if age < HITSTOP_BURST_TIME else HitstopControllerScript.visual_delta(delta)
 	if age >= lifetime:
 		queue_free()
 		return

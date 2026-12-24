@@ -474,3 +474,25 @@ func test_main_reseeds_effect_streams_per_floor() -> void:
 	main.queue_free()
 	await tree.process_frame
 	_remove_dir(records_dir)
+
+
+## Issue #175: heavy blows kick harder and poison ticks do not kick at all.
+func test_camera_kick_scales_with_the_blow() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var records_dir := "user://test_hit_feedback_kick/%d" % Time.get_ticks_usec()
+	var main: Main = await _spawn_main(42, records_dir)
+	var enemy: Enemy = main.spawn_enemy(_free_cell_next_to_player(main), 200)["enemy"]
+
+	main.screen_shake.reset()
+	main.combat_manager.resolve_attack(main.player, enemy, 20)
+	check_eq(main.screen_shake.get_trauma(), ScreenShakeScript.ENEMY_HEAVY_HIT_TRAUMA, "20 damage is heavy")
+
+	main.screen_shake.reset()
+	main._applying_poison_damage = true
+	enemy.take_damage(5, main.player)
+	main._applying_poison_damage = false
+	check(not main.screen_shake.is_active(), "poison ticks leave the camera alone")
+
+	main.queue_free()
+	await tree.process_frame
+	_remove_dir(records_dir)

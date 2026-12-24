@@ -8,6 +8,7 @@ const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const HealthBarScript := preload("res://scripts/visuals/enemy_health_bar.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
+const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
@@ -480,8 +481,9 @@ func _apply_damage(amount: int, source: Node, can_stun: bool) -> Dictionary:
 
 func _process(delta: float) -> void:
 	_sync_visual_position_after_external_reset()
-	_update_visual_move(delta)
-	advance_hit_feedback(delta)
+	var visual_delta := HitstopControllerScript.visual_delta(delta)
+	_update_visual_move(visual_delta)
+	advance_hit_feedback(visual_delta)
 	_update_visual_sprite()
 	# Preserve direct step behavior outside Main fixed-tick mode.
 	if not _fixed_tick_managed:

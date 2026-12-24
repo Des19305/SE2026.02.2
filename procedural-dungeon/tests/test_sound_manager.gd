@@ -113,7 +113,7 @@ func test_combat_hits_and_kills_play_sounds() -> void:
 	combat.attack_resolved.emit(null, target, 1)
 	target.set_script(_alive_script(false))
 	combat.attack_resolved.emit(null, target, 1)
-	check_eq(sound.history, ["hit", "enemy_death"] as Array[String], "hit then death")
+	check_eq(sound.history, ["hit", "hit_heavy", "enemy_death"] as Array[String], "hit, then a heavy blow with the death")
 
 
 func test_each_enemy_archetype_has_a_distinct_death_sound() -> void:
@@ -291,3 +291,31 @@ func _alive_script(alive: bool) -> GDScript:
 	script.source_code = "extends Node\nfunc is_alive() -> bool:\n\treturn %s\n" % ("true" if alive else "false")
 	script.reload()
 	return script
+
+
+## Issue #175: attack sounds are layered, so their start carries real low end.
+func test_attack_sounds_have_low_end_and_do_not_clip() -> void:
+	for sound_name in ["shoot", "slash", "slash_finisher", "hit", "hit_heavy"]:
+		var data: PackedByteArray = SfxLibrary.synthesize(sound_name).data
+		var count := data.size() / 2
+		var total_energy := 0.0
+		var low_energy := 0.0
+		var low := 0.0
+		var peak := 0.0
+		# One-pole low-pass at about 200 Hz.
+		var weight := 1.0 - exp(-TAU * 200.0 / SfxLibrary.MIX_RATE)
+		for i in count:
+			var value := float(data.decode_s16(i * 2)) / 32767.0
+			low += (value - low) * weight
+			total_energy += value * value
+			low_energy += low * low
+			peak = maxf(peak, absf(value))
+		check(low_energy / total_energy > 0.2, "%s has low end, got %.2f" % [sound_name, low_energy / total_energy])
+		check(peak > 0.4 and peak < 0.99, "%s is loud without clipping, peak %.2f" % [sound_name, peak])
+
+
+func test_one_sweep_over_many_enemies_plays_one_thump() -> void:
+	for _enemy in 4:
+		sound.play("hit")
+	check_eq(sound.history.count("hit"), 4, "every hit is still reported")
+	check_eq(_count_playing_voices("hit"), 1, "but only one voice sounds in the same frame")

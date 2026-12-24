@@ -12,12 +12,14 @@ const SHAKE_RNG_SALT := 7_919_000
 const MAX_OFFSET_PX: float = 5.0
 ## Trauma lost per second: full trauma fades out in 0.25 s.
 const DECAY_PER_SEC: float = 4.0
-const PLAYER_HIT_TRAUMA: float = 0.45
+const PLAYER_HIT_TRAUMA: float = 0.55
 const EXPLOSION_TRAUMA: float = 0.8
-const SHOT_TRAUMA: float = 0.12
+const SHOT_TRAUMA: float = 0.14
 const ENEMY_HIT_TRAUMA: float = 0.32
+## Finishers, other heavy blows and kills.
+const ENEMY_HEAVY_HIT_TRAUMA: float = 0.48
 const SLAM_TRAUMA: float = 0.9
-const MAX_KICK_PX: float = 9.0
+const MAX_KICK_PX: float = 12.0
 const REDUCED_MOTION_SCALE: float = 0.15
 
 var _trauma: float = 0.0
