@@ -17,6 +17,12 @@ const SPEED_CELLS_PER_SEC: float = 15.0
 const SPEED: float = SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
 const BODY_COLOR := Color("#88c0d0")
 const ENEMY_BODY_COLOR := Color("#ff6b6b")
+const ARROW_TRAIL_COLOR := Color("#d8eef8")
+const EXPLOSIVE_ARROW_TRAIL_COLOR := Color("#ffaa5c")
+const ARROW_TRAIL_START_OFFSET_PX: float = 5.0
+const ARROW_TRAIL_LENGTH_PX: float = 12.0
+const ARROW_TRAIL_OUTER_ALPHA: float = 0.14
+const ARROW_TRAIL_INNER_ALPHA: float = 0.28
 const RADIUS: float = 5.0
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 
@@ -393,7 +399,9 @@ func _hit_blocker(hit_cell: Vector2i, impact_position: Vector2) -> void:
 		_emit_detonation_once(hit_cell)
 	else:
 		hit_obstacle.emit(hit_cell)
-		_spawn_impact(impact_position)
+		var parent_node := get_parent()
+		var world_impact := (parent_node as Node2D).to_global(impact_position) if parent_node is Node2D else impact_position
+		_spawn_impact(world_impact)
 	_despawn()
 
 
@@ -511,9 +519,13 @@ func _resolve_hit(target: Node) -> void:
 
 
 func _spawn_impact(world_position: Vector2) -> void:
-	if not is_enemy_projectile:
+	var effect_kind: StringName
+	if is_enemy_projectile:
+		effect_kind = &"acid_impact" if vfx_style == &"acid" else &"boss_impact"
+	elif vfx_style == &"arrow":
+		effect_kind = &"impact"
+	else:
 		return
-	var effect_kind: StringName = &"acid_impact" if vfx_style == &"acid" else &"boss_impact"
 	CombatVfxScript.spawn(get_parent(), effect_kind, world_position, velocity_dir)
 
 
@@ -527,6 +539,32 @@ func _despawn() -> void:
 
 func _get_sprite_rotation() -> float:
 	return velocity_dir.angle() + PI * 0.5
+
+
+func should_draw_arrow_trail() -> bool:
+	if not _active or is_enemy_projectile or velocity_dir.is_zero_approx():
+		return false
+	if vfx_style == &"blade_fan":
+		return false
+	if explosion_radius_cells > 0.0 and vfx_style != &"explosive_arrow":
+		return false
+	return vfx_style == &"arrow" or vfx_style == &"explosive_arrow"
+
+
+func get_arrow_trail_segment() -> Dictionary:
+	if not should_draw_arrow_trail():
+		return {}
+	var tail := -velocity_dir.normalized()
+	var start := tail * ARROW_TRAIL_START_OFFSET_PX
+	var end := tail * (ARROW_TRAIL_START_OFFSET_PX + ARROW_TRAIL_LENGTH_PX)
+	var trail_color := EXPLOSIVE_ARROW_TRAIL_COLOR if vfx_style == &"explosive_arrow" else ARROW_TRAIL_COLOR
+	return {
+		"start": start,
+		"end": end,
+		"color": trail_color,
+		"outer_alpha": ARROW_TRAIL_OUTER_ALPHA,
+		"inner_alpha": ARROW_TRAIL_INNER_ALPHA,
+	}
 
 
 func _draw() -> void:
@@ -578,6 +616,13 @@ func _draw() -> void:
 		draw_colored_polygon(arc, Color("#e8f4ff"))
 		draw_polyline(arc, Color("#88c0d0"), 1.5, true)
 		return
+	var trail := get_arrow_trail_segment()
+	if not trail.is_empty():
+		var start_pt: Vector2 = trail["start"]
+		var end_pt: Vector2 = trail["end"]
+		var base_color: Color = trail["color"]
+		draw_line(start_pt, end_pt, Color(base_color, ARROW_TRAIL_OUTER_ALPHA), 2.0)
+		draw_line(start_pt, start_pt.lerp(end_pt, 0.7), Color(base_color, ARROW_TRAIL_INNER_ALPHA), 1.0)
 	if _sprite_sheet != null:
 		var use_flask_sprite := explosion_radius_cells > 0.0 and vfx_style != &"explosive_arrow"
 		var region := Atlas.FLASK_BIG_YELLOW if use_flask_sprite else Atlas.WEAPON_ARROW
