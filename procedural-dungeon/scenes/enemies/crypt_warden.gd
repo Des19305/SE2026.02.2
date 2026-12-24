@@ -95,6 +95,12 @@ const SLASH_TELEGRAPH_COLOR := Color(0.35, 0.76, 1.0, 0.30)
 const SLASH_ACTIVE_COLOR := Color(0.58, 0.90, 1.0, 0.78)
 const SLAM_TELEGRAPH_COLOR := Color(0.42, 0.62, 1.0, 0.34)
 const SLAM_WAVE_COLOR := Color(0.55, 0.88, 1.0, 0.85)
+const WARDEN_HIT_SPARK_COLORS: Array[Color] = [
+	SOUL_FLAME_COLOR,
+	SOUL_BLUE_COLOR,
+	Color("#8e6bff"),
+	Color("#b399ff"),
+]
 
 enum AttackKind { NONE, SLASH, SLAM, SPIKES, SPIRIT_SUMMON, TRANSITION }
 enum AttackStage { IDLE, WINDUP, ACTIVE, RECOVERY }
@@ -330,6 +336,7 @@ func _update_phase_after_damage(result: Dictionary) -> void:
 
 
 func _start_phase2_transition() -> void:
+	_clear_boss_hit_reaction()
 	_phase2_triggered = true
 	_phase_two = true
 	_is_transitioning = true
@@ -1050,6 +1057,10 @@ func _get_boss_tint() -> Color:
 	return Color.WHITE
 
 
+func _get_hit_spark_colors() -> Array[Color]:
+	return WARDEN_HIT_SPARK_COLORS
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -1117,3 +1128,4 @@ func _draw() -> void:
 		var progress := 1.0 - (_slam_wave_timer / 0.35)
 		var wave_r := lerpf(cell_px * 0.6, cell_px * 3.0, progress)
 		draw_arc(Vector2.ZERO, wave_r, 0.0, TAU, 28, Color(SLAM_WAVE_COLOR.r, SLAM_WAVE_COLOR.g, SLAM_WAVE_COLOR.b, 1.0 - progress), 2.5)
+	_draw_boss_hit_sparks()

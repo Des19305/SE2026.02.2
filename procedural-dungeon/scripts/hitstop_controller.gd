@@ -43,6 +43,11 @@ static func visual_delta(delta: float) -> float:
 	return delta * visual_scale
 
 
+## True when the whole rendered frame lies inside a hitstop.
+static func is_picture_held() -> bool:
+	return visual_scale <= 0.0
+
+
 ## Triggers hitstop for [param ticks] fixed ticks without additive stacking.
 func trigger_ticks(ticks: int) -> int:
 	if ticks <= 0:
