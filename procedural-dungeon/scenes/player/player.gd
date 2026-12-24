@@ -178,9 +178,10 @@ var _replay_aim_locked: bool = false
 var _movement_slow_sources: Dictionary = {}
 var _burn_remaining: float = 0.0
 var _burn_tick_elapsed: float = 0.0
-var _burn_damage: int = 6
+var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
 var _burn_source: Node = null
+var _lava_damage_cooldown: float = 0.0
 var _speed_boost_multiplier := 1.0
 var speed_boost_ticks_remaining := 0
 var _pending_flasks: Array[Dictionary] = []
@@ -262,7 +263,7 @@ func clear_all_movement_slows() -> void:
 	movement_speed_changed.emit(get_movement_speed_multiplier())
 
 
-func apply_burn(duration: float = 3.0, tick_damage: int = 6, tick_interval: float = 0.25, source: Node = null) -> void:
+func apply_burn(duration: float = 3.0, tick_damage: int = 2, tick_interval: float = 0.25, source: Node = null) -> void:
 	if not is_alive() or duration <= 0.0 or tick_damage <= 0:
 		return
 	var was_burning := _burn_remaining > 0.0
@@ -326,6 +327,29 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 		modulate.a = 1.0
 		clear_burn()
 		died.emit(source)
+
+
+## Applies environmental lava damage without triggering or consuming combat i-frames.
+## Deduplicates overlapping LavaZones via a per-player 0.5s cooldown so multiple
+## zones on the same tile never multiply damage.
+func apply_lava_damage(amount: int, interval: float = 0.5, source: Node = null) -> bool:
+	if not is_alive() or amount <= 0:
+		return false
+	if _lava_damage_cooldown > 0.0:
+		return false
+	_lava_damage_cooldown = maxf(interval - 0.001, 0.05)
+	_current_hp = maxi(_current_hp - amount, 0)
+	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
+	if _current_hp == 0:
+		_is_dead = true
+		_invulnerability_timer = 0.0
+		_damage_invulnerability_timer = 0.0
+		_suppress_dash_hit_visuals = false
+		modulate.a = 1.0
+		clear_burn()
+		died.emit(source)
+	return true
 
 
 func get_movement_speed_multiplier() -> float:
@@ -1885,6 +1909,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	end_combat()
 	_movement_slow_sources.clear()
 	clear_burn()
+	_lava_damage_cooldown = 0.0
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	var boons_changed := (
@@ -2014,6 +2039,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
 	clear_burn()
+	_lava_damage_cooldown = 0.0
 	_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
@@ -2555,6 +2581,8 @@ func _process(delta: float) -> void:
 			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		if _damage_invulnerability_timer > 0.0:
 			_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
+		if _lava_damage_cooldown > 0.0:
+			_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
 		_step_burn(delta)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
@@ -2909,6 +2937,8 @@ func step_tick(
 		_request_redraw()
 	if _damage_invulnerability_timer > 0.0:
 		_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
+	if _lava_damage_cooldown > 0.0:
+		_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
 	_step_burn(delta)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)

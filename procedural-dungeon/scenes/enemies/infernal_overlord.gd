@@ -21,6 +21,7 @@ signal trail_dash_started(direction: Vector2)
 signal wallbreaker_impacted(impact_cell: Vector2i, projectiles: Array)
 signal barrage_wave_fired(wave_index: int, projectiles: Array)
 signal molten_pursuit_spawned(orb: Node)
+signal teleported_to_center(from_cell: Vector2i, to_cell: Vector2i)
 
 # Core Stats & Transition
 const OVERLORD_MAX_HP: int = 3500
@@ -32,17 +33,17 @@ const HIT_REACTION_DURATION: float = 0.12
 # Phase 1: Infernal Trail Dash
 const TRAIL_DASH_BASE_COOLDOWN: float = 5.0
 const TRAIL_DASH_TELEGRAPH: float = 0.5
-const TRAIL_DASH_SPEED_TILES: float = 4.0
+const TRAIL_DASH_SPEED_TILES: float = 7.0
 const TRAIL_DASH_DAMAGE: int = 20
 const TRAIL_DASH_OVERSHOOT_TILES: float = 2.0
-const LAVA_DAMAGE: int = 4
+const LAVA_DAMAGE: int = 2
 const LAVA_INTERVAL: float = 0.5
 const LAVA_DURATION: float = 3.0
 
 # Phase 1: Infernal Wallbreaker
 const WALLBREAKER_BASE_COOLDOWN: float = 9.0
 const WALLBREAKER_TELEGRAPH: float = 0.65
-const WALLBREAKER_SPEED_TILES: float = 8.0
+const WALLBREAKER_SPEED_TILES: float = 9.0
 const WALLBREAKER_DASH_COUNT: int = 3
 const WALLBREAKER_INTER_DASH_DELAY: float = 0.5
 const WALLBREAKER_PROJECTILES_PER_IMPACT: int = 7
@@ -60,7 +61,7 @@ const BARRAGE_INTER_WAVE_DELAY: float = 0.5
 const BARRAGE_PROJECTILE_SPEED_TILES: float = 4.5
 const BARRAGE_DIRECT_DAMAGE: int = 12
 const BARRAGE_PROJECTILE_RANGE_TILES: float = 14.0
-const BURN_DAMAGE: int = 6
+const BURN_DAMAGE: int = 2
 const BURN_TICK_INTERVAL: float = 0.25
 const BURN_DURATION: float = 3.0
 
@@ -145,6 +146,13 @@ var _owned_projectiles: Array[Node] = []
 var _owned_lava_zones: Array[Node] = []
 var _owned_orbs: Array[Node] = []
 
+# Teleport VFX & visual interpolation state
+var _teleport_vfx_timer: float = 0.0
+var _teleport_departure_pos: Vector2 = Vector2.ZERO
+var _teleport_arrival_pos: Vector2 = Vector2.ZERO
+const VISUAL_INTERP_SPEED: float = 18.0
+const TELEPORT_VFX_DURATION: float = 0.45
+
 
 func _init() -> void:
 	super._init()
@@ -155,7 +163,24 @@ func _init() -> void:
 func _ready() -> void:
 	super._ready()
 	if _initialized:
+		_visual_world_position = position
+		_update_visual_sprite()
 		sound_requested.emit(&"infernal_spawn")
+
+
+func _process(delta: float) -> void:
+	if not _initialized:
+		return
+	var v_delta := HitstopControllerScript.visual_delta(delta)
+	if _teleport_vfx_timer > 0.0:
+		_teleport_vfx_timer = maxf(_teleport_vfx_timer - v_delta, 0.0)
+	if not _fixed_tick_managed and is_alive():
+		step_tick(delta)
+	# Smooth visual interpolation only; never modifies logical position, cell, or RNG
+	var interp_alpha := clampf(VISUAL_INTERP_SPEED * v_delta, 0.0, 1.0)
+	_visual_world_position = _visual_world_position.lerp(position, interp_alpha)
+	_update_visual_sprite()
+	queue_redraw()
 
 
 func setup(
@@ -196,7 +221,10 @@ func setup(
 		_owned_lava_zones.clear()
 		_owned_orbs.clear()
 		_reseed_attack_rng()
+		_visual_world_position = position
+		_teleport_vfx_timer = 0.0
 		z_index = 2
+		_update_visual_sprite()
 		sound_requested.emit(&"infernal_spawn")
 		queue_redraw()
 	return result
@@ -368,9 +396,75 @@ func _finish_phase_transition() -> void:
 	_p2_sequence_index = 0
 	_barrage_cd = 0.4 * get_cooldown_scale()
 	_pursuit_cd = 1.0 * get_cooldown_scale()
+
+	# Teleport to the actual Boss Room center with departure & arrival effects (zero damage)
+	var old_cell := cell
+	var old_pos := position
+	var dest_cell := _find_valid_boss_room_center()
+	_teleport_departure_pos = old_pos
+	_set_logical_cell(dest_cell)
+	if grid != null:
+		position = grid.cell_center(dest_cell)
+	_teleport_arrival_pos = position
+	_teleport_vfx_timer = TELEPORT_VFX_DURATION
+	# Snap visual position instantaneously so boss does not interpolate across the room
+	_visual_world_position = position
+	_update_visual_sprite()
+	teleported_to_center.emit(old_cell, dest_cell)
+
 	phase_changed.emit(2)
 	phase_transition_finished.emit()
 	queue_redraw()
+
+
+func _set_logical_cell(new_cell: Vector2i) -> void:
+	if new_cell == cell:
+		return
+	var old_cell := cell
+	cell = new_cell
+	moved.emit(old_cell, cell)
+
+
+func _is_footprint_walkable(center_cell: Vector2i) -> bool:
+	if grid == null:
+		return false
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := center_cell + Vector2i(dx, dy)
+			if not grid.in_bounds(c) or not grid.is_walkable(c):
+				return false
+	return true
+
+
+func _is_cell_in_boss_room(c: Vector2i) -> bool:
+	if _room_bounds.size == Vector2i.ZERO:
+		return true
+	return _room_bounds.has_point(c)
+
+
+func _find_valid_boss_room_center() -> Vector2i:
+	if grid == null:
+		return cell
+	var target_center: Vector2i = cell
+	if _room_bounds.size != Vector2i.ZERO:
+		target_center = _room_bounds.position + _room_bounds.size / 2
+	else:
+		target_center = Vector2i(grid.width / 2, grid.height / 2)
+
+	if _is_footprint_walkable(target_center) and _is_cell_in_boss_room(target_center):
+		return target_center
+
+	# Deterministic spiral search around center for nearest valid 3x3 cell inside Boss Room
+	var max_radius := maxi(_room_bounds.size.x, _room_bounds.size.y) if _room_bounds.size != Vector2i.ZERO else maxi(grid.width, grid.height)
+	for r in range(1, max_radius + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var candidate := target_center + Vector2i(dx, dy)
+				if _is_cell_in_boss_room(candidate) and _is_footprint_walkable(candidate):
+					return candidate
+	return cell
 
 
 func _enter_death_state() -> void:
@@ -531,15 +625,14 @@ func _step_trail_dash(delta: float) -> void:
 		var step_px := TRAIL_DASH_SPEED_TILES * float(DungeonGrid.CELL_SIZE) * delta
 		var next_pos := _dash_world_pos + _dash_dir * step_px
 		var next_cell := _pos_to_cell(next_pos)
-		if grid == null or not grid.in_bounds(next_cell) or not grid.is_walkable(next_cell):
+		if grid == null or not _is_footprint_walkable(next_cell):
 			_finish_trail_dash()
 			return
 
 		_dash_world_pos = next_pos
 		position = _dash_world_pos
 		_dash_traveled_px += step_px
-		if next_cell != cell:
-			cell = next_cell
+		_set_logical_cell(next_cell)
 		_spawn_footprint_lava(cell)
 		_check_dash_player_hit(TRAIL_DASH_DAMAGE)
 
@@ -598,8 +691,8 @@ func _step_wallbreaker(delta: float) -> void:
 		var step_px := WALLBREAKER_SPEED_TILES * float(DungeonGrid.CELL_SIZE) * delta
 		var next_pos := _dash_world_pos + _dash_dir * step_px
 		var next_cell := _pos_to_cell(next_pos)
-		if grid == null or not grid.in_bounds(next_cell) or not grid.is_walkable(next_cell):
-			# Wall collision reached!
+		if grid == null or not _is_footprint_walkable(next_cell):
+			# Wall collision reached with full 3x3 footprint!
 			if grid != null:
 				position = grid.cell_center(cell)
 			var spawned := _emit_wallbreaker_wave(cell, -_dash_dir)
@@ -615,8 +708,7 @@ func _step_wallbreaker(delta: float) -> void:
 
 		_dash_world_pos = next_pos
 		position = _dash_world_pos
-		if next_cell != cell:
-			cell = next_cell
+		_set_logical_cell(next_cell)
 		_check_dash_player_hit(WALLBREAKER_DIRECT_DAMAGE)
 
 
@@ -849,8 +941,8 @@ func _step_toward_target_p1() -> bool:
 	if step == Vector2i.ZERO:
 		return false
 	var next_cell := cell + step
-	if grid.in_bounds(next_cell) and grid.is_walkable(next_cell):
-		cell = next_cell
+	if _is_footprint_walkable(next_cell):
+		_set_logical_cell(next_cell)
 		position = grid.cell_center(cell)
 		return true
 	return false
@@ -888,31 +980,16 @@ func _chebyshev_to_target() -> int:
 	return maxi(absi(t.x - cell.x), absi(t.y - cell.y))
 
 
-func _draw() -> void:
-	if not _initialized:
-		return
-	var cs := float(DungeonGrid.CELL_SIZE)
-	var draw_size := Vector2(cs * 3.0, cs * 3.0)
-	var rect := Rect2(-draw_size * 0.5, draw_size)
+func get_visual_sprite() -> Sprite2D:
+	return _visual_sprite
 
-	# Telegraph indicators (readable, non-obscuring)
-	if _boss_state == BossState.TELEGRAPH:
-		if _current_attack == AttackKind.TRAIL_DASH:
-			draw_line(Vector2.ZERO, _dash_dir * cs * 4.5, Color(1.0, 0.42, 0.08, 0.55), 10.0)
-		elif _current_attack == AttackKind.WALLBREAKER:
-			draw_line(Vector2.ZERO, _dash_dir * cs * 6.0, Color(1.0, 0.22, 0.12, 0.65), 12.0)
-		elif _current_attack == AttackKind.INFERNAL_BARRAGE:
-			draw_arc(Vector2.ZERO, cs * 1.75, 0.0, TAU, 32, Color(1.0, 0.55, 0.12, 0.65), 3.0)
-		elif _current_attack == AttackKind.MOLTEN_PURSUIT:
-			draw_arc(Vector2.ZERO, cs * 1.9, 0.0, TAU, 32, Color(1.0, 0.85, 0.25, 0.72), 4.0)
 
-	# Select sprite frame
-	var tex: Texture2D = null
+func _get_current_sprite_texture() -> Texture2D:
 	var frame_idx := int(floor(_anim_time * 8.0))
 	if _is_transitioning:
 		var progress := 1.0 - (_transition_timer / PHASE_TRANSITION_DURATION)
-		tex = InfernalSprites.get_transition_frame(progress)
-	elif is_phase_two():
+		return InfernalSprites.get_transition_frame(progress)
+	if is_phase_two():
 		var action := &"idle"
 		if _boss_state == BossState.DEATH:
 			action = &"death"
@@ -922,23 +999,64 @@ func _draw() -> void:
 			action = &"barrage_windup" if _boss_state == BossState.TELEGRAPH else &"barrage_cast"
 		elif _current_attack == AttackKind.MOLTEN_PURSUIT:
 			action = &"pursuit_windup" if _boss_state == BossState.TELEGRAPH else &"pursuit_cast"
-		tex = InfernalSprites.get_phase2_frame(action, frame_idx)
-	else:
-		var dir_name := InfernalSprites.dir_to_name(_facing_vec)
-		var action := &"idle"
-		if _boss_state == BossState.DEATH:
-			action = &"death"
-		elif _hit_reaction_timer > 0.0:
-			action = &"hit"
-		elif _boss_state == BossState.TELEGRAPH:
-			action = &"windup"
-		elif _current_attack == AttackKind.TRAIL_DASH and _boss_state == BossState.ATTACK:
-			action = &"trail_dash"
-		elif _current_attack == AttackKind.WALLBREAKER and _boss_state == BossState.ATTACK:
-			action = &"wallbreaker"
-		elif _boss_state == BossState.MOVE:
-			action = &"move"
-		tex = InfernalSprites.get_phase1_frame(action, dir_name, frame_idx)
+		return InfernalSprites.get_phase2_frame(action, frame_idx)
+	var dir_name := InfernalSprites.dir_to_name(_facing_vec)
+	var p1_action := &"idle"
+	if _boss_state == BossState.DEATH:
+		p1_action = &"death"
+	elif _hit_reaction_timer > 0.0:
+		p1_action = &"hit"
+	elif _boss_state == BossState.TELEGRAPH:
+		p1_action = &"windup"
+	elif _current_attack == AttackKind.TRAIL_DASH and _boss_state == BossState.ATTACK:
+		p1_action = &"trail_dash"
+	elif _current_attack == AttackKind.WALLBREAKER and _boss_state == BossState.ATTACK:
+		p1_action = &"wallbreaker"
+	elif _boss_state == BossState.MOVE:
+		p1_action = &"move"
+	return InfernalSprites.get_phase1_frame(p1_action, dir_name, frame_idx)
 
-	if tex != null:
-		draw_texture_rect(tex, rect, false)
+
+## Overrides Boss._update_visual_sprite() so the inherited Floor 1 Big Demon atlas
+## sprite is NEVER rendered; _visual_sprite exclusively displays InfernalOverlordSprites.
+func _update_visual_sprite() -> void:
+	if _visual_sprite == null or not is_instance_valid(_visual_sprite):
+		return
+	var tex := _get_current_sprite_texture()
+	if tex == null:
+		return
+	_visual_sprite.texture = tex
+	_visual_sprite.region_enabled = false
+	_visual_sprite.flip_h = false
+	var target_px := float(DungeonGrid.CELL_SIZE) * 3.0
+	var scale_val := target_px / float(InfernalSprites.FRAME_SIZE)
+	_visual_sprite.scale = Vector2(scale_val, scale_val)
+	_visual_sprite.modulate = Color.WHITE
+	_visual_sprite.position = _visual_world_position - position
+
+
+func _draw() -> void:
+	if not _initialized:
+		return
+	var cs := float(DungeonGrid.CELL_SIZE)
+	var visual_offset := _visual_world_position - position
+
+	# Telegraph indicators (readable, non-obscuring)
+	if _boss_state == BossState.TELEGRAPH:
+		if _current_attack == AttackKind.TRAIL_DASH:
+			draw_line(visual_offset, visual_offset + _dash_dir * cs * 4.5, Color(1.0, 0.42, 0.08, 0.55), 10.0)
+		elif _current_attack == AttackKind.WALLBREAKER:
+			draw_line(visual_offset, visual_offset + _dash_dir * cs * 6.0, Color(1.0, 0.22, 0.12, 0.65), 12.0)
+		elif _current_attack == AttackKind.INFERNAL_BARRAGE:
+			draw_arc(visual_offset, cs * 1.75, 0.0, TAU, 32, Color(1.0, 0.55, 0.12, 0.65), 3.0)
+		elif _current_attack == AttackKind.MOLTEN_PURSUIT:
+			draw_arc(visual_offset, cs * 1.9, 0.0, TAU, 32, Color(1.0, 0.85, 0.25, 0.72), 4.0)
+
+	# Teleport departure & arrival VFX (visual-only, zero damage)
+	if _teleport_vfx_timer > 0.0:
+		var t := clampf(_teleport_vfx_timer / TELEPORT_VFX_DURATION, 0.0, 1.0)
+		var dep_local := _teleport_departure_pos - position
+		var arr_local := _teleport_arrival_pos - position
+		draw_arc(dep_local, cs * (1.2 + (1.0 - t) * 1.4), 0.0, TAU, 24, Color(1.0, 0.45, 0.10, t * 0.85), 4.0)
+		draw_circle(arr_local, cs * (0.6 + t * 1.1), Color(1.0, 0.68, 0.18, t * 0.45))
+		draw_arc(arr_local, cs * (1.0 + (1.0 - t) * 1.5), 0.0, TAU, 28, Color(1.0, 0.88, 0.35, t * 0.90), 4.0)

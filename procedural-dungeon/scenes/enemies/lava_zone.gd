@@ -1,13 +1,17 @@
 class_name LavaZone
 extends Node2D
-## Environmental lava tile hazard created by Infernal Overlord (Trail Dash & Molten Pursuit).
-## Each zone covers one walkable tile and maintains its own independent 3.0-second lifetime.
-## Deals 4 environmental damage every 0.5 seconds (not a Burn debuff).
+## Environmental molten lava puddle hazard created by Infernal Overlord.
+## - Each zone covers one walkable tile with its own independent 3.0-second lifetime.
+## - Deals 2 environmental damage every 0.5 seconds (not Burn).
+## - Does NOT trigger or consume player combat i-frames.
+## - Overlapping zones on the same tile do not multiply damage.
+## - Molten Lava Puddle pixel-art visual with organic boundaries, swirling magma,
+##   bubbling hotspots, and rising embers.
 
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 
 const GROUP_NAME: StringName = &"lava_zones"
-const DAMAGE_PER_TICK: int = 4
+const DAMAGE_PER_TICK: int = 2
 const DAMAGE_INTERVAL: float = 0.5
 const LIFETIME: float = 3.0
 
@@ -23,6 +27,7 @@ var _player_inside: bool = false
 var _fixed_tick_managed: bool = false
 var _visual_time: float = 0.0
 var _active: bool = false
+var _shape_seed: float = 0.0
 
 
 func setup(
@@ -51,6 +56,8 @@ func setup(
 	_damage_elapsed = 0.0
 	_player_inside = false
 	_active = true
+	# Deterministic per-cell visual variation so adjacent puddles look organic
+	_shape_seed = float((cell.x * 37 + cell.y * 91) & 0xFF) * 0.13
 	z_index = -1
 	position = grid.cell_center(cell)
 	queue_redraw()
@@ -123,25 +130,61 @@ func _step(delta: float) -> void:
 		_damage_elapsed += delta
 		while _damage_elapsed >= damage_interval:
 			_damage_elapsed -= damage_interval
-			if player.has_method("take_damage"):
+			if player.has_method("apply_lava_damage"):
+				player.apply_lava_damage(damage_per_tick, damage_interval, self)
+			elif player.has_method("take_damage"):
 				player.take_damage(damage_per_tick, self)
 
 	if _remaining <= 0.0:
 		clear_and_free()
 
 
+func _build_puddle_polygon(radius_px: float, wobble_amp: float, time_speed: float, points_count: int = 16) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in points_count:
+		var a := TAU * float(i) / float(points_count)
+		var lobe := sin(a * 3.0 + _shape_seed) * wobble_amp + cos(a * 2.0 - _shape_seed * 1.7 + _visual_time * time_speed) * (wobble_amp * 0.6)
+		var r := radius_px * (1.0 + lobe)
+		pts.append(Vector2(cos(a) * r, sin(a) * r * 0.88))
+	return pts
+
+
 func _draw() -> void:
 	if not _active:
 		return
 	var cs := float(DungeonGrid.CELL_SIZE)
-	var half := cs * 0.48
-	var fade := clampf(_remaining / 0.5, 0.0, 1.0)
-	var pulse := 0.85 + 0.15 * sin(_visual_time * 5.0 + float(cell.x * 7 + cell.y * 13))
-	# Outer dark crust
-	draw_rect(Rect2(-half, -half, half * 2.0, half * 2.0), Color(0.55, 0.12, 0.04, 0.72 * fade))
-	# Glowing magma center
-	var inner := half * 0.76
-	draw_rect(Rect2(-inner, -inner, inner * 2.0, inner * 2.0), Color(0.95, 0.34, 0.08, 0.80 * fade * pulse))
-	# Bright molten vein
-	draw_circle(Vector2(sin(_visual_time * 2.5 + float(cell.x)) * 3.0, cos(_visual_time * 2.1 + float(cell.y)) * 3.0),
-		cs * 0.16, Color(1.0, 0.80, 0.25, 0.85 * fade))
+	var fade := clampf(_remaining / 0.45, 0.0, 1.0)
+
+	# 1. Dark volcanic crust rim blending into the Floor 3 floor
+	var crust_pts := _build_puddle_polygon(cs * 0.56, 0.14, 1.2, 16)
+	draw_colored_polygon(crust_pts, Color(0.24, 0.06, 0.03, 0.72 * fade))
+
+	# 2. Deep crimson-red molten base
+	var base_pts := _build_puddle_polygon(cs * 0.47, 0.13, 1.8, 16)
+	draw_colored_polygon(base_pts, Color(0.76, 0.16, 0.04, 0.86 * fade))
+
+	# 3. Animated swirling orange magma layer
+	var swirl_offset := Vector2(sin(_visual_time * 1.9 + _shape_seed) * 1.8, cos(_visual_time * 1.6 + _shape_seed) * 1.4)
+	var mid_pts := PackedVector2Array()
+	for p in _build_puddle_polygon(cs * 0.34, 0.16, 2.6, 12):
+		mid_pts.append(p + swirl_offset)
+	draw_colored_polygon(mid_pts, Color(0.98, 0.44, 0.08, 0.88 * fade))
+
+	# 4. Bright yellow-gold glowing core veins
+	var core_pulse := 0.86 + 0.14 * sin(_visual_time * 4.5 + _shape_seed)
+	var core_pts := PackedVector2Array()
+	for p in _build_puddle_polygon(cs * 0.18 * core_pulse, 0.18, 3.4, 10):
+		core_pts.append(p - swirl_offset * 0.6)
+	draw_colored_polygon(core_pts, Color(1.0, 0.84, 0.24, 0.90 * fade))
+
+	# 5. Subtle bubbling hotspots and rising embers
+	for b in 2:
+		var phase := _visual_time * (1.8 + float(b) * 0.5) + _shape_seed + float(b) * 2.4
+		var bx := sin(phase * 0.9) * cs * 0.24
+		var by := cos(phase * 0.7) * cs * 0.18
+		var br := 1.2 + (0.5 + 0.5 * sin(phase * 2.5)) * 1.3
+		draw_circle(Vector2(bx, by), br, Color(1.0, 0.94, 0.55, 0.85 * fade))
+		# Small rising ember
+		var ember_h := fposmod(_visual_time * 10.0 + _shape_seed * 5.0 + float(b) * 7.0, 10.0)
+		var ember_alpha := fade * (1.0 - ember_h / 10.0) * 0.75
+		draw_rect(Rect2(bx - 0.8, by - ember_h - 0.8, 1.6, 1.6), Color(1.0, 0.72, 0.20, ember_alpha))
