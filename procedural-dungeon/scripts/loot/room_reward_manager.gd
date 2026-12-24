@@ -31,6 +31,8 @@ var is_cell_visible: Callable
 
 var _run_seed := 0
 var _shop_rooms := false
+## Coins only buy levels in this run (no merchants), so drops pay more.
+var _level_run := false
 var _equipment := true
 var _spending_coins := false
 var _coin_rooms: Array[int] = []
@@ -92,9 +94,10 @@ func _ready() -> void:
 
 ## Starts a new run. Call after Main builds the run's RoomController.
 ## [param keep_coins]: next floor of the same run (coins carry over).
-func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false, equipment: bool = true) -> void:
+func setup(run_seed: int, room_controller: Object, grid: DungeonGrid, player: Node, keep_coins: bool = false, shop_rooms: bool = false, equipment: bool = true, level_run: bool = false) -> void:
 	_run_seed = run_seed
 	_shop_rooms = shop_rooms
+	_level_run = level_run
 	_equipment = equipment
 	_coin_rooms.clear()
 	for flight in _coin_flights:
@@ -165,11 +168,15 @@ func spend_coins(amount: int, grant: Callable = Callable()) -> bool:
 	return true
 
 
+func get_boss_coin_bonus() -> int:
+	return RoomReward.LEVEL_RUN_BOSS_COIN_BONUS if _level_run else 0
+
+
 func drop_boss_coins(cell: Vector2i, last_floor: bool) -> void:
 	if not _shop_rooms:
 		return
 	if not last_floor:
-		drop_loot(cell, {"kind": RoomReward.Kind.COIN, "amount": RoomReward.BOSS_COINS})
+		drop_loot(cell, {"kind": RoomReward.Kind.COIN, "amount": RoomReward.BOSS_COINS + get_boss_coin_bonus()})
 	_queue_coin_room(_room_controller.room_at(cell))
 
 
@@ -178,7 +185,8 @@ func drop_enemy_loot(cell: Vector2i, archetype: Enemy.Archetype, eligible: bool,
 	if not _shop_rooms:
 		try_drop_potion(cell, RoomReward.ENEMY_POTION_CHANCE, loot_index)
 	elif eligible:
-		for drop in RoomReward.enemy_reward(_run_seed, loot_index, archetype):
+		var coin_chance := RoomReward.LEVEL_RUN_ENEMY_COIN_CHANCE if _level_run else RoomReward.ENEMY_COIN_CHANCE
+		for drop in RoomReward.enemy_reward(_run_seed, loot_index, archetype, coin_chance):
 			drop_loot(cell, drop)
 
 
@@ -258,6 +266,8 @@ func _on_room_cleared(room_index: int, controller_id: int) -> void:
 	if _room_controller.room_types[room_index] == RoomTypes.Type.BOSS:
 		return
 	var drops: Array = RoomReward.room_reward(_run_seed, room_index, _shop_rooms)
+	if _level_run:
+		drops[0]["amount"] += RoomReward.LEVEL_RUN_ROOM_COIN_BONUS
 	if not _equipment:
 		drops = drops.filter(func(drop: Dictionary) -> bool: return drop["kind"] != RoomReward.Kind.EQUIPMENT)
 	var cells := RoomReward.drop_cells(

@@ -255,7 +255,7 @@ func test_smooth_transition_into_run_when_movement_held_after_landing() -> void:
 
 
 func test_gameplay_version_and_deterministic_dash_behavior_unchanged() -> void:
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 19, "GAMEPLAY_VERSION is 19 with both character skills, floor 2 enemies, Crypt Warden and the room rebalance")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 20, "GAMEPLAY_VERSION is 20 with both character skills, floor 2 enemies, Crypt Warden and the room rebalance")
 	var grid := _open_grid(12, 12)
 
 	var archer: Player = PlayerScript.new()

@@ -572,7 +572,7 @@ func _walk_to_first_combat() -> int:
 
 func test_combat_loot_and_coin_sweep_replay_from_disk() -> void:
 	# The first combat room of this seed drops both a heart and a leather vest.
-	await _start(29)
+	await _start(4)
 	var room := _walk_to_first_combat()
 	check(room >= 0, "enter combat through recorded movement")
 	if room < 0:

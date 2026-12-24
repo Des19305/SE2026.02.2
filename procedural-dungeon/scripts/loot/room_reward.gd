@@ -35,6 +35,11 @@ enum Kind { COIN, HEART, POTION, EQUIPMENT }
 ## Coins dropped by every cleared combat room, inclusive.
 const COIN_RANGE := Vector2i(1, 3)
 const BOSS_COINS := 10
+## Runs without merchants spend coins only on levels, so they pay more.
+## Runs with a shop keep the values above: its prices are balanced on them.
+const LEVEL_RUN_ENEMY_COIN_CHANCE := 75
+const LEVEL_RUN_ROOM_COIN_BONUS := 1
+const LEVEL_RUN_BOSS_COIN_BONUS := 5
 ## Chance in percent (of 100) for one extra healing drop.
 const HEART_CHANCE := 30
 const POTION_CHANCE := 15
@@ -98,13 +103,14 @@ static func room_reward(run_seed: int, room_index: int, _shop_rooms: bool = fals
 
 
 ## Each enemy has its own stream and independent coin and healing rolls.
-static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Archetype) -> Array:
+static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Archetype,
+		coin_chance: int = ENEMY_COIN_CHANCE) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = floor_seed + ENEMY_DROP_RNG_SALT + event_index * POTION_EVENT_STRIDE
 	var drops: Array = []
 	var coin_roll := rng.randi_range(0, 99)
 	var heal_roll := rng.randi_range(0, 99)
-	if coin_roll < ENEMY_COIN_CHANCE:
+	if coin_roll < coin_chance:
 		var amount := 1
 		if archetype in [
 			Enemy.Archetype.RUSHER,

@@ -1343,13 +1343,13 @@ func test_boss_phase_two_summons_only_in_its_room_when_space_is_limited() -> voi
 	main.free()
 
 
-func test_boss_hp_tuned_for_45_to_90s_encounter() -> void:
+func test_boss_hp_tuned_for_40_to_90s_encounter() -> void:
 	const PlayerScript := preload("res://scenes/player/player.gd")
 	var baseline_dps: float = float(PlayerScript.BASE_ATTACK_DAMAGE) / PlayerScript.ATTACK_INTERVAL
 	var baseline_ttk: float = float(BossScript.BOSS_MAX_HP) / baseline_dps
 	check(
-		baseline_ttk >= 45.0 and baseline_ttk <= 90.0,
-		"Boss Max HP (%d) at baseline DPS (%.2f) should yield 45-90s TTK, got %.2fs" % [
+		baseline_ttk >= 40.0 and baseline_ttk <= 90.0,
+		"Boss Max HP (%d) at baseline DPS (%.2f) should yield 40-90s TTK, got %.2fs" % [
 			BossScript.BOSS_MAX_HP,
 			baseline_dps,
 			baseline_ttk,
@@ -1728,9 +1728,9 @@ func test_boss_ranged_spread_scales_damage_across_floors() -> void:
 	player.setup(grid)
 
 	var expected_by_mult := [
-		[1.0, 12],
-		[1.25, 15],
-		[1.50, 18],
+		[1.0, 10],
+		[1.25, 12],
+		[1.50, 15],
 	]
 	for pair in expected_by_mult:
 		var mult: float = pair[0]

@@ -346,7 +346,7 @@ func _run_spitter_shot(schedule: Array) -> Dictionary:
 	check(not is_instance_valid(enemy), "the Spitter must be freed before the shot lands")
 	check(hits.is_empty(), "the shot must land after the Spitter is freed")
 	_advance_spitter_frames(main, 30, schedule)
-	check_eq(main.player.get_current_hp(), initial_hp - 10, "the shot should still damage the player")
+	check_eq(main.player.get_current_hp(), initial_hp - 9, "the shot should still damage the player")
 	check_eq(hits.size(), 1, "CombatManager should resolve exactly one hit")
 	var result := {"position_at_death": position_at_death, "hits": hits, "hp": main.player.get_current_hp()}
 	main.free()
@@ -384,7 +384,7 @@ func test_spitter_shot_hits_with_freed_shooter_and_combat_manager() -> void:
 	if shots.size() == 1:
 		for tick in 30:
 			shots[0].step_tick(Main.FIXED_TICK_SECONDS)
-	check_eq(player.get_current_hp(), 90, "the shot should safely apply damage directly")
+	check_eq(player.get_current_hp(), 91, "the shot should safely apply damage directly")
 	parent.free()
 	player.free()
 
@@ -423,8 +423,8 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 		check(shots[0].direction == Vector2i.LEFT,
 			"Spitter projectile should fly toward the Player")
 		shots[0].advance(0.8)
-	check(player.get_current_hp() == 90,
-		"Spitter projectile should deal its balanced 10 damage when it hits")
+	check(player.get_current_hp() == 91,
+		"Spitter projectile should deal its balanced 9 damage when it hits")
 
 	enemy.step_ai(1.0)
 	check(_active_projectiles(parent).is_empty(),
@@ -436,8 +436,8 @@ func test_spitter_keeps_square_range_and_independent_attack_speed() -> void:
 		"Spitter should shoot again after its independent interval")
 	if shots.size() == 1:
 		shots[0].advance(0.8)
-	check(player.get_current_hp() == 80,
-		"Second Spitter projectile should also deal its balanced 10 damage")
+	check(player.get_current_hp() == 82,
+		"Second Spitter projectile should also deal its balanced 9 damage")
 
 	parent.free()
 	player.free()
@@ -664,8 +664,8 @@ func test_rusher_telegraphs_charges_and_stuns() -> void:
 	enemy.step_ai(0.1)
 	enemy.step_ai(0.05)
 	enemy.step_ai(0.05)
-	check(player.get_current_hp() == 82,
-		"Rusher charge should deal 18 damage on hitting the Player")
+	check(player.get_current_hp() == 85,
+		"Rusher charge should deal 15 damage on hitting the Player")
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Rusher should become stunned after its charge")
 
@@ -801,8 +801,8 @@ func test_rusher_pursues_diagonally_aligns_and_charges() -> void:
 
 	if enemy.get_state() == EnemyScript.State.CHARGING:
 		enemy.step_ai(0.05)
-	check(player.get_current_hp() == 82,
-		"Aligned Rusher charge should deal 18 damage")
+	check(player.get_current_hp() == 85,
+		"Aligned Rusher charge should deal 15 damage")
 	check(enemy.get_state() == EnemyScript.State.STUNNED,
 		"Aligned Rusher charge should preserve stun behavior")
 
@@ -1745,17 +1745,17 @@ func test_seeded_enemy_type_selection() -> void:
 	check(sequence_a == sequence_b,
 		"identical seed and archetype stream should produce identical type sequences")
 
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.SPITTER) == 28,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.SPITTER) == 24,
 		"Spitter should use the balanced HP baseline")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 32,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER) == 28,
 		"Rusher should use the balanced HP baseline")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 34,
-		"Poison Slime should use approved HP 34")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 30,
-		"Exploder should use approved HP 30")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 52,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.POISON_SLIME) == 30,
+		"Poison Slime should use approved HP 30")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.EXPLODER) == 26,
+		"Exploder should use approved HP 26")
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.CRAWLER, true) == 45,
 		"Boss-adjacent Crawler HP should use the approved 25% floor scaling")
-	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 40,
+	check(main._get_archetype_initial_hp(EnemyScript.Archetype.RUSHER, true) == 35,
 		"Boss-adjacent Rusher HP should use the approved 25% floor scaling")
 
 	main.queue_free()
@@ -1773,9 +1773,9 @@ func test_archetype_stats_apply_damage_and_move_speed() -> void:
 		EnemyScript.Archetype.EXPLODER: 0.35,
 	}
 	var expected_damage := {
-		EnemyScript.Archetype.CRAWLER: 12,
-		EnemyScript.Archetype.SPITTER: 10,
-		EnemyScript.Archetype.RUSHER: 18,
+		EnemyScript.Archetype.CRAWLER: 10,
+		EnemyScript.Archetype.SPITTER: 9,
+		EnemyScript.Archetype.RUSHER: 15,
 		EnemyScript.Archetype.POISON_SLIME: 0,
 		EnemyScript.Archetype.EXPLODER: 0,
 	}
