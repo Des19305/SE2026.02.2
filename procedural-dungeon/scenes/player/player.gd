@@ -176,6 +176,11 @@ var _explicit_aim_vector_active: bool = false
 var _explicit_aim_vector: Vector2 = Vector2.ZERO
 var _replay_aim_locked: bool = false
 var _movement_slow_sources: Dictionary = {}
+var _burn_remaining: float = 0.0
+var _burn_tick_elapsed: float = 0.0
+var _burn_damage: int = 6
+var _burn_tick_interval: float = 0.25
+var _burn_source: Node = null
 var _speed_boost_multiplier := 1.0
 var speed_boost_ticks_remaining := 0
 var _pending_flasks: Array[Dictionary] = []
@@ -255,6 +260,72 @@ func clear_movement_slow(source_id: String) -> Dictionary:
 func clear_all_movement_slows() -> void:
 	_movement_slow_sources.clear()
 	movement_speed_changed.emit(get_movement_speed_multiplier())
+
+
+func apply_burn(duration: float = 3.0, tick_damage: int = 6, tick_interval: float = 0.25, source: Node = null) -> void:
+	if not is_alive() or duration <= 0.0 or tick_damage <= 0:
+		return
+	var was_burning := _burn_remaining > 0.0
+	_burn_remaining = duration
+	_burn_damage = tick_damage
+	_burn_tick_interval = maxf(tick_interval, 0.05)
+	_burn_source = source
+	if not was_burning:
+		_burn_tick_elapsed = 0.0
+	queue_redraw()
+
+
+func clear_burn(only_source: Node = null) -> void:
+	if only_source != null and _burn_source != only_source:
+		return
+	_burn_remaining = 0.0
+	_burn_tick_elapsed = 0.0
+	_burn_source = null
+	queue_redraw()
+
+
+func is_burning() -> bool:
+	return _burn_remaining > 0.0
+
+
+func get_burn_remaining() -> float:
+	return _burn_remaining
+
+
+func _step_burn(delta: float) -> void:
+	if _burn_remaining <= 0.0:
+		return
+	if not is_alive():
+		clear_burn()
+		return
+	if _burn_source != null and (not is_instance_valid(_burn_source) or (_burn_source.has_method("is_alive") and not _burn_source.is_alive())):
+		clear_burn()
+		return
+	_burn_remaining = maxf(_burn_remaining - delta, 0.0)
+	_burn_tick_elapsed += delta
+	while _burn_tick_elapsed >= _burn_tick_interval and is_alive():
+		_burn_tick_elapsed -= _burn_tick_interval
+		_apply_burn_tick_damage(_burn_damage, _burn_source)
+	if _burn_remaining <= 0.0:
+		clear_burn()
+	else:
+		queue_redraw()
+
+
+func _apply_burn_tick_damage(amount: int, source: Node) -> void:
+	if not is_alive() or amount <= 0:
+		return
+	_current_hp = maxi(_current_hp - amount, 0)
+	health_changed.emit(_current_hp, _max_hp)
+	damaged.emit(amount, source)
+	if _current_hp == 0:
+		_is_dead = true
+		_invulnerability_timer = 0.0
+		_damage_invulnerability_timer = 0.0
+		_suppress_dash_hit_visuals = false
+		modulate.a = 1.0
+		clear_burn()
+		died.emit(source)
 
 
 func get_movement_speed_multiplier() -> float:
@@ -1813,6 +1884,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_clear_flask_effects()
 	end_combat()
 	_movement_slow_sources.clear()
+	clear_burn()
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	var boons_changed := (
@@ -1941,6 +2013,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	if not new_grid.is_walkable(new_grid.start_cell):
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
+	clear_burn()
 	_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
@@ -2482,6 +2555,7 @@ func _process(delta: float) -> void:
 			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
 		if _damage_invulnerability_timer > 0.0:
 			_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
+		_step_burn(delta)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 			if _invulnerability_timer <= 0.0 and not is_dashing():
@@ -2835,6 +2909,7 @@ func step_tick(
 		_request_redraw()
 	if _damage_invulnerability_timer > 0.0:
 		_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
+	_step_burn(delta)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 		if _invulnerability_timer <= 0.0 and not was_dashing:
@@ -3151,6 +3226,12 @@ func _draw() -> void:
 			var angle := phase + TAU * float(i) / 4.0
 			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
 			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
+	if is_burning():
+		var burn_phase := _anim_time * 7.5
+		draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+		for i in 3:
+			var a := burn_phase + TAU * float(i) / 3.0
+			draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 	if _dash_cooldown_ticks_remaining > 0:
 		# Fills up while the dash recharges and disappears once it is ready.
 		var bar := Rect2(_visual_world_position - position + Vector2(-10.0, DungeonGrid.CELL_SIZE * 0.5), Vector2(20.0, 3.0))

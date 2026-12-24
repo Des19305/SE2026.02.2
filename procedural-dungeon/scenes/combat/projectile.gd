@@ -35,6 +35,10 @@ var bounce_count: int = 0
 var post_bounce_bonus_range_cells: float = 0.0
 ## Set by the shooter after setup (Poison Arrows boon).
 var poisonous: bool = false
+## Optional Burn effect applied on hit (e.g. Infernal Overlord Phase 2).
+var burn_duration: float = 0.0
+var burn_damage: int = 0
+var burn_tick_interval: float = 0.25
 var cell: Vector2i = Vector2i.ZERO
 var grid: DungeonGrid = null
 
@@ -103,6 +107,9 @@ func setup(
 	bounce_count = maxi(new_bounce_count, 0)
 	post_bounce_bonus_range_cells = 0.0
 	poisonous = false
+	burn_duration = 0.0
+	burn_damage = 0
+	burn_tick_interval = 0.25
 	max_range_cells = range_cells
 	max_range_px = range_cells * float(DungeonGrid.CELL_SIZE)
 	traveled_px = 0.0
@@ -503,6 +510,9 @@ func _resolve_hit(target: Node) -> void:
 		var source := owner_actor if is_instance_valid(owner_actor) else null
 		result = target.take_damage(damage, source)
 	if result.get("ok", false):
+		if burn_duration > 0.0 and burn_damage > 0 and is_instance_valid(target) and target.has_method("apply_burn"):
+			var burn_src := owner_actor if is_instance_valid(owner_actor) else self
+			target.apply_burn(burn_duration, burn_damage, burn_tick_interval, burn_src)
 		var impact_position := global_position
 		if target is Node2D and is_instance_valid(target):
 			impact_position = (target as Node2D).global_position
@@ -537,8 +547,9 @@ func _draw() -> void:
 		var perpendicular := Vector2(-tail.y, tail.x)
 		var is_acid := vfx_style == &"acid"
 		var is_soul_fire := vfx_style == &"soul_fire"
-		var body_color := Color("#a5e65a") if is_acid else (Color("#5ec8ff") if is_soul_fire else Color("#f0c674"))
-		var glow_color := Color("#d8ff87") if is_acid else (Color("#c4f1ff") if is_soul_fire else Color("#fff1a8"))
+		var is_infernal_fire := vfx_style == &"infernal_fire"
+		var body_color := Color("#a5e65a") if is_acid else (Color("#5ec8ff") if is_soul_fire else (Color("#ff6a1a") if is_infernal_fire else Color("#f0c674")))
+		var glow_color := Color("#d8ff87") if is_acid else (Color("#c4f1ff") if is_soul_fire else (Color("#ffe066") if is_infernal_fire else Color("#fff1a8")))
 		draw_line(tail * 2.0, tail * 12.0, Color(body_color, 0.22), 6.0)
 		draw_line(tail * 2.0, tail * 10.0, Color(body_color, 0.68), 2.5)
 		if is_acid:
