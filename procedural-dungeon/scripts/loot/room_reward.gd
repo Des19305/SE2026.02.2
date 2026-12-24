@@ -50,8 +50,15 @@ const HEART_HEAL := 15
 
 ## Sprite regions in 0x72_DungeonTilesetII_v1.7.png (tile_list_v1.7).
 const COIN_REGION := Rect2(289, 385, 6, 7)    # coin_anim_f0
+const COIN_FRAMES := 4
+const COIN_FRAME_STRIDE := 8.0
 const HEART_REGION := Rect2(289, 370, 13, 12) # ui_heart_full
 const POTION_REGION := Atlas.FLASK_BIG_RED
+
+
+## coin_anim_f0..f3: a full spin whose second frame is an all-white glint.
+static func coin_frame(frame: int) -> Rect2:
+	return Rect2(COIN_REGION.position + Vector2(COIN_FRAME_STRIDE * posmod(frame, COIN_FRAMES), 0.0), COIN_REGION.size)
 
 
 static func loot_rng(run_seed: int, room_index: int) -> RandomNumberGenerator:

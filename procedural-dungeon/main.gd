@@ -155,6 +155,7 @@ const DOORWAY_ZOOM_TIME := 0.3
 const FLOOR_INTRO_HOLD := 0.9
 ## Time eases down before the core cards open and back up once one is picked.
 const CORE_SLOWDOWN_SECONDS := 0.32
+const CORE_SLOWDOWN_MAX_SECONDS := 1.0
 const CORE_SPEEDUP_SECONDS := 0.30
 const CORE_SLOWEST := 0.06
 ## Folder for run records. Set it before the node enters the tree (tests use a
@@ -506,6 +507,9 @@ func _ready() -> void:
 	level_up_ui.card_picked.connect(sound_manager.play_ui.bind("core_pick"))
 	UISoundControllerScript.bind_root(level_up_ui, sound_manager)
 	hud.bind_level_progress(level_progress)
+	for part in [hud, room_reward_manager]:
+		part.set_reduced_motion(settings_ui.is_reduced_motion_enabled())
+		settings_ui.reduced_motion_changed.connect(part.set_reduced_motion)
 
 	if has_queued_continue():
 		var override_dir := _queued_continue_records_dir
@@ -1158,7 +1162,9 @@ func _on_transition_revealing() -> void:
 func _advance_core_time_scale(delta: float) -> float:
 	if _core_slowdown >= 0.0:
 		_core_slowdown += delta
-		if _core_slowdown >= CORE_SLOWDOWN_SECONDS:
+		# The last coins land and fill the bar before the cards cover it.
+		if _core_slowdown >= CORE_SLOWDOWN_SECONDS \
+				and (room_reward_manager.get_flying_coins() == 0 or _core_slowdown >= CORE_SLOWDOWN_MAX_SECONDS):
 			_core_slowdown = -1.0
 			_open_level_up_cards()
 			return CORE_SLOWEST

@@ -35,6 +35,8 @@ const ICON_TOOLTIP_KEYS := {
 
 var _player: Player
 var _level_progress: LevelProgress
+var _xp_tween: Tween
+var _reduced_motion := false
 var _equipment_manager: EquipmentManager
 var _inventory_manager: InventoryManager
 var _run_manager: Node
@@ -207,11 +209,7 @@ func _refresh_core_hud() -> void:
 		return
 	%LevelRow.visible = _player.cores_enabled
 	%CoreIcons.visible = _player.cores_enabled
-	%LevelLabel.text = L10nScript.t("core.level", [_level_progress.level])
-	var cost := LevelProgress.cost(_level_progress.level)
-	%XPBar.max_value = cost
-	%XPBar.value = _level_progress.xp
-	%XPLabel.text = "%d/%d" % [_level_progress.xp, cost]
+	_refresh_xp()
 	for child in %CoreIcons.get_children():
 		%CoreIcons.remove_child(child)
 		child.queue_free()
@@ -220,6 +218,41 @@ func _refresh_core_hud() -> void:
 		if level > 0:
 			%CoreIcons.add_child(HudIconsScript.core_badge(id, level))
 	_enforce_layout_bounds()
+
+
+## Shows the XP of the coins that arrived; those in the air count when they land.
+func _refresh_xp() -> void:
+	var in_flight := 0
+	if is_instance_valid(_reward_manager) and _reward_manager.has_method("get_flying_coins"):
+		in_flight = _reward_manager.get_flying_coins()
+	var shown := _level_progress.before(in_flight)
+	var cost := LevelProgress.cost(shown.x)
+	%LevelLabel.text = L10nScript.t("core.level", [shown.x])
+	%XPBar.max_value = cost
+	%XPBar.value = shown.y
+	%XPLabel.text = "%d/%d" % [shown.y, cost]
+
+
+func _on_coin_landed() -> void:
+	if _level_progress == null or not has_node("%LevelRow"):
+		return
+	_refresh_xp()
+	if _reduced_motion or not %LevelRow.is_visible_in_tree():
+		return
+	# A thump on every coin: the bar and its coin swell and light up, then settle.
+	if _xp_tween != null:
+		_xp_tween.kill()
+	_xp_tween = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_xp_tween.set_parallel().set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	for part: Control in [%XPBar, get_node("MarginContainer/VBoxContainer/LevelRow/XPCoinIcon")]:
+		part.pivot_offset = part.size * 0.5
+		var swell := Vector2(1.03, 1.7) if part == %XPBar else Vector2.ONE * 1.5
+		_xp_tween.tween_property(part, "scale", Vector2.ONE, 0.35).from(swell)
+		_xp_tween.tween_property(part, "modulate", Color.WHITE, 0.35).from(Color(1.9, 1.8, 1.4))
+
+
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
 
 
 func get_skill_bar() -> Node:
@@ -240,12 +273,16 @@ func bind_reward_manager(reward_manager: Node) -> void:
 	if _reward_manager != null and is_instance_valid(_reward_manager):
 		if _reward_manager.has_signal("coins_changed") and _reward_manager.coins_changed.is_connected(_on_coins_changed):
 			_reward_manager.coins_changed.disconnect(_on_coins_changed)
+		if _reward_manager.has_signal("coin_landed") and _reward_manager.coin_landed.is_connected(_on_coin_landed):
+			_reward_manager.coin_landed.disconnect(_on_coin_landed)
 	_reward_manager = reward_manager
 	if _reward_manager != null and is_instance_valid(_reward_manager):
 		var raw_coins: Variant = _reward_manager.get("coins")
 		_coins = int(raw_coins) if raw_coins != null else 0
 		if _reward_manager.has_signal("coins_changed") and not _reward_manager.coins_changed.is_connected(_on_coins_changed):
 			_reward_manager.coins_changed.connect(_on_coins_changed)
+		if _reward_manager.has_signal("coin_landed") and not _reward_manager.coin_landed.is_connected(_on_coin_landed):
+			_reward_manager.coin_landed.connect(_on_coin_landed)
 	else:
 		_coins = 0
 	_refresh_ui()
