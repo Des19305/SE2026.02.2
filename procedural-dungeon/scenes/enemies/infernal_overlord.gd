@@ -22,6 +22,8 @@ signal wallbreaker_impacted(impact_cell: Vector2i, projectiles: Array)
 signal barrage_wave_fired(wave_index: int, projectiles: Array)
 signal molten_pursuit_spawned(orb: Node)
 signal teleported_to_center(from_cell: Vector2i, to_cell: Vector2i)
+signal dash_vfx_triggered(world_pos: Vector2, direction: Vector2)
+signal wall_impact_vfx_triggered(world_pos: Vector2)
 
 # Core Stats & Transition
 const OVERLORD_MAX_HP: int = 3500
@@ -33,7 +35,7 @@ const HIT_REACTION_DURATION: float = 0.12
 # Phase 1: Infernal Trail Dash
 const TRAIL_DASH_BASE_COOLDOWN: float = 5.0
 const TRAIL_DASH_TELEGRAPH: float = 0.5
-const TRAIL_DASH_SPEED_TILES: float = 7.0
+const TRAIL_DASH_SPEED_TILES: float = 11.0
 const TRAIL_DASH_DAMAGE: int = 20
 const TRAIL_DASH_OVERSHOOT_TILES: float = 2.0
 const LAVA_DAMAGE: int = 2
@@ -43,7 +45,7 @@ const LAVA_DURATION: float = 3.0
 # Phase 1: Infernal Wallbreaker
 const WALLBREAKER_BASE_COOLDOWN: float = 9.0
 const WALLBREAKER_TELEGRAPH: float = 0.65
-const WALLBREAKER_SPEED_TILES: float = 9.0
+const WALLBREAKER_SPEED_TILES: float = 13.0
 const WALLBREAKER_DASH_COUNT: int = 3
 const WALLBREAKER_INTER_DASH_DELAY: float = 0.5
 const WALLBREAKER_PROJECTILES_PER_IMPACT: int = 7
@@ -153,6 +155,14 @@ var _teleport_arrival_pos: Vector2 = Vector2.ZERO
 const VISUAL_INTERP_SPEED: float = 18.0
 const TELEPORT_VFX_DURATION: float = 0.45
 
+# Dash trajectory telegraph (visual-only, derived from actual 3x3 dash trajectory)
+var _telegraph_active: bool = false
+var _telegraph_end_pos: Vector2 = Vector2.ZERO
+
+# Visual-only dash burst & wall impact explosion/shockwave VFX (zero damage)
+var _vfx_bursts: Array[Dictionary] = []
+const MAX_VFX_BURSTS: int = 12
+
 
 func _init() -> void:
 	super._init()
@@ -174,6 +184,7 @@ func _process(delta: float) -> void:
 	var v_delta := HitstopControllerScript.visual_delta(delta)
 	if _teleport_vfx_timer > 0.0:
 		_teleport_vfx_timer = maxf(_teleport_vfx_timer - v_delta, 0.0)
+	_step_vfx_bursts(v_delta)
 	if not _fixed_tick_managed and is_alive():
 		step_tick(delta)
 	# Smooth visual interpolation only; never modifies logical position, cell, or RNG
@@ -223,6 +234,9 @@ func setup(
 		_reseed_attack_rng()
 		_visual_world_position = position
 		_teleport_vfx_timer = 0.0
+		_telegraph_active = false
+		_telegraph_end_pos = position
+		_vfx_bursts.clear()
 		z_index = 2
 		_update_visual_sprite()
 		sound_requested.emit(&"infernal_spawn")
@@ -377,6 +391,7 @@ func _start_phase_transition() -> void:
 	_boss_state = BossState.PHASE_TRANSITION
 	_current_attack = AttackKind.NONE
 	_stage_timer = 0.0
+	_telegraph_active = false
 	_wallbreaker_waiting_inter_dash = false
 	_dash_lava_cells_placed.clear()
 	# Snap cleanly to current cell center so Phase 2 Fortress is anchored
@@ -472,6 +487,8 @@ func _enter_death_state() -> void:
 	_current_attack = AttackKind.NONE
 	_is_transitioning = false
 	_stage_timer = 0.0
+	_telegraph_active = false
+	_vfx_bursts.clear()
 	cleanup_owned_effects()
 	sound_requested.emit(&"infernal_death")
 	queue_redraw()
@@ -593,6 +610,59 @@ func _step_phase1(delta: float) -> void:
 		_move_cooldown = _move_interval
 
 
+func compute_dash_trajectory(start_pos: Vector2, dir: Vector2, max_dist_px: float = -1.0) -> Vector2:
+	if grid == null or dir.is_zero_approx():
+		return start_pos
+	var norm_dir := dir.normalized()
+	var step_px := 4.0
+	var max_px := max_dist_px if max_dist_px > 0.0 else float(maxi(grid.width, grid.height) * DungeonGrid.CELL_SIZE)
+	var cur_pos := start_pos
+	var traveled := 0.0
+	while traveled < max_px:
+		var next_step := minf(step_px, max_px - traveled)
+		var probe := cur_pos + norm_dir * next_step
+		if not _is_footprint_walkable(_pos_to_cell(probe)):
+			break
+		cur_pos = probe
+		traveled += next_step
+	return cur_pos
+
+
+func get_telegraph_end_position() -> Vector2:
+	return _telegraph_end_pos
+
+
+func is_telegraph_active() -> bool:
+	return _telegraph_active
+
+
+func _spawn_vfx_burst(kind: StringName, world_pos: Vector2, dir: Vector2, duration: float) -> void:
+	if _vfx_bursts.size() >= MAX_VFX_BURSTS:
+		_vfx_bursts.pop_front()
+	_vfx_bursts.append({
+		"kind": kind,
+		"pos": world_pos,
+		"dir": dir.normalized() if not dir.is_zero_approx() else Vector2.DOWN,
+		"age": 0.0,
+		"duration": duration,
+	})
+	if kind == &"dash_burst":
+		dash_vfx_triggered.emit(world_pos, dir)
+	elif kind == &"wall_impact":
+		wall_impact_vfx_triggered.emit(world_pos)
+
+
+func _step_vfx_bursts(v_delta: float) -> void:
+	if _vfx_bursts.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for b in _vfx_bursts:
+		b["age"] = float(b["age"]) + v_delta
+		if float(b["age"]) < float(b["duration"]):
+			kept.append(b)
+	_vfx_bursts = kept
+
+
 func _begin_trail_dash() -> void:
 	_current_attack = AttackKind.TRAIL_DASH
 	_boss_state = BossState.TELEGRAPH
@@ -603,6 +673,8 @@ func _begin_trail_dash() -> void:
 	_dash_dir = diff.normalized() if not diff.is_zero_approx() else Vector2.DOWN
 	_facing_vec = _dash_dir
 	_dash_target_dist_px = diff.length() + TRAIL_DASH_OVERSHOOT_TILES * float(DungeonGrid.CELL_SIZE)
+	_telegraph_end_pos = compute_dash_trajectory(position, _dash_dir, _dash_target_dist_px)
+	_telegraph_active = true
 	_dash_traveled_px = 0.0
 	_dash_world_pos = position
 	_dash_hit_player = false
@@ -615,8 +687,10 @@ func _step_trail_dash(delta: float) -> void:
 		_stage_timer = maxf(_stage_timer - delta, 0.0)
 		if _stage_timer <= 0.0:
 			_boss_state = BossState.ATTACK
+			_telegraph_active = false
 			_dash_world_pos = position
 			_spawn_footprint_lava(cell)
+			_spawn_vfx_burst(&"dash_burst", position, _dash_dir, 0.28)
 			sound_requested.emit(&"infernal_dash")
 			trail_dash_started.emit(_dash_dir)
 		return
@@ -626,6 +700,8 @@ func _step_trail_dash(delta: float) -> void:
 		var next_pos := _dash_world_pos + _dash_dir * step_px
 		var next_cell := _pos_to_cell(next_pos)
 		if grid == null or not _is_footprint_walkable(next_cell):
+			_spawn_vfx_burst(&"wall_impact", position, _dash_dir, 0.36)
+			sound_requested.emit(&"infernal_wall_impact")
 			_finish_trail_dash()
 			return
 
@@ -667,14 +743,17 @@ func _lock_wallbreaker_dash_direction() -> void:
 	_facing_vec = _dash_dir
 	_dash_world_pos = position
 	_dash_hit_player = false
+	_telegraph_end_pos = compute_dash_trajectory(position, _dash_dir)
+	_telegraph_active = true
 
 
 func _step_wallbreaker(delta: float) -> void:
 	if _boss_state == BossState.TELEGRAPH:
 		_stage_timer = maxf(_stage_timer - delta, 0.0)
 		if _stage_timer <= 0.0:
-			_lock_wallbreaker_dash_direction()
+			_telegraph_active = false
 			_boss_state = BossState.ATTACK
+			_spawn_vfx_burst(&"dash_burst", position, _dash_dir, 0.28)
 			sound_requested.emit(&"infernal_dash")
 		return
 
@@ -682,8 +761,9 @@ func _step_wallbreaker(delta: float) -> void:
 		_stage_timer = maxf(_stage_timer - delta, 0.0)
 		if _stage_timer <= 0.0:
 			_wallbreaker_waiting_inter_dash = false
-			_lock_wallbreaker_dash_direction()
+			_telegraph_active = false
 			_boss_state = BossState.ATTACK
+			_spawn_vfx_burst(&"dash_burst", position, _dash_dir, 0.28)
 			sound_requested.emit(&"infernal_dash")
 		return
 
@@ -696,6 +776,7 @@ func _step_wallbreaker(delta: float) -> void:
 			if grid != null:
 				position = grid.cell_center(cell)
 			var spawned := _emit_wallbreaker_wave(cell, -_dash_dir)
+			_spawn_vfx_burst(&"wall_impact", position, _dash_dir, 0.38)
 			sound_requested.emit(&"infernal_wall_impact")
 			wallbreaker_impacted.emit(cell, spawned)
 			_wallbreaker_dashes_done += 1
@@ -704,6 +785,7 @@ func _step_wallbreaker(delta: float) -> void:
 			else:
 				_wallbreaker_waiting_inter_dash = true
 				_stage_timer = WALLBREAKER_INTER_DASH_DELAY
+				_lock_wallbreaker_dash_direction()
 			return
 
 		_dash_world_pos = next_pos
@@ -1041,16 +1123,44 @@ func _draw() -> void:
 	var cs := float(DungeonGrid.CELL_SIZE)
 	var visual_offset := _visual_world_position - position
 
-	# Telegraph indicators (readable, non-obscuring)
-	if _boss_state == BossState.TELEGRAPH:
-		if _current_attack == AttackKind.TRAIL_DASH:
-			draw_line(visual_offset, visual_offset + _dash_dir * cs * 4.5, Color(1.0, 0.42, 0.08, 0.55), 10.0)
-		elif _current_attack == AttackKind.WALLBREAKER:
-			draw_line(visual_offset, visual_offset + _dash_dir * cs * 6.0, Color(1.0, 0.22, 0.12, 0.65), 12.0)
-		elif _current_attack == AttackKind.INFERNAL_BARRAGE:
+	# Dash trajectory telegraph (exact 3x3 trajectory line to wall boundary)
+	if _telegraph_active and (_current_attack == AttackKind.TRAIL_DASH or _current_attack == AttackKind.WALLBREAKER):
+		var end_local := _telegraph_end_pos - position
+		var pulse := 0.72 + 0.28 * sin(_anim_time * 16.0)
+		var is_wb := _current_attack == AttackKind.WALLBREAKER
+		var corridor_col := Color(1.0, 0.22, 0.08, 0.22 * pulse) if is_wb else Color(1.0, 0.44, 0.10, 0.20 * pulse)
+		var beam_col := Color(1.0, 0.85, 0.25, 0.85 * pulse) if is_wb else Color(1.0, 0.68, 0.18, 0.80 * pulse)
+		draw_line(visual_offset, end_local, corridor_col, cs * 2.6)
+		draw_line(visual_offset, end_local, beam_col, 4.0)
+		draw_arc(end_local, cs * 0.7, 0.0, TAU, 20, beam_col, 2.5)
+	elif _boss_state == BossState.TELEGRAPH:
+		if _current_attack == AttackKind.INFERNAL_BARRAGE:
 			draw_arc(visual_offset, cs * 1.75, 0.0, TAU, 32, Color(1.0, 0.55, 0.12, 0.65), 3.0)
 		elif _current_attack == AttackKind.MOLTEN_PURSUIT:
 			draw_arc(visual_offset, cs * 1.9, 0.0, TAU, 32, Color(1.0, 0.85, 0.25, 0.72), 4.0)
+
+	# Visual-only dash bursts and wall-impact explosions/shockwaves (zero damage)
+	for b in _vfx_bursts:
+		var prog := clampf(float(b["age"]) / maxf(float(b["duration"]), 0.01), 0.0, 1.0)
+		var alpha := 1.0 - prog
+		var local_pos: Vector2 = (b["pos"] as Vector2) - position
+		var b_dir: Vector2 = b["dir"]
+		if b["kind"] == &"dash_burst":
+			var r := cs * (0.8 + prog * 1.4)
+			draw_arc(local_pos, r, 0.0, TAU, 20, Color(1.0, 0.52, 0.12, alpha * 0.75), 3.0)
+			var perp := Vector2(-b_dir.y, b_dir.x)
+			for s: float in [-1.0, 0.0, 1.0]:
+				var start_p: Vector2 = local_pos + perp * (s * cs * 0.55)
+				draw_line(start_p, start_p - b_dir * cs * (1.2 + prog * 1.0), Color(1.0, 0.78, 0.24, alpha * 0.85), 3.0)
+		elif b["kind"] == &"wall_impact":
+			var shock_r := cs * (0.9 + prog * 2.4)
+			draw_circle(local_pos, cs * (1.1 * (1.0 - prog * 0.5)), Color(1.0, 0.32, 0.08, alpha * 0.55))
+			draw_circle(local_pos, cs * (0.65 * (1.0 - prog * 0.4)), Color(1.0, 0.86, 0.28, alpha * 0.80))
+			draw_arc(local_pos, shock_r, 0.0, TAU, 28, Color(1.0, 0.58, 0.14, alpha * 0.90), 4.5)
+			for e in 6:
+				var ea := TAU * float(e) / 6.0 + prog * 0.8
+				var ep := local_pos + Vector2(cos(ea), sin(ea)) * (shock_r * 0.85)
+				draw_circle(ep, 2.5 * alpha + 1.0, Color(1.0, 0.90, 0.45, alpha))
 
 	# Teleport departure & arrival VFX (visual-only, zero damage)
 	if _teleport_vfx_timer > 0.0:

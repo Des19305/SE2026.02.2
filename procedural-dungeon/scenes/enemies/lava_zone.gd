@@ -119,21 +119,23 @@ func _step(delta: float) -> void:
 			player_cell = v
 
 	var inside := (player_cell == cell)
-	if inside and not _player_inside:
-		_player_inside = true
-		_damage_elapsed = 0.0
-	elif not inside and _player_inside:
-		_player_inside = false
-		_damage_elapsed = 0.0
+	if not inside and player is Node2D:
+		var half_cell := float(DungeonGrid.CELL_SIZE) * 0.55
+		var diff: Vector2 = (player as Node2D).position - position
+		inside = absf(diff.x) <= half_cell and absf(diff.y) <= half_cell
 
+	_player_inside = inside
 	if _player_inside:
-		_damage_elapsed += delta
-		while _damage_elapsed >= damage_interval:
-			_damage_elapsed -= damage_interval
-			if player.has_method("apply_lava_damage"):
-				player.apply_lava_damage(damage_per_tick, damage_interval, self)
-			elif player.has_method("take_damage"):
-				player.take_damage(damage_per_tick, self)
+		if player.has_method("apply_lava_damage"):
+			player.apply_lava_damage(damage_per_tick, damage_interval, self)
+		else:
+			_damage_elapsed += delta
+			while _damage_elapsed >= damage_interval:
+				_damage_elapsed -= damage_interval
+				if player.has_method("take_damage"):
+					player.take_damage(damage_per_tick, self)
+	else:
+		_damage_elapsed = 0.0
 
 	if _remaining <= 0.0:
 		clear_and_free()

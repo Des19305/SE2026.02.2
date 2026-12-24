@@ -26,6 +26,15 @@ const C_FLAME_GOLD := Color("#ffc83d")
 const C_FLAME_CORE := Color("#fff5b8")
 const C_SHADOW := Color(0.08, 0.02, 0.02, 0.50)
 
+# Phase 2 dedicated blazing fortress palette (bright red, bright orange, pale yellow highlights)
+const P2_OUTLINE := Color("#1f0708")
+const P2_CRIMSON_DARK := Color("#5c1110")
+const P2_CRIMSON_MID := Color("#991915")
+const P2_RED_BRIGHT := Color("#e62e1f")
+const P2_ORANGE_BRIGHT := Color("#ff7b14")
+const P2_YELLOW_PALE := Color("#fff099")
+const P2_YELLOW_HOT := Color("#fffce0")
+
 static var _cache: Dictionary = {}
 
 
@@ -290,36 +299,48 @@ static func _build_transition_anim() -> Array[ImageTexture]:
 static func _draw_fortress_base(img: Image, pulse: int, barrage_glow: bool, pursuit_glow: bool) -> void:
 	# Massive grounded shadow
 	_fill_rect(img, 4, 41, 40, 5, C_SHADOW)
-	# Outer obsidian bastion foundation (completely distinct broad architectural silhouette)
-	_fill_rect(img, 6, 14, 36, 28, C_OUTLINE)
-	_fill_rect(img, 7, 15, 34, 26, C_OBSIDIAN_DARK)
-	_fill_rect(img, 9, 17, 30, 22, C_OBSIDIAN_MID)
-	# Corner battlements / turrets
-	_fill_rect(img, 4, 8, 9, 12, C_OUTLINE)
-	_fill_rect(img, 5, 9, 7, 10, C_OBSIDIAN_LIGHT)
-	_fill_rect(img, 35, 8, 9, 12, C_OUTLINE)
-	_fill_rect(img, 36, 9, 7, 10, C_OBSIDIAN_LIGHT)
-	# Central crown spire
-	_fill_rect(img, 19, 4 - pulse, 10, 12 + pulse, C_OUTLINE)
-	_fill_rect(img, 20, 5 - pulse, 8, 10 + pulse, C_OBSIDIAN_LIGHT)
-	# Burning braziers on corner turrets
-	var flame_col := C_FLAME_CORE if (barrage_glow or pursuit_glow) else C_FLAME_GOLD
-	_fill_rect(img, 6, 4 - pulse, 5, 5 + pulse, C_MAGMA_MID)
-	_fill_rect(img, 7, 5 - pulse, 3, 3, flame_col)
-	_fill_rect(img, 37, 4 - pulse, 5, 5 + pulse, C_MAGMA_MID)
-	_fill_rect(img, 38, 5 - pulse, 3, 3, flame_col)
-	# Molten furnace core in the center of the fortress
-	var core_r := 7 + pulse + (2 if pursuit_glow else 0)
-	_fill_circle(img, 24, 27, core_r, C_MAGMA_DEEP)
-	_fill_circle(img, 24, 27, core_r - 2, C_MAGMA_MID)
-	_fill_circle(img, 24, 27, maxi(core_r - 4, 2), C_FLAME_CORE if (barrage_glow or pursuit_glow) else C_FLAME_GOLD)
-	# Magma conduits along fortress walls
-	_fill_rect(img, 10, 26, 6, 2, C_MAGMA_MID)
-	_fill_rect(img, 32, 26, 6, 2, C_MAGMA_MID)
-	_fill_rect(img, 23, 14, 2, 6, C_MAGMA_MID)
+	# Outer blazing crimson-red bastion foundation (distinct fortress silhouette)
+	_fill_rect(img, 6, 14, 36, 28, P2_OUTLINE)
+	_fill_rect(img, 7, 15, 34, 26, P2_CRIMSON_DARK)
+	_fill_rect(img, 9, 17, 30, 22, P2_CRIMSON_MID)
+	# Glowing bright-red & orange burning armor panels
+	_fill_rect(img, 10, 18, 28, 19, P2_RED_BRIGHT)
+	_fill_rect(img, 12, 20, 24, 15, P2_CRIMSON_MID)
+	# Corner battlements / blazing turrets
+	_fill_rect(img, 4, 8, 9, 12, P2_OUTLINE)
+	_fill_rect(img, 5, 9, 7, 10, P2_RED_BRIGHT)
+	_fill_rect(img, 6, 10, 5, 4, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 35, 8, 9, 12, P2_OUTLINE)
+	_fill_rect(img, 36, 9, 7, 10, P2_RED_BRIGHT)
+	_fill_rect(img, 37, 10, 5, 4, P2_ORANGE_BRIGHT)
+	# Central blazing crown spire
+	_fill_rect(img, 19, 4 - pulse, 10, 12 + pulse, P2_OUTLINE)
+	_fill_rect(img, 20, 5 - pulse, 8, 10 + pulse, P2_RED_BRIGHT)
+	_fill_rect(img, 22, 6 - pulse, 4, 6 + pulse, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 23, 6 - pulse, 2, 3, P2_YELLOW_PALE)
+	# Burning braziers on corner turrets (bright orange + pale yellow tips)
+	var tip_col := P2_YELLOW_HOT if (barrage_glow or pursuit_glow) else P2_YELLOW_PALE
+	_fill_rect(img, 5, 3 - pulse, 7, 6 + pulse, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 7, 4 - pulse, 3, 4, tip_col)
+	_fill_rect(img, 36, 3 - pulse, 7, 6 + pulse, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 38, 4 - pulse, 3, 4, tip_col)
+	# Intensely burning molten furnace core in the center
+	var core_r := 8 + pulse + (2 if pursuit_glow else 0)
+	_fill_circle(img, 24, 27, core_r, P2_RED_BRIGHT)
+	_fill_circle(img, 24, 27, core_r - 2, P2_ORANGE_BRIGHT)
+	_fill_circle(img, 24, 27, maxi(core_r - 4, 3), P2_YELLOW_PALE)
+	_fill_circle(img, 24, 27, maxi(core_r - 6, 2), P2_YELLOW_HOT if (barrage_glow or pursuit_glow) else P2_YELLOW_PALE)
+	# Bright orange & pale-yellow magma conduits along fortress walls
+	_fill_rect(img, 9, 25, 7, 3, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 10, 26, 5, 1, P2_YELLOW_PALE)
+	_fill_rect(img, 32, 25, 7, 3, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 33, 26, 5, 1, P2_YELLOW_PALE)
+	_fill_rect(img, 23, 14, 2, 6, P2_ORANGE_BRIGHT)
 	# Glowing fortress gate slits
-	_fill_rect(img, 13, 35, 4, 5, C_MAGMA_DEEP)
-	_fill_rect(img, 31, 35, 4, 5, C_MAGMA_DEEP)
+	_fill_rect(img, 12, 34, 5, 6, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 13, 35, 3, 4, P2_YELLOW_PALE)
+	_fill_rect(img, 31, 34, 5, 6, P2_ORANGE_BRIGHT)
+	_fill_rect(img, 32, 35, 3, 4, P2_YELLOW_PALE)
 
 
 static func _build_p2_anim(action: StringName, count: int) -> Array[ImageTexture]:
