@@ -50,9 +50,13 @@ const FACING_INDICATOR_LOCKED_COLOR := Color(1.0, 0.85, 0.35, 0.96)
 const FACING_INDICATOR_OUTLINE_COLOR := Color(0.08, 0.09, 0.12, 0.95)
 const LOCK_RETICLE_COLOR := Color(1.0, 0.85, 0.25, 0.95)
 const LOCK_RETICLE_LINE_WIDTH: float = 1.5
-const LOCK_RETICLE_CORNER_LENGTH: float = 5.0
-const LOCK_RETICLE_CORNER_MAX_LENGTH: float = 11.0
-const LOCK_RETICLE_MARGIN_PX: float = 4.0
+const LOCK_RETICLE_CORNER_LENGTH: float = 3.5
+const LOCK_RETICLE_CORNER_MAX_LENGTH: float = 7.5
+const LOCK_RETICLE_ENEMY_FOOTPRINT_WIDTH_RATIO: float = 0.85
+const LOCK_RETICLE_BOSS_FOOTPRINT_WIDTH_RATIO: float = 0.70
+const LOCK_RETICLE_GROUND_ASPECT: float = 0.36
+const LOCK_RETICLE_GROUND_MIN_HALF_HEIGHT: float = 4.5
+const LOCK_RETICLE_GROUND_MAX_HALF_HEIGHT: float = 11.0
 const LOCK_RETICLE_FADE_DURATION: float = 0.14
 const LOCK_RETICLE_PULSE_SPEED: float = 5.0
 const LOCK_RETICLE_PULSE_AMPLITUDE: float = 0.04
@@ -2571,12 +2575,27 @@ func is_lock_on_reticle_visible() -> bool:
 	return has_lock_on_reticle() or (_reticle_fade_alpha > 0.0 and _reticle_has_last_pos)
 
 
+func _compute_ground_footprint(world_center: Vector2, rendered_size: Vector2, is_boss: bool) -> Dictionary:
+	var width_ratio := (
+		LOCK_RETICLE_BOSS_FOOTPRINT_WIDTH_RATIO if is_boss else LOCK_RETICLE_ENEMY_FOOTPRINT_WIDTH_RATIO
+	)
+	var half_w := maxf(rendered_size.x * width_ratio * 0.5, 8.0)
+	var half_h := clampf(
+		half_w * LOCK_RETICLE_GROUND_ASPECT,
+		LOCK_RETICLE_GROUND_MIN_HALF_HEIGHT,
+		LOCK_RETICLE_GROUND_MAX_HALF_HEIGHT
+	)
+	var feet_y := world_center.y + rendered_size.y * 0.5
+	var ground_center := Vector2(world_center.x, feet_y - half_h * 0.35)
+	return {"center": ground_center, "half_extents": Vector2(half_w, half_h)}
+
+
 func _compute_target_reticle_bounds(target: Node) -> Dictionary:
 	var cell_px := float(DungeonGrid.CELL_SIZE)
 	var world_center := Vector2.ZERO
-	var half_extents := Vector2(cell_px * 0.44, cell_px * 0.44)
+	var is_boss := target != null and is_instance_valid(target) and target.has_method("is_phase_two")
 	if target == null or not is_instance_valid(target):
-		return {"center": world_center, "half_extents": half_extents}
+		return {"center": world_center, "half_extents": Vector2(10.0, LOCK_RETICLE_GROUND_MIN_HALF_HEIGHT)}
 
 	var sprite: Sprite2D = target.get_node_or_null("VisualSprite") as Sprite2D
 	if sprite == null:
@@ -2608,11 +2627,8 @@ func _compute_target_reticle_bounds(target: Node) -> Dictionary:
 			world_center += Vector2(tex_size.x * sprite_scale.x * 0.5, tex_size.y * sprite_scale.y * 0.5)
 
 		if tex_size.x > 0.0 and tex_size.y > 0.0:
-			half_extents = Vector2(
-				tex_size.x * sprite_scale.x * 0.5 + LOCK_RETICLE_MARGIN_PX,
-				tex_size.y * sprite_scale.y * 0.5 + LOCK_RETICLE_MARGIN_PX
-			)
-			return {"center": world_center, "half_extents": half_extents}
+			var rendered_size := Vector2(tex_size.x * sprite_scale.x, tex_size.y * sprite_scale.y)
+			return _compute_ground_footprint(world_center, rendered_size, is_boss)
 
 	# Fallback when no VisualSprite texture is loaded (e.g. headless unit tests before _ready).
 	var visual_world: Variant = target.get("_visual_world_position")
@@ -2624,12 +2640,12 @@ func _compute_target_reticle_bounds(target: Node) -> Dictionary:
 	elif grid != null:
 		world_center = grid.cell_center(get_lock_on_reticle_cell())
 
-	if target.is_class("Node2D") and target.has_method("is_phase_two"):
-		var boss_size := cell_px * (2.65 if target.has_method("get_phase_label") else 2.25)
-		half_extents = Vector2(boss_size * 0.5 + LOCK_RETICLE_MARGIN_PX, boss_size * 0.5 + LOCK_RETICLE_MARGIN_PX)
-	else:
-		half_extents = Vector2(cell_px * 0.44 + LOCK_RETICLE_MARGIN_PX, cell_px * 0.44 + LOCK_RETICLE_MARGIN_PX)
-	return {"center": world_center, "half_extents": half_extents}
+	var fallback_size := (
+		Vector2.ONE * (cell_px * (2.65 if target.has_method("get_phase_label") else 2.25))
+		if is_boss
+		else Vector2.ONE * (cell_px * 0.8)
+	)
+	return _compute_ground_footprint(world_center, fallback_size, is_boss)
 
 
 func _update_lock_on_reticle_visual(delta: float) -> void:
@@ -3086,7 +3102,7 @@ func _draw_lock_on_reticle() -> void:
 	)
 	var span_x := absf(corners[1].x - corners[0].x) * 0.5
 	var span_y := absf(corners[2].y - corners[0].y) * 0.5
-	var arm := clampf(minf(span_x, span_y) * 0.30, LOCK_RETICLE_CORNER_LENGTH, LOCK_RETICLE_CORNER_MAX_LENGTH)
+	var arm := clampf(minf(span_x, span_y) * 0.55, LOCK_RETICLE_CORNER_LENGTH, LOCK_RETICLE_CORNER_MAX_LENGTH)
 	var signs: Array[Vector2] = [
 		Vector2(1.0, 1.0),
 		Vector2(-1.0, 1.0),

@@ -96,13 +96,19 @@ func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 
 	var reticle_center := (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25
 	var expected_enemy_sprite_local := (enemy.position + enemy._visual_sprite.position) - player.position
-	check(reticle_center.distance_to(expected_enemy_sprite_local) < 0.1,
-		"reticle center should track actual rendered VisualSprite position, not snapped grid cell")
+	var enemy_sprite_h := 20.0 * 1.5
+	var enemy_feet_y := expected_enemy_sprite_local.y + enemy_sprite_h * 0.5
+	check(absf(reticle_center.x - expected_enemy_sprite_local.x) < 0.1,
+		"reticle X should track actual rendered VisualSprite X, not snapped grid cell")
+	check(reticle_center.y > expected_enemy_sprite_local.y and absf(reticle_center.y - enemy_feet_y) < 6.0,
+		"normal enemy reticle should sit near the enemy's feet/ground contact")
 
 	var reticle_w := absf(corners[1].x - corners[0].x)
 	var reticle_h := absf(corners[2].y - corners[0].y)
-	check(reticle_w >= 16.0 * 1.5 and reticle_h >= 20.0 * 1.5,
-		"normal enemy reticle should surround the rendered sprite dimensions")
+	check(reticle_h < enemy_sprite_h * 0.5,
+		"normal enemy ground reticle height must be substantially shorter than full sprite height")
+	check(corners[0].y > expected_enemy_sprite_local.y,
+		"normal enemy top brackets must stay below sprite center (near feet, not body/head)")
 
 	# Simulate enemy changing direction / moving further smoothly
 	enemy._visual_sprite.flip_h = true
@@ -110,8 +116,10 @@ func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 	var moved_corners := player.get_lock_on_reticle_corners()
 	var moved_center := (moved_corners[0] + moved_corners[1] + moved_corners[2] + moved_corners[3]) * 0.25
 	var expected_moved_local := (enemy.position + enemy._visual_sprite.position) - player.position
-	check(moved_center.distance_to(expected_moved_local) < 0.1,
+	check(absf(moved_center.x - expected_moved_local.x) < 0.1,
 		"reticle should smoothly follow enemy sprite across movement and direction changes")
+	check(moved_center.y > expected_moved_local.y,
+		"reticle should stay near feet after movement and direction changes")
 
 	# Trigger visual update to lock in last world pos and alpha
 	player.advance_visual_frame(0.016, 0.016)
@@ -142,7 +150,7 @@ func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 	check(not player.is_lock_on_reticle_visible(),
 		"reticle should no longer be visible after fade completes")
 
-	# Floor 1 Boss reticle surrounds complete visible boss sprite
+	# Floor 1 Boss reticle stays near feet and does not surround full sprite
 	var boss := BossScript.new()
 	boss.setup(grid, Vector2i(8, 5), 1000)
 	boss._ensure_visual_sprite()
@@ -155,21 +163,25 @@ func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 	var boss_corners := player.get_lock_on_reticle_corners()
 	var boss_center := (boss_corners[0] + boss_corners[1] + boss_corners[2] + boss_corners[3]) * 0.25
 	var expected_boss_local := (boss.position + boss._visual_sprite.position) - player.position
-	check(boss_center.distance_to(expected_boss_local) < 0.1,
-		"Floor 1 Boss reticle should align with boss VisualSprite center")
-	check(absf(boss_corners[1].x - boss_corners[0].x) >= 64.0,
-		"Floor 1 Boss reticle width should surround full boss sprite")
-	check(absf(boss_corners[2].y - boss_corners[0].y) >= 72.0,
-		"Floor 1 Boss reticle height should surround full boss sprite")
+	var boss_sprite_h := 72.0
+	var boss_w := absf(boss_corners[1].x - boss_corners[0].x)
+	var boss_h := absf(boss_corners[2].y - boss_corners[0].y)
+	check(absf(boss_center.x - expected_boss_local.x) < 0.1,
+		"Floor 1 Boss reticle X should align with boss VisualSprite X")
+	check(boss_center.y > expected_boss_local.y and boss_corners[0].y > expected_boss_local.y,
+		"Floor 1 Boss reticle brackets must stay near feet, not surround upper body")
+	check(boss_w > reticle_w and boss_h < boss_sprite_h * 0.4,
+		"Floor 1 Boss footprint should be wider than normal enemy and much shorter than full sprite")
 
-	# Crypt Warden reticle surrounds complete visible sprite (even with 3x3 hurtbox)
+	# Crypt Warden reticle stays near feet and scales to warden footprint
 	var warden := CryptWardenScript.new()
 	warden.setup(grid, Vector2i(8, 5), 1000)
 	warden._ensure_visual_sprite()
 	warden._visual_sprite.region_enabled = false
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	warden._visual_sprite.texture = ImageTexture.create_from_image(img)
-	var warden_scale := (float(DungeonGrid.CELL_SIZE) * 2.65) / 64.0
+	var warden_px := float(DungeonGrid.CELL_SIZE) * 2.65
+	var warden_scale := warden_px / 64.0
 	warden._visual_sprite.scale = Vector2(warden_scale, warden_scale)
 	warden._visual_sprite.position = Vector2(0.0, -28.0)
 	player._target_list_provider = func() -> Array: return [warden]
@@ -177,12 +189,14 @@ func test_lock_on_reticle_tracks_rendered_sprite_and_boss_bounds() -> void:
 	var warden_corners := player.get_lock_on_reticle_corners()
 	var warden_center := (warden_corners[0] + warden_corners[1] + warden_corners[2] + warden_corners[3]) * 0.25
 	var expected_warden_local := (warden.position + warden._visual_sprite.position) - player.position
-	check(warden_center.distance_to(expected_warden_local) < 0.1,
-		"Crypt Warden reticle should align with warden VisualSprite center, not hurtbox edge cell")
-	check(absf(warden_corners[1].x - warden_corners[0].x) >= float(DungeonGrid.CELL_SIZE) * 2.65,
-		"Crypt Warden reticle width should surround full warden sprite")
-	check(absf(warden_corners[2].y - warden_corners[0].y) >= float(DungeonGrid.CELL_SIZE) * 2.65,
-		"Crypt Warden reticle height should surround full warden sprite")
+	var warden_w := absf(warden_corners[1].x - warden_corners[0].x)
+	var warden_h := absf(warden_corners[2].y - warden_corners[0].y)
+	check(absf(warden_center.x - expected_warden_local.x) < 0.1,
+		"Crypt Warden reticle X should align with warden VisualSprite X")
+	check(warden_center.y > expected_warden_local.y and warden_corners[0].y > expected_warden_local.y,
+		"Crypt Warden reticle brackets must stay near feet, not surround upper body")
+	check(warden_w > boss_w and warden_h < warden_px * 0.4,
+		"Crypt Warden footprint should scale to its larger width while staying ground-level")
 
 	warden.free()
 	boss.free()
