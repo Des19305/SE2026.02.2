@@ -92,6 +92,11 @@ const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
+const SLASH_SWEEP_ANGLE_START: float = -0.65
+const SLASH_SWEEP_ANGLE_END: float = 1.15
+const SLASH_VFX_SWEEP_FRACTION: float = 0.45
+const MELEE_SWING_SWEEP_FRACTION: float = SLASH_VFX_SWEEP_FRACTION * CombatVfxScript.SLASH_LIFETIME / SWING_VISUAL_DURATION
+const DASH_SLASH_SWEEP_FRACTION: float = SLASH_VFX_SWEEP_FRACTION * CombatVfxScript.SLASH_LIFETIME / DashVisualsScript.DASH_DURATION
 const DASH_BAR_COLOR := Color(0.55, 0.85, 1.0, 0.9)
 const DEFAULT_FACING_DIRECTION := Vector2i.DOWN
 
@@ -105,6 +110,7 @@ var _combo_ticks_remaining: int = 0
 var _resolving_melee: bool = false
 var _resolving_skill_aoe: bool = false
 var _swing_visual_timer: float = 0.0
+var _swing_visual_direction: Vector2 = Vector2.RIGHT
 var _bow_recoil_timer: float = 0.0
 var _equipment_skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
 var _equipment_weapon_id: String = ""
@@ -905,9 +911,9 @@ func _compute_weapon_pivot_transform(aim_vec: Vector2, pose: Dictionary, body_ro
 	var aim_angle := aim_dir.angle()
 	var weapon_pose_rot: float = float(pose.get("weapon_rotation", 0.0))
 	var weapon_pose_off: Vector2 = pose.get("weapon_offset", Vector2.ZERO)
-	var pivot_pos := WEAPON_PIVOT_CENTER + aim_dir * WEAPON_HOLD_DISTANCE
 
 	if _weapon_id == "bow":
+		var pivot_pos := WEAPON_PIVOT_CENTER + aim_dir * WEAPON_HOLD_DISTANCE
 		var world_rot := aim_angle + weapon_pose_rot
 		var aiming_left := cos(world_rot) < -0.0001
 		return {
@@ -917,16 +923,58 @@ func _compute_weapon_pivot_transform(aim_vec: Vector2, pose: Dictionary, body_ro
 			"flip_v": aiming_left,
 		}
 
-	var aiming_left := cos(aim_angle) < -0.0001
-	var swing := sin(clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0) * PI)
-	var swing_rot := swing * (-1.9 if aiming_left else 1.9)
-	var world_rot := aim_angle + PI * 0.5 + swing_rot + weapon_pose_rot
+	var weapon_aim_angle := aim_angle
+	var dash_is_active := (
+		is_melee()
+		and _dash_visuals != null
+		and is_instance_valid(_dash_visuals)
+		and _dash_visuals.is_dash_active()
+	)
+	if dash_is_active:
+		var dash_direction := Vector2(_dash_visuals.get_dash_direction())
+		if not dash_direction.is_zero_approx():
+			weapon_aim_angle = _get_slash_weapon_angle(
+				dash_direction.angle(),
+				aim_angle,
+				_dash_visuals.get_progress(),
+				DASH_SLASH_SWEEP_FRACTION
+			)
+	elif is_melee() and _swing_visual_timer > 0.0:
+		var swing_progress := 1.0 - clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0)
+		weapon_aim_angle = _get_slash_weapon_angle(
+			_swing_visual_direction.angle(),
+			aim_angle,
+			swing_progress,
+			MELEE_SWING_SWEEP_FRACTION
+		)
+
+	var weapon_aim_dir := Vector2.from_angle(weapon_aim_angle)
+	var pivot_pos := WEAPON_PIVOT_CENTER + weapon_aim_dir * WEAPON_HOLD_DISTANCE
+	var aiming_left := cos(weapon_aim_angle) < -0.0001
+	var world_rot := weapon_aim_angle + PI * 0.5 + (0.0 if dash_is_active else weapon_pose_rot)
 	return {
 		"position": pivot_pos + weapon_pose_off,
 		"rotation": world_rot - body_rotation,
 		"flip_h": aiming_left,
 		"flip_v": false,
 	}
+
+
+func _get_slash_weapon_angle(
+	slash_angle: float,
+	aim_angle: float,
+	progress: float,
+	sweep_fraction: float
+) -> float:
+	var sweep_progress := clampf(progress / sweep_fraction, 0.0, 1.0)
+	var sweep_end_angle := slash_angle + SLASH_SWEEP_ANGLE_END
+	if progress <= sweep_fraction:
+		return slash_angle + lerpf(SLASH_SWEEP_ANGLE_START, SLASH_SWEEP_ANGLE_END, sweep_progress)
+	return lerp_angle(
+		sweep_end_angle,
+		aim_angle,
+		smoothstep(sweep_fraction, 1.0, progress)
+	)
 
 
 func _update_weapon_sprite(pose: Dictionary, body_rotation: float) -> void:
@@ -2111,6 +2159,7 @@ func swing_melee() -> Dictionary:
 	_combo_ticks_remaining = MeleeAttackScript.COMBO_WINDOW_TICKS
 	_attack_cooldown = get_attack_interval()
 	_swing_visual_timer = SWING_VISUAL_DURATION
+	_swing_visual_direction = Vector2(direction).normalized()
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
 	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
@@ -2354,6 +2403,7 @@ func use_active_skill(
 			range_cells = ActiveSkillsScript.FAN_SHOT_WARRIOR_RANGE_CELLS
 			vfx_style = &"blade_fan"
 			_swing_visual_timer = SWING_VISUAL_DURATION
+			_swing_visual_direction = fire_vector
 			CombatVfxScript.spawn(self, &"slash", get_visual_center(), fire_vector, 1.1)
 		else:
 			range_cells = PROJECTILE_RANGE
@@ -2369,6 +2419,7 @@ func use_active_skill(
 			range_cells = ActiveSkillsScript.EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS
 			vfx_style = &"bomb"
 			_swing_visual_timer = SWING_VISUAL_DURATION
+			_swing_visual_direction = fire_vector
 		else:
 			range_cells = PROJECTILE_RANGE
 			vfx_style = &"explosive_arrow"

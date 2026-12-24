@@ -2,6 +2,7 @@ extends "res://tests/test_case.gd"
 
 const MainScene := preload("res://main.tscn")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
+const DashVisualsScript := preload("res://scripts/visuals/dash_visuals.gd")
 
 var main: Main
 var player: Player
@@ -131,6 +132,86 @@ func test_weapon_sprite_tracks_slot_priority_and_facing() -> void:
 		"unequipping slot item keeps ranger holding Atlas.WEAPON_BOW")
 
 
+func test_sword_sweeps_each_combo_direction_then_returns_to_mouse_aim() -> void:
+	_start_run(PlayerCharacters.WARRIOR)
+	var attack_angles := [deg_to_rad(-45.0), deg_to_rad(90.0), deg_to_rad(157.5)]
+	for combo_step in attack_angles.size():
+		var attack_angle: float = attack_angles[combo_step]
+		player.set_mouse_aim_world_position(
+			player.position + Vector2.from_angle(attack_angle) * 120.0
+		)
+		var attack_direction := Vector2(player.get_aim_direction()).normalized()
+		player._attack_cooldown = 0.0
+		var attack := player.swing_melee()
+		check(bool(attack.get("ok", false)), "combo swing %d starts" % combo_step)
+		check_eq(int(attack.get("combo_step", -1)), combo_step, "combo step %d" % combo_step)
+
+		player._update_visual_sprite()
+		var initial_blade_angle := _sword_blade_angle()
+		check(
+			absf(wrapf(
+				initial_blade_angle - (attack_direction.angle() + Player.SLASH_SWEEP_ANGLE_START),
+				-PI,
+				PI
+			)) < 0.001,
+			"combo swing %d starts on the slash trail" % combo_step
+		)
+
+		var sweep_progress := 0.65
+		player._swing_visual_timer = Player.SWING_VISUAL_DURATION * (
+			1.0 - Player.MELEE_SWING_SWEEP_FRACTION * sweep_progress
+		)
+		player._update_visual_sprite()
+		var expected_mid_sweep := attack_direction.angle() + lerpf(
+			Player.SLASH_SWEEP_ANGLE_START,
+			Player.SLASH_SWEEP_ANGLE_END,
+			sweep_progress
+		)
+		check(
+			absf(wrapf(_sword_blade_angle() - expected_mid_sweep, -PI, PI)) < 0.001,
+			"combo swing %d crosses its real 8-way attack direction" % combo_step
+		)
+
+		var mouse_angle := wrapf(attack_angle + 0.55, -PI, PI)
+		player.set_mouse_aim_world_position(player.position + Vector2.from_angle(mouse_angle) * 120.0)
+		player._swing_visual_timer = Player.SWING_VISUAL_DURATION * 0.01
+		player._update_visual_sprite()
+		check(
+			absf(wrapf(_sword_blade_angle() - mouse_angle, -PI, PI)) < 0.03,
+			"combo swing %d returns to the latest mouse aim" % combo_step
+		)
+
+
+func test_dash_sword_sweep_uses_dash_direction_instead_of_mouse_aim() -> void:
+	_start_run(PlayerCharacters.WARRIOR)
+	var dash_direction := Vector2i.ZERO
+	for candidate: Vector2i in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+		if player.is_cell_passable(player.cell + candidate):
+			dash_direction = candidate
+			break
+	check(dash_direction != Vector2i.ZERO, "fixture has a clear dash direction")
+
+	var mouse_angle := wrapf(Vector2(-dash_direction).angle(), -PI, PI)
+	player.set_mouse_aim_world_position(player.position + Vector2.from_angle(mouse_angle) * 120.0)
+	check(player._try_dash(dash_direction, 1.0 / 60.0), "warrior dash starts")
+	var dash_visuals := player.get_dash_visuals()
+	check_eq(dash_visuals.get_dash_direction(), dash_direction, "dash visuals retain the gameplay dash direction")
+	dash_visuals.advance(DashVisualsScript.DASH_DURATION * Player.DASH_SLASH_SWEEP_FRACTION)
+	player._update_visual_sprite()
+	var expected_sweep_end := Vector2(dash_direction).angle() + Player.SLASH_SWEEP_ANGLE_END
+	check(
+		absf(wrapf(_sword_blade_angle() - expected_sweep_end, -PI, PI)) < 0.001,
+		"lunge sword crosses the dash slash direction, not the mouse direction"
+	)
+
+	dash_visuals.finish()
+	player._update_visual_sprite()
+	check(
+		absf(wrapf(_sword_blade_angle() - mouse_angle, -PI, PI)) < 0.001,
+		"lunge sword returns to mouse aim when the dash finishes"
+	)
+
+
 func test_new_run_resets_skin_and_weapon_immediately() -> void:
 	_start_run()
 	_register_weapon("axe")
@@ -146,16 +227,20 @@ func test_new_run_resets_skin_and_weapon_immediately() -> void:
 	await main.get_tree().process_frame
 
 
-func _start_run() -> void:
+func _start_run(character: String = PlayerCharacters.RANGER) -> void:
 	main = MainScene.instantiate() as Main
 	main.records_dir = "user://test_player_equipment_visual/%d" % Time.get_ticks_usec()
 	main.auto_start_run = false
 	var tree := Engine.get_main_loop() as SceneTree
 	tree.root.add_child(main)
-	check(main.start_run_with_seed(42)["ok"], "start run")
+	check(main.start_run_with_seed(42, character)["ok"], "start run")
 	player = main.player
 	body = player.get_node("VisualSprite") as Sprite2D
 	weapon = body.get_node("WeaponSprite") as Sprite2D
+
+
+func _sword_blade_angle() -> float:
+	return wrapf(body.global_rotation + weapon.rotation - PI * 0.5, -PI, PI)
 
 
 func _register_weapon(item_id: String, slots_required: int = 1) -> void:
