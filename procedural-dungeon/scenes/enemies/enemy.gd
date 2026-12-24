@@ -57,8 +57,12 @@ const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
 const VISUAL_BOB_FREQUENCY: float = 10.0
 ## Hit feedback is visual only: the knockback moves the sprite, never the cell.
-const HIT_KNOCKBACK_PX: float = 4.0
+const HIT_KNOCKBACK_PX: float = 9.0
 const HIT_KNOCKBACK_DURATION: float = 0.15
+const HIT_SQUASH_STRETCH: Vector2 = Vector2(1.14, 0.78)
+const HIT_REACTION_RAMP: float = 0.24
+const DEATH_KNOCKBACK_SPEED: float = 100.0
+const DEATH_ROTATION_SPEED: float = 4.0
 const HIT_STUN_DURATION: float = 0.1
 const HIT_STUN_IMMUNITY_DURATION: float = 0.25
 const LOW_HEALTH_TINT_THRESHOLD: float = 0.25
@@ -551,13 +555,28 @@ func _start_hit_stun(source: Node) -> void:
 
 ## Current knockback of the sprite in pixels (zero when not recently hit).
 func get_hit_knockback_offset() -> Vector2:
-	return _hit_knockback_dir * HIT_KNOCKBACK_PX * (_hit_knockback_timer / HIT_KNOCKBACK_DURATION)
+	return _hit_knockback_dir * HIT_KNOCKBACK_PX * _get_hit_reaction_envelope()
+
+
+func _get_hit_reaction_envelope() -> float:
+	if _hit_knockback_timer <= 0.0 or HIT_KNOCKBACK_DURATION <= 0.0:
+		return 0.0
+	var progress := 1.0 - clampf(_hit_knockback_timer / HIT_KNOCKBACK_DURATION, 0.0, 1.0)
+	if progress < HIT_REACTION_RAMP:
+		return progress / HIT_REACTION_RAMP
+	return 1.0 - smoothstep(HIT_REACTION_RAMP, 1.0, progress)
+
+
+func get_hit_squash_scale() -> Vector2:
+	var envelope := _get_hit_reaction_envelope()
+	return Vector2.ONE.lerp(HIT_SQUASH_STRETCH, envelope)
 
 
 ## Applies the flash material and knockback to the sprite; called last by every
 ## _update_visual_sprite() so subclasses get the feedback too.
 func _apply_hit_feedback_to_sprite() -> void:
 	_visual_sprite.position += get_hit_knockback_offset()
+	_visual_sprite.scale *= get_hit_squash_scale()
 	if _hit_flash_timer > 0.0:
 		if _hit_flash_material == null:
 			_hit_flash_material = HitFlashScript.make_material()
@@ -566,21 +585,37 @@ func _apply_hit_feedback_to_sprite() -> void:
 		_visual_sprite.material = null
 
 
-## The last frame of this enemy for HitEffects to fade out: {texture, region,
-## scale, flip_h, position (world)}. Empty if there is nothing to show (an
-## Exploder that detonated leaves only dust).
-func get_death_visual() -> Dictionary:
+## The last frame for HitEffects: texture, region, scale, position and the
+## deterministic impulse away from the source. Empty if nothing should fade.
+func get_death_visual(source: Node = null) -> Dictionary:
 	if _exploded or _visual_sprite == null or not is_instance_valid(_visual_sprite) \
 			or _visual_sprite.texture == null:
 		return {}
 	var world_position: Vector2 = _visual_sprite.global_position \
 		if _visual_sprite.is_inside_tree() else position + _visual_sprite.position
+	var away := Vector2.ZERO
+	if source is Node2D and is_instance_valid(source):
+		var source_2d := source as Node2D
+		if is_inside_tree() and source_2d.is_inside_tree():
+			away = world_position - source_2d.global_position
+		else:
+			away = world_position - source_2d.position
+	if away.length() < 0.5:
+		if source != null and is_instance_valid(source) and source.has_method("get_flight_direction"):
+			away = Vector2(source.get_flight_direction())
+		else:
+			away = -Vector2(facing_direction)
+	if away.is_zero_approx():
+		away = Vector2.RIGHT
+	away = away.normalized()
 	return {
 		"texture": _visual_sprite.texture,
 		"region": _visual_sprite.region_rect,
 		"scale": _visual_sprite.scale,
 		"flip_h": _visual_sprite.flip_h,
 		"position": world_position,
+		"velocity": away * DEATH_KNOCKBACK_SPEED,
+		"angular_velocity": DEATH_ROTATION_SPEED if away.x >= 0.0 else -DEATH_ROTATION_SPEED,
 	}
 
 

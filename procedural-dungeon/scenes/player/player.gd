@@ -92,8 +92,9 @@ const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
-const SLASH_SWEEP_ANGLE_START: float = -0.65
+const SLASH_SWEEP_ANGLE_START: float = 0.0
 const SLASH_SWEEP_ANGLE_END: float = 1.15
+const SLASH_LUNGE_DISTANCE: float = 4.0
 const SLASH_VFX_SWEEP_FRACTION: float = 0.45
 const MELEE_SWING_SWEEP_FRACTION: float = SLASH_VFX_SWEEP_FRACTION * CombatVfxScript.SLASH_LIFETIME / SWING_VISUAL_DURATION
 const DASH_SLASH_SWEEP_FRACTION: float = SLASH_VFX_SWEEP_FRACTION * CombatVfxScript.SLASH_LIFETIME / DashVisualsScript.DASH_DURATION
@@ -1010,11 +1011,19 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.position = base_position \
 		+ (_visual_world_position - position) \
 		+ Vector2(0.0, bob_offset + foot_anchor_y) \
+		+ _get_swing_lunge_offset() \
 		+ pose_offset
 	_visual_sprite.scale = pose_scale
 	_visual_sprite.rotation = pose_rot
 	_visual_sprite.self_modulate = pose_tint
 	_update_weapon_sprite(pose, pose_rot)
+
+
+func _get_swing_lunge_offset() -> Vector2:
+	if not is_melee() or _swing_visual_timer <= 0.0:
+		return Vector2.ZERO
+	var progress := 1.0 - clampf(_swing_visual_timer / SWING_VISUAL_DURATION, 0.0, 1.0)
+	return _swing_visual_direction * (SLASH_LUNGE_DISTANCE * sin(progress * PI))
 
 
 func _update_active_sprite_frame() -> void:

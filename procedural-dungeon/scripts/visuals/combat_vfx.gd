@@ -341,7 +341,7 @@ func _draw_slash(progress: float, color: Color) -> void:
 	var fade := 1.0 - progress * progress
 	var middle := direction.angle()
 	var start := middle - 1.15
-	var tip := lerpf(start + 0.5, middle + 1.15, minf(progress * 2.2, 1.0))
+	var tip := slash_tip_angle(direction, progress)
 	var outer := PackedVector2Array()
 	var inner := PackedVector2Array()
 	const STEPS := 14
@@ -354,6 +354,11 @@ func _draw_slash(progress: float, color: Color) -> void:
 	draw_colored_polygon(outer + inner, Color(color, fade * 0.75))
 	inner.reverse()
 	draw_polyline(outer, Color(1.0, 1.0, 1.0, fade), 2.0, true)
+
+
+static func slash_tip_angle(slash_direction: Vector2, progress: float) -> float:
+	var middle := slash_direction.angle()
+	return lerpf(middle, middle + 1.15, minf(progress * 2.2, 1.0))
 
 
 ## Speed lines left behind where a dash ended.

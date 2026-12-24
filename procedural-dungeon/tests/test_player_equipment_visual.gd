@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainScene := preload("res://main.tscn")
 const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const DashVisualsScript := preload("res://scripts/visuals/dash_visuals.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 
 var main: Main
 var player: Player
@@ -150,12 +151,22 @@ func test_sword_sweeps_each_combo_direction_then_returns_to_mouse_aim() -> void:
 		var initial_blade_angle := _sword_blade_angle()
 		check(
 			absf(wrapf(
-				initial_blade_angle - (attack_direction.angle() + Player.SLASH_SWEEP_ANGLE_START),
+				initial_blade_angle - attack_direction.angle(),
 				-PI,
 				PI
 			)) < 0.001,
-			"combo swing %d starts on the slash trail" % combo_step
+			"combo swing %d points at its target on the damage tick" % combo_step
 		)
+		check(
+			absf(wrapf(
+				CombatVfxScript.slash_tip_angle(attack_direction, 0.0) - attack_direction.angle(),
+				-PI,
+				PI
+			)) < 0.001,
+			"combo slash trail starts at the damage direction"
+		)
+		check_eq(player._get_swing_lunge_offset(), Vector2.ZERO,
+			"combo swing %d starts its visual lunge on impact" % combo_step)
 
 		var sweep_progress := 0.65
 		player._swing_visual_timer = Player.SWING_VISUAL_DURATION * (
@@ -170,6 +181,14 @@ func test_sword_sweeps_each_combo_direction_then_returns_to_mouse_aim() -> void:
 		check(
 			absf(wrapf(_sword_blade_angle() - expected_mid_sweep, -PI, PI)) < 0.001,
 			"combo swing %d crosses its real 8-way attack direction" % combo_step
+		)
+		var lunge_progress := 0.65 * Player.MELEE_SWING_SWEEP_FRACTION
+		check(
+			is_equal_approx(
+				player._get_swing_lunge_offset().length(),
+				Player.SLASH_LUNGE_DISTANCE * sin(lunge_progress * PI)
+			),
+			"combo swing %d lunges by a short distance toward the hit" % combo_step
 		)
 
 		var mouse_angle := wrapf(attack_angle + 0.55, -PI, PI)
