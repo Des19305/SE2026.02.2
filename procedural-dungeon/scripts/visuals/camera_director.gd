@@ -18,6 +18,10 @@ const ROOM_BIAS_SPEED := 5.0
 const PUNCH_ZOOM := 0.03
 const PUNCH_DURATION := 0.16
 const HOTBAR_RESERVED_HEIGHT := 60.0
+## Screen height the boss health bar takes (about 110 px) plus a small gap.
+const BOSS_BANNER_HEIGHT := 120.0
+## The player never drops below this share of the picture to make room for a boss.
+const LOWEST_PLAYER_SHARE := 0.8
 const LOOK_DEAD_ZONE_PX := 24.0
 const LOOK_MAX_TILES := 1.0
 const ROOM_REFERENCE_SIZE := Vector2(13, 9)
@@ -127,6 +131,16 @@ func room_bias_target(player_center: Vector2, room: Rect2) -> Vector2:
 	if not frame_shaped_rooms or not room.has_area():
 		return Vector2.ZERO
 	return Vector2(0.0, (room.get_center().y - player_center.y) * ROOM_BIAS)
+
+
+## Raises [param bias] until [param boss_top] (world y) clears the boss health bar,
+## as far as the player below stays well inside the picture.
+func clear_boss_banner(bias: Vector2, player_center: Vector2, boss_top: float, zoom_scale: float,
+		viewport_size: Vector2) -> Vector2:
+	var play_height := maxf(viewport_size.y - HOTBAR_RESERVED_HEIGHT, 1.0)
+	var needed := boss_top - player_center.y + (play_height * 0.5 - BOSS_BANNER_HEIGHT) / zoom_scale
+	var furthest := -play_height * (LOWEST_PLAYER_SHARE - 0.5) / zoom_scale
+	return Vector2(bias.x, minf(bias.y, maxf(needed, furthest)))
 
 
 func punch() -> void:
