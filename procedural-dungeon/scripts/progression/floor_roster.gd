@@ -45,6 +45,10 @@ const FLOORS := {
 			EnemyScript.Archetype.POISON_SLIME,
 		],
 	},
+	3: {
+		"theme": "infernal",
+		"floor_name": "floor.infernal",
+	},
 }
 
 ## The table in use. Only tests replace it, to try a row without shipping it.

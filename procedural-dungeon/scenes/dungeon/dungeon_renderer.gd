@@ -12,6 +12,7 @@ const Atlas := preload("res://scripts/rendering/dungeon_tileset_atlas.gd")
 const TreasureChestScript := preload("res://scripts/rooms/treasure_chest.gd")
 const LockedGate := preload("res://scripts/rendering/locked_gate.gd")
 const CryptAmbienceScript := preload("res://scripts/visuals/crypt_ambience.gd")
+const InfernalAmbienceScript := preload("res://scripts/visuals/infernal_ambience.gd")
 
 const TILESET_PATH := Atlas.SHEET_PATH
 const TILE := 32
@@ -45,23 +46,60 @@ const THEMES := {
 		"wall": Color(0.36, 0.38, 0.56),
 		"mist_dark": Vector3(0.05, 0.08, 0.14),
 		"mist_light": Vector3(0.24, 0.33, 0.44),
+		"tints": {RoomTypes.Type.BOSS: Color(0.22, 0.32, 0.64, 0.24)},
+		"boss_banner": Atlas.WALL_BANNER_BLUE,
+	},
+	"infernal": {
+		"void": Color("#160b0e"),
+		"floor": Color(0.60, 0.50, 0.52),
+		"north_wall": Color(0.80, 0.50, 0.46),
+		"wall": Color(0.46, 0.25, 0.25),
+		"mist_dark": Vector3(0.09, 0.04, 0.05),
+		"mist_light": Vector3(0.36, 0.20, 0.18),
+		"tints": {
+			RoomTypes.Type.START: Color(0.62, 0.50, 0.38, 0.10),
+			RoomTypes.Type.BOSS: Color(0.32, 0.08, 0.10, 0.22),
+		},
 	},
 }
-## Worn floor details of the crypt, in art pixels: d = dark, l = light, m = moss.
-const CRYPT_DECALS := [
-	["d.......", ".dd.....", "...d....", "...dl...", "....dd..", "......d."],
-	["....d...", "...dl...", "..d.....", ".d.d....", ".l..d...", ".....d.."],
-	["..mm....", ".mmmm...", "mm.mmm..", ".mm..m..", "...m...."],
-	[".l...l..", "lblllbl.", ".l...l.."],
-	["..mm....", ".mm.mm..", "..mmm.m.", "....mm.."],
-]
-const CRYPT_DECAL_COLORS := {
-	"d": Color(0.06, 0.09, 0.14, 0.55),
-	"l": Color(0.62, 0.74, 0.78, 0.30),
-	"b": Color(0.62, 0.74, 0.78, 0.38),
-	"m": Color(0.20, 0.44, 0.40, 0.42),
+## Worn floor details, in art pixels. Placed on about one cell in "rarity".
+const FLOOR_DECALS := {
+	# d = dark crack, l = light bone, m = moss.
+	"crypt": {
+		"rarity": 13,
+		"shapes": [
+			["d.......", ".dd.....", "...d....", "...dl...", "....dd..", "......d."],
+			["....d...", "...dl...", "..d.....", ".d.d....", ".l..d...", ".....d.."],
+			["..mm....", ".mmmm...", "mm.mmm..", ".mm..m..", "...m...."],
+			[".l...l..", "lblllbl.", ".l...l.."],
+			["..mm....", ".mm.mm..", "..mmm.m.", "....mm.."],
+		],
+		"colors": {
+			"d": Color(0.06, 0.09, 0.14, 0.55),
+			"l": Color(0.62, 0.74, 0.78, 0.30),
+			"b": Color(0.62, 0.74, 0.78, 0.38),
+			"m": Color(0.20, 0.44, 0.40, 0.42),
+		},
+	},
+	# Thin and dim on purpose: glowing cracks must not read as an attack warning.
+	# d = scorched stone, r = cooling edge, o = magma, a = ash.
+	"infernal": {
+		"rarity": 9,
+		"shapes": [
+			["dr......", ".dor....", "..dor...", "...dod..", "...rod..", "....dord", "......dr"],
+			[".....rd.", "....rod.", "...dod..", "..dor...", ".dood...", ".drdor..", "....dod.", ".....dr."],
+			["..dd....", ".dddd.d.", "ddddddd.", ".ddddd..", "...dd..."],
+			["..a.....", ".aaa..a.", "..aaaa..", "....a..."],
+			["d...d...", ".d.d....", "..do....", "..dod...", ".d..rd..", "......d."],
+		],
+		"colors": {
+			"d": Color(0.05, 0.02, 0.03, 0.55),
+			"r": Color(0.55, 0.13, 0.07, 0.60),
+			"o": Color(0.96, 0.42, 0.12, 0.72),
+			"a": Color(0.66, 0.58, 0.56, 0.22),
+		},
+	},
 }
-const CRYPT_DECAL_RARITY := 13
 
 var theme := "default"
 var _ambience: CryptAmbience = null
@@ -248,9 +286,15 @@ func _sync_ambience() -> void:
 	if _ambience != null:
 		_ambience.free()
 		_ambience = null
-	if theme != "crypt" or _terrain == null:
+	if _terrain == null:
 		return
-	_ambience = CryptAmbienceScript.new(_cloud_noise)
+	match theme:
+		"crypt":
+			_ambience = CryptAmbienceScript.new(_cloud_noise)
+		"infernal":
+			_ambience = InfernalAmbienceScript.new(_cloud_noise)
+		_:
+			return
 	_terrain.add_child(_ambience)
 	_ambience.set_reduced_motion(_reduced_motion)
 	_ambience.build(grid, rooms)
@@ -507,13 +551,9 @@ func _room_type(room_index: int) -> int:
 	return rooms.room_types[room_index]
 
 
-const CRYPT_BOSS_TINT := Color(0.22, 0.32, 0.64, 0.24)
-
-
 func _room_type_tint(type: int) -> Color:
-	if theme == "crypt" and type == RoomTypes.Type.BOSS:
-		return CRYPT_BOSS_TINT
-	return TYPE_TINTS[type]
+	var own: Dictionary = THEMES[theme].get("tints", {})
+	return own.get(type, TYPE_TINTS[type])
 
 
 func _draw_floor(cell: Vector2i, room_index: int) -> void:
@@ -527,24 +567,27 @@ func _draw_floor(cell: Vector2i, room_index: int) -> void:
 	var h := _cell_hash(cell) % 24
 	var tile_index := h if h < Atlas.FLOOR_TILES.size() else 0
 	_terrain.draw_texture_rect_region(tileset, _cell_rect(cell), Atlas.FLOOR_TILES[tile_index], THEMES[theme]["floor"])
-	if theme == "crypt" and room_index >= 0:
-		_draw_crypt_decal(cell)
+	if FLOOR_DECALS.has(theme) and room_index >= 0:
+		_draw_floor_decal(cell)
 	if TYPE_TINTS.has(type) and room_index >= 0:
 		_terrain.draw_rect(_cell_rect(cell), _room_type_tint(type))
 
 
-## Cracks, moss and bone chips. Placement comes from the cell hash, not an RNG.
-func _draw_crypt_decal(cell: Vector2i) -> void:
+## Cracks, moss, ash and the like. Placement comes from the cell hash, not an RNG.
+func _draw_floor_decal(cell: Vector2i) -> void:
+	var decals: Dictionary = FLOOR_DECALS[theme]
+	var rarity: int = decals["rarity"]
+	var shapes: Array = decals["shapes"]
 	var h := _cell_hash(cell * 7 + Vector2i(3, 11))
-	if h % CRYPT_DECAL_RARITY != 0:
+	if h % rarity != 0:
 		return
-	var rows: Array = CRYPT_DECALS[(h / CRYPT_DECAL_RARITY) % CRYPT_DECALS.size()]
+	var rows: Array = shapes[(h / rarity) % shapes.size()]
 	var origin := Vector2(cell * TILE) + Vector2(4 + (h / 64) % 5 * 2, 6 + (h / 512) % 4 * 2)
 	for y in rows.size():
 		var row: String = rows[y]
 		for x in row.length():
 			if row[x] != ".":
-				_terrain.draw_rect(Rect2(origin + Vector2(x, y) * 2.0, Vector2(2.0, 2.0)), CRYPT_DECAL_COLORS[row[x]])
+				_terrain.draw_rect(Rect2(origin + Vector2(x, y) * 2.0, Vector2(2.0, 2.0)), decals["colors"][row[x]])
 
 
 func _draw_wall(cell: Vector2i, room_of: Dictionary) -> void:
@@ -575,7 +618,7 @@ func _pick_north_wall_region(cell: Vector2i, room_index: int) -> Rect2:
 				RoomTypes.Type.TREASURE:
 					return Atlas.WALL_BANNER_YELLOW
 				RoomTypes.Type.BOSS:
-					return Atlas.WALL_BANNER_BLUE if theme == "crypt" else Atlas.WALL_BANNER_RED
+					return THEMES[theme].get("boss_banner", Atlas.WALL_BANNER_RED)
 				RoomTypes.Type.SHOP:
 					return Atlas.WALL_BANNER_GREEN
 	var h := _cell_hash(cell) % 17
