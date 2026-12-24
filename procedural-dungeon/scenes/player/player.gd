@@ -86,6 +86,10 @@ const WEAPON_PIVOT_CENTER := Vector2(0.0, WEAPON_HAND_OFFSET.y)
 const WEAPON_HOLD_DISTANCE: float = WEAPON_HAND_OFFSET.x
 const BOW_RECOIL_DURATION: float = 0.12
 const BOW_RECOIL_DISTANCE: float = 3.0
+const BOW_MUZZLE_FLASH_DURATION: float = 0.06
+const BOW_TIP_LOCAL_OFFSET := Vector2(8.0, 0.0)
+const BOW_STRING_ANCHOR_X: float = -3.0
+const BOW_STRING_HALF_HEIGHT: float = 9.0
 const Characters := preload("res://scripts/combat/player_characters.gd")
 const MeleeAttackScript := preload("res://scripts/combat/melee_attack.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
@@ -106,6 +110,7 @@ var _resolving_melee: bool = false
 var _resolving_skill_aoe: bool = false
 var _swing_visual_timer: float = 0.0
 var _bow_recoil_timer: float = 0.0
+var _bow_flash_timer: float = 0.0
 var _equipment_skin_id: String = Atlas.DEFAULT_PLAYER_SKIN
 var _equipment_weapon_id: String = ""
 var auto_target_enabled: bool = false
@@ -186,6 +191,7 @@ var _fixed_tick_managed: bool = false
 var _stepping_tick: bool = false
 var _visual_sprite: Sprite2D = null
 var _weapon_sprite: Sprite2D = null
+var _bow_fx_node: Node2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
 var _visual_move_from: Vector2 = Vector2.ZERO
 var _visual_move_to: Vector2 = Vector2.ZERO
@@ -855,6 +861,10 @@ func _ensure_visual_sprite() -> void:
 	_weapon_sprite.name = "WeaponSprite"
 	_weapon_sprite.region_enabled = true
 	_visual_sprite.add_child(_weapon_sprite)
+	_bow_fx_node = Node2D.new()
+	_bow_fx_node.name = "BowFireFx"
+	_bow_fx_node.draw.connect(_draw_bow_fire_fx)
+	_weapon_sprite.add_child(_bow_fx_node)
 
 
 ## Returns the continuous normalized aim vector used for weapon rotation and
@@ -897,6 +907,79 @@ func _get_bow_recoil_offset(aim_dir: Vector2) -> Vector2:
 	return -aim_dir * (BOW_RECOIL_DISTANCE * t * t)
 
 
+func _get_bow_snap_scale() -> Vector2:
+	if _bow_recoil_timer <= 0.0 or BOW_RECOIL_DURATION <= 0.0:
+		return Vector2.ONE
+	var t := clampf(_bow_recoil_timer / BOW_RECOIL_DURATION, 0.0, 1.0)
+	var snap := t * t
+	return Vector2(1.0 + 0.12 * snap, 1.0 - 0.10 * snap)
+
+
+func _trigger_bow_fire_feedback() -> void:
+	_bow_recoil_timer = BOW_RECOIL_DURATION
+	_bow_flash_timer = BOW_MUZZLE_FLASH_DURATION
+	_queue_bow_fx_redraw()
+
+
+func _reset_bow_fire_feedback() -> void:
+	_bow_recoil_timer = 0.0
+	_bow_flash_timer = 0.0
+	_queue_bow_fx_redraw()
+
+
+func _queue_bow_fx_redraw() -> void:
+	if _bow_fx_node != null and is_instance_valid(_bow_fx_node):
+		_bow_fx_node.queue_redraw()
+
+
+func _draw_bow_fire_fx() -> void:
+	if _bow_fx_node == null or not is_instance_valid(_bow_fx_node):
+		return
+	if _weapon_id != "bow":
+		return
+	if _bow_recoil_timer > 0.0 and BOW_RECOIL_DURATION > 0.0:
+		var t := clampf(_bow_recoil_timer / BOW_RECOIL_DURATION, 0.0, 1.0)
+		var phase := (1.0 - t) * PI * 4.5
+		var nock_x := BOW_STRING_ANCHOR_X + sin(phase) * 3.0 * t
+		var string_color := Color(0.94, 0.97, 1.0, 0.85 * t)
+		var top_anchor := Vector2(BOW_STRING_ANCHOR_X, -BOW_STRING_HALF_HEIGHT)
+		var bottom_anchor := Vector2(BOW_STRING_ANCHOR_X, BOW_STRING_HALF_HEIGHT)
+		var nock := Vector2(nock_x, 0.0)
+		_bow_fx_node.draw_line(top_anchor, nock, string_color, 1.2)
+		_bow_fx_node.draw_line(nock, bottom_anchor, string_color, 1.2)
+	if _bow_flash_timer > 0.0 and BOW_MUZZLE_FLASH_DURATION > 0.0:
+		var ft := clampf(_bow_flash_timer / BOW_MUZZLE_FLASH_DURATION, 0.0, 1.0)
+		var tip := BOW_TIP_LOCAL_OFFSET
+		_bow_fx_node.draw_circle(tip, 3.0 * ft + 0.8, Color(1.0, 0.90, 0.58, 0.65 * ft))
+		_bow_fx_node.draw_circle(tip, 1.6 * ft + 0.4, Color(1.0, 0.99, 0.92, 0.95 * ft))
+		_bow_fx_node.draw_line(tip, tip + Vector2(5.5 * ft + 1.5, 0.0), Color(1.0, 0.96, 0.80, 0.88 * ft), 1.5)
+		for side in [-1.0, 1.0]:
+			_bow_fx_node.draw_line(
+				tip,
+				tip + Vector2(2.6, side * 3.0) * ft,
+				Color(1.0, 0.88, 0.55, 0.78 * ft),
+				1.1
+			)
+
+
+func is_bow_muzzle_flash_active() -> bool:
+	return _bow_flash_timer > 0.0
+
+
+func get_bow_recoil_timer() -> float:
+	return _bow_recoil_timer
+
+
+func get_bow_flash_timer() -> float:
+	return _bow_flash_timer
+
+
+func get_bow_muzzle_tip_world_position() -> Vector2:
+	if _weapon_sprite != null and is_instance_valid(_weapon_sprite):
+		return _weapon_sprite.to_global(BOW_TIP_LOCAL_OFFSET)
+	return global_position + _get_weapon_aim_vector() * (WEAPON_HOLD_DISTANCE + BOW_TIP_LOCAL_OFFSET.x)
+
+
 ## Shared visual weapon pivot around the player's hand/torso center.
 ## Computes continuous 360-degree aim-following position, rotation, and
 ## anti-upside-down flip so bow recoil and melee swings share one pivot contract.
@@ -913,6 +996,7 @@ func _compute_weapon_pivot_transform(aim_vec: Vector2, pose: Dictionary, body_ro
 		return {
 			"position": pivot_pos + _get_bow_recoil_offset(aim_dir) + weapon_pose_off,
 			"rotation": world_rot - body_rotation,
+			"scale": _get_bow_snap_scale(),
 			"flip_h": false,
 			"flip_v": aiming_left,
 		}
@@ -940,6 +1024,7 @@ func _update_weapon_sprite(pose: Dictionary, body_rotation: float) -> void:
 	var xform := _compute_weapon_pivot_transform(_get_weapon_aim_vector(), pose, body_rotation)
 	_weapon_sprite.position = xform["position"]
 	_weapon_sprite.rotation = float(xform["rotation"])
+	_weapon_sprite.scale = xform.get("scale", Vector2.ONE)
 	_weapon_sprite.flip_h = bool(xform["flip_h"])
 	_weapon_sprite.flip_v = bool(xform["flip_v"])
 
@@ -1969,7 +2054,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_explicit_aim_vector = Vector2.ZERO
 	_ensure_dash_visuals()
 	_dash_visuals.reset()
-	_bow_recoil_timer = 0.0
+	_reset_bow_fire_feedback()
 	_refresh_sprite_texture()
 	position = grid.cell_center(cell)
 	_visual_world_position = position
@@ -2092,7 +2177,7 @@ func _reset_combo() -> void:
 	_combo_step = -1
 	_combo_ticks_remaining = 0
 	_swing_visual_timer = 0.0
-	_bow_recoil_timer = 0.0
+	_reset_bow_fire_feedback()
 
 
 ## Swings the melee weapon along the aim direction. Main hits everything in the
@@ -2218,7 +2303,7 @@ func fire_projectile(
 	var primary_projectile: Node = spawned[spawned.size() / 2]
 	_attack_cooldown = get_attack_interval()
 	if not is_melee():
-		_bow_recoil_timer = BOW_RECOIL_DURATION
+		_trigger_bow_fire_feedback()
 	attack_triggered.emit(fire_dir)
 	for proj in spawned:
 		projectile_fired.emit(proj, fire_dir)
@@ -2360,7 +2445,7 @@ func use_active_skill(
 			pierce = get_projectile_pierce_count()
 			bounce = get_projectile_bounce_count()
 			vfx_style = &"arrow"
-			_bow_recoil_timer = BOW_RECOIL_DURATION
+			_trigger_bow_fire_feedback()
 	elif id == ActiveSkillsScript.EXPLOSIVE_ARROW_ID:
 		angles = [0.0]
 		dmg = ActiveSkillsScript.explosive_arrow_damage(dmg, melee_class)
@@ -2372,7 +2457,7 @@ func use_active_skill(
 		else:
 			range_cells = PROJECTILE_RANGE
 			vfx_style = &"explosive_arrow"
-			_bow_recoil_timer = BOW_RECOIL_DURATION
+			_trigger_bow_fire_feedback()
 
 	if id != ActiveSkillsScript.EARTHSHATTER_ID:
 		dmg = roundi(dmg * (1.0 + 0.25 * maxi(get_core_level(String(id)) - 1, 0)))
@@ -2473,13 +2558,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	var visual_delta := HitstopControllerScript.visual_delta(delta)
 	if not _fixed_tick_managed:
 		_cooldown = maxf(_cooldown - delta, 0.0)
 		if get_core_level("swiftness") > 0 and _cooldown < 0.000001:
 			_cooldown = 0.0
 		_attack_cooldown = maxf(_attack_cooldown - delta, 0.0)
 		if _attack_flash_timer > 0.0:
-			_attack_flash_timer = maxf(_attack_flash_timer - delta, 0.0)
+			_attack_flash_timer = maxf(_attack_flash_timer - visual_delta, 0.0)
 		if _damage_invulnerability_timer > 0.0:
 			_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
 		if _invulnerability_timer > 0.0:
@@ -2493,9 +2579,9 @@ func _process(delta: float) -> void:
 				_suppress_dash_hit_visuals = false
 			_update_invulnerability_blink()
 		if _move_anim_timer > 0.0:
-			_move_anim_timer = maxf(_move_anim_timer - delta, 0.0)
+			_move_anim_timer = maxf(_move_anim_timer - visual_delta, 0.0)
 
-	advance_visual_frame(delta, delta)
+	advance_visual_frame(visual_delta, visual_delta)
 	if _fixed_tick_managed:
 		return
 	var prev_target := _locked_target
@@ -2541,8 +2627,12 @@ func advance_visual_frame(delta: float, movement_delta: float, swing_delta: floa
 	_update_active_sprite_frame()
 	if _sprite_sheet != null and _sprite_region != previous_region:
 		_request_redraw()
+	var had_bow_fx := _bow_recoil_timer > 0.0 or _bow_flash_timer > 0.0
 	_swing_visual_timer = maxf(_swing_visual_timer - (delta if swing_delta < 0.0 else swing_delta), 0.0)
 	_bow_recoil_timer = maxf(_bow_recoil_timer - delta, 0.0)
+	_bow_flash_timer = maxf(_bow_flash_timer - delta, 0.0)
+	if had_bow_fx or _bow_recoil_timer > 0.0 or _bow_flash_timer > 0.0:
+		_queue_bow_fx_redraw()
 	if not is_dashing() and (_has_active_mouse_aim() or auto_target_enabled or _explicit_aim_vector_active or _replay_aim_locked):
 		var aim_vec := _get_weapon_aim_vector()
 		if absf(aim_vec.x) > 0.05:

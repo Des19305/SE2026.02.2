@@ -6,6 +6,8 @@ const PlayerScript := preload("res://scenes/player/player.gd")
 const BossScript := preload("res://scenes/enemies/boss.gd")
 const CryptWardenScript := preload("res://scenes/enemies/crypt_warden.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
+const ProjectileScript := preload("res://scenes/combat/projectile.gd")
+const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 
 
 func _make_open_grid(width: int = 15, height: int = 15) -> DungeonGrid:
@@ -311,3 +313,231 @@ func test_crypt_warden_hit_reaction_phases_and_cold_palette() -> void:
 
 	attacker.free()
 	warden.free()
+
+
+func test_player_arrow_spawns_directional_impact_vfx_and_keeps_other_projectiles_clean() -> void:
+	var grid := _make_open_grid()
+	var parent := Node2D.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.cell = Vector2i(3, 5)
+	player.position = grid.cell_center(player.cell)
+	parent.add_child(player)
+
+	var enemy := EnemyScript.new()
+	enemy.setup(grid, Vector2i(5, 5), 60)
+	parent.add_child(enemy)
+
+	# 1) Player arrow hitting normal enemy spawns directional &"impact" VFX.
+	var arrow := ProjectileScript.new()
+	parent.add_child(arrow)
+	var setup_res := arrow.setup(
+		player,
+		Vector2.RIGHT,
+		grid,
+		null,
+		10,
+		6.0,
+		func(c: Vector2i) -> Node: return enemy if c == enemy.cell else null
+	)
+	check(bool(setup_res.get("ok", false)), "player arrow setup succeeds")
+	for _i in range(20):
+		if not arrow.is_active():
+			break
+		arrow.step_tick(1.0 / 60.0)
+	check_eq(enemy.get_current_hp(), 50, "player arrow hits enemy")
+
+	var impacts: Array = []
+	for child in parent.get_children():
+		if child.get_script() == CombatVfxScript and child.get("effect_kind") == &"impact":
+			impacts.append(child)
+	check_eq(impacts.size(), 1, "player arrow hit should spawn one directional impact VFX")
+	if impacts.size() == 1:
+		var vfx = impacts[0]
+		check((vfx.direction as Vector2).is_equal_approx(Vector2.RIGHT),
+			"impact VFX direction should match arrow flight vector")
+		check((vfx.position as Vector2).is_equal_approx(enemy.position),
+			"impact VFX should spawn at hit enemy position")
+		vfx.queue_free()
+
+	# 2) Player arrow hitting Boss also spawns &"impact" VFX.
+	var boss := BossScript.new()
+	boss.setup(grid, Vector2i(6, 5), 300)
+	parent.add_child(boss)
+	var boss_arrow := ProjectileScript.new()
+	parent.add_child(boss_arrow)
+	boss_arrow.setup(
+		player,
+		Vector2.RIGHT,
+		grid,
+		null,
+		10,
+		6.0,
+		func(c: Vector2i) -> Node: return boss if ProjectileScript.target_cells(boss).has(c) else null
+	)
+	for _i in range(30):
+		if not boss_arrow.is_active():
+			break
+		boss_arrow.step_tick(1.0 / 60.0)
+	var boss_impacts := 0
+	for child in parent.get_children():
+		if child.get_script() == CombatVfxScript and child.get("effect_kind") == &"impact" and not child.is_queued_for_deletion():
+			boss_impacts += 1
+			child.queue_free()
+	check_eq(boss_impacts, 1, "player arrow hitting boss should spawn directional impact VFX")
+
+	# 3) Enemy projectiles keep &"boss_impact" and &"acid_impact".
+	var boss_shot := ProjectileScript.new()
+	boss_shot.is_enemy_projectile = true
+	boss_shot.vfx_style = &"boss"
+	parent.add_child(boss_shot)
+	boss_shot.setup(enemy, Vector2.LEFT, grid, null, 10, 6.0)
+	boss_shot._spawn_impact(player.global_position)
+	var acid_shot := ProjectileScript.new()
+	acid_shot.is_enemy_projectile = true
+	acid_shot.vfx_style = &"acid"
+	parent.add_child(acid_shot)
+	acid_shot.setup(enemy, Vector2.LEFT, grid, null, 10, 6.0)
+	acid_shot._spawn_impact(player.global_position)
+
+	var found_boss := false
+	var found_acid := false
+	for child in parent.get_children():
+		if child.get_script() == CombatVfxScript and not child.is_queued_for_deletion():
+			if child.get("effect_kind") == &"boss_impact":
+				found_boss = true
+			elif child.get("effect_kind") == &"acid_impact":
+				found_acid = true
+	check(found_boss, "enemy boss projectile still spawns boss_impact")
+	check(found_acid, "enemy acid projectile still spawns acid_impact")
+
+	# 4) blade_fan and explosive_arrow do not spawn arrow impact VFX via _spawn_impact.
+	var before_count := parent.get_child_count()
+	var fan := ProjectileScript.new()
+	fan.vfx_style = &"blade_fan"
+	parent.add_child(fan)
+	fan.setup(player, Vector2.RIGHT, grid, null, 10, 4.0)
+	fan._spawn_impact(enemy.global_position)
+
+	var exp_arrow := ProjectileScript.new()
+	exp_arrow.vfx_style = &"explosive_arrow"
+	exp_arrow.explosion_radius_cells = 1.5
+	parent.add_child(exp_arrow)
+	exp_arrow.setup(player, Vector2.RIGHT, grid, null, 10, 6.0)
+	exp_arrow._spawn_impact(enemy.global_position)
+	check_eq(parent.get_child_count(), before_count + 2,
+		"blade_fan and explosive_arrow must not spawn arrow impact VFX")
+
+	parent.free()
+
+
+func test_bow_recoil_snap_muzzle_flash_and_hitstop_freeze() -> void:
+	var grid := _make_open_grid()
+	var parent := Node2D.new()
+	var player := PlayerScript.new()
+	player.setup(grid)
+	parent.add_child(player)
+	player.set_facing_direction(Vector2i.RIGHT)
+	player._process(0.0)
+
+	var body := player.get_node("VisualSprite") as Sprite2D
+	var weapon := body.get_node("WeaponSprite") as Sprite2D
+	var bow_fx := weapon.get_node_or_null("BowFireFx") as Node2D
+	check(bow_fx != null, "BowFireFx node should be attached to WeaponSprite")
+	check(not player.is_bow_muzzle_flash_active(), "muzzle flash should start inactive")
+	check_eq(player.get_bow_recoil_timer(), 0.0, "bow recoil timer should start at 0")
+	check_eq(weapon.scale, Vector2.ONE, "bow scale should start at Vector2.ONE")
+
+	var rest_pos := weapon.position
+	var shot := player.fire_projectile()
+	check(bool(shot.get("ok", false)), "bow shot should fire")
+	if shot.get("projectile", null) != null and is_instance_valid(shot["projectile"]):
+		shot["projectile"].free()
+
+	check(player.is_bow_muzzle_flash_active(), "firing bow activates brief muzzle flash")
+	check_eq(player.get_bow_recoil_timer(), PlayerScript.BOW_RECOIL_DURATION,
+		"firing bow starts recoil timer")
+	check_eq(player.get_bow_flash_timer(), PlayerScript.BOW_MUZZLE_FLASH_DURATION,
+		"firing bow starts muzzle flash timer")
+
+	player._process(0.0)
+	var recoil_vec := weapon.position - rest_pos
+	check(recoil_vec.dot(Vector2.LEFT) >= 2.0 and recoil_vec.length() <= 3.1,
+		"bow recoil should kick back 2-3 px opposite aim_dir")
+	check(weapon.scale != Vector2.ONE, "bow snap should briefly deform bow scale on release")
+
+	# Hitstop freezes bow recoil and muzzle flash timers cleanly.
+	HitstopControllerScript.visual_scale = 0.0
+	var frozen_recoil := player.get_bow_recoil_timer()
+	var frozen_flash := player.get_bow_flash_timer()
+	player._process(0.05)
+	check_eq(player.get_bow_recoil_timer(), frozen_recoil, "bow recoil timer must freeze during hitstop")
+	check_eq(player.get_bow_flash_timer(), frozen_flash, "bow muzzle flash timer must freeze during hitstop")
+	HitstopControllerScript.visual_scale = 1.0
+
+	# Muzzle flash expires quickly while recoil settles back to rest.
+	player._process(PlayerScript.BOW_MUZZLE_FLASH_DURATION + 0.01)
+	check(not player.is_bow_muzzle_flash_active(), "muzzle flash should expire briefly after shot")
+	player._process(PlayerScript.BOW_RECOIL_DURATION)
+	check_eq(player.get_bow_recoil_timer(), 0.0, "bow recoil timer finishes cleanly")
+	check(weapon.position.is_equal_approx(rest_pos), "bow returns to rest position")
+	check(weapon.scale.is_equal_approx(Vector2.ONE), "bow scale returns to Vector2.ONE")
+
+	# Melee warrior remains unaffected by bow snap/flash.
+	player.set_character(PlayerCharacters.WARRIOR)
+	player._attack_cooldown = 0.0
+	var swing := player.swing_melee()
+	check(bool(swing.get("ok", false)), "warrior swing succeeds")
+	player._process(0.0)
+	check(not player.is_bow_muzzle_flash_active(), "warrior swing must not trigger bow muzzle flash")
+	check(weapon.scale.is_equal_approx(Vector2.ONE), "warrior sword scale stays Vector2.ONE")
+
+	parent.free()
+
+
+func test_player_arrow_trail_only_applies_to_player_arrows() -> void:
+	var grid := _make_open_grid()
+	var player := PlayerScript.new()
+	player.setup(grid)
+
+	var arrow := ProjectileScript.new()
+	arrow.setup(player, Vector2.RIGHT, grid, null, 10, 6.0)
+	check(arrow.should_draw_arrow_trail(), "player arrow should draw thin trail")
+	var seg := arrow.get_arrow_trail_segment()
+	check(not seg.is_empty(), "player arrow trail segment should be populated")
+	var start_pt: Vector2 = seg.get("start", Vector2.ZERO)
+	var end_pt: Vector2 = seg.get("end", Vector2.ZERO)
+	check((end_pt - start_pt).normalized().is_equal_approx(Vector2.LEFT),
+		"arrow trail must extend along -velocity_dir")
+	check(float(seg.get("outer_alpha", 1.0)) <= 0.2 and float(seg.get("inner_alpha", 1.0)) <= 0.35,
+		"arrow trail must stay low-alpha to avoid cluttering multishot")
+
+	var exp_arrow := ProjectileScript.new()
+	exp_arrow.vfx_style = &"explosive_arrow"
+	exp_arrow.explosion_radius_cells = 1.5
+	exp_arrow.setup(player, Vector2.UP, grid, null, 10, 6.0)
+	check(exp_arrow.should_draw_arrow_trail(), "explosive_arrow should draw thin trail")
+
+	var enemy_proj := ProjectileScript.new()
+	enemy_proj.is_enemy_projectile = true
+	enemy_proj.vfx_style = &"boss"
+	enemy_proj.setup(player, Vector2.RIGHT, grid, null, 10, 6.0)
+	check(not enemy_proj.should_draw_arrow_trail(), "enemy projectile must not use player arrow trail")
+
+	var blade := ProjectileScript.new()
+	blade.vfx_style = &"blade_fan"
+	blade.setup(player, Vector2.RIGHT, grid, null, 10, 4.0)
+	check(not blade.should_draw_arrow_trail(), "blade_fan must not use player arrow trail")
+
+	var bomb := ProjectileScript.new()
+	bomb.vfx_style = &"bomb"
+	bomb.explosion_radius_cells = 1.5
+	bomb.setup(player, Vector2.RIGHT, grid, null, 10, 4.0)
+	check(not bomb.should_draw_arrow_trail(), "warrior bomb must not use player arrow trail")
+
+	bomb.free()
+	blade.free()
+	enemy_proj.free()
+	exp_arrow.free()
+	arrow.free()
+	player.free()
