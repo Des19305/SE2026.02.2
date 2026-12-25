@@ -393,14 +393,25 @@ static func slash_tip_angle(slash_direction: Vector2, progress: float, half_angl
 	return lerpf(middle, middle + clamped_half, minf(progress * 2.2, 1.0))
 
 
-## Speed lines left behind where a dash ended.
+## Directional motion streak left behind along a dash path.
 func _draw_dash_trail(progress: float) -> void:
-	var fade := 1.0 - progress
+	var fade := 1.0 - progress * progress
 	var side := Vector2(-direction.y, direction.x)
+	# Outer crisp wind streaks aligned to the dash direction.
 	for i in 5:
-		var lane := side * (float(i) - 2.0) * 5.0
-		var tail := (34.0 + float(i % 2) * 18.0) * fade * effect_scale
-		draw_line(lane - direction * 6.0, lane - direction * (6.0 + tail), Color(0.6, 0.88, 1.0, fade * 0.7), 2.0)
+		var lane := side * (float(i) - 2.0) * 5.5
+		var tail := (30.0 + float(i % 2) * 16.0) * (1.0 - progress * 0.65) * effect_scale
+		var head := direction * (6.0 * (1.0 - progress)) * effect_scale
+		var alpha := (0.72 if i == 2 else 0.48) * fade
+		draw_line(lane + head, lane - direction * tail, Color(0.62, 0.9, 1.0, alpha), 2.4 if i == 2 else 1.6)
+	# Subtle center streak and tapered chevrons for speed readability.
+	var core_len := 26.0 * (1.0 - progress * 0.45) * effect_scale
+	draw_line(direction * 4.0 * effect_scale, -direction * core_len, Color(0.92, 0.98, 1.0, fade * 0.8), 1.8)
+	for j in 2:
+		var tip := direction * (2.0 - float(j) * 12.0 - progress * 6.0) * effect_scale
+		var wing := 8.5 * (1.0 - float(j) * 0.2) * effect_scale
+		draw_line(tip - direction * 6.0 * effect_scale + side * wing, tip, Color(0.76, 0.94, 1.0, fade * (0.65 - float(j) * 0.2)), 1.6)
+		draw_line(tip - direction * 6.0 * effect_scale - side * wing, tip, Color(0.76, 0.94, 1.0, fade * (0.65 - float(j) * 0.2)), 1.6)
 
 
 func _draw_arrow_rain(progress: float) -> void:

@@ -1694,13 +1694,22 @@ func _on_player_melee_swung(direction: Vector2i, cells: Array[Vector2i], damage:
 
 
 func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int) -> void:
+	var dash_dir := Vector2(player.facing_direction)
+	if dash_dir.is_zero_approx():
+		dash_dir = Vector2.RIGHT
 	var dash_level := player.get_core_level("dash_slash")
-	var dash_scale := 0.8 + 0.15 * float(maxi(dash_level - 1, 0))
-	for at in cells:
-		if at != from_cell:
-			CombatVfxScript.spawn(dungeon_renderer, &"slash",
-				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), dash_scale)
-	_resolve_melee_hits(cells, damage, true)
+	var trail_scale := 1.0 + 0.12 * float(maxi(dash_level - 1, 0))
+	var impact_scale := 0.85 + 0.12 * float(maxi(dash_level - 1, 0))
+	if dungeon_renderer != null and dungeon_grid != null:
+		var from_world := dungeon_renderer.to_global(dungeon_grid.cell_center(from_cell))
+		var to_world := dungeon_renderer.to_global(dungeon_grid.cell_center(player.cell))
+		var trail_pos := from_world.lerp(to_world, 0.5)
+		CombatVfxScript.spawn(dungeon_renderer, &"dash_trail", trail_pos, dash_dir, trail_scale)
+	var hit_targets := _resolve_melee_hits(cells, damage, true)
+	if dungeon_renderer != null:
+		for target in hit_targets:
+			if is_instance_valid(target) and target is Node2D:
+				CombatVfxScript.spawn(dungeon_renderer, &"impact", (target as Node2D).global_position, dash_dir, impact_scale)
 
 
 func _on_player_active_skill_attack_requested(skill_id: StringName, cells: Array[Vector2i], damage: int) -> void:
@@ -1716,7 +1725,8 @@ func _on_player_active_skill_attack_requested(skill_id: StringName, cells: Array
 
 ## Hits every living enemy standing on [param cells] once. The victims are
 ## collected first: a hit can kill, spawn a wave or open doors.
-func _resolve_melee_hits(cells: Array[Vector2i], damage: int, allow_lifesteal: bool = false) -> void:
+## Returns the targets that actually took damage.
+func _resolve_melee_hits(cells: Array[Vector2i], damage: int, allow_lifesteal: bool = false) -> Array[Node]:
 	var candidates := _get_auto_target_candidates()
 	for enemy in _overlapping_enemies:
 		if _is_node_living_occupant(enemy) and not candidates.has(enemy):
@@ -1727,9 +1737,12 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int, allow_lifesteal: b
 			if target.process_mode != Node.PROCESS_MODE_DISABLED and not victims.has(target) \
 					and Projectile.target_cells(target).has(at):
 				victims.append(target)
+	var hit_targets: Array[Node] = []
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
 			var result: Dictionary = combat_manager.resolve_attack(player, target, damage)
+			if bool(result.get("ok", false)):
+				hit_targets.append(target)
 			if allow_lifesteal and bool(result.get("ok", false)) and player.is_earthshatter_buff_active():
 				var heal_amount := WarriorSkillsScript.earthshatter_lifesteal_amount(
 					int(result.get("damage", damage)),
@@ -1739,6 +1752,7 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int, allow_lifesteal: b
 					player.heal(heal_amount)
 			if player.has_poison_boon():
 				_on_poison_arrow_hit(target, result)
+	return hit_targets
 
 
 func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:

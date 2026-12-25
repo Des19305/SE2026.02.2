@@ -429,3 +429,78 @@ func test_warrior_sweep_angle_and_diagonal_dash_slash() -> void:
 	check(_dash(Vector2i(1, 1)), "diagonal dash succeeds")
 	check_eq(corner_enemy.get_current_hp(), 480, "diagonal dash hits corner cell enemy once")
 	check_eq(wall_blocked.get_current_hp(), 500, "enemy behind wall is not hit")
+
+
+func test_dash_vfx_uses_dedicated_trail_and_skips_empty_cells() -> void:
+	var origin := await _arena()
+	# 1) Empty dash in all 4 directions spawns only 1 dash_trail matching direction and 0 slash/impact VFX.
+	for dir: Vector2i in STEPS:
+		for node in main.get_tree().get_nodes_in_group(&"combat_vfx"):
+			node.queue_free()
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		main.player.cell = origin
+		main.player.position = main.dungeon_grid.cell_center(origin)
+		check(_dash(dir), "empty dash %s succeeds" % dir)
+		var trails := 0
+		var slashes := 0
+		var impacts := 0
+		for node in main.get_tree().get_nodes_in_group(&"combat_vfx"):
+			if node.is_queued_for_deletion():
+				continue
+			var kind: StringName = node.get("effect_kind")
+			if kind == &"dash_trail":
+				trails += 1
+				check((node.get("direction") as Vector2).is_equal_approx(Vector2(dir).normalized()),
+					"dash_trail matches dash direction %s" % dir)
+			elif kind == &"slash" or kind == &"slash_finisher":
+				slashes += 1
+			elif kind == &"impact":
+				impacts += 1
+		check_eq(trails, 1, "empty dash %s spawns exactly 1 dash_trail" % dir)
+		check_eq(slashes, 0, "empty dash %s spawns 0 regular slash VFX" % dir)
+		check_eq(impacts, 0, "empty dash %s spawns 0 impact VFX" % dir)
+
+	# 2) Dash hitting enemies spawns 1 dash_trail, 0 slash VFX, and 1 impact per actually hit enemy.
+	for node in main.get_tree().get_nodes_in_group(&"combat_vfx"):
+		node.queue_free()
+	await (Engine.get_main_loop() as SceneTree).process_frame
+	main.player.cell = origin
+	main.player.position = main.dungeon_grid.cell_center(origin)
+	var on_path := _dummy(origin + Vector2i(1, 0))
+	var off_axis := _dummy(origin + Vector2i(2, 1))
+	check(_dash(Vector2i.RIGHT), "dash through enemies succeeds")
+	check_eq(on_path.get_current_hp(), 480, "on-path enemy takes 1 hit")
+	check_eq(off_axis.get_current_hp(), 480, "flanking enemy takes 1 hit")
+	var hit_trails := 0
+	var hit_slashes := 0
+	var hit_impacts := 0
+	for node in main.get_tree().get_nodes_in_group(&"combat_vfx"):
+		if node.is_queued_for_deletion():
+			continue
+		var kind: StringName = node.get("effect_kind")
+		if kind == &"dash_trail":
+			hit_trails += 1
+		elif kind == &"slash" or kind == &"slash_finisher":
+			hit_slashes += 1
+		elif kind == &"impact":
+			hit_impacts += 1
+	check_eq(hit_trails, 1, "hitting dash spawns 1 dash_trail")
+	check_eq(hit_slashes, 0, "hitting dash does not reuse regular slash VFX")
+	check_eq(hit_impacts, 2, "hitting dash spawns impact VFX only on the 2 hit enemies")
+
+
+func test_burn_visual_origin_tracks_smooth_visual_position() -> void:
+	var origin := await _arena()
+	main.player.apply_burn(3.0, 2, 0.5)
+	check(main.player.is_burning(), "player is burning")
+	# Simulate mid-step interpolation between old cell and new cell.
+	var old_world := main.dungeon_grid.cell_center(origin)
+	var new_world := main.dungeon_grid.cell_center(origin + Vector2i.RIGHT)
+	main.player.position = new_world
+	main.player._visual_world_position = old_world.lerp(new_world, 0.25)
+	var expected_offset := main.player._visual_world_position - main.player.position
+	check(expected_offset.x < -10.0, "mid-step visual offset lags behind logical cell")
+	var burn_origin := main.player.get_burn_visual_origin()
+	check(is_equal_approx(burn_origin.x, expected_offset.x), "burn visual follows smooth X interpolation")
+	check(is_equal_approx(burn_origin.y, expected_offset.y + main.player._get_visual_bob_offset()),
+		"burn visual follows smooth Y/bob interpolation")
