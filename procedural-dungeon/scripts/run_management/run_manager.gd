@@ -39,7 +39,7 @@ const GENERATION_VERSION := DungeonGenerator.GENERATOR_VERSION
 ## 19: mở rộng phòng có hình dạng biến đổi, tăng số quái theo tầng và cân bằng quái thường.
 ## 20: giảm máu và sát thương của quái, boss ở cả 3 tầng, tăng xu rơi.
 ## 21: boss tầng 3 Infernal Overlord, LavaZone, MoltenPursuitOrb và trạng thái Burn.
-## 22: 2 quái thường tầng 3 (Fire Imp, Lava Orc) và vũng dung nham gây Burn (tạm thời 22; sẽ rebase lên 23 sau khi Floor 2 PR được merge).
+## 22: 2 quái thường tầng 3 (Fire Imp, Lava Orc) và vũng dung nham gây Burn.
 const GAMEPLAY_VERSION := 22
 ## Config key "floors": how many floors a run has (boss of each floor opens
 ## the stairs to the next one; the last boss wins the run). Missing = 1, so

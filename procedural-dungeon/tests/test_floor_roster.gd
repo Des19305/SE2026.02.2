@@ -355,43 +355,40 @@ func test_lava_orc_melee_windup_and_death_lava_zone_burn() -> void:
 	check(lava != null, "lava orc spawns a LavaZone on death")
 	check(lava.is_in_group(LavaZoneScript.GROUP_NAME), "death puddle is in lava_zones group for room/run reset")
 	check(lava.apply_burn_on_contact, "death puddle uses burn-on-contact mode")
+	check_eq(lava.contact_damage, 4, "death puddle deals 4 HP immediate contact damage")
+	check_eq(lava.burn_damage, 2, "death puddle Burn deals 2 HP per tick")
+	check(is_equal_approx(lava.burn_duration, 2.0), "death puddle Burn lasts 2.0s")
+	check(is_equal_approx(lava.burn_tick_interval, 0.5), "death puddle Burn ticks every 0.5s")
 
 	_step_arena_ticks(root, player, 30)
 	check(is_instance_valid(lava) and lava.is_active(), "death puddle survives multiple ticks after lava orc dies")
 
-	# Step onto the puddle -> immediate 5 HP damage, no i-frames, starts 5.0s Burn (5 HP / 1.0s).
+	# Step onto the puddle -> immediate 4 HP damage (no arming delay), no i-frames, starts 2.0s Burn (2 HP / 0.5s).
 	var hp_before_puddle := player.get_current_hp()
 	player.cell = Vector2i(5, 5)
 	player.position = grid.cell_center(player.cell)
 	_step_arena_ticks(root, player, 1)
-	check_eq(hp_before_puddle - player.get_current_hp(), 5, "stepping into lava orc puddle immediately reduces HP by 5")
+	check_eq(hp_before_puddle - player.get_current_hp(), 4, "stepping into lava orc puddle immediately reduces HP by 4")
 	check(not player.is_invulnerable(), "lava orc puddle does not grant combat i-frames")
 	check(player.is_burning(), "lava orc puddle applies Burn on contact")
 
-	# Step back out -> Burn ticks 5 HP every 1.0s for 5.0s without double damage.
+	# Staying inside refreshes Burn duration across multiple ticks without repeating the 4 HP contact damage.
+	_step_arena_ticks(root, player, 31)
+	check_eq(hp_before_puddle - player.get_current_hp(), 6, "staying in puddle deals 4 immediate + 2 Burn after 0.5s (no duplicate 4 HP contact hit)")
+	check(player.get_burn_remaining() > 1.9, "Burn duration stays refreshed while player remains inside the puddle")
+	_step_arena_ticks(root, player, 30)
+	check_eq(hp_before_puddle - player.get_current_hp(), 8, "staying 1.0s deals 4 immediate + 4 Burn (no duplicate 4 HP contact hit)")
+	check(player.get_burn_remaining() > 1.9, "Burn duration remains refreshed after 1.0s inside")
+
+	# Step back out -> Burn ticks normally for the remaining 2.0s (4 ticks of 2 HP = 8 HP) and expires.
+	var hp_on_exit := player.get_current_hp()
 	player.cell = Vector2i(2, 5)
 	player.position = grid.cell_center(player.cell)
-	_step_arena_ticks(root, player, 60)
-	check_eq(hp_before_puddle - player.get_current_hp(), 10, "after 1.0s Burn deals 5 more (10 total with initial contact)")
-	_step_arena_ticks(root, player, 240)
-	check_eq(hp_before_puddle - player.get_current_hp(), 30, "over 5.0s Burn deals 5 ticks of 5 HP (30 total with initial contact)")
-	_step_arena_ticks(root, player, 2)
-	check(not player.is_burning(), "Burn clears after 5.0s")
-	check_eq(hp_before_puddle - player.get_current_hp(), 30, "no extra Burn tick after 5.0s")
-
-	# Standing inside the puddle continuously for 1.2s must NOT stack extra contact ticks on top of Burn.
-	var stand_puddle := LavaZoneScript.new()
-	check(stand_puddle.setup(grid, Vector2i(6, 5), player, null)["ok"], "second puddle setup")
-	stand_puddle.configure_burn(true, 5.0, 5, 1.0, true)
-	stand_puddle.set_fixed_tick_managed(true)
-	root.add_child(stand_puddle)
-	var hp_stand_start := player.get_current_hp()
-	player.cell = Vector2i(6, 5)
-	player.position = grid.cell_center(player.cell)
-	_step_arena_ticks(root, player, 72)
-	check_eq(hp_stand_start - player.get_current_hp(), 10, "standing in lava orc puddle keeps rate at 5 HP/s without double damage")
-	player.clear_burn()
-	stand_puddle.clear_and_free()
+	_step_arena_ticks(root, player, 122)
+	check_eq(hp_on_exit - player.get_current_hp(), 8, "after stepping out, Burn deals 4 ticks of 2 HP over 2.0s")
+	check(not player.is_burning(), "Burn clears after 2.0s outside the puddle")
+	_step_arena_ticks(root, player, 30)
+	check_eq(hp_on_exit - player.get_current_hp(), 8, "no extra Burn tick after expiration")
 
 	# Existing boss-style LavaZone behavior remains unchanged (2 dmg every 0.5s, no Burn).
 	player.cell = Vector2i(2, 5)

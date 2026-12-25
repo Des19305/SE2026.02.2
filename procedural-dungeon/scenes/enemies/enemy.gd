@@ -62,9 +62,10 @@ const FIRE_IMP_BURN_DURATION: float = 2.0
 const FIRE_IMP_BURN_DAMAGE: int = 2
 const FIRE_IMP_BURN_TICK_INTERVAL: float = 0.5
 const LAVA_ORC_WINDUP_DURATION: float = 0.45
-const LAVA_ORC_BURN_DURATION: float = 5.0
-const LAVA_ORC_BURN_DAMAGE: int = 5
-const LAVA_ORC_BURN_TICK_INTERVAL: float = 1.0
+const LAVA_ORC_BURN_DURATION: float = 2.0
+const LAVA_ORC_BURN_DAMAGE: int = 2
+const LAVA_ORC_BURN_TICK_INTERVAL: float = 0.5
+const LAVA_ORC_PUDDLE_CONTACT_DAMAGE: int = 4
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -1056,7 +1057,6 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
-	projectile.set_fixed_tick_managed(true)
 	projectile.speed = speed_cells * DungeonGrid.CELL_SIZE
 	if fire_imp:
 		projectile.is_enemy_projectile = true
@@ -1350,7 +1350,8 @@ func _spawn_lava_zone() -> void:
 			LAVA_ORC_BURN_DURATION,
 			LAVA_ORC_BURN_DAMAGE,
 			LAVA_ORC_BURN_TICK_INTERVAL,
-			true
+			true,
+			LAVA_ORC_PUDDLE_CONTACT_DAMAGE
 		)
 		lava.set_fixed_tick_managed(_fixed_tick_managed)
 		parent_node.add_child(lava)
