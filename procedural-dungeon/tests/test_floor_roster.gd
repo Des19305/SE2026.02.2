@@ -137,9 +137,11 @@ func test_floor_two_rolls_its_seeded_crypt_enemy_pool() -> void:
 	guard._set_archetype(EnemyScript.Archetype.CRYPT_GUARD)
 	check_eq(guard.get_attack_range(), 1, "crypt guard fights in melee")
 	check_eq(guard.get_attack_damage(), 12, "crypt guard has a heavy melee attack")
+	guard.free()
 	var archer := EnemyScript.new()
 	archer._set_archetype(EnemyScript.Archetype.BONE_ARCHER)
 	check_eq(archer.get_attack_range(), 7, "bone archer has a longer ranged attack")
+	archer.free()
 	check(not EnemyScript.get_archetype_frames(EnemyScript.Archetype.CRYPT_GUARD).is_empty(),
 		"crypt guard uses an animated sprite")
 	check(not EnemyScript.get_archetype_frames(EnemyScript.Archetype.BONE_ARCHER).is_empty(),
