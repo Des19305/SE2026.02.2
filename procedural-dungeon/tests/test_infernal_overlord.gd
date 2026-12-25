@@ -621,3 +621,76 @@ func test_fortress_stays_clear_of_the_health_bar() -> void:
 					"boss clears the bar at %d tiles: %.0f" % [tiles, top])
 			if tiles < 0:
 				check_eq(bias, Vector2.ZERO, "no push when the boss is below")
+
+
+## Counts how often the boss draws its impact sparks.
+class SparkCountingOverlord extends InfernalOverlordScript:
+	var spark_draws: int = 0
+
+	func _draw_boss_hit_sparks() -> void:
+		spark_draws += 1
+		super._draw_boss_hit_sparks()
+
+
+func test_hit_flash_and_shake_show_on_the_sprite_then_end() -> void:
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	boss.set_process(false)
+	boss._process(DT)
+	var sprite := boss.get_visual_sprite()
+	var rest := sprite.position
+	var world := boss.position
+
+	check(boss.take_damage(20, arena["player"])["ok"], "the hit lands")
+	check(sprite.material != null, "a hit flashes the sprite white")
+	check(sprite.position != rest, "a hit shakes the sprite")
+	check_eq(boss.position, world, "the shake never moves the boss itself")
+
+	for _i in 30:
+		boss._process(DT)
+	check(sprite.material == null, "the flash ends")
+	check_eq(sprite.position, rest, "the sprite comes back to rest")
+	check_eq(boss.get_boss_hit_shake_timer(), 0.0, "the shake ends")
+	check_eq(boss.get_boss_hit_spark_count(), 0, "the sparks burn out")
+
+
+func test_hit_sparks_are_drawn() -> void:
+	var arena := _make_open_arena()
+	var boss := SparkCountingOverlord.new()
+	boss.setup(arena["grid"], Vector2i(9, 4), InfernalOverlordScript.OVERLORD_MAX_HP)
+	boss.set_fixed_tick_managed(true)
+	(arena["root"] as Node).add_child(boss)
+	boss.take_damage(20, arena["player"])
+	check(boss.get_boss_hit_spark_count() > 0, "a hit throws sparks")
+	var tree := Engine.get_main_loop() as SceneTree
+	await tree.process_frame
+	await tree.process_frame
+	check(boss.spark_draws > 0, "the sparks reach the screen")
+
+
+func test_phase_transition_clears_the_hit_shake_and_sparks() -> void:
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	boss.set_process(false)
+	boss.take_damage(InfernalOverlordScript.OVERLORD_MAX_HP / 2, arena["player"])
+	check(boss.is_invulnerable(), "half health starts the transition")
+	check_eq(boss.get_boss_hit_shake_offset(), Vector2.ZERO, "no shake carries into the transition")
+	check_eq(boss.get_boss_hit_spark_count(), 0, "no sparks carry into the transition")
+
+
+func test_hit_sparks_start_at_the_body_edge() -> void:
+	var arena := _make_open_arena()
+	var boss: InfernalOverlord = arena["boss"]
+	boss.set_process(false)
+	boss._process(DT)
+	# The player stands straight to the left, so the sparks leave on that side.
+	boss.take_damage(20, arena["player"])
+	# The frame has a transparent margin: measure the painted body, not the texture.
+	var sprite := boss.get_visual_sprite()
+	var body := sprite.texture.get_image().get_used_rect()
+	var edge: float = (body.position.x - sprite.texture.get_width() * 0.5) * sprite.scale.x
+	check(boss.get_boss_hit_spark_count() > 0, "a hit throws sparks")
+	for spark in boss.get_boss_hit_sparks():
+		var x: float = (spark["pos"] as Vector2).x
+		# Sparks are drawn under the sprite and scatter up to 4 px at birth.
+		check(absf(x - edge) <= 6.0, "spark starts at x=%.1f, body edge is at %.1f" % [x, edge])

@@ -453,6 +453,11 @@ func _get_hit_spark_colors() -> Array[Color]:
 	return BOSS_HIT_SPARK_COLORS
 
 
+## Distance from the boss centre where the impact sparks start, in pixels.
+func _get_hit_spark_distance() -> float:
+	return float(DungeonGrid.CELL_SIZE) * 0.45
+
+
 func get_hit_knockback_offset() -> Vector2:
 	return Vector2.ZERO
 
@@ -521,7 +526,7 @@ func _trigger_boss_hit_reaction(source: Node) -> void:
 	var rng := _get_cosmetic_rng()
 	var spark_count: int = rng.randi_range(BOSS_SPARK_MIN_COUNT, BOSS_SPARK_MAX_COUNT)
 	var palette := _get_hit_spark_colors()
-	var impact_origin := -attack_dir * (float(DungeonGrid.CELL_SIZE) * 0.45)
+	var impact_origin := -attack_dir * _get_hit_spark_distance()
 	for _i in spark_count:
 		if _boss_hit_sparks.size() >= BOSS_SPARK_MAX_ACTIVE:
 			_boss_hit_sparks.pop_front()
