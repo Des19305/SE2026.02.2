@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const ResultPopupScene := preload("res://scenes/ui/result_popup.tscn")
 const MainScene := preload("res://main.tscn")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 const RoomReward := preload("res://scripts/loot/room_reward.gd")
 const EnemyScript := preload("res://scenes/enemies/enemy.gd")
 const CombatDummyScript := preload("res://scripts/combat/combat_dummy.gd")
@@ -35,7 +36,7 @@ func test_victory_result_presents_reason_and_seed() -> void:
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/ReasonLabel").text,
-		"Lý do: boss defeated",
+		"Lý do: Đã hạ boss",
 		"Victory reason"
 	)
 	check_eq(
@@ -96,6 +97,18 @@ func test_hour_play_time_formats_with_three_components() -> void:
 	check_eq(popup.get_display_state()["coins"], 31, "Coins display state")
 
 
+func test_reason_follows_the_language_and_keeps_unknown_text() -> void:
+	var label: Label = popup.get_node("PanelContainer/VBoxContainer/ReasonLabel")
+	popup.show_result(false, "player died", 73)
+	L10nScript.set_locale(L10nScript.LOCALE_EN, false)
+	check_eq(label.text, "Reason: You died", "English reason")
+	L10nScript.set_locale(L10nScript.LOCALE_VI, false)
+	check_eq(label.text, "Lý do: Bạn đã gục ngã", "Vietnamese reason")
+	check_eq(popup.get_display_state()["reason"], "player died", "the recorded reason stays as it was")
+	popup.show_result(false, "Floor 2 failed: no room", 73)
+	check_eq(label.text, "Lý do: Floor 2 failed: no room", "an error without a translation is still shown")
+
+
 func test_defeat_result_presents_reason_and_seed() -> void:
 	popup.show_result(false, "player died", 73)
 
@@ -106,7 +119,7 @@ func test_defeat_result_presents_reason_and_seed() -> void:
 	)
 	check_eq(
 		popup.get_node("PanelContainer/VBoxContainer/ReasonLabel").text,
-		"Lý do: player died",
+		"Lý do: Bạn đã gục ngã",
 		"Defeat reason"
 	)
 	check_eq(

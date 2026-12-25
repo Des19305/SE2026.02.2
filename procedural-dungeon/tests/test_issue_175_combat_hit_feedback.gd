@@ -224,7 +224,7 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	check_eq(boss.cell, initial_cell, "Boss cell must not change on hit")
 	check_eq(boss.get_hit_knockback_offset(), Vector2.ZERO, "Boss must not receive knockback")
 	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 1 hit should trigger hit shake")
-	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_AMPLITUDE_PX + 0.01,
 		"Boss hit shake amplitude must be capped")
 	var sparks_p1 := boss.get_boss_hit_spark_count()
 	check(sparks_p1 >= BossScript.BOSS_SPARK_MIN_COUNT and sparks_p1 <= BossScript.BOSS_SPARK_MAX_COUNT,
@@ -233,7 +233,7 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	# Repeated hits must cap shake amplitude and not stack unlimitedly
 	for _i in range(5):
 		boss.take_damage(10, attacker)
-	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_AMPLITUDE_PX + 0.01,
 		"Repeated Boss hits must cap shake amplitude")
 	check_eq(boss.position, initial_pos, "Repeated Boss hits must not move Boss world position")
 
@@ -258,7 +258,10 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	# Phase 2 hit
 	boss.take_damage(500, attacker)
 	check(boss.is_phase_two(), "Boss should enter Phase 2 below 50% HP")
-	boss._process(0.25)
+	check_eq(boss.get_boss_hit_shake_offset(), Vector2.ZERO,
+		"Entering Phase 2 should clear the shake of the hit that caused it")
+	check_eq(boss.get_boss_hit_spark_count(), 0,
+		"Entering Phase 2 should clear stale sparks")
 	var res_p2 := boss.take_damage(25, attacker)
 	check(res_p2.get("ok", false), "Boss Phase 2 hit should succeed")
 	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 2 hit should trigger hit shake")
@@ -411,13 +414,18 @@ func test_player_arrow_spawns_directional_impact_vfx_and_keeps_other_projectiles
 	check(found_boss, "enemy boss projectile still spawns boss_impact")
 	check(found_acid, "enemy acid projectile still spawns acid_impact")
 
-	# 4) blade_fan and explosive_arrow do not spawn arrow impact VFX via _spawn_impact.
+	# 4) blade_fan spawns directional impact sparks; explosive_arrow does not.
 	var before_count := parent.get_child_count()
 	var fan := ProjectileScript.new()
 	fan.vfx_style = &"blade_fan"
 	parent.add_child(fan)
-	fan.setup(player, Vector2.RIGHT, grid, null, 10, 4.0)
+	fan.setup(player, Vector2.RIGHT, grid, null, 10, 5.0)
+	fan.poisonous = true
 	fan._spawn_impact(enemy.global_position)
+	var fan_impact := parent.get_child(parent.get_child_count() - 1) as CombatVfx
+	check(fan_impact != null, "blade_fan spawns a CombatVfx impact node")
+	if fan_impact != null:
+		check_eq(fan_impact.effect_kind, &"impact", "blade_fan spawns impact kind")
 
 	var exp_arrow := ProjectileScript.new()
 	exp_arrow.vfx_style = &"explosive_arrow"
@@ -425,10 +433,22 @@ func test_player_arrow_spawns_directional_impact_vfx_and_keeps_other_projectiles
 	parent.add_child(exp_arrow)
 	exp_arrow.setup(player, Vector2.RIGHT, grid, null, 10, 6.0)
 	exp_arrow._spawn_impact(enemy.global_position)
-	check_eq(parent.get_child_count(), before_count + 2,
-		"blade_fan and explosive_arrow must not spawn arrow impact VFX")
+	check_eq(parent.get_child_count(), before_count + 3,
+		"blade_fan spawns impact VFX while explosive_arrow does not")
 
 	parent.free()
+
+
+func test_warrior_wide_slash_arc() -> void:
+	var holder := Node2D.new()
+	var normal_slash := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.0)
+	var wide_lv1 := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.12, CombatVfxScript.WIDE_SLASH_LV1_HALF_ANGLE)
+	var wide_lv2 := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.22, CombatVfxScript.WIDE_SLASH_LV2_HALF_ANGLE)
+	check(is_equal_approx(normal_slash.arc_half_angle, 1.15), "default slash half angle is 1.15 rad")
+	check(is_equal_approx(wide_lv1.arc_half_angle, 2.1), "wide_slash lv1 half angle is 2.1 rad")
+	check(is_equal_approx(wide_lv2.arc_half_angle, PI), "wide_slash lv2 half angle is PI (360 deg)")
+	check(is_equal_approx(CombatVfxScript.slash_tip_angle(Vector2.RIGHT, 1.0, PI), PI), "360-deg slash tip finishes at +PI")
+	holder.free()
 
 
 func test_bow_recoil_snap_muzzle_flash_and_hitstop_freeze() -> void:

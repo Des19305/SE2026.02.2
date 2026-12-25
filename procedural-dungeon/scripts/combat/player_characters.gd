@@ -34,7 +34,7 @@ const CHARACTERS := {
 		"name_key": "character.warrior.name",
 		"description_key": "character.warrior.description",
 		"max_hp": 160,
-		"attack_damage": 18,
+		"attack_damage": 20,
 		"attack_interval": 0.45,
 		"melee": true,
 		"dash_cells": 3,

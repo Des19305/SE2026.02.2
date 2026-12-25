@@ -151,11 +151,11 @@ func test_sword_sweeps_each_combo_direction_then_returns_to_mouse_aim() -> void:
 		var initial_blade_angle := _sword_blade_angle()
 		check(
 			absf(wrapf(
-				initial_blade_angle - attack_direction.angle(),
+				initial_blade_angle - (attack_direction.angle() + Player.SLASH_SWEEP_ANGLE_START),
 				-PI,
 				PI
 			)) < 0.001,
-			"combo swing %d points at its target on the damage tick" % combo_step
+			"combo swing %d starts at the leading edge (-1.15) of the slash arc" % combo_step
 		)
 		check(
 			absf(wrapf(

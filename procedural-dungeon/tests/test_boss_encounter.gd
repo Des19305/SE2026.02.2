@@ -1534,6 +1534,10 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_45_tick_recovery() -> vo
 	boss_actor.setup(grid, Vector2i(7, 4), BossScript.BOSS_MAX_HP)
 	boss_actor.setup_ai(player, combat)
 	boss_actor.set_fixed_tick_managed(true)
+	var fired_projectiles: Array = []
+	boss_actor.ranged_attack_fired.connect(func(projs: Array) -> void:
+		fired_projectiles.append_array(projs)
+	)
 
 	# Adjacent in Phase 1 with slam and ranged on cooldown: must NOT melee.
 	boss_actor._slam_cooldown = 10.0
@@ -1587,6 +1591,9 @@ func test_boss_phase_one_only_uses_slam_and_ranged_with_45_tick_recovery() -> vo
 		boss_actor.step_tick(Main.FIXED_TICK_SECONDS)
 	check_eq(boss_actor.get_recovery_ticks_remaining(), 45, "Phase 1 Ranged Spread must enter 45-tick recovery")
 
+	for p in fired_projectiles:
+		if is_instance_valid(p):
+			p.free()
 	boss_actor.free()
 	player.free()
 	combat.free()

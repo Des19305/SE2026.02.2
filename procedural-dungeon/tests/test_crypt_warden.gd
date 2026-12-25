@@ -80,9 +80,11 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(1, "boss"), BroodMotherScript, "Floor 1 boss is BroodMother")
 	check_eq(FloorRoster.value(1, "boss_name"), "boss.brood_mother", "Floor 1 boss name key")
 	check_eq(FloorRoster.value(3, "boss"), InfernalOverlordScript, "Floor 3 uses InfernalOverlord")
-	check_eq(FloorRoster.value(2, "enemies"), [
-		EnemyScript.Archetype.CRYPT_GUARD, EnemyScript.Archetype.BONE_ARCHER, EnemyScript.Archetype.POISON_SLIME,
-	], "Floor 2 uses the seeded crypt enemy roster")
+	var f2_enemies: Array = FloorRoster.value(2, "enemies")
+	check_eq(f2_enemies.size(), 25, "Floor 2 uses the 25-slot 20/20/20/40 seeded crypt enemy roster")
+	check_eq(f2_enemies.count(EnemyScript.Archetype.CRYPT_GUARD), 5, "Floor 2 has 20% Crypt Guard")
+	check_eq(f2_enemies.count(EnemyScript.Archetype.BONE_ARCHER), 5, "Floor 2 has 20% Bone Archer")
+	check_eq(f2_enemies.count(EnemyScript.Archetype.GRAVE_WITCH), 5, "Floor 2 has 20% Grave Witch")
 	check_eq(FloorRoster.value(2, "minions"), FloorRoster.DEFAULT["minions"], "Floor 2 minions unchanged")
 
 	var tr_check := Translations.validate_catalog()

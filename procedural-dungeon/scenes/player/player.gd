@@ -9,6 +9,7 @@ signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
 ## Emitted when the Player loses HP.
 signal damaged(amount: int, source: Node)
+signal healed(amount: int)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
@@ -96,7 +97,7 @@ const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
-const SLASH_SWEEP_ANGLE_START: float = 0.0
+const SLASH_SWEEP_ANGLE_START: float = -1.15
 const SLASH_SWEEP_ANGLE_END: float = 1.15
 const SLASH_LUNGE_DISTANCE: float = 4.0
 const SLASH_VFX_SWEEP_FRACTION: float = 0.45
@@ -193,7 +194,14 @@ var _burn_tick_elapsed: float = 0.0
 var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
 var _burn_source_ref: WeakRef = null
+const CURSE_SLOW_SOURCE_ID: String = "grave_witch_curse"
+var _curse_remaining: float = 0.0
+var _curse_tick_elapsed: float = 0.0
+var _curse_damage: int = 2
+var _curse_tick_interval: float = 0.5
+var _curse_source: Node = null
 var _lava_damage_cooldown: float = 0.0
+var _earthshatter_buff_remaining: float = 0.0
 ## True while [signal damaged] reports burn or lava: a steady drain, not a blow.
 var is_damage_over_time: bool = false
 var _speed_boost_multiplier := 1.0
@@ -207,6 +215,7 @@ var _stepping_tick: bool = false
 var _visual_sprite: Sprite2D = null
 var _weapon_sprite: Sprite2D = null
 var _bow_fx_node: Node2D = null
+var _burn_fx_node: Node2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
 var _visual_move_from: Vector2 = Vector2.ZERO
 var _visual_move_to: Vector2 = Vector2.ZERO
@@ -288,6 +297,7 @@ func apply_burn(duration: float = 3.0, tick_damage: int = 2, tick_interval: floa
 	_burn_source_ref = weakref(source) if is_instance_valid(source) else null
 	if not was_burning:
 		_burn_tick_elapsed = 0.0
+	_queue_burn_fx_redraw()
 	queue_redraw()
 
 
@@ -299,6 +309,7 @@ func clear_burn(only_source: Node = null) -> void:
 	_burn_remaining = 0.0
 	_burn_tick_elapsed = 0.0
 	_burn_source_ref = null
+	_queue_burn_fx_redraw()
 	queue_redraw()
 
 
@@ -308,6 +319,64 @@ func is_burning() -> bool:
 
 func get_burn_remaining() -> float:
 	return _burn_remaining
+
+
+func apply_curse(
+	duration: float = 2.5,
+	slow_multiplier: float = 0.7,
+	tick_damage: int = 2,
+	tick_interval: float = 0.5,
+	source: Node = null
+) -> void:
+	if not is_alive() or duration <= 0.0:
+		return
+	var was_cursed := _curse_remaining > 0.0
+	_curse_remaining = duration
+	_curse_damage = maxi(tick_damage, 0)
+	_curse_tick_interval = maxf(tick_interval, 0.05)
+	_curse_source = source
+	if not was_cursed:
+		_curse_tick_elapsed = 0.0
+	set_movement_speed_multiplier(CURSE_SLOW_SOURCE_ID, clampf(slow_multiplier, 0.05, 1.0))
+	queue_redraw()
+
+
+func clear_curse() -> void:
+	var was_cursed := _curse_remaining > 0.0 or _movement_slow_sources.has(CURSE_SLOW_SOURCE_ID)
+	_curse_remaining = 0.0
+	_curse_tick_elapsed = 0.0
+	_curse_source = null
+	if _movement_slow_sources.has(CURSE_SLOW_SOURCE_ID):
+		clear_movement_slow(CURSE_SLOW_SOURCE_ID)
+	if was_cursed:
+		queue_redraw()
+
+
+func is_cursed() -> bool:
+	return _curse_remaining > 0.0
+
+
+func get_curse_remaining() -> float:
+	return _curse_remaining
+
+
+func _step_curse(delta: float) -> void:
+	if _curse_remaining <= 0.0:
+		return
+	if not is_alive():
+		clear_curse()
+		return
+	_curse_remaining = maxf(_curse_remaining - delta, 0.0)
+	if _curse_damage > 0:
+		_curse_tick_elapsed += delta
+		while _curse_tick_elapsed + 0.0001 >= _curse_tick_interval and is_alive():
+			_curse_tick_elapsed = maxf(_curse_tick_elapsed - _curse_tick_interval, 0.0)
+			var active_source: Node = _curse_source if is_instance_valid(_curse_source) else null
+			_apply_burn_tick_damage(_curse_damage, active_source)
+	if _curse_remaining <= 0.0001:
+		clear_curse()
+	else:
+		queue_redraw()
 
 
 func _step_burn(delta: float) -> void:
@@ -334,6 +403,7 @@ func _step_burn(delta: float) -> void:
 	if _burn_remaining <= 0.0:
 		clear_burn()
 	else:
+		_queue_burn_fx_redraw()
 		queue_redraw()
 
 
@@ -348,11 +418,13 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		clear_burn()
+		clear_curse()
 		died.emit(safe_source)
 
 
@@ -372,11 +444,13 @@ func apply_lava_damage(amount: int, interval: float = 0.5, source: Node = null) 
 	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		clear_burn()
+		clear_curse()
 		died.emit(source)
 	return true
 
@@ -762,6 +836,14 @@ func is_attack_target_in_range(target: Node) -> bool:
 
 ## Applies the stats and look of [param id]. Called when a run starts, before
 ## reset_hp(); unknown IDs become the default character.
+func is_earthshatter_buff_active() -> bool:
+	return _earthshatter_buff_remaining > 0.0 and is_alive()
+
+
+func get_earthshatter_buff_remaining() -> float:
+	return _earthshatter_buff_remaining
+
+
 func set_character(id: String) -> void:
 	var next_class := id if Characters.has(id) else Characters.DEFAULT_ID
 	var changed := next_class != player_class
@@ -769,6 +851,7 @@ func set_character(id: String) -> void:
 	_character = Characters.find(player_class)
 	set_equipment_visual(_equipment_skin_id, _equipment_weapon_id)
 	if changed:
+		_earthshatter_buff_remaining = 0.0
 		active_skills_changed.emit()
 
 
@@ -983,6 +1066,10 @@ func _ensure_visual_sprite() -> void:
 	_bow_fx_node.name = "BowFireFx"
 	_bow_fx_node.draw.connect(_draw_bow_fire_fx)
 	_weapon_sprite.add_child(_bow_fx_node)
+	_burn_fx_node = Node2D.new()
+	_burn_fx_node.name = "BurnFx"
+	_burn_fx_node.draw.connect(_draw_burn_fx)
+	_visual_sprite.add_child(_burn_fx_node)
 
 
 ## Returns the continuous normalized aim vector used for weapon rotation and
@@ -1048,6 +1135,23 @@ func _reset_bow_fire_feedback() -> void:
 func _queue_bow_fx_redraw() -> void:
 	if _bow_fx_node != null and is_instance_valid(_bow_fx_node):
 		_bow_fx_node.queue_redraw()
+
+
+func _queue_burn_fx_redraw() -> void:
+	if _burn_fx_node != null and is_instance_valid(_burn_fx_node):
+		_burn_fx_node.queue_redraw()
+
+
+func _draw_burn_fx() -> void:
+	if _burn_fx_node == null or not is_instance_valid(_burn_fx_node):
+		return
+	if not is_burning():
+		return
+	var burn_phase := _anim_time * 7.5
+	_burn_fx_node.draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+	for i in 3:
+		var a := burn_phase + TAU * float(i) / 3.0
+		_burn_fx_node.draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 
 
 func _draw_bow_fire_fx() -> void:
@@ -1212,6 +1316,8 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.scale = pose_scale
 	_visual_sprite.rotation = pose_rot
 	_visual_sprite.self_modulate = pose_tint
+	if _burn_fx_node != null and is_instance_valid(_burn_fx_node):
+		_burn_fx_node.position = -base_position
 	_update_weapon_sprite(pose, pose_rot)
 
 
@@ -1989,6 +2095,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
@@ -2021,6 +2128,7 @@ func heal(amount: int) -> Dictionary:
 
 	_current_hp += healing_applied
 	health_changed.emit(_current_hp, _max_hp)
+	healed.emit(healing_applied)
 	return {"ok": true, "error": ""}
 
 
@@ -2067,7 +2175,9 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	end_combat()
 	_movement_slow_sources.clear()
 	clear_burn()
+	clear_curse()
 	_lava_damage_cooldown = 0.0
+	_earthshatter_buff_remaining = 0.0
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	var boons_changed := (
@@ -2197,7 +2307,9 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
 	clear_burn()
+	clear_curse()
 	_lava_damage_cooldown = 0.0
+	_earthshatter_buff_remaining = 0.0
 	_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
@@ -2306,6 +2418,28 @@ func try_move_8dir(direction: Vector2i) -> Dictionary:
 	return try_move(direction, true)
 
 
+## Resolves 8-directional player movement with wall sliding.
+## When a diagonal step is blocked along one axis, slides along the unobstructed
+## orthogonal axis at normal movement speed without cutting corners or passing
+## through walls.
+func _try_move_with_slide(direction: Vector2i) -> Dictionary:
+	if not is_alive() or grid == null:
+		return try_move(direction, true)
+	if direction.x != 0 and direction.y != 0:
+		var side_x := cell + Vector2i(direction.x, 0)
+		var side_y := cell + Vector2i(0, direction.y)
+		var diag_target := cell + direction
+		var x_passable := is_cell_passable(side_x)
+		var y_passable := is_cell_passable(side_y)
+		if x_passable and y_passable and is_cell_passable(diag_target):
+			return try_move(direction, true)
+		if x_passable:
+			return try_move(Vector2i(direction.x, 0), false)
+		if y_passable:
+			return try_move(Vector2i(0, direction.y), false)
+	return try_move(direction, true)
+
+
 ## Attempts a basic attack against an explicit target or the target at the faced cell.
 ## Cooldown is only started when attacking a valid target.
 ## Returns {"ok": bool, "error": String, "damage": int, "target_hp": int}.
@@ -2372,8 +2506,9 @@ func swing_melee() -> Dictionary:
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
 	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
+	var extra_reach := WarriorSkillsScript.EARTHSHATTER_BUFF_BONUS_REACH if is_earthshatter_buff_active() else 0
 	var cells := MeleeAttackScript.arc_cells(
-		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step, get_core_level("wide_slash")
+		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step, get_core_level("wide_slash"), extra_reach
 	)
 	attack_triggered.emit(direction)
 	_resolving_melee = true
@@ -2610,6 +2745,7 @@ func use_active_skill(
 		angles = ActiveSkillsScript.fan_shot_angles(ActiveSkillsScript.FAN_SHOT_BASE_COUNT, extra_projectiles)
 		if melee_class:
 			range_cells = ActiveSkillsScript.FAN_SHOT_WARRIOR_RANGE_CELLS
+			pierce = 1
 			vfx_style = &"blade_fan"
 			_swing_visual_timer = SWING_VISUAL_DURATION
 			_swing_visual_direction = fire_vector
@@ -2645,6 +2781,7 @@ func use_active_skill(
 		_resolving_skill_aoe = true
 		active_skill_attack_requested.emit(id, skill_cells, dmg)
 		_resolving_skill_aoe = false
+		_earthshatter_buff_remaining = WarriorSkillsScript.EARTHSHATTER_BUFF_DURATION
 	else:
 		var spawn_res := _spawn_projectile_spread(
 			fire_vector,
@@ -2746,6 +2883,7 @@ func _process(delta: float) -> void:
 		if _lava_damage_cooldown > 0.0:
 			_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
 		_step_burn(delta)
+		_step_curse(delta)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 			if _invulnerability_timer <= 0.0 and not is_dashing():
@@ -2772,10 +2910,11 @@ func _process(delta: float) -> void:
 	if _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
-			try_move(direction, true)
-			_cooldown = _next_move_interval()
-			if get_core_level("swiftness") > 0:
-				_visual_move_duration = _cooldown
+			var move_result := _try_move_with_slide(direction)
+			if move_result.get("ok", false):
+				_cooldown = _next_move_interval()
+				if get_core_level("swiftness") > 0:
+					_visual_move_duration = _cooldown
 
 
 func _next_move_interval() -> float:
@@ -2824,6 +2963,8 @@ func advance_visual_frame(delta: float, movement_delta: float, swing_delta: floa
 		queue_redraw()
 	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
 		queue_redraw()
+	if is_burning():
+		_queue_burn_fx_redraw()
 	_update_lock_on_reticle_visual(delta)
 
 
@@ -3026,7 +3167,10 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 		_dash_active_ticks_remaining = 0
 		return false
 
-	_dash_cooldown_ticks_remaining = DASH_COOLDOWN_TICKS
+	var dash_cd := DASH_COOLDOWN_TICKS
+	if is_earthshatter_buff_active():
+		dash_cd = maxi(roundi(float(DASH_COOLDOWN_TICKS) * WarriorSkillsScript.EARTHSHATTER_BUFF_DASH_COOLDOWN_MULT), 1)
+	_dash_cooldown_ticks_remaining = dash_cd
 	_invulnerability_timer = maxf(_invulnerability_timer, delta * float(DASH_ACTIVE_TICKS))
 	modulate.a = INVULNERABILITY_BLINK_ALPHA
 	_request_redraw()
@@ -3049,27 +3193,51 @@ func _dash_through_enemies(direction: Vector2i) -> Array[Vector2i]:
 		_sprite_flip_h = direction.x < 0
 	var crossed: Array[Vector2i] = []
 	var at := cell
+	var is_diagonal := direction.x != 0 and direction.y != 0
+	var perp := Vector2i(-direction.y, direction.x)
 	for step_index in range(int(_character["dash_cells"])):
 		var next := at + direction
 		if not is_alive() or not _is_shot_path_passable(cell, next, true):
 			break
-		if direction.x != 0 and direction.y != 0 and (
+		if is_diagonal and (
 			not _is_cell_los_passable(at + Vector2i(direction.x, 0))
 			or not _is_cell_los_passable(at + Vector2i(0, direction.y))
 		):
 			break
 		var target: Node = _attack_target_provider.call(next) if _attack_target_provider.is_valid() else null
 		if target != null:
-			crossed.append(next)
+			_append_unique_dash_cell(crossed, next)
+			if is_diagonal:
+				_append_dash_side_cell(crossed, at + Vector2i(direction.x, 0))
+				_append_dash_side_cell(crossed, at + Vector2i(0, direction.y))
+			else:
+				_append_dash_side_cell(crossed, next + perp)
+				_append_dash_side_cell(crossed, next - perp)
 			if not target.has_method("get_hurtbox_cells") or _read_node_cell(target) == next:
 				at = next
 				continue
 		if is_cell_passable(next):
 			_enter_cell(next)
+			if is_diagonal:
+				_append_dash_side_cell(crossed, at + Vector2i(direction.x, 0))
+				_append_dash_side_cell(crossed, at + Vector2i(0, direction.y))
+			else:
+				_append_dash_side_cell(crossed, next + perp)
+				_append_dash_side_cell(crossed, next - perp)
 		elif target == null:
 			break
 		at = next
 	return crossed
+
+
+func _append_unique_dash_cell(cells: Array[Vector2i], target_cell: Vector2i) -> void:
+	if not cells.has(target_cell):
+		cells.append(target_cell)
+
+
+func _append_dash_side_cell(cells: Array[Vector2i], target_cell: Vector2i) -> void:
+	if _can_blade_reach(target_cell) and _is_cell_los_passable(target_cell):
+		_append_unique_dash_cell(cells, target_cell)
 
 
 ## Advances gameplay state once for a fixed tick.
@@ -3105,7 +3273,10 @@ func step_tick(
 		_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
 	if _lava_damage_cooldown > 0.0:
 		_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
+	if _earthshatter_buff_remaining > 0.0:
+		_earthshatter_buff_remaining = maxf(_earthshatter_buff_remaining - delta, 0.0)
 	_step_burn(delta)
+	_step_curse(delta)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 		if _invulnerability_timer <= 0.0 and not was_dashing:
@@ -3157,7 +3328,7 @@ func step_tick(
 		dash_result = _try_dash(dash_direction, delta)
 
 	if not dash_result and not was_dashing and _cooldown <= 0.0 and direction != Vector2i.ZERO:
-		var move_result: Dictionary = try_move(direction, true)
+		var move_result: Dictionary = _try_move_with_slide(direction)
 		did_move = bool(move_result.get("ok", false))
 		if did_move:
 			_cooldown = _next_move_interval()
@@ -3381,6 +3552,10 @@ func _draw_lock_on_reticle() -> void:
 		draw_line(corner, corner + Vector2(0.0, s.y * arm), reticle_color, LOCK_RETICLE_LINE_WIDTH, true)
 
 
+func get_status_visual_local_origin() -> Vector2:
+	return (_visual_world_position - position) + Vector2(0.0, _get_visual_bob_offset())
+
+
 func _draw() -> void:
 	CombatVfxScript.draw_shadow(
 		self,
@@ -3414,20 +3589,32 @@ func _draw() -> void:
 			var offset := trail_origin - trail_dir * (8.0 + i * 5.0)
 			draw_line(offset, offset - trail_dir * 7.0, Color(0.35, 0.85, 1.0, 0.8 - i * 0.2), 2.0)
 		draw_arc(trail_origin + Vector2(0, 5), 12.0, 0.0, TAU, 24, Color(0.35, 0.85, 1.0, 0.7), 1.5, true)
-	if _get_slow_multiplier() < 1.0:
-		var phase := _anim_time * 2.8
-		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
-		draw_arc(Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+	var status_origin := get_status_visual_local_origin()
+	if is_cursed():
+		var phase := _anim_time * 3.2
+		var curse_purple := Color(0.72, 0.36, 0.96, 0.88)
+		var curse_green := Color(0.32, 0.92, 0.52, 0.86)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.4, 0.0, TAU, 24, curse_purple, 1.8, true)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 9.5 + cos(phase) * 1.0, 0.0, TAU, 20, Color(curse_green, 0.72), 1.3, true)
 		for i in 4:
 			var angle := phase + TAU * float(i) / 4.0
-			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
+			var wisp := status_origin + Vector2(cos(angle) * 12.0, -9.0 + sin(angle * 1.3) * 7.0)
+			var wisp_col := curse_green if i % 2 == 0 else curse_purple
+			draw_circle(wisp, 1.8 + 0.4 * sin(phase + float(i)), Color(wisp_col, 0.85))
+	elif _get_slow_multiplier() < 1.0:
+		var phase := _anim_time * 2.8
+		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+		for i in 4:
+			var angle := phase + TAU * float(i) / 4.0
+			var wisp := status_origin + Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
 			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
-	if is_burning():
+	if is_burning() and (_burn_fx_node == null or not is_instance_valid(_burn_fx_node)):
 		var burn_phase := _anim_time * 7.5
-		draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+		draw_arc(status_origin + Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
 		for i in 3:
 			var a := burn_phase + TAU * float(i) / 3.0
-			draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
+			draw_circle(status_origin + Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 	if _dash_cooldown_ticks_remaining > 0:
 		# Fills up while the dash recharges and disappears once it is ready.
 		var bar := Rect2(_visual_world_position - position + Vector2(-10.0, DungeonGrid.CELL_SIZE * 0.5), Vector2(20.0, 3.0))

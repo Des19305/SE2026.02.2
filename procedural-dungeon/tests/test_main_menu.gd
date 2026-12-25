@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const MainMenuScene := preload("res://scenes/ui/main_menu.tscn")
 const MainScene := preload("res://main.tscn")
 const SeedUtils := preload("res://scripts/generation/seed_utils.gd")
+const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 
 func before_each() -> void:
@@ -129,20 +130,20 @@ func test_invalid_manual_seed_values_are_rejected() -> void:
 
 	menu.seed_input.text = "-5"
 	check(not menu.validate_and_queue_seed(), "negative seed should be rejected")
-	check(not menu.seed_error_label.text.is_empty(), "negative seed should show localized error")
+	check_eq(menu.seed_error_label.text, L10nScript.t("seed_entry.err_not_digits"), "negative seed should say what is wrong")
 	check(not Main.has_queued_start_seed(), "negative seed should not queue a run")
 
 	menu.seed_input.text = "12.5"
 	check(not menu.validate_and_queue_seed(), "decimal seed should be rejected")
-	check(not menu.seed_error_label.text.is_empty(), "decimal seed should show localized error")
+	check_eq(menu.seed_error_label.text, L10nScript.t("seed_entry.err_not_digits"), "decimal seed should say what is wrong")
 
 	menu.seed_input.text = "alphabetic"
 	check(not menu.validate_and_queue_seed(), "alphabetic seed should be rejected")
-	check(not menu.seed_error_label.text.is_empty(), "alphabetic seed should show localized error")
+	check_eq(menu.seed_error_label.text, L10nScript.t("seed_entry.err_not_digits"), "alphabetic seed should say what is wrong")
 
 	menu.seed_input.text = "2147483648"
 	check(not menu.validate_and_queue_seed(), "seed above max should be rejected")
-	check(not menu.seed_error_label.text.is_empty(), "too-large seed should show localized error")
+	check_eq(menu.seed_error_label.text, L10nScript.t("seed_entry.err_too_large", [SeedUtils.MAX_SEED]), "too-large seed should say what is wrong")
 	check(not Main.has_queued_start_seed(), "too-large seed should not queue a run")
 	await _cleanup_menu(menu)
 
@@ -203,7 +204,7 @@ func test_new_game_failure_and_malformed_return_preserve_state() -> void:
 		return false
 	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
-	check(not menu.error_label.text.is_empty(), "bool false should show generic failure")
+	check_eq(menu.error_label.text, L10nScript.t("main_menu.err_new_game_failed"), "bool false should show generic failure")
 	check(menu.has_valid_unfinished_run(), "bool failure must preserve unfinished run state")
 
 	# Malformed/null return must NOT silently look successful.
@@ -211,7 +212,7 @@ func test_new_game_failure_and_malformed_return_preserve_state() -> void:
 		return null
 	menu._on_seed_start_pressed()
 	menu._on_confirm_new_game_pressed()
-	check(not menu.error_label.text.is_empty(), "null return must be treated as failure")
+	check_eq(menu.error_label.text, L10nScript.t("main_menu.err_new_game_invalid"), "null return must be treated as failure")
 	check(menu.has_valid_unfinished_run(), "malformed return must preserve unfinished run state")
 	await _cleanup_menu(menu)
 
@@ -266,7 +267,7 @@ func test_continue_malformed_return_and_missing_completed() -> void:
 	menu._on_continue_pressed()
 	check(not menu.is_continue_loading(), "malformed return must exit loading state")
 	check(not menu.continue_loading_overlay.visible, "loading overlay must hide on malformed return")
-	check(not menu.error_label.text.is_empty(), "malformed return must show error")
+	check_eq(menu.error_label.text, L10nScript.t("main_menu.err_continue_invalid"), "malformed return must show error")
 	check(not menu.continue_button.disabled, "menu must return to usable state")
 
 	# {"ok": true} without boolean "completed" must also fail safely.
@@ -274,7 +275,7 @@ func test_continue_malformed_return_and_missing_completed() -> void:
 		return {"ok": true}
 	menu._on_continue_pressed()
 	check(not menu.is_continue_loading(), "missing completed flag must exit loading state")
-	check(not menu.error_label.text.is_empty(), "missing completed must show error")
+	check_eq(menu.error_label.text, L10nScript.t("main_menu.err_continue_invalid"), "missing completed must show error")
 	check(not menu.continue_button.disabled, "menu must return to usable state after missing completed")
 	await _cleanup_menu(menu)
 

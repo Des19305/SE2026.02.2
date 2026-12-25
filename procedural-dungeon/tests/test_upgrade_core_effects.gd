@@ -152,6 +152,6 @@ func test_dash_slash_effect() -> void:
 		p.setup(p.grid)
 		p._dash_cooldown_ticks_remaining = 0
 		p._try_dash(Vector2i.RIGHT, 1.0 / 60.0)
-		check_eq(damages.back(), roundi(18 * (1.0 + 0.4 * level)), "Dash damage")
+		check_eq(damages.back(), roundi(20 * (1.0 + 0.4 * level)), "Dash damage")
 	target.free()
 	p.free()

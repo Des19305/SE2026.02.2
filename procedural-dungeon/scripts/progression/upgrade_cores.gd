@@ -42,6 +42,7 @@ const OFFER_CORES := {
 }
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
+const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 
 
 static func has(id: String) -> bool:
@@ -111,9 +112,13 @@ static func describe(id: String, next_level: int) -> String:
 		"poison": return L10nScript.t(key, [1 + 2 * next_level])
 		"multishot": return L10nScript.t(key, [1 + 2 * next_level])
 		"wide_slash": return L10nScript.t(key, [5 if next_level == 1 else 8])
-		"fan_shot", "explosive_arrow", "earthshatter":
+		"fan_shot", "explosive_arrow":
 			if next_level == 1:
 				return L10nScript.t("core." + id + ".unlock")
+		"earthshatter":
+			if next_level == 1:
+				return L10nScript.t("core.earthshatter.unlock")
+			return L10nScript.t(key, [roundi(WarriorSkillsScript.earthshatter_lifesteal_ratio(next_level) * 100.0)])
 		"arrow_rain":
 			return L10nScript.t(key, [RangerSkillsScript.waves_for_level(next_level)])
 	return L10nScript.t(key)

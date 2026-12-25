@@ -341,7 +341,7 @@ func test_hitstop_and_buffered_inputs_match_under_60hz_replay() -> void:
 	var source: Dictionary = main.run_manager.last_run.duplicate(true)
 	check_eq(int(source["gameplay_version"]), RunManagerScript.GAMEPLAY_VERSION,
 		"saved run uses bumped GAMEPLAY_VERSION")
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 22, "GAMEPLAY_VERSION is 22")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 23, "GAMEPLAY_VERSION is 23")
 
 	recording_live[0] = false
 	var replay_res: Dictionary = main.replay_last_run()
