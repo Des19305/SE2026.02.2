@@ -21,7 +21,7 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 2. `scripts/audio/sfx_library.gd`: khai báo hiệu ứng âm thanh mới trong `NAMES` và `synthesize()`.
 3. `scripts/audio/sound_manager.gd`: thêm tiếng chết vào **cuối** `ENEMY_DEATH_SOUNDS`, đúng thứ tự của enum.
 4. `scripts/loot/room_reward.gd`: quái khó hơn thì thêm vào danh sách rơi 1–2 xu trong `enemy_reward()`. Không thêm thì rơi 1 xu.
-5. `floor_roster.gd`: thêm `enemies` vào dòng của tầng 2. Hiện tầng 2 dùng hai quái riêng là Crypt Guard và Bone Archer cùng Slime độc:
+5. `floor_roster.gd`: thêm `enemies` vào dòng của tầng 2. Hiện tầng 2 dùng bảng trọng số 25 mục gồm ba quái Hầm mộ riêng (`Crypt Guard` 20%, `Bone Archer` 20%, `Grave Witch` 20%, có 30% tỉ lệ hồi sinh 1 lần) và 40% quái tầng 1 (`Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder`, mỗi loại 2/25):
 
 ```gdscript
 2: {
@@ -31,9 +31,8 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 	"theme": "crypt",
 	"floor_name": "floor.crypt",
 	"enemies": [
-		EnemyScript.Archetype.CRYPT_GUARD,
-		EnemyScript.Archetype.BONE_ARCHER,
-		EnemyScript.Archetype.POISON_SLIME,
+		# 5x CRYPT_GUARD, 5x BONE_ARCHER, 5x GRAVE_WITCH (60%)
+		# 2x mỗi loại quái tầng 1: CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER (40%)
 	],
 },
 ```

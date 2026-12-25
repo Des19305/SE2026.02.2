@@ -11,12 +11,12 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Cốt truyện: bạn bị nhốt trong một hầm ngục sống, mỗi lần gục ngã nó xếp lại mọi căn phòng. Muốn thoát phải hạ ba kẻ canh giữ và phá Trái Tim Hầm Ngục ở tầng 3. Lần chơi đầu có đoạn mở đầu ngắn, mục tiêu hiện tại luôn nằm dưới bảng máu, và mỗi gợi ý cách chơi chỉ hiện một lần (nhớ trong `user://runs/story.cfg`). Phần này chỉ là chữ, không ảnh hưởng seed hay replay.
 - Trong Settings, tùy chọn **Giảm rung lắc** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss, đồng thời giữ sương mù đứng yên. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
-- Có chín loại quái thường và ba Boss, chia theo tầng (xem [`docs/floor-roster.md`](docs/floor-roster.md)):
+- Có mười loại quái thường và ba Boss, chia theo tầng (xem [`docs/floor-roster.md`](docs/floor-roster.md)):
 
   | Tầng | Giao diện | Quái thường | Boss (máu trong trận) |
   |---|---|---|---|
   | 1 | Hầm ngục | `Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder` | Brood Mother (1200) |
-  | 2 | Hầm mộ | `Crypt Guard` (cận chiến, chậm), `Bone Archer` (bắn xa), `Poison Slime` | The Crypt Warden (1625) |
+  | 2 | Hầm mộ | `Crypt Guard` (cận chiến, đập đất AoE), `Bone Archer` (bắn đơn/quạt 3 tên), `Grave Witch` (lời nguyền làm chậm + sát thương theo thời gian) cùng 40% quái tầng 1; quái Hầm mộ có 30% tỉ lệ hồi sinh 1 lần | The Crypt Warden (1625) |
   | 3 | Vực sâu địa ngục | `Fire Imp` (bắn xa, gây cháy), `Lava Orc` (cận chiến, chết để lại vũng dung nham), `Exploder` | Chúa Tể Địa Ngục (3500) |
 
 - Cả ba Boss có hai giai đoạn, sang giai đoạn 2 khi còn nửa máu. Chúa Tể Địa Ngục ở giai đoạn 1 lao tới và để lại vệt dung nham, sang giai đoạn 2 hóa thành pháo đài đứng yên giữa phòng, bắn cầu lửa gây cháy. Mỗi tầng sau, quái thường thêm 30% máu và 15% sát thương so với tầng 1.
