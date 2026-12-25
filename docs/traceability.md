@@ -27,11 +27,11 @@ Mỗi yêu cầu trong [`requirements.md`](requirements.md) nối tới tiêu ch
 |---|---|
 | NFR-01 Tái lập | Cùng bằng chứng với FR-04 và FR-12. Quái, đồ rơi: [`test_seed_enemies`](../procedural-dungeon/tests/test_seed_enemies.gd): `test_enemy_loot_does_not_depend_on_kill_order` |
 | NFR-02 Hợp lệ | Property test 1.000 seed: [`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_property_many_seeds_produce_valid_floors` |
-| NFR-03 Hiệu năng | Số đo ở ba kích thước trong [`benchmark.md`](benchmark.md). Yêu cầu gốc chưa đặt ngưỡng bằng số. |
+| NFR-03 Hiệu năng | Mục tiêu ở [`architecture.md`](architecture.md) §9 là trung bình dưới 100 ms, P95 dưới 200 ms. Số đo cho cả ba tầng của cấu hình mặc định là 8,281 ms và 10,092 ms ([`benchmark.md`](benchmark.md)). |
 | NFR-04 Bảo trì | Ranh giới mô-đun và API ở [`architecture.md`](architecture.md) §4 và §7. |
 | NFR-05 Kiểm thử được | Test chạy không cần mở game: `godot --headless --path . -s res://tests/run_tests.gd`. |
 | NFR-06 Chất lượng tích hợp | CI chạy import, toàn bộ test và xuất bản dựng trên mỗi push và PR. Còn thiếu: không phải PR nào cũng có người khác review. |
-| NFR-07 Dễ dùng | Bảng trợ giúp `H`, hướng dẫn trên sàn phòng đầu [#148](https://github.com/Des19305/SE2026.02.2/pull/148), gợi ý cho người mới [#183](https://github.com/Des19305/SE2026.02.2/pull/183). Còn thiếu: chưa lưu biên bản chơi thử, danh sách smoke test [#37](https://github.com/Des19305/SE2026.02.2/issues/37) còn mở. |
+| NFR-07 Dễ dùng | Bảng trợ giúp `H`, hướng dẫn trên sàn phòng đầu [#148](https://github.com/Des19305/SE2026.02.2/pull/148), gợi ý cho người mới [#183](https://github.com/Des19305/SE2026.02.2/pull/183). Còn thiếu: kết quả chơi tay theo [`smoke-test.md`](smoke-test.md), issue [#37](https://github.com/Des19305/SE2026.02.2/issues/37) còn mở. |
 
 ## Quyết định liên quan
 

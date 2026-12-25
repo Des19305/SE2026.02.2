@@ -117,7 +117,7 @@ print(SeedUtils.seed_report(seed_value, config))  # for bug reports
 
 ## 4. `GENERATOR_VERSION` — when to change it
 
-Each generator exposes `GENERATOR_VERSION` (currently `1` for both). Increase the affected generator's version when a previously supported seed and config can produce a different layout. The run record stores the selected version as `generation_version`, and replay requires an exact match.
+Each generator exposes `GENERATOR_VERSION` (currently `1` for BSP and `2` for room-grid). Increase the affected generator's version when a previously supported seed and config can produce a different layout. The run record stores the selected version as `generation_version`, and replay requires an exact match.
 
 `test_known_seed_layout_is_unchanged` pins the layout of seed `12345` with the default config (room count, start, boss and a hash of `tiles`). If that test fails after your change, either the change was accidental (fix it), or it is intended. In the second case, bump `GENERATOR_VERSION`, update the pinned values, and say so in the PR, because saved seeds will no longer replay to the same map.
 
@@ -243,7 +243,7 @@ Retries use the BSP strategy: attempt `k` seeds a fresh RNG with
 
 The table uses `Main.DEFAULT_RUN_CONFIG` and the default retry budget. Floor 1 uses the run seed and the 7–9 room range. Floors 2 and 3 use `SeedUtils.floor_seed()` and ranges of 8–10 and 9–11, respectively. The 5 × 5 slot grid is 77–85 tiles wide and 65–73 tiles high in variable-shape mode. The actual dimensions are returned in the dungeon; `grid_dimensions(config)` gives the upper bound for this mode. `RunManager.floor_config()` raises both room limits by the floor index minus one and caps them at the available slot count.
 
-Room-grid uses `GENERATOR_VERSION = 2`. RunManager uses `GAMEPLAY_VERSION = 20` after the active skills, floor 2 roster, Crypt Warden, shaped-room dimensions and wave balance changed. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Các bản ghi cũ bị từ chối khi khác phiên bản gameplay. Cấu hình không có khóa shape và có `corridor_length: 4` vẫn sinh lưới 91 × 71 ô với preset 5 × 5. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
+Room-grid uses `GENERATOR_VERSION = 2`. The current gameplay version is `GAMEPLAY_VERSION` in `run_manager.gd`; it increases whenever a rule change alters the result of a run. The optional shape and shop keys are saved in new records. Missing or false retains the corresponding previous geometry, RNG sequences, room types, object placement and reward drops. Các bản ghi cũ bị từ chối khi khác phiên bản gameplay. Cấu hình không có khóa shape và có `corridor_length: 4` vẫn sinh lưới 91 × 71 ô với preset 5 × 5. Missing `min_boss_distance`, `corridor_length`, and `floors` preserve the original boss selection, shared-wall geometry, and single-floor progression, respectively.
 
 ### Result
 
