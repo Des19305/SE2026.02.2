@@ -185,6 +185,8 @@ func _process(delta: float) -> void:
 	if _teleport_vfx_timer > 0.0:
 		_teleport_vfx_timer = maxf(_teleport_vfx_timer - v_delta, 0.0)
 	_step_vfx_bursts(v_delta)
+	advance_hit_feedback(v_delta)
+	_advance_boss_hit_reaction(v_delta)
 	if not _fixed_tick_managed and is_alive():
 		step_tick(delta)
 	# Smooth visual interpolation only; never modifies logical position, cell, or RNG
@@ -421,6 +423,7 @@ func take_damage_over_time(amount: int, source: Node = null) -> Dictionary:
 
 
 func _start_phase_transition() -> void:
+	_clear_boss_hit_reaction()
 	_phase2_triggered = true
 	_is_transitioning = true
 	_transition_timer = PHASE_TRANSITION_DURATION
@@ -1156,6 +1159,13 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.scale = Vector2(scale_val, scale_val)
 	_visual_sprite.modulate = Color.WHITE
 	_visual_sprite.position = _visual_world_position - position
+	_apply_hit_feedback_to_sprite()
+
+
+## Sparks are drawn under the sprite, so they start at the edge of this larger body,
+## about one cell from its centre.
+func _get_hit_spark_distance() -> float:
+	return float(DungeonGrid.CELL_SIZE)
 
 
 func _draw() -> void:
@@ -1211,3 +1221,5 @@ func _draw() -> void:
 		draw_arc(dep_local, cs * (1.2 + (1.0 - t) * 1.4), 0.0, TAU, 24, Color(1.0, 0.45, 0.10, t * 0.85), 4.0)
 		draw_circle(arr_local, cs * (0.6 + t * 1.1), Color(1.0, 0.68, 0.18, t * 0.45))
 		draw_arc(arr_local, cs * (1.0 + (1.0 - t) * 1.5), 0.0, TAU, 28, Color(1.0, 0.88, 0.35, t * 0.90), 4.0)
+
+	_draw_boss_hit_sparks()
