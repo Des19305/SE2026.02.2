@@ -10,6 +10,7 @@ const SpikeTraps := preload("res://scripts/rooms/spike_traps.gd")
 const RoomController := preload("res://scripts/rooms/room_controller.gd")
 const TreasureChest := preload("res://scripts/rooms/treasure_chest.gd")
 const DungeonGenerator := preload("res://scripts/generation/dungeon_generator.gd")
+const FloorRoster := preload("res://scripts/progression/floor_roster.gd")
 
 ## Larger floor used for determinism / property tests (and the pinned snapshot).
 const CONFIG := {
@@ -112,8 +113,8 @@ func test_property_default_run_floors_are_valid() -> void:
 				var types := RoomTypes.assign_room_types(dungeon, RoomTypes.room_rng(floor_seed))
 				if types.count(RoomTypes.Type.START) != 1 or types.count(RoomTypes.Type.BOSS) != 1:
 					problems.append("room types must include exactly one START and one BOSS")
-				if floor_number == 1:
-					problems.append_array(_shaped_placement_problems(dungeon, types, floor_seed))
+				problems.append_array(_shaped_placement_problems(dungeon, types, floor_seed,
+					bool(FloorRoster.value(floor_number, "boss_room_obstacles"))))
 				for shape in dungeon["room_shapes"]:
 					shapes[shape] = true
 					rectangular += int(shape == "rectangle")
@@ -129,12 +130,12 @@ func test_property_default_run_floors_are_valid() -> void:
 	check(rectangular * 2 < total_rooms, "rectangles remain a minority")
 
 
-func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: int) -> Array:
+func _shaped_placement_problems(dungeon: Dictionary, types: Array, seed_value: int, boss_obstacles: bool) -> Array:
 	var problems: Array = []
 	var grid: DungeonGrid = DungeonGrid.from_dungeon(dungeon)["grid"]
 	var controller := RoomController.new()
 	controller.setup(dungeon, grid, types)
-	var obstacles := RoomObstacles.build(dungeon, types, RoomObstacles.obstacle_rng(seed_value))
+	var obstacles := RoomObstacles.build(dungeon, types, RoomObstacles.obstacle_rng(seed_value), boss_obstacles)
 	var traps := SpikeTraps.build(dungeon, types, obstacles, SpikeTraps.trap_rng(seed_value))
 	var solid := {}
 	for obstacle in obstacles:
