@@ -407,3 +407,52 @@ func test_lava_orc_melee_windup_and_death_lava_zone_burn() -> void:
 	check(not player.is_burning(), "boss-style LavaZone does not apply Burn")
 	_step_arena_ticks(root, player, 32)
 	check_eq(hp_boss_start - player.get_current_hp(), 4, "boss-style LavaZone deals second 2 dmg tick after 0.5s")
+
+
+func test_burn_visual_follows_player_body_smoothly_for_both_characters() -> void:
+	var grid := _make_open_grid(12)
+	var tree := Engine.get_main_loop() as SceneTree
+	var root := Node2D.new()
+	tree.root.add_child(root)
+	_nodes_to_free.append(root)
+
+	var setups: Array[Dictionary] = [
+		{"skin": "warrior", "weapon": "sword"},
+		{"skin": "ranger", "weapon": "bow"},
+	]
+	for setup_cfg in setups:
+		var player := PlayerScript.new()
+		player.setup(grid)
+		player.cell = Vector2i(5, 5)
+		player.position = grid.cell_center(player.cell)
+		player._visual_world_position = player.position
+		player.set_fixed_tick_managed(true)
+		root.add_child(player)
+		player.set_equipment_visual(String(setup_cfg["skin"]), String(setup_cfg["weapon"]))
+		player.apply_burn(3.0, 2, 0.25, null)
+		player._update_visual_sprite()
+
+		check(player._visual_sprite != null and is_instance_valid(player._visual_sprite), "%s has visual sprite" % setup_cfg["skin"])
+		check(player._burn_fx_node != null and is_instance_valid(player._burn_fx_node), "%s has burn fx node" % setup_cfg["skin"])
+		check_eq(player._burn_fx_node.get_parent(), player._visual_sprite, "%s burn fx is attached to visual sprite" % setup_cfg["skin"])
+
+		# At rest, burn fx aligns with the player body's original reference point.
+		check(player._burn_fx_node.global_position.is_equal_approx(player.global_position), "%s burn fx preserves resting body position" % setup_cfg["skin"])
+
+		# Move in all four directions and verify mid-interpolation tracking (no snap to logical position).
+		var directions: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
+		for dir in directions:
+			check(bool(player.try_move(dir, true).get("ok", false)), "%s moves %s" % [setup_cfg["skin"], dir])
+			player.advance_visual_frame(0.05, 0.05)
+			var expected_burn_world: Vector2 = player._visual_sprite.global_position - player.get_sprite_base_offset()
+			check(
+				player._burn_fx_node.global_position.is_equal_approx(expected_burn_world),
+				"%s burn fx stays locked to visual body during %s movement" % [setup_cfg["skin"], dir]
+			)
+			check(
+				not player._burn_fx_node.global_position.is_equal_approx(player.global_position),
+				"%s burn fx interpolates smoothly instead of snapping to logical position (%s)" % [setup_cfg["skin"], dir]
+			)
+			player.advance_visual_frame(0.3, 0.3)
+
+		player.queue_free()
