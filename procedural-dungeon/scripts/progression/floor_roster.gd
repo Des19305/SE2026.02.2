@@ -51,6 +51,8 @@ const FLOORS := {
 			EnemyScript.Archetype.CRYPT_GUARD,
 			EnemyScript.Archetype.BONE_ARCHER,
 			EnemyScript.Archetype.POISON_SLIME,
+			EnemyScript.Archetype.BIG_ZOMBIE,
+			EnemyScript.Archetype.TINY_ZOMBIE,
 		],
 	},
 	3: {

@@ -118,6 +118,8 @@ func test_floor_two_rolls_its_seeded_crypt_enemy_pool() -> void:
 	var pool: Array = FloorRoster.value(2, "enemies")
 	check(pool.has(EnemyScript.Archetype.CRYPT_GUARD), "crypt guard is in the floor 2 roster")
 	check(pool.has(EnemyScript.Archetype.BONE_ARCHER), "bone archer is in the floor 2 roster")
+	check(pool.has(EnemyScript.Archetype.BIG_ZOMBIE), "big zombie is in the floor 2 roster")
+	check(pool.has(EnemyScript.Archetype.TINY_ZOMBIE), "tiny zombie is in the floor 2 roster")
 	var first := RandomNumberGenerator.new()
 	var repeat := RandomNumberGenerator.new()
 	var seen := {}
@@ -131,8 +133,12 @@ func test_floor_two_rolls_its_seeded_crypt_enemy_pool() -> void:
 		seen[enemy] = true
 	check(seen.has(EnemyScript.Archetype.CRYPT_GUARD), "crypt guard appears")
 	check(seen.has(EnemyScript.Archetype.BONE_ARCHER), "bone archer appears")
+	check(seen.has(EnemyScript.Archetype.BIG_ZOMBIE), "big zombie appears")
+	check(seen.has(EnemyScript.Archetype.TINY_ZOMBIE), "tiny zombie appears")
 	check_eq(EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.CRYPT_GUARD), 34, "guard base HP")
 	check_eq(EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.BONE_ARCHER), 20, "archer base HP")
+	check_eq(EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.BIG_ZOMBIE), 48, "big zombie base HP")
+	check_eq(EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.TINY_ZOMBIE), 17, "tiny zombie base HP")
 	var guard := EnemyScript.new()
 	guard._set_archetype(EnemyScript.Archetype.CRYPT_GUARD)
 	check_eq(guard.get_attack_range(), 1, "crypt guard fights in melee")
@@ -148,8 +154,36 @@ func test_floor_two_rolls_its_seeded_crypt_enemy_pool() -> void:
 		"guard death sound follows the archetype enum")
 	check_eq(SoundManagerScript.ENEMY_DEATH_SOUNDS[EnemyScript.Archetype.BONE_ARCHER], "bone_archer_death",
 		"archer death sound follows the archetype enum")
-	for sound in ["crypt_guard_swing", "bone_archer_shot", "bone_archer_impact", "crypt_guard_death", "bone_archer_death"]:
+	var big_zombie := EnemyScript.new()
+	big_zombie._set_archetype(EnemyScript.Archetype.BIG_ZOMBIE)
+	check_eq(big_zombie._move_interval, 0.8, "big zombie moves slowly")
+	check_eq(big_zombie.get_attack_damage(), 9, "big zombie has a heavy but balanced attack")
+	var tiny_zombie := EnemyScript.new()
+	tiny_zombie._set_archetype(EnemyScript.Archetype.TINY_ZOMBIE)
+	check_eq(tiny_zombie._move_interval, 0.28, "tiny zombie moves quickly")
+	check_eq(tiny_zombie.get_attack_damage(), 7, "tiny zombie has a weak bite")
+	check(not EnemyScript.get_archetype_frames(EnemyScript.Archetype.BIG_ZOMBIE).is_empty(),
+		"big zombie uses its own animated sprite")
+	check(not EnemyScript.get_archetype_frames(EnemyScript.Archetype.TINY_ZOMBIE).is_empty(),
+		"tiny zombie uses its own animated sprite")
+	check_eq(SoundManagerScript.ENEMY_DEATH_SOUNDS[EnemyScript.Archetype.BIG_ZOMBIE], "big_zombie_death",
+		"big zombie death sound follows the archetype enum")
+	check_eq(SoundManagerScript.ENEMY_DEATH_SOUNDS[EnemyScript.Archetype.TINY_ZOMBIE], "tiny_zombie_death",
+		"tiny zombie death sound follows the archetype enum")
+	for sound in [
+		"crypt_guard_swing", "bone_archer_shot", "bone_archer_impact",
+		"crypt_guard_death", "bone_archer_death", "big_zombie_slam",
+		"big_zombie_death", "tiny_zombie_bite", "tiny_zombie_death",
+	]:
 		check(SfxLibrary.NAMES.has(sound) and SfxLibrary.synthesize(sound) != null, "%s has synthesized audio" % sound)
+
+	var saw_two_big_zombie_coins := false
+	for idx in 100:
+		for drop in RoomReward.enemy_reward(42, idx, EnemyScript.Archetype.BIG_ZOMBIE, 100):
+			if drop["kind"] == RoomReward.Kind.COIN and int(drop["amount"]) == 2:
+				saw_two_big_zombie_coins = true
+				break
+	check(saw_two_big_zombie_coins, "big zombie belongs to the higher coin reward tier")
 
 
 func test_floor_two_row_changes_only_floor_two() -> void:
@@ -301,6 +335,68 @@ func test_fire_imp_shoots_dodgeable_fireball_with_burn() -> void:
 	temp_source.free()
 	_step_arena_ticks(root, player, 20)
 	check(not player.is_burning(), "burn clears safely without crashing when source is freed")
+
+
+func test_big_zombie_telegraphs_area_slam_and_tiny_zombie_bites_fast() -> void:
+	var root := Node2D.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(root)
+	_nodes_to_free.append(root)
+	var grid := _make_open_grid()
+	var combat := CombatManagerScript.new()
+	root.add_child(combat)
+	var player := PlayerScript.new()
+	player.setup(grid)
+	player.set_invulnerability_duration(0.0)
+	player.cell = Vector2i(4, 5)
+	player.position = grid.cell_center(player.cell)
+	root.add_child(player)
+
+	var big_zombie := EnemyScript.new()
+	big_zombie.setup(grid, Vector2i(5, 5), EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.BIG_ZOMBIE))
+	big_zombie._set_archetype(EnemyScript.Archetype.BIG_ZOMBIE)
+	big_zombie.set_fixed_tick_managed(true)
+	big_zombie.setup_ai(player, combat)
+	root.add_child(big_zombie)
+	var sounds: Array[StringName] = []
+	big_zombie.sound_requested.connect(func(sound: StringName): sounds.append(sound))
+
+	var hp_before := player.get_current_hp()
+	_step_arena_ticks(root, player, 1)
+	check_eq(big_zombie.get_state(), EnemyScript.State.TELEGRAPH,
+		"big zombie warns before its area attack")
+	check_eq(player.get_current_hp(), hp_before, "big zombie does not damage during its windup")
+	player.cell = Vector2i(4, 4)
+	player.position = grid.cell_center(player.cell)
+	_step_arena_ticks(root, player, 50)
+	check_eq(hp_before - player.get_current_hp(), 9,
+		"big zombie slam hits a diagonal adjacent cell after the warning")
+	check(sounds.has(&"big_zombie_slam"), "big zombie emits a unique slam sound")
+
+	player.cell = Vector2i(4, 5)
+	player.position = grid.cell_center(player.cell)
+	big_zombie._attack_cooldown = 0.0
+	_step_arena_ticks(root, player, 1)
+	check_eq(big_zombie.get_state(), EnemyScript.State.TELEGRAPH, "big zombie can start another telegraph")
+	player.cell = Vector2i(2, 2)
+	player.position = grid.cell_center(player.cell)
+	var hp_before_dodge := player.get_current_hp()
+	_step_arena_ticks(root, player, 50)
+	check_eq(player.get_current_hp(), hp_before_dodge, "moving outside the marked area dodges the slam")
+
+	player.cell = Vector2i(6, 6)
+	player.position = grid.cell_center(player.cell)
+	var tiny_zombie := EnemyScript.new()
+	tiny_zombie.setup(grid, Vector2i(6, 5), EnemyScript.get_archetype_base_hp(EnemyScript.Archetype.TINY_ZOMBIE))
+	tiny_zombie._set_archetype(EnemyScript.Archetype.TINY_ZOMBIE)
+	tiny_zombie.set_fixed_tick_managed(true)
+	tiny_zombie.setup_ai(player, combat)
+	root.add_child(tiny_zombie)
+	var tiny_sounds: Array[StringName] = []
+	tiny_zombie.sound_requested.connect(func(sound: StringName): tiny_sounds.append(sound))
+	var tiny_hp_before := player.get_current_hp()
+	_step_arena_ticks(root, player, 1)
+	check_eq(tiny_hp_before - player.get_current_hp(), 7, "tiny zombie bites for its low base damage")
+	check(tiny_sounds.has(&"tiny_zombie_bite"), "tiny zombie uses its own bite sound")
 
 
 func test_lava_orc_melee_windup_and_death_lava_zone_burn() -> void:

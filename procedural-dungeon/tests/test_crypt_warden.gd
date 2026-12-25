@@ -81,7 +81,11 @@ func test_floor_roster_and_spawn_identity() -> void:
 	check_eq(FloorRoster.value(1, "boss_name"), "boss.brood_mother", "Floor 1 boss name key")
 	check_eq(FloorRoster.value(3, "boss"), InfernalOverlordScript, "Floor 3 uses InfernalOverlord")
 	check_eq(FloorRoster.value(2, "enemies"), [
-		EnemyScript.Archetype.CRYPT_GUARD, EnemyScript.Archetype.BONE_ARCHER, EnemyScript.Archetype.POISON_SLIME,
+		EnemyScript.Archetype.CRYPT_GUARD,
+		EnemyScript.Archetype.BONE_ARCHER,
+		EnemyScript.Archetype.POISON_SLIME,
+		EnemyScript.Archetype.BIG_ZOMBIE,
+		EnemyScript.Archetype.TINY_ZOMBIE,
 	], "Floor 2 uses the seeded crypt enemy roster")
 	check_eq(FloorRoster.value(2, "minions"), FloorRoster.DEFAULT["minions"], "Floor 2 minions unchanged")
 

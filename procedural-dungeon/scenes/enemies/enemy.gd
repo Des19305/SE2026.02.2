@@ -22,7 +22,10 @@ signal attacked(target: Node, damage: int)
 signal sound_requested(sound_name: StringName)
 
 enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
-enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER, FIRE_IMP, LAVA_ORC }
+enum Archetype {
+	CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD,
+	BONE_ARCHER, FIRE_IMP, LAVA_ORC, BIG_ZOMBIE, TINY_ZOMBIE,
+}
 
 const DEFAULT_MAX_HP: int = 30
 const DETECTION_RANGE: int = 5
@@ -48,6 +51,8 @@ const ARCHETYPE_STATS: Dictionary = {
 	Archetype.BONE_ARCHER: {"hp": 20, "damage": 8, "attack_speed": 0.45, "move_interval": 0.65},
 	Archetype.FIRE_IMP: {"hp": 22, "damage": 8, "attack_speed": 0.55, "move_interval": 0.55},
 	Archetype.LAVA_ORC: {"hp": 38, "damage": 13, "attack_speed": 0.65, "move_interval": 0.65},
+	Archetype.BIG_ZOMBIE: {"hp": 48, "damage": 9, "attack_speed": 0.55, "move_interval": 0.8},
+	Archetype.TINY_ZOMBIE: {"hp": 17, "damage": 7, "attack_speed": 1.25, "move_interval": 0.28},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5
@@ -66,6 +71,8 @@ const LAVA_ORC_BURN_DURATION: float = 2.0
 const LAVA_ORC_BURN_DAMAGE: int = 2
 const LAVA_ORC_BURN_TICK_INTERVAL: float = 0.5
 const LAVA_ORC_PUDDLE_CONTACT_DAMAGE: int = 4
+const BIG_ZOMBIE_WINDUP_DURATION: float = 0.8
+const BIG_ZOMBIE_ATTACK_RANGE: int = 1
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -389,6 +396,11 @@ func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
+	if _archetype == Archetype.BIG_ZOMBIE:
+		return (
+			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y))
+			<= BIG_ZOMBIE_ATTACK_RANGE
+		)
 	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER, Archetype.FIRE_IMP]:
 		return (
 			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= get_attack_range()
@@ -794,6 +806,12 @@ func step_ai(
 		Archetype.LAVA_ORC:
 			_step_lava_orc(delta, target_player, player_cell, combat_manager_override, occupancy_override)
 			return
+		Archetype.BIG_ZOMBIE:
+			_step_big_zombie(delta, target_player, player_cell, combat_manager_override, occupancy_override)
+			return
+		Archetype.TINY_ZOMBIE:
+			_step_crawler(target_player, player_cell, occupancy_override)
+			return
 		Archetype.EXPLODER:
 			_step_exploder(
 				delta,
@@ -867,11 +885,65 @@ func _step_crawler(
 					if _archetype == Archetype.CRYPT_GUARD:
 						CombatVfxScript.spawn(get_parent(), &"crypt_guard_swing", global_position, Vector2(facing_direction))
 						sound_requested.emit(&"crypt_guard_swing")
+					elif _archetype == Archetype.TINY_ZOMBIE:
+						sound_requested.emit(&"tiny_zombie_bite")
 					else:
 						sound_requested.emit(&"crawler_bite")
 		return
 
 	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
+
+
+func _step_big_zombie(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	var distance: int = maxi(absi(cell.x - player_cell.x), absi(cell.y - player_cell.y))
+	if _state == State.TELEGRAPH:
+		_attack_windup_timer = maxf(_attack_windup_timer - delta, 0.0)
+		queue_redraw()
+		if _attack_windup_timer <= 0.0:
+			_state = State.AGGRO
+			_attack_cooldown = _attack_interval
+			sound_requested.emit(&"big_zombie_slam")
+			CombatVfxScript.spawn(get_parent(), &"earthshatter", global_position, Vector2(facing_direction))
+			if distance <= BIG_ZOMBIE_ATTACK_RANGE:
+				var active_combat: Node = (
+					combat_manager_override if combat_manager_override != null else _combat_manager
+				)
+				if active_combat != null and active_combat.has_method("resolve_attack"):
+					var result: Dictionary = active_combat.resolve_attack(
+						self,
+						target_player,
+						get_attack_damage()
+					)
+					if result.get("ok", false):
+						attacked.emit(target_player, int(result.get("damage", get_attack_damage())))
+		return
+
+	if _state == State.IDLE:
+		var manhattan_distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	if distance <= BIG_ZOMBIE_ATTACK_RANGE:
+		_update_facing(player_cell)
+		if _attack_cooldown <= 0.0:
+			_attack_windup_timer = BIG_ZOMBIE_WINDUP_DURATION
+			_state = State.TELEGRAPH
+			queue_redraw()
+		return
+
+	if _move_cooldown <= 0.0:
 		var occ_checker: Callable = (
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
@@ -1639,6 +1711,10 @@ static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> 
 			return Atlas.IMP_RUN_FRAMES if moving else Atlas.IMP_IDLE_FRAMES
 		Archetype.LAVA_ORC:
 			return Atlas.ORC_WARRIOR_RUN_FRAMES if moving else Atlas.ORC_WARRIOR_IDLE_FRAMES
+		Archetype.BIG_ZOMBIE:
+			return Atlas.BIG_ZOMBIE_RUN_FRAMES if moving else Atlas.BIG_ZOMBIE_IDLE_FRAMES
+		Archetype.TINY_ZOMBIE:
+			return Atlas.TINY_ZOMBIE_RUN_FRAMES if moving else Atlas.TINY_ZOMBIE_IDLE_FRAMES
 		_:
 			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
 
@@ -1662,6 +1738,9 @@ func _draw_health_bar(bottom_center: Vector2, bar_width: float) -> void:
 
 
 func _draw_attack_windup_telegraph() -> void:
+	if _archetype == Archetype.BIG_ZOMBIE:
+		_draw_big_zombie_telegraph()
+		return
 	var duration := FIRE_IMP_WINDUP_DURATION if _archetype == Archetype.FIRE_IMP else LAVA_ORC_WINDUP_DURATION
 	var progress := clampf(1.0 - _attack_windup_timer / maxf(duration, 0.01), 0.0, 1.0)
 	var cell_size := float(DungeonGrid.CELL_SIZE)
@@ -1669,6 +1748,14 @@ func _draw_attack_windup_telegraph() -> void:
 	var color := Color(1.0, 0.56, 0.16, 0.4 + 0.5 * progress)
 	draw_arc(Vector2.ZERO, cell_size * (0.45 - 0.12 * progress), 0.0, TAU, 20, color, 2.0)
 	draw_line(dir * 6.0, dir * (12.0 + 8.0 * progress), Color(1.0, 0.85, 0.35, 0.85), 2.0)
+
+
+func _draw_big_zombie_telegraph() -> void:
+	var progress := clampf(1.0 - _attack_windup_timer / BIG_ZOMBIE_WINDUP_DURATION, 0.0, 1.0)
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var danger_area := Rect2(Vector2(-1.5, -1.5) * cell_size, Vector2.ONE * (3.0 * cell_size))
+	draw_rect(danger_area, Color(0.8, 0.12, 0.12, 0.1 + 0.18 * progress), true)
+	draw_rect(danger_area, Color(1.0, 0.28, 0.16, 0.55 + 0.35 * progress), false, 2.0)
 
 
 func _draw() -> void:

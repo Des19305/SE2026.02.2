@@ -125,6 +125,7 @@ static func enemy_reward(floor_seed: int, event_index: int, archetype: Enemy.Arc
 			Enemy.Archetype.EXPLODER,
 			Enemy.Archetype.CRYPT_GUARD,
 			Enemy.Archetype.LAVA_ORC,
+			Enemy.Archetype.BIG_ZOMBIE,
 		]:
 			amount = rng.randi_range(1, 2)
 		drops.append({"kind": Kind.COIN, "amount": amount})
