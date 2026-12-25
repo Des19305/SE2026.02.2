@@ -138,3 +138,146 @@ func test_opening_story_waits_for_a_key() -> void:
 	await tree.process_frame
 	overlay.queue_free()
 	await tree.process_frame
+
+
+func test_intro_is_not_marked_seen_if_transition_is_cancelled_before_display() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var folder := _folder()
+	ScreenTransitionScript.instant = false
+	var overlay := ScreenTransitionScript.ensure_overlay(tree)
+	var holder := {"main": null}
+	ScreenTransitionScript.run_covered(tree, func() -> void:
+		var m := MainScene.instantiate() as Main
+		m.auto_start_run = false
+		m.records_dir = folder
+		tree.root.add_child(m)
+		m.set_process(false)
+		check(m.start_run(42, Main.DEFAULT_RUN_CONFIG.merged({"upgrade_cores": true}, true))["ok"], "Start run behind cover")
+		holder["main"] = m
+		# Cancel before _tell_story() runs.
+		overlay.cancel_fade()
+	, 0.01)
+	var frames := 0
+	while holder["main"] == null and frames < 600:
+		await tree.process_frame
+		frames += 1
+	await tree.process_frame
+	var main := holder["main"] as Main
+	check(main != null, "Main instantiated")
+	check(not main.story.has_seen("intro"), "Intro is not marked seen when transition is cancelled before display")
+	var fresh_story := StoryLayerScript.new()
+	tree.root.add_child(fresh_story)
+	fresh_story.setup(folder, null)
+	check(not fresh_story.has_seen("intro"), "Disk state still treats intro as unseen")
+	fresh_story.free()
+	main.queue_free()
+	overlay.queue_free()
+	ScreenTransitionScript.instant = true
+	await tree.process_frame
+
+
+func test_first_launch_intro_skip_restart_new_run_replay_play_again_and_record_persistence() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var folder := _folder()
+	ScreenTransitionScript.instant = false
+	var overlay := ScreenTransitionScript.ensure_overlay(tree)
+
+	# 1. First launch with clean user data: Story Intro appears and is NOT marked seen until skipped/finished.
+	var holder := {"main": null}
+	ScreenTransitionScript.run_covered(tree, func() -> void:
+		var m := MainScene.instantiate() as Main
+		m.auto_start_run = false
+		m.records_dir = folder
+		tree.root.add_child(m)
+		m.set_process(false)
+		check(m.start_run(42, Main.DEFAULT_RUN_CONFIG.merged({"upgrade_cores": true}, true))["ok"], "First launch start")
+		holder["main"] = m
+	, 0.01)
+
+	var frames := 0
+	while not overlay._story_open and frames < 600:
+		await tree.process_frame
+		frames += 1
+	var main1 := holder["main"] as Main
+	check(main1 != null, "First launch Main created")
+	check(overlay._story_open, "First launch displays Story Intro")
+	check_eq(overlay._story.text, L10nScript.t("story.intro"), "Story Intro uses story.intro translation")
+	check(not main1.story.has_seen("intro"), "Intro is not marked seen before player skips or finishes it")
+
+	# 2. Skip Intro: marks intro as seen and finishes transition.
+	var key := InputEventKey.new()
+	key.keycode = KEY_SPACE
+	key.pressed = true
+	overlay._input(key)
+	frames = 0
+	while overlay._covering and frames < 600:
+		await tree.process_frame
+		frames += 1
+	check(not overlay._covering, "Transition finishes after skipping intro")
+	check(main1.story.has_seen("intro"), "Skipping intro marks intro as seen")
+
+	# Complete the run so records are saved on disk, then close ("quit").
+	main1._finish_run(true, "boss defeated")
+	var saved_seed := int(main1.run_manager.last_run.get("seed", 0))
+	check_eq(saved_seed, 42, "Completed run record saved with seed 42")
+	main1.queue_free()
+	await tree.process_frame
+
+	# 3. Restart game (new Main instance, same folder): records persist and Intro does NOT reappear.
+	var holder2 := {"main": null, "saw_story": false}
+	ScreenTransitionScript.run_covered(tree, func() -> void:
+		var m := MainScene.instantiate() as Main
+		m.auto_start_run = false
+		m.records_dir = folder
+		tree.root.add_child(m)
+		m.set_process(false)
+		check(m.run_manager.load_last_run().get("ok", false), "Saved run record persists after restart")
+		check_eq(int(m.run_manager.last_run.get("seed", 0)), 42, "Persisted record matches previous seed")
+		check(m.story.has_seen("intro"), "Intro seen state persists after restart")
+		check(m.start_run(73, Main.DEFAULT_RUN_CONFIG.merged({"upgrade_cores": true}, true))["ok"], "New Run after restart")
+		holder2["main"] = m
+	, 0.01)
+	frames = 0
+	while overlay._covering and frames < 600:
+		if overlay._story_open:
+			holder2["saw_story"] = true
+		await tree.process_frame
+		frames += 1
+	var main2 := holder2["main"] as Main
+	check(not overlay._covering, "Restart transition completes")
+	check(not holder2["saw_story"], "Restart / New Run does not show Story Intro again")
+
+	# Finish run so Replay and Play Again can be tested behind ScreenTransition.
+	main2._finish_run(true, "boss defeated")
+
+	# 4. Replay: Intro does NOT reappear.
+	var saw_story_replay := false
+	ScreenTransitionScript.run_covered(tree, func() -> void:
+		check(main2.replay_last_run()["ok"], "Replay starts")
+	, 0.01)
+	frames = 0
+	while overlay._covering and frames < 600:
+		if overlay._story_open:
+			saw_story_replay = true
+		await tree.process_frame
+		frames += 1
+	check(not saw_story_replay, "Replay does not show Story Intro")
+
+	# 5. Play Again: Intro does NOT reappear.
+	var saw_story_play_again := false
+	main2._finish_run(true, "boss defeated")
+	ScreenTransitionScript.run_covered(tree, func() -> void:
+		main2._new_run_from_result()
+	, 0.01)
+	frames = 0
+	while overlay._covering and frames < 600:
+		if overlay._story_open:
+			saw_story_play_again = true
+		await tree.process_frame
+		frames += 1
+	check(not saw_story_play_again, "Play Again does not show Story Intro")
+
+	main2.queue_free()
+	overlay.queue_free()
+	ScreenTransitionScript.instant = true
+	await tree.process_frame

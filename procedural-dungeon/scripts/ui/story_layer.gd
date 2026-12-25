@@ -54,6 +54,7 @@ func _exit_tree() -> void:
 
 func setup(folder: String, panel: Control) -> void:
 	_path = folder.path_join(FILE_NAME)
+	_memory = ConfigFile.new()
 	_memory.load(_path)
 	player_panel = panel
 
@@ -130,13 +131,23 @@ func silence() -> void:
 	set_goal("")
 
 
-## True the first time an id is seen; saved between games.
-func remember(id: String) -> bool:
-	if _memory.get_value(SECTION, id, false):
+## True if an id has already been saved as seen. Does not modify disk state.
+func has_seen(id: String) -> bool:
+	return bool(_memory.get_value(SECTION, id, false))
+
+
+## Marks an id as seen and saves it between games. Returns true if newly marked.
+func mark_seen(id: String) -> bool:
+	if has_seen(id):
 		return false
 	_memory.set_value(SECTION, id, true)
 	_save()
 	return true
+
+
+## True the first time an id is seen; saved between games.
+func remember(id: String) -> bool:
+	return mark_seen(id)
 
 
 func get_deaths() -> int:

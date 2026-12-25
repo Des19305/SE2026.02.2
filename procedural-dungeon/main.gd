@@ -520,6 +520,8 @@ func _ready() -> void:
 			records_dir = override_dir
 			if run_manager != null:
 				run_manager.records_dir = override_dir
+			if story != null and is_instance_valid(hud):
+				story.setup(records_dir, hud.get_node("MarginContainer"))
 		var continue_result := continue_from_checkpoint()
 		if not bool(continue_result.get("ok", false)) and is_instance_valid(hud) and hud.has_method("show_loot_status"):
 			hud.show_loot_status(str(continue_result.get("error", "Unable to continue run")))
@@ -1454,8 +1456,17 @@ func _show_floor_title() -> void:
 	var floor_name: String = FloorRosterScript.value(current_floor, "floor_name")
 	overlay.set_titles(L10nScript.t("hud.floor_banner", [current_floor, floor_count]),
 		L10nScript.t(floor_name) if not floor_name.is_empty() else "")
-	if current_floor == 1 and not _replay_mode and story.remember("intro"):
-		overlay.set_story(L10nScript.t("story.intro"), L10nScript.t("story.skip"))
+	if current_floor == 1 and _story_can_speak() and not story.has_seen("intro"):
+		overlay.set_story(
+			L10nScript.t("story.intro"),
+			L10nScript.t("story.skip"),
+			_mark_intro_seen
+		)
+
+
+func _mark_intro_seen() -> void:
+	if is_instance_valid(story):
+		story.mark_seen("intro")
 
 
 ## --- Story (text only, see story_layer.gd) -----------------------------------
