@@ -306,6 +306,10 @@ func test_economy_200_seeds_three_floors() -> void:
 					for enemy in living:
 						if is_instance_valid(enemy) and enemy.is_alive():
 							enemy.take_damage(99999, main.player)
+							if is_instance_valid(enemy) and enemy.has_method("is_resurrecting") and enemy.is_resurrecting():
+								enemy.step_tick(2.0)
+								if is_instance_valid(enemy) and enemy.is_alive():
+									enemy.take_damage(99999, main.player)
 				check_eq(main.room_controller.get_state(room), main.room_controller.State.CLEARED, "both waves cleared")
 				manager.collect_cleared_room_coins()
 			var combat_income: int = manager.coins - starting_coins

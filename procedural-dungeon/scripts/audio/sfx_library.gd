@@ -73,6 +73,10 @@ const NAMES: Array[String] = [
 	"bone_archer_impact",
 	"crypt_guard_death",
 	"bone_archer_death",
+	"crypt_guard_slam",
+	"grave_witch_cast",
+	"grave_witch_death",
+	"crypt_resurrect",
 	"warden_spawn",
 	"warden_step",
 	"warden_slash",
@@ -285,6 +289,14 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 145.0, 42.0, 0.28, 0.42], [Wave.NOISE, 0.0, 0.0, 0.12, 0.3]]
 		"bone_archer_death":
 			segments = [[Wave.SINE, 620.0, 105.0, 0.28, 0.34], [Wave.NOISE, 0.0, 0.0, 0.07, 0.24]]
+		"crypt_guard_slam":
+			segments = [[Wave.SAW, 130.0, 40.0, 0.24, 0.46], [Wave.NOISE, 0.0, 0.0, 0.16, 0.36]]
+		"grave_witch_cast":
+			segments = [[Wave.SINE, 380.0, 210.0, 0.22, 0.30], [Wave.TRIANGLE, 240.0, 160.0, 0.18, 0.22]]
+		"grave_witch_death":
+			segments = [[Wave.SINE, 480.0, 115.0, 0.30, 0.34], [Wave.NOISE, 0.0, 0.0, 0.08, 0.22]]
+		"crypt_resurrect":
+			segments = [[Wave.TRIANGLE, 160.0, 340.0, 0.26, 0.34], [Wave.SINE, 340.0, 520.0, 0.20, 0.26]]
 		"warden_spawn":
 			segments = [[Wave.SINE, 120.0, 260.0, 0.28, 0.32], [Wave.TRIANGLE, 260.0, 180.0, 0.22, 0.24]]
 		"infernal_spawn":

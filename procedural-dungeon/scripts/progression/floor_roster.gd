@@ -48,9 +48,35 @@ const FLOORS := {
 		"theme": "crypt",
 		"floor_name": "floor.crypt",
 		"enemies": [
+			# 20% Crypt Guard (5/25)
 			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.CRYPT_GUARD,
+			EnemyScript.Archetype.CRYPT_GUARD,
+			# 20% Bone Archer (5/25)
 			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.BONE_ARCHER,
+			EnemyScript.Archetype.BONE_ARCHER,
+			# 20% Grave Witch (5/25)
+			EnemyScript.Archetype.GRAVE_WITCH,
+			EnemyScript.Archetype.GRAVE_WITCH,
+			EnemyScript.Archetype.GRAVE_WITCH,
+			EnemyScript.Archetype.GRAVE_WITCH,
+			EnemyScript.Archetype.GRAVE_WITCH,
+			# 40% Existing Floor 1 enemies (10/25: 2 of each)
+			EnemyScript.Archetype.CRAWLER,
+			EnemyScript.Archetype.CRAWLER,
+			EnemyScript.Archetype.SPITTER,
+			EnemyScript.Archetype.SPITTER,
+			EnemyScript.Archetype.RUSHER,
+			EnemyScript.Archetype.RUSHER,
 			EnemyScript.Archetype.POISON_SLIME,
+			EnemyScript.Archetype.POISON_SLIME,
+			EnemyScript.Archetype.EXPLODER,
+			EnemyScript.Archetype.EXPLODER,
 		],
 	},
 	3: {
