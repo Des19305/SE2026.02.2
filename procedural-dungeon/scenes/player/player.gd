@@ -2306,6 +2306,28 @@ func try_move_8dir(direction: Vector2i) -> Dictionary:
 	return try_move(direction, true)
 
 
+## Resolves 8-directional player movement with wall sliding.
+## When a diagonal step is blocked along one axis, slides along the unobstructed
+## orthogonal axis at normal movement speed without cutting corners or passing
+## through walls.
+func _try_move_with_slide(direction: Vector2i) -> Dictionary:
+	if not is_alive() or grid == null:
+		return try_move(direction, true)
+	if direction.x != 0 and direction.y != 0:
+		var side_x := cell + Vector2i(direction.x, 0)
+		var side_y := cell + Vector2i(0, direction.y)
+		var diag_target := cell + direction
+		var x_passable := is_cell_passable(side_x)
+		var y_passable := is_cell_passable(side_y)
+		if x_passable and y_passable and is_cell_passable(diag_target):
+			return try_move(direction, true)
+		if x_passable:
+			return try_move(Vector2i(direction.x, 0), false)
+		if y_passable:
+			return try_move(Vector2i(0, direction.y), false)
+	return try_move(direction, true)
+
+
 ## Attempts a basic attack against an explicit target or the target at the faced cell.
 ## Cooldown is only started when attacking a valid target.
 ## Returns {"ok": bool, "error": String, "damage": int, "target_hp": int}.
@@ -2772,10 +2794,11 @@ func _process(delta: float) -> void:
 	if _cooldown <= 0.0 and is_alive():
 		var direction := _read_direction()
 		if direction != Vector2i.ZERO:
-			try_move(direction, true)
-			_cooldown = _next_move_interval()
-			if get_core_level("swiftness") > 0:
-				_visual_move_duration = _cooldown
+			var move_result := _try_move_with_slide(direction)
+			if move_result.get("ok", false):
+				_cooldown = _next_move_interval()
+				if get_core_level("swiftness") > 0:
+					_visual_move_duration = _cooldown
 
 
 func _next_move_interval() -> float:
@@ -3157,7 +3180,7 @@ func step_tick(
 		dash_result = _try_dash(dash_direction, delta)
 
 	if not dash_result and not was_dashing and _cooldown <= 0.0 and direction != Vector2i.ZERO:
-		var move_result: Dictionary = try_move(direction, true)
+		var move_result: Dictionary = _try_move_with_slide(direction)
 		did_move = bool(move_result.get("ok", false))
 		if did_move:
 			_cooldown = _next_move_interval()
