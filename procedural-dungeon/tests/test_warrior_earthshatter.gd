@@ -118,6 +118,7 @@ func test_every_enemy_inside_the_shockwave_takes_damage() -> void:
 
 func test_earthshatter_buff_reach_lifesteal_expiry_and_reset() -> void:
 	await _start_warrior()
+	main.player.set_fixed_tick_managed(true)
 	main.player._core_levels = {"earthshatter": 1}
 	main.player._current_hp = 100
 	main.player.health_changed.emit(main.player._current_hp, main.player._max_hp)
@@ -176,7 +177,7 @@ func test_earthshatter_buff_reach_lifesteal_expiry_and_reset() -> void:
 	main.player._dash_cooldown_ticks_remaining = 0
 	main.player._dash_active_ticks_remaining = 0
 	check(main.player.step_tick(Main.FIXED_TICK_SECONDS, Vector2i.RIGHT, false, true)["dashed"], "buffed dash_slash succeeds")
-	check_eq(main.player.get_dash_cooldown_ticks(), roundi(float(Player.DASH_COOLDOWN_TICKS) * 0.5) - 1, "buffed dash cooldown is halved")
+	check_eq(main.player.get_dash_cooldown_ticks(), roundi(float(Player.DASH_COOLDOWN_TICKS) * 0.5), "buffed dash cooldown is halved")
 	check(main.player.is_invulnerable(), "buffed dash keeps invulnerability effect")
 	check_eq(main.player.get_current_hp(), main.player.get_max_hp(), "dash_slash lifesteal clamps to max_hp")
 
@@ -216,7 +217,7 @@ func test_earthshatter_buff_reach_lifesteal_expiry_and_reset() -> void:
 	main.player._dash_cooldown_ticks_remaining = 0
 	main.player._dash_active_ticks_remaining = 0
 	check(main.player.step_tick(Main.FIXED_TICK_SECONDS, Vector2i.LEFT, false, true)["dashed"], "normal dash succeeds after expiry")
-	check_eq(main.player.get_dash_cooldown_ticks(), Player.DASH_COOLDOWN_TICKS - 1, "dash cooldown returns to full 48 ticks after expiry")
+	check_eq(main.player.get_dash_cooldown_ticks(), Player.DASH_COOLDOWN_TICKS, "dash cooldown returns to full 48 ticks after expiry")
 
 	# Buff resets on run reset and on death.
 	main.player._earthshatter_buff_remaining = 2.5
