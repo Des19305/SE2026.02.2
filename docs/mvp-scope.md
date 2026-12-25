@@ -14,7 +14,7 @@ The same seed and generation configuration must produce the same dungeon.
 - Apply agreed validity rules, including valid start/end locations and required connectivity.
 - Use a seed to control dungeon generation.
 - Save and display the seed for a run.
-- Replay a run by regenerating its dungeon from the saved seed and generation configuration.
+- Replay a run from the saved seed, configuration and per-tick input.
 
 ### Core Gameplay
 - Player movement and environment collision.
@@ -52,17 +52,19 @@ Unless the team or instructor changes the scope:
 - Features unrelated to core gameplay or seed reproducibility.
 
 ## 7. MVP Completion Checklist
-- [ ] Dungeon generation passes the agreed validity checks.
-- [ ] Same seed and configuration produce the same dungeon representation.
-- [ ] Player movement and navigation work.
-- [ ] Combat works.
-- [ ] Inventory works.
-- [ ] At least three enemy types are implemented.
-- [ ] At least one boss is implemented.
-- [ ] A run's seed can be saved and viewed.
-- [ ] Replay recreates the dungeon for the saved seed and configuration.
-- [ ] Win/loss conditions are demonstrable.
-- [ ] Required tests, benchmark, seed-based bug issue, and CI evidence are available.
+Checked items have an automated test or a repository artifact listed in [`traceability.md`](traceability.md). Manual checks on the final build are recorded separately in [`smoke-test.md`](smoke-test.md).
+
+- [x] Dungeon generation passes the agreed validity checks.
+- [x] Same seed and configuration produce the same dungeon representation.
+- [x] Player movement and navigation work.
+- [x] Combat works.
+- [x] Inventory works.
+- [x] At least three enemy types are implemented.
+- [x] At least one boss is implemented.
+- [x] A run's seed can be saved and viewed.
+- [x] Replay recreates the dungeon and the recorded actions for the saved seed and configuration.
+- [x] Win/loss conditions are demonstrable.
+- [x] Required tests, benchmark, seed-based bug issue, and CI evidence are available.
 
 ## 8. Scope Change Policy
 Evaluate any proposed feature outside Must Have against remaining time, risk, and its effect on the MVP. Record agreed changes in the backlog and update this document.

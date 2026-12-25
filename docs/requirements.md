@@ -21,7 +21,7 @@ The product is a 2D roguelike with procedurally generated dungeons. Its central 
 | FR-09 | The game shall include at least three distinguishable enemy types. | Must |
 | FR-10 | The game shall include at least one boss encounter. | Must |
 | FR-11 | The game shall save and display the seed associated with a run. | Must |
-| FR-12 | The game shall allow replay by regenerating the dungeon using the saved seed and generation configuration. | Must |
+| FR-12 | The game shall allow replay by regenerating the run from the saved seed and configuration and applying the recorded per-tick input. | Must |
 | FR-13 | The game shall provide clear win and loss conditions. | Must |
 | FR-14 | The repository shall include generator unit tests, property tests, a generation benchmark, a seed-based bug issue, and a CI workflow/build check. | Must |
 
@@ -31,7 +31,7 @@ The product is a 2D roguelike with procedurally generated dungeons. Its central 
 |---|---|---|
 | NFR-01 | **Reproducibility:** generation is deterministic for the same seed and configuration. | Generate twice and compare canonical dungeon representations. |
 | NFR-02 | **Validity:** generated dungeons satisfy documented validity rules. | Unit and property tests. |
-| NFR-03 | **Performance:** generation time is measured and reported for a documented setup. | Benchmark with recorded configuration and results; numeric target TBD. |
+| NFR-03 | **Performance:** generation time is measured and reported for a documented setup. | Benchmark with recorded configuration and results. Targets: average below 100 ms and P95 below 200 ms ([`architecture.md`](architecture.md) §9). |
 | NFR-04 | **Maintainability:** generation, combat, inventory, and run management have clear responsibilities and interfaces. | Architecture and code review. |
 | NFR-05 | **Testability:** important generator rules can be tested without relying only on manual gameplay. | Automated tests and documented commands. |
 | NFR-06 | **Integration quality:** changes pass agreed CI checks before merging into the main branch. | CI results and pull-request review. |
@@ -41,15 +41,16 @@ The product is a 2D roguelike with procedurally generated dungeons. Its central 
 - The project is a 2D roguelike.
 - The team has four members.
 - Development follows an iterative and incremental process.
-- Godot 4 is proposed; the team should confirm the final engine choice.
+- The engine is Godot 4.7.2 Stable, the standard (non-.NET) build.
 - Required engineering evidence includes generator unit tests, property tests, a benchmark, a seed-based bug issue, and CI.
 - MVP gameplay includes dungeon generation, combat, inventory, at least three enemy types, at least one boss, seed saving, and replay.
 
-## 6. Assumptions and Decisions to Confirm
-- Seeded randomness will be controlled centrally by the generator.
-- The team will define a canonical representation for comparing dungeon layouts.
+## 6. Assumptions and Decisions
+- Every random choice that affects gameplay derives from the run seed. Layout, room types, obstacles, enemies and loot use separate seeded streams.
+- Layouts are compared by `tiles`, `rooms`, `start_cell` and `boss_cell` under the same generator version ([`architecture.md`](architecture.md) §9.2).
 - Replay reproduces the whole run from the saved seed, configuration and per-tick input. This replaces the earlier layout-only assumption; see [ADR-002](adr/002-replay-tick-co-dinh.md).
-- Dungeon dimensions, algorithm, item rules, combat values, performance targets, and supported hardware are not yet specified.
+- Dungeon dimensions, algorithm and validity rules are in [`dungeon-generation.md`](dungeon-generation.md). Item, combat and performance rules are in [`architecture.md`](architecture.md) and [`upgrade-cores-design.md`](upgrade-cores-design.md).
+- Still open: minimum supported hardware. Performance has been measured on the one machine listed in [`benchmark.md`](benchmark.md) and on CI.
 
 ## 7. Traceability
 Link each requirement to one or more GitHub Issues and to verification evidence (test, manual check, benchmark, or demonstration). Keep requirement IDs stable when editing. The current mapping is in [`traceability.md`](traceability.md).

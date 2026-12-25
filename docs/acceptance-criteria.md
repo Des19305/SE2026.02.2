@@ -14,7 +14,7 @@ Define observable evidence for deciding whether key MVP requirements are complet
 - **Given** a generated dungeon,
 - **When** validity checks run,
 - **Then** it satisfies documented rules for start/end locations, traversable cells, and required connectivity.
-- **Open item:** write the exact validity rules in the generator specification.
+- The exact rules are in [`architecture.md`](architecture.md) §5.3 and [`dungeon-generation.md`](dungeon-generation.md) §9.
 
 ### AC-GEN-03 — Deterministic generation
 - **Given** the same seed and identical generation configuration,
@@ -64,9 +64,10 @@ Define observable evidence for deciding whether key MVP requirements are complet
 - **Then** the game makes the seed visible and stores it in the agreed run record.
 
 ### AC-SEED-02 — Replay a run
-- **Given** a saved seed and associated generation configuration,
+- **Given** a completed run record with its seed, configuration, versions and per-tick input,
 - **When** the player selects replay,
-- **Then** the game regenerates a dungeon whose canonical representation matches the original dungeon for that run.
+- **Then** the game regenerates the original dungeon and applies the recorded input, reaching the same intermediate and final state.
+- A record from a different generator or gameplay version is rejected instead of replaying incorrectly.
 
 ### AC-SEED-03 — Reproduce a bug
 - **Given** a bug depends on a generated dungeon,
@@ -100,11 +101,14 @@ Define observable evidence for deciding whether key MVP requirements are complet
 - **When** the player meets an agreed win or loss condition,
 - **Then** the game displays the corresponding result and avoids an ambiguous run state.
 
-## 8. Open Decisions
-Before final sign-off, define:
-- Dungeon validity rules and required connectivity.
-- Dungeon dimensions and supported generation configuration.
-- Canonical dungeon representation for deterministic comparisons.
-- Combat, enemy, boss, and inventory rules.
-- Run data stored in addition to the seed.
-- Performance target, benchmark environment, and acceptable generation time.
+## 8. Decisions
+| Topic | Where it is defined |
+|---|---|
+| Validity rules and connectivity | [`architecture.md`](architecture.md) §5.3 |
+| Dimensions and supported configuration | [`dungeon-generation.md`](dungeon-generation.md) §9 |
+| Layout comparison for determinism | [`architecture.md`](architecture.md) §9.2 |
+| Combat, enemy, boss and inventory rules | [`architecture.md`](architecture.md) §7, [`floor-roster.md`](floor-roster.md) |
+| Run data stored with the seed | [`architecture.md`](architecture.md) §6.2 and §6.3 |
+| Performance target and measurements | [`architecture.md`](architecture.md) §9, [`benchmark.md`](benchmark.md) |
+
+Still open: minimum supported hardware.

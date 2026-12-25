@@ -292,11 +292,11 @@ Changes to the algorithm, random-number generation, the order of random-number c
 
 For the MVP, reproducibility is guaranteed only when the seed, generation configuration, generation implementation, and relevant engine behavior are equivalent.
 
-Generated layouts expose `generator_version`. A saved run stores the corresponding integer as `generation_version`. `validate_replay_record()` compares it to the current version of the generator selected by `record["config"]` and reports both versions when they differ. A version bump marks a change that can alter the layout for an existing seed and config. The room-grid defaults added new values to the saved config, so shared-wall records retain their geometry and version `1`.
+Generated layouts expose `generator_version`. A saved run stores the corresponding integer as `generation_version`. `validate_replay_record()` compares it to the current version of the generator selected by `record["config"]` and reports both versions when they differ. A version bump marks a change that can alter the layout for an existing seed and config. The room-grid defaults added new values to the saved config, so shared-wall configs retain their geometry. Room-grid is now at version `2`, and records saved with version `1` are rejected.
 
-The optional boolean `variable_room_shapes` follows the same compatibility rule. New room-grid runs save it as true. Missing or false keeps the original room and placement rules, so generator version 1 remains valid for existing seeds and configs. The dimension and shape RNG is separate from the room-graph RNG.
+The optional boolean `variable_room_shapes` follows the same compatibility rule. New room-grid runs save it as true. Missing or false keeps the original room and placement rules. The dimension and shape RNG is separate from the room-graph RNG.
 
-The optional boolean `shop_rooms` defaults to true for new room-grid runs. Missing or false preserves the original room types, drop rolls, manual pickup rules and explicit hotbar assignments. The room-grid generator stays at version 1. Shop assignment, stock and enemy drops use independent seed streams.
+The optional boolean `shop_rooms` defaults to true for new room-grid runs. Missing or false preserves the original room types, drop rolls, manual pickup rules and explicit hotbar assignments. Shop assignment, stock and enemy drops use independent seed streams.
 
 ### 6.4. Random Number Generation and Retry Behavior
 
