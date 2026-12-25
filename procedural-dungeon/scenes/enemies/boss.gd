@@ -78,7 +78,6 @@ const BOSS_SLAM_WARNING_COLOR := Color(0.95, 0.2, 0.2, 1.0)
 const BOSS_CHARGE_TELEGRAPH_COLOR := Color(0.95, 0.28, 0.22, 1.0)
 const BOSS_BORDER_COLOR := Color("#eceff4")
 const BOSS_HIT_SHAKE_AMPLITUDE_PX: float = 2.5
-const BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX: float = 3.0
 const BOSS_HIT_SHAKE_DURATION: float = 0.10
 const BOSS_SPARK_MIN_COUNT: int = 3
 const BOSS_SPARK_MAX_COUNT: int = 5
@@ -516,7 +515,7 @@ func _trigger_boss_hit_reaction(source: Node) -> void:
 	var attack_dir := _resolve_incoming_hit_direction(source)
 	_boss_hit_shake_dir = attack_dir
 	_boss_hit_shake_timer = BOSS_HIT_SHAKE_DURATION
-	_boss_hit_shake_amplitude = minf(BOSS_HIT_SHAKE_AMPLITUDE_PX, BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX)
+	_boss_hit_shake_amplitude = BOSS_HIT_SHAKE_AMPLITUDE_PX
 
 	var rng := _get_cosmetic_rng()
 	var spark_count: int = rng.randi_range(BOSS_SPARK_MIN_COUNT, BOSS_SPARK_MAX_COUNT)
@@ -605,6 +604,7 @@ func _update_phase_after_damage(result: Dictionary) -> void:
 	if result.get("ok", false) and is_alive():
 		if not _phase_two and _current_hp * 2 < _max_hp:
 			_phase_two = true
+			_clear_boss_hit_reaction()
 			if _recovery_ticks_remaining > BOSS_PHASE2_RECOVERY_TICKS:
 				_recovery_ticks_remaining = BOSS_PHASE2_RECOVERY_TICKS
 			phase_changed.emit(2)

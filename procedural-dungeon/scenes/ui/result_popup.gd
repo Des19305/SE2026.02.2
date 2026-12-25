@@ -11,6 +11,10 @@ const SeedUtilsScript := preload(
 )
 const PixelUIThemeScript := preload("res://scripts/ui/pixel_ui_theme.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
+const REASON_KEYS := {
+	"boss defeated": "result.reason_boss_defeated",
+	"player died": "result.reason_player_died",
+}
 
 const STORY_COLOR := Color("#ffe9c8")
 
@@ -183,6 +187,11 @@ func _refresh_save_state() -> void:
 		back_to_menu_button.text = L10nScript.t("result.back_to_menu")
 
 
+## Run records keep the reason in English; only the text on screen is translated.
+func _localized_reason() -> String:
+	return L10nScript.t(REASON_KEYS[_reason]) if REASON_KEYS.has(_reason) else _reason
+
+
 func _refresh_ui() -> void:
 	var title_label := get_node_or_null("PanelContainer/VBoxContainer/TitleLabel") as Label
 	if title_label != null:
@@ -194,7 +203,7 @@ func _refresh_ui() -> void:
 
 	var reason_label := get_node_or_null("PanelContainer/VBoxContainer/ReasonLabel") as Label
 	if reason_label != null:
-		reason_label.text = L10nScript.t("result.reason", [_reason]) if _story_line.is_empty() else _story_line
+		reason_label.text = L10nScript.t("result.reason", [_localized_reason()]) if _story_line.is_empty() else _story_line
 		if _story_line.is_empty():
 			reason_label.remove_theme_color_override("font_color")
 		else:
