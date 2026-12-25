@@ -119,6 +119,8 @@ func _draw() -> void:
 			_draw_earthshatter(progress)
 		&"crypt_guard_swing":
 			_draw_crypt_guard_swing(progress)
+		&"lava_orc_swing":
+			_draw_lava_orc_swing(progress)
 		&"bone_arrow":
 			_draw_bone_arrow(progress)
 		&"acid_impact":
@@ -179,6 +181,11 @@ func _draw_crypt_guard_swing(progress: float) -> void:
 	_draw_ring(progress, 22.0 * effect_scale, Color("#b9b8d5", 1.0 - progress), 2.0)
 
 
+func _draw_lava_orc_swing(progress: float) -> void:
+	_draw_slash(progress, Color("#ff6a28"))
+	_draw_ring(progress, 24.0 * effect_scale, Color("#ffaa44", 1.0 - progress), 2.2)
+
+
 func _draw_bone_arrow(progress: float) -> void:
 	var fade := 1.0 - progress
 	var shaft := direction * (18.0 + progress * 10.0) * effect_scale
@@ -202,7 +209,7 @@ func _draw_portal(progress: float, color: Color) -> void:
 
 
 func _draw_enemy_spawn(progress: float) -> void:
-	var kind_index := clampi(roundi(effect_scale) - 1, 0, 6)
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 8)
 	match kind_index:
 		1:
 			_draw_portal(progress, Color("#d8a6ff"))
@@ -233,6 +240,11 @@ func _draw_enemy_spawn(progress: float) -> void:
 		6:
 			_draw_ring(progress, 25.0, Color("#85d7d1", 1.0 - progress), 2.5)
 			_draw_bone_arrow(progress)
+		7:
+			_draw_portal(progress, Color("#ff7a28"))
+		8:
+			_draw_ring(progress, 30.0, Color("#ff5b36", 1.0 - progress), 3.0)
+			_draw_particles(progress, Color("#ffaa44"), 10, 19.0)
 		_:
 			_draw_portal(progress, DUST_COLOR)
 
@@ -263,7 +275,7 @@ func _draw_boss_victory(progress: float) -> void:
 
 
 func _draw_enemy_death(progress: float) -> void:
-	var kind_index := clampi(roundi(effect_scale) - 1, 0, 6)
+	var kind_index := clampi(roundi(effect_scale) - 1, 0, 8)
 	var fade := 1.0 - progress
 	match kind_index:
 		1:
@@ -289,6 +301,12 @@ func _draw_enemy_death(progress: float) -> void:
 		6:
 			_draw_particles(progress, Color("#9dd8d2"), 12, 22.0)
 			_draw_bone_arrow(progress)
+		7:
+			_draw_ring(progress, 24.0, Color("#ff7a28", fade), 2.5)
+			_draw_particles(progress, Color("#ffaa44"), 12, 22.0)
+		8:
+			_draw_cracks(progress, Color("#ff6a28", fade))
+			_draw_particles(progress, Color("#ff5b36"), 14, 24.0)
 		_:
 			_draw_particles(progress, DUST_COLOR, 9, 18.0)
 

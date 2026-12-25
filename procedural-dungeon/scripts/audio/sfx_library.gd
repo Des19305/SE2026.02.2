@@ -93,6 +93,11 @@ const NAMES: Array[String] = [
 	"infernal_pursuit",
 	"infernal_death",
 	"warden_ambience",
+	"fire_imp_shot",
+	"fire_imp_impact",
+	"fire_imp_death",
+	"lava_orc_swing",
+	"lava_orc_death",
 ]
 
 enum Wave { SQUARE, TRIANGLE, SAW, SINE, NOISE }
@@ -325,6 +330,16 @@ static func synthesize(sound_name: String) -> AudioStreamWAV:
 			segments = [[Wave.SAW, 280.0, 42.0, 0.65, 0.48], [Wave.NOISE, 0.0, 0.0, 0.30, 0.32]]
 		"warden_ambience":
 			segments = [[Wave.SINE, 68.0, 82.0, 0.45, 0.12], [Wave.TRIANGLE, 136.0, 118.0, 0.40, 0.08]]
+		"fire_imp_shot":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.05, 0.22], [Wave.SAW, 520.0, 240.0, 0.11, 0.28]]
+		"fire_imp_impact":
+			segments = [[Wave.NOISE, 0.0, 0.0, 0.09, 0.30], [Wave.SAW, 360.0, 120.0, 0.12, 0.26]]
+		"fire_imp_death":
+			segments = [[Wave.SAW, 640.0, 140.0, 0.24, 0.34], [Wave.NOISE, 0.0, 0.0, 0.09, 0.24]]
+		"lava_orc_swing":
+			segments = [[Wave.SAW, 125.0, 58.0, 0.17, 0.42], [Wave.NOISE, 0.0, 0.0, 0.08, 0.30]]
+		"lava_orc_death":
+			segments = [[Wave.SAW, 130.0, 36.0, 0.30, 0.44], [Wave.NOISE, 0.0, 0.0, 0.16, 0.32]]
 		_:
 			return null
 	if (segments[0] as Array).size() > 5:

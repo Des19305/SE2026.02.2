@@ -22,7 +22,7 @@ signal attacked(target: Node, damage: int)
 signal sound_requested(sound_name: StringName)
 
 enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
-enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER }
+enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER, FIRE_IMP, LAVA_ORC }
 
 const DEFAULT_MAX_HP: int = 30
 const DETECTION_RANGE: int = 5
@@ -46,12 +46,25 @@ const ARCHETYPE_STATS: Dictionary = {
 	Archetype.EXPLODER: {"hp": 26, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
 	Archetype.CRYPT_GUARD: {"hp": 34, "damage": 12, "attack_speed": 0.75, "move_interval": 0.7},
 	Archetype.BONE_ARCHER: {"hp": 20, "damage": 8, "attack_speed": 0.45, "move_interval": 0.65},
+	Archetype.FIRE_IMP: {"hp": 22, "damage": 8, "attack_speed": 0.55, "move_interval": 0.55},
+	Archetype.LAVA_ORC: {"hp": 38, "damage": 13, "attack_speed": 0.65, "move_interval": 0.65},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5
 const SPITTER_PROJECTILE_RANGE_CELLS: float = 6.0
 const BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
 const BONE_ARCHER_PROJECTILE_RANGE_CELLS: float = 4.0
+const FIRE_IMP_ATTACK_RANGE: int = 4
+const FIRE_IMP_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.5
+const FIRE_IMP_PROJECTILE_RANGE_CELLS: float = 6.0
+const FIRE_IMP_WINDUP_DURATION: float = 0.35
+const FIRE_IMP_BURN_DURATION: float = 2.0
+const FIRE_IMP_BURN_DAMAGE: int = 2
+const FIRE_IMP_BURN_TICK_INTERVAL: float = 0.5
+const LAVA_ORC_WINDUP_DURATION: float = 0.45
+const LAVA_ORC_BURN_DURATION: float = 5.0
+const LAVA_ORC_BURN_DAMAGE: int = 5
+const LAVA_ORC_BURN_TICK_INTERVAL: float = 1.0
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -151,6 +164,8 @@ var _hit_knockback_dir: Vector2 = Vector2.ZERO
 var _hit_stun_timer: float = 0.0
 var _hit_stun_immunity_timer: float = 0.0
 var _exploded: bool = false
+var _attack_windup_timer: float = 0.0
+var _fire_imp_aim_offset: Vector2i = Vector2i.ZERO
 
 
 func _ready() -> void:
@@ -186,11 +201,7 @@ func _update_visual_sprite() -> void:
 	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
 		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
 		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
-	match _archetype:
-		Archetype.CRYPT_GUARD:
-			mod *= Color("#c8c7d9")
-		Archetype.BONE_ARCHER:
-			mod *= Color("#9dd8d2")
+	mod *= _get_archetype_tint()
 	if _archetype == Archetype.EXPLODER and _state == State.WARNING:
 		var swelling := 1.0 + 0.16 * (1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION)
 		scale_factor *= swelling
@@ -249,6 +260,8 @@ func setup(
 	_rusher_charge_blocked = false
 	_hit_stun_timer = 0.0
 	_hit_stun_immunity_timer = 0.0
+	_attack_windup_timer = 0.0
+	_fire_imp_aim_offset = Vector2i.ZERO
 	_room_player_present = false
 	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
@@ -336,7 +349,27 @@ func get_attack_range() -> int:
 		return SPITTER_ATTACK_RANGE
 	if _archetype == Archetype.BONE_ARCHER:
 		return 4
+	if _archetype == Archetype.FIRE_IMP:
+		return FIRE_IMP_ATTACK_RANGE
 	return ATTACK_RANGE
+
+
+func _get_archetype_tint() -> Color:
+	return get_archetype_tint(_archetype)
+
+
+static func get_archetype_tint(archetype: Archetype) -> Color:
+	match archetype:
+		Archetype.CRYPT_GUARD:
+			return Color("#c8c7d9")
+		Archetype.BONE_ARCHER:
+			return Color("#9dd8d2")
+		Archetype.FIRE_IMP:
+			return Color("#ff9a52")
+		Archetype.LAVA_ORC:
+			return Color("#ff5b36")
+		_:
+			return Color.WHITE
 
 
 func get_detection_range() -> int:
@@ -355,7 +388,7 @@ func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
-	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER]:
+	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER, Archetype.FIRE_IMP]:
 		return (
 			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= get_attack_range()
 			and _has_line_of_sight(target_cell)
@@ -462,11 +495,7 @@ func _apply_damage(amount: int, source: Node, can_stun: bool) -> Dictionary:
 	health_changed.emit(_current_hp, _max_hp)
 	damaged.emit(amount, source)
 	if _current_hp == 0:
-		_is_dead = true
-		_state = State.DEAD
-		if _archetype == Archetype.POISON_SLIME:
-			_spawn_poison_pool()
-		died.emit(source)
+		_die(source)
 	elif _state == State.IDLE:
 		_enter_aggro()
 	if _current_hp > 0:
@@ -481,6 +510,16 @@ func _apply_damage(amount: int, source: Node, can_stun: bool) -> Dictionary:
 		"defeated": _is_dead,
 		"error": "",
 	}
+
+
+func _die(source: Node) -> void:
+	_is_dead = true
+	_state = State.DEAD
+	if _archetype == Archetype.POISON_SLIME:
+		_spawn_poison_pool()
+	elif _archetype == Archetype.LAVA_ORC:
+		_spawn_lava_zone()
+	died.emit(source)
 
 
 func _process(delta: float) -> void:
@@ -733,6 +772,15 @@ func step_ai(
 				occupancy_override
 			)
 			return
+		Archetype.FIRE_IMP:
+			_step_fire_imp(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
+			return
 		Archetype.RUSHER:
 			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
 			return
@@ -741,6 +789,9 @@ func step_ai(
 			return
 		Archetype.CRYPT_GUARD:
 			_step_crawler(target_player, player_cell, occupancy_override)
+			return
+		Archetype.LAVA_ORC:
+			_step_lava_orc(delta, target_player, player_cell, combat_manager_override, occupancy_override)
 			return
 		Archetype.EXPLODER:
 			_step_exploder(
@@ -826,6 +877,115 @@ func _step_crawler(
 		_try_step_toward(player_cell, occ_checker)
 
 
+func _step_lava_orc(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+	if _state == State.TELEGRAPH:
+		_attack_windup_timer = maxf(_attack_windup_timer - delta, 0.0)
+		queue_redraw()
+		if _attack_windup_timer <= 0.0:
+			_state = State.AGGRO
+			_attack_cooldown = _attack_interval
+			CombatVfxScript.spawn(get_parent(), &"lava_orc_swing", global_position, Vector2(facing_direction))
+			sound_requested.emit(&"lava_orc_swing")
+			var attack_damage: int = get_attack_damage()
+			var active_combat: Node = (
+				combat_manager_override if combat_manager_override != null else _combat_manager
+			)
+			if (
+				attack_damage > 0
+				and distance == ATTACK_RANGE
+				and player_cell == cell + facing_direction
+				and active_combat != null
+				and active_combat.has_method("resolve_attack")
+			):
+				var res: Dictionary = active_combat.resolve_attack(
+					self,
+					target_player,
+					attack_damage
+				)
+				if res.get("ok", false):
+					attacked.emit(target_player, int(res.get("damage", attack_damage)))
+		return
+
+	if _state == State.IDLE:
+		if distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	if distance == ATTACK_RANGE:
+		_update_facing(player_cell)
+		if get_attack_damage() > 0 and player_cell == cell + facing_direction and _attack_cooldown <= 0.0:
+			_attack_windup_timer = LAVA_ORC_WINDUP_DURATION
+			_state = State.TELEGRAPH
+			queue_redraw()
+		return
+
+	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
+
+
+func _step_fire_imp(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	var dx: int = player_cell.x - cell.x
+	var dy: int = player_cell.y - cell.y
+	var chebyshev_distance: int = maxi(absi(dx), absi(dy))
+	var occ_checker: Callable = (
+		occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+	)
+
+	if _state == State.TELEGRAPH:
+		_attack_windup_timer = maxf(_attack_windup_timer - delta, 0.0)
+		queue_redraw()
+		if _attack_windup_timer <= 0.0:
+			_state = State.SHOOTING
+			if _fire_spitter_projectile(target_player, combat_manager_override):
+				_attack_cooldown = _attack_interval
+			_fire_imp_aim_offset = Vector2i.ZERO
+		return
+
+	if _state == State.IDLE:
+		var manhattan_distance: int = absi(dx) + absi(dy)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	if chebyshev_distance <= 1 and _move_cooldown <= 0.0:
+		if _try_step_away(player_cell, occ_checker):
+			_state = State.AGGRO
+			return
+
+	if chebyshev_distance <= get_attack_range() and _has_line_of_sight(player_cell):
+		_set_facing(_closest_eight_direction(player_cell))
+		queue_redraw()
+		if _attack_cooldown <= 0.0:
+			_fire_imp_aim_offset = player_cell - cell
+			_attack_windup_timer = FIRE_IMP_WINDUP_DURATION
+			_state = State.TELEGRAPH
+		else:
+			_state = State.SHOOTING
+		return
+
+	if _move_cooldown <= 0.0:
+		_state = State.AGGRO
+		_try_step_toward(player_cell, occ_checker)
+
+
 func _step_spitter(
 	_delta: float,
 	target_player: Node,
@@ -871,6 +1031,13 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		combat_manager_override if combat_manager_override != null else _combat_manager
 	)
 	var bone_arrow := _archetype == Archetype.BONE_ARCHER
+	var fire_imp := _archetype == Archetype.FIRE_IMP
+	var aim_offset: Vector2i = _read_entity_cell(target_player) - cell
+	if fire_imp and _fire_imp_aim_offset != Vector2i.ZERO:
+		aim_offset = _fire_imp_aim_offset
+	var range_cells := FIRE_IMP_PROJECTILE_RANGE_CELLS if fire_imp else (BONE_ARCHER_PROJECTILE_RANGE_CELLS if bone_arrow else SPITTER_PROJECTILE_RANGE_CELLS)
+	var speed_cells := FIRE_IMP_PROJECTILE_SPEED_CELLS_PER_SEC if fire_imp else (BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC if bone_arrow else SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC)
+	var impact_sound: StringName = &"fire_imp_impact" if fire_imp else (&"bone_archer_impact" if bone_arrow else &"spitter_impact")
 	var projectile: Projectile = ProjectileScript.new()
 	var setup_result: Dictionary = projectile.setup(
 		self,
@@ -878,26 +1045,36 @@ func _fire_spitter_projectile(target_player: Node, combat_manager_override: Node
 		grid,
 		active_combat,
 		get_attack_damage(),
-		BONE_ARCHER_PROJECTILE_RANGE_CELLS if bone_arrow else SPITTER_PROJECTILE_RANGE_CELLS,
+		range_cells,
 		Enemy._projectile_target_at.bind(weakref(target_player)),
 		Callable(),
 		Callable(),
 		0,
 		0,
-		_read_entity_cell(target_player) - cell
+		aim_offset
 	)
 	if not setup_result.get("ok", false):
 		projectile.free()
 		return false
 	projectile.set_fixed_tick_managed(true)
-	projectile.speed = (BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC if bone_arrow else SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC) * DungeonGrid.CELL_SIZE
+	projectile.speed = speed_cells * DungeonGrid.CELL_SIZE
+	if fire_imp:
+		projectile.is_enemy_projectile = true
+		projectile.vfx_style = &"infernal_fire"
+		projectile.burn_duration = FIRE_IMP_BURN_DURATION
+		projectile.burn_damage = FIRE_IMP_BURN_DAMAGE
+		projectile.burn_tick_interval = FIRE_IMP_BURN_TICK_INTERVAL
+		projectile.modulate = Color.WHITE
+	else:
+		projectile.modulate = Color("#9dd8d2") if bone_arrow else ENEMY_PROJECTILE_COLOR
 	projectile.set_fixed_tick_managed(_fixed_tick_managed)
-	projectile.modulate = Color("#9dd8d2") if bone_arrow else ENEMY_PROJECTILE_COLOR
-	projectile.hit_target.connect(_on_projectile_hit_target.bind(bone_arrow))
-	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle.bind(bone_arrow))
+	projectile.hit_target.connect(_on_projectile_hit_target.bind(impact_sound))
+	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle.bind(impact_sound))
 	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
 	parent_node.add_child(projectile)
-	if bone_arrow:
+	if fire_imp:
+		sound_requested.emit(&"fire_imp_shot")
+	elif bone_arrow:
 		CombatVfxScript.spawn(parent_node, &"bone_arrow", global_position, Vector2(facing_direction))
 		sound_requested.emit(&"bone_archer_shot")
 	else:
@@ -914,14 +1091,16 @@ static func _projectile_target_at(target_cell: Vector2i, target_ref: WeakRef) ->
 	return target_player
 
 
-func _on_projectile_hit_target(target: Node, result: Dictionary, bone_arrow: bool = false) -> void:
+func _on_projectile_hit_target(target: Node, result: Dictionary, impact_sound: Variant = &"spitter_impact") -> void:
 	if result.get("ok", false):
 		attacked.emit(target, int(result.get("damage", 0)))
-		sound_requested.emit(&"bone_archer_impact" if bone_arrow else &"spitter_impact")
+		var sound_name: StringName = impact_sound if impact_sound is StringName else (&"bone_archer_impact" if bool(impact_sound) else &"spitter_impact")
+		sound_requested.emit(sound_name)
 
 
-func _on_spitter_projectile_hit_obstacle(_obstacle_cell: Vector2i, bone_arrow: bool = false) -> void:
-	sound_requested.emit(&"bone_archer_impact" if bone_arrow else &"spitter_impact")
+func _on_spitter_projectile_hit_obstacle(_obstacle_cell: Vector2i, impact_sound: Variant = &"spitter_impact") -> void:
+	var sound_name: StringName = impact_sound if impact_sound is StringName else (&"bone_archer_impact" if bool(impact_sound) else &"spitter_impact")
+	sound_requested.emit(sound_name)
 
 
 func _step_rusher(
@@ -1149,6 +1328,60 @@ func _spawn_poison_pool() -> void:
 	pool.set_fixed_tick_managed(true)
 	get_parent().add_child(pool)
 	sound_requested.emit(&"poison_pool")
+
+
+func _spawn_lava_zone() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null or grid == null or _player == null or not is_instance_valid(_player):
+		return
+	var target_cells: Array[Vector2i] = [cell]
+	for dir in CARDINAL_DIRS:
+		target_cells.append(cell + dir)
+	for target_cell in target_cells:
+		if not grid.in_bounds(target_cell) or not grid.is_walkable(target_cell):
+			continue
+		var lava := LavaZone.new()
+		var res: Dictionary = lava.setup(grid, target_cell, _player, null)
+		if not res.get("ok", false):
+			lava.free()
+			continue
+		lava.configure_burn(
+			true,
+			LAVA_ORC_BURN_DURATION,
+			LAVA_ORC_BURN_DAMAGE,
+			LAVA_ORC_BURN_TICK_INTERVAL,
+			true
+		)
+		lava.set_fixed_tick_managed(_fixed_tick_managed)
+		parent_node.add_child(lava)
+
+
+func _try_step_away(player_cell: Vector2i, occ_checker: Callable) -> bool:
+	var current_dist: int = absi(player_cell.x - cell.x) + absi(player_cell.y - cell.y)
+	var best_dir := Vector2i.ZERO
+	var best_dist := current_dist
+	for dir in CARDINAL_DIRS:
+		var next_cell: Vector2i = cell + dir
+		if not _can_enter_cell(next_cell) or next_cell == player_cell:
+			continue
+		if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
+			continue
+		var next_dist: int = absi(player_cell.x - next_cell.x) + absi(player_cell.y - next_cell.y)
+		if next_dist > best_dist:
+			best_dist = next_dist
+			best_dir = dir
+	if best_dir == Vector2i.ZERO:
+		return false
+	var old_cell := cell
+	cell = cell + best_dir
+	_set_facing(best_dir)
+	var from_visual_world := _get_rendered_movement_world_position()
+	position = grid.cell_center(cell)
+	_start_visual_move(from_visual_world, position, _move_interval)
+	_move_cooldown = _move_interval
+	queue_redraw()
+	moved.emit(old_cell, cell)
+	return true
 
 
 func _try_step_toward(player_cell: Vector2i, occ_checker: Callable) -> bool:
@@ -1401,6 +1634,10 @@ static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> 
 			return Atlas.SWAMPY_FRAMES
 		Archetype.EXPLODER:
 			return Atlas.CHORT_RUN_FRAMES if moving else Atlas.CHORT_IDLE_FRAMES
+		Archetype.FIRE_IMP:
+			return Atlas.IMP_RUN_FRAMES if moving else Atlas.IMP_IDLE_FRAMES
+		Archetype.LAVA_ORC:
+			return Atlas.ORC_WARRIOR_RUN_FRAMES if moving else Atlas.ORC_WARRIOR_IDLE_FRAMES
 		_:
 			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
 
@@ -1423,6 +1660,16 @@ func _draw_health_bar(bottom_center: Vector2, bar_width: float) -> void:
 		HealthBarScript.draw(self, bottom_center, float(_current_hp) / float(_max_hp), bar_width)
 
 
+func _draw_attack_windup_telegraph() -> void:
+	var duration := FIRE_IMP_WINDUP_DURATION if _archetype == Archetype.FIRE_IMP else LAVA_ORC_WINDUP_DURATION
+	var progress := clampf(1.0 - _attack_windup_timer / maxf(duration, 0.01), 0.0, 1.0)
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var dir := Vector2(facing_direction).normalized() if facing_direction != Vector2i.ZERO else Vector2.DOWN
+	var color := Color(1.0, 0.56, 0.16, 0.4 + 0.5 * progress)
+	draw_arc(Vector2.ZERO, cell_size * (0.45 - 0.12 * progress), 0.0, TAU, 20, color, 2.0)
+	draw_line(dir * 6.0, dir * (12.0 + 8.0 * progress), Color(1.0, 0.85, 0.35, 0.85), 2.0)
+
+
 func _draw() -> void:
 	if not _initialized or _is_dead:
 		return
@@ -1434,7 +1681,10 @@ func _draw() -> void:
 	if _sprite_sheet == null:
 		_sprite_sheet = Atlas.get_texture()
 	if _state == State.TELEGRAPH:
-		_draw_rusher_telegraph()
+		if _archetype == Archetype.RUSHER:
+			_draw_rusher_telegraph()
+		else:
+			_draw_attack_windup_telegraph()
 	elif _state == State.WARNING:
 		_draw_explosion_warning()
 	var hp_y: float

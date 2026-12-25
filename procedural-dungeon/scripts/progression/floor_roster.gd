@@ -61,6 +61,11 @@ const FLOORS := {
 		"boss_room_obstacles": false,
 		"theme": "infernal",
 		"floor_name": "floor.infernal",
+		"enemies": [
+			EnemyScript.Archetype.FIRE_IMP,
+			EnemyScript.Archetype.LAVA_ORC,
+			EnemyScript.Archetype.EXPLODER,
+		],
 	},
 }
 

@@ -519,7 +519,7 @@ func _resolve_hit(target: Node) -> void:
 		result = target.take_damage(damage, source)
 	if result.get("ok", false):
 		if burn_duration > 0.0 and burn_damage > 0 and is_instance_valid(target) and target.has_method("apply_burn"):
-			var burn_src := owner_actor if is_instance_valid(owner_actor) else self
+			var burn_src: Node = owner_actor if (is_instance_valid(owner_actor) and (not owner_actor.has_method("is_alive") or owner_actor.is_alive())) else null
 			target.apply_burn(burn_duration, burn_damage, burn_tick_interval, burn_src)
 		var impact_position := global_position
 		if target is Node2D and is_instance_valid(target):
