@@ -965,6 +965,15 @@ func get_burst_danger_directions() -> Array[Vector2i]:
 	return directions
 
 
+## Static on purpose: a shot outlives its boss, so nothing it calls while flying
+## may touch the boss. Walls need no checker; the shot reads the grid itself.
+static func _living_target_at(target_cell: Vector2i, target_ref: WeakRef) -> Node:
+	var target := target_ref.get_ref() as Node
+	if target == null or (target.has_method("is_alive") and not bool(target.is_alive())):
+		return null
+	return target if _read_entity_cell(target) == target_cell else null
+
+
 func _fire_energy_burst(target_player: Node, combat_manager_override: Node) -> void:
 	_is_telegraphing_burst = false
 	_burst_telegraph_timer = 0.0
@@ -975,14 +984,7 @@ func _fire_energy_burst(target_player: Node, combat_manager_override: Node) -> v
 	var active_combat: Node = (
 		combat_manager_override if combat_manager_override != null else _combat_manager
 	)
-	var target_provider := func(check_cell: Vector2i) -> Node:
-		if target_player == null or not is_instance_valid(target_player):
-			return null
-		if target_player.has_method("is_alive") and not bool(target_player.is_alive()):
-			return null
-		return target_player if _read_entity_cell(target_player) == check_cell else null
-	var passable_checker := func(check_cell: Vector2i) -> bool:
-		return grid != null and grid.is_walkable(check_cell)
+	var target_provider := Boss._living_target_at.bind(weakref(target_player))
 	var parent_node := get_parent()
 	for direction in danger_directions:
 		var projectile := ProjectileScript.new()
@@ -996,8 +998,7 @@ func _fire_energy_burst(target_player: Node, combat_manager_override: Node) -> v
 			active_combat,
 			get_burst_damage(),
 			BOSS_BURST_PROJECTILE_RANGE,
-			target_provider,
-			passable_checker
+			target_provider
 		)
 		if not setup_result.get("ok", false):
 			projectile.free()
@@ -1520,16 +1521,7 @@ func _fire_ranged_spread(
 		EIGHT_DIRECTIONS[idx],
 		EIGHT_DIRECTIONS[(idx + 1) % EIGHT_DIRECTIONS.size()],
 	]
-	var target_provider := func(check_cell: Vector2i) -> Node:
-		if target_player == null or not is_instance_valid(target_player):
-			return null
-		if target_player.has_method("is_alive") and not bool(target_player.is_alive()):
-			return null
-		if _read_entity_cell(target_player) == check_cell:
-			return target_player
-		return null
-	var passable_checker := func(check_cell: Vector2i) -> bool:
-		return grid != null and grid.is_walkable(check_cell)
+	var target_provider := Boss._living_target_at.bind(weakref(target_player))
 
 	var parent_node := get_parent()
 	for dir in spread_dirs:
@@ -1544,8 +1536,7 @@ func _fire_ranged_spread(
 			active_combat,
 			get_ranged_damage(),
 			BOSS_RANGED_PROJECTILE_RANGE,
-			target_provider,
-			passable_checker
+			target_provider
 		)
 		if not setup_res.get("ok", false):
 			proj.free()

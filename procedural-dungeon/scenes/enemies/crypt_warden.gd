@@ -954,14 +954,7 @@ func _spawn_slam_projectiles(target_player: Node, active_combat: Node) -> void:
 	var projectiles: Array = []
 	var proj_dmg := get_slam_projectile_damage()
 	var parent := get_parent()
-	var target_provider := func(check_cell: Vector2i) -> Node:
-		if target_player == null or not is_instance_valid(target_player):
-			return null
-		if target_player.has_method("is_alive") and not bool(target_player.is_alive()):
-			return null
-		if _read_entity_cell(target_player) == check_cell:
-			return target_player
-		return null
+	var target_provider := Boss._living_target_at.bind(weakref(target_player))
 
 	for i in SLAM_PROJECTILE_COUNT:
 		var angle := (TAU / float(SLAM_PROJECTILE_COUNT)) * float(i)
