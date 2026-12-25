@@ -167,3 +167,22 @@ func test_run_end_fades_music_out_and_new_run_brings_it_back() -> void:
 	check_eq(sound.history, ["victory"] as Array[String], "victory jingle still plays")
 	run_manager.run_started.emit(2, {})
 	check_eq(sound.music.current_track, "explore", "music back for the next run")
+
+
+func test_quitting_with_background_loops_exits_cleanly() -> void:
+	if not OS.has_feature("threads"):
+		return
+	var pid := OS.create_process(OS.get_executable_path(), [
+		"--headless", "--audio-driver", "Dummy", "--path", ProjectSettings.globalize_path("res://"),
+		"-s", "res://tests/quit_with_music_tasks.gd",
+	])
+	check(pid > 0, "The child game starts")
+	# Without the fix it may hang instead of crashing, so do not wait forever.
+	var deadline := Time.get_ticks_msec() + 30000
+	while OS.is_process_running(pid) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(50)
+	var hung := OS.is_process_running(pid)
+	if hung:
+		OS.kill(pid)
+	check(not hung, "The game closes instead of hanging")
+	check_eq(OS.get_process_exit_code(pid), 0, "The game closes without crashing")

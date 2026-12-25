@@ -34,12 +34,22 @@ static var _tasks: Dictionary = {}
 static func prepare_all() -> void:
 	if not OS.has_feature("threads"):
 		return
+	var root := (Engine.get_main_loop() as SceneTree).root
+	if not root.tree_exiting.is_connected(finish_all):
+		root.tree_exiting.connect(finish_all)
 	for track in TRACKS:
 		if _cache.has(track) or _tasks.has(track):
 			continue
 		var task := {"stream": null}
 		task["id"] = WorkerThreadPool.add_task(func() -> void: task["stream"] = _build(track))
 		_tasks[track] = task
+
+
+## Collects every loop still in the background. Godot crashes when the game quits
+## with a script task left in the pool, so this runs as the scene tree closes.
+static func finish_all() -> void:
+	for track in _tasks.keys():
+		synthesize(track)
 
 
 static func is_preparing(track: String) -> bool:
