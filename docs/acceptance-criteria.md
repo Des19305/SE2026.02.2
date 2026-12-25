@@ -101,7 +101,60 @@ Define observable evidence for deciding whether key MVP requirements are complet
 - **When** the player meets an agreed win or loss condition,
 - **Then** the game displays the corresponding result and avoids an ambiguous run state.
 
-## 8. Decisions
+## 8. Features Added After the MVP
+
+### AC-FLOOR-01 — Move to the next floor
+- **Given** the boss of floor 1 or 2 is defeated,
+- **When** the player steps on the stairs,
+- **Then** the next floor is generated from the run seed and the player keeps items, cores and level.
+- Defeating the boss of floor 3 wins the run instead.
+
+### AC-CORE-01 — Choose an upgrade core
+- **Given** the player has collected enough coins for a level,
+- **When** the level is reached,
+- **Then** the game pauses, offers up to three cores and applies the chosen one. The same seed and actions give the same offers.
+
+### AC-CHAR-01 — Choose a character
+- **Given** the new-game screen,
+- **When** the player selects a character and starts,
+- **Then** the run uses that character's health, damage and attack, and Play Again keeps the character.
+
+### AC-SKILL-01 — Dash and skills
+- **Given** the player is in a run,
+- **When** the player dashes or uses an unlocked skill,
+- **Then** the dash avoids damage and the skill starts its cooldown. A locked skill does nothing.
+
+### AC-SAVE-01 — Continue a run
+- **Given** an unfinished run with a saved floor start,
+- **When** the player selects Continue,
+- **Then** the run resumes with the same floor and progress. A damaged save falls back to the backup copy.
+
+### AC-ROOM-01 — Clear a room
+- **Given** the player enters a room with enemies,
+- **When** enemies of any wave remain,
+- **Then** the doors stay locked. They open after the last wave and do not lock again.
+
+### AC-ROOM-02 — Obstacles and traps
+- **Given** any generated floor,
+- **When** obstacles and traps are placed,
+- **Then** every floor cell stays reachable and door approaches stay clear.
+
+### AC-MAP-01 — Minimap and fog
+- **Given** a floor with unvisited rooms,
+- **When** the player explores,
+- **Then** visited rooms appear on the minimap and enemies in unvisited rooms stay hidden and cannot be targeted.
+
+### AC-LANG-01 — Language
+- **Given** the settings screen,
+- **When** the player changes the language,
+- **Then** the interface text changes and the choice remains after restarting the game.
+
+### AC-FLOOR-02 — Floor identity
+- **Given** floors 1, 2 and 3,
+- **When** enemies and the boss are created,
+- **Then** they come from that floor's row in [`floor-roster.md`](floor-roster.md).
+
+## 9. Decisions
 | Topic | Where it is defined |
 |---|---|
 | Validity rules and connectivity | [`architecture.md`](architecture.md) §5.3 |
