@@ -9,15 +9,15 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Game mặc định dùng bố cục room-grid với sáu hình phòng sinh theo seed gồm chữ nhật, bát giác bậc thang, chữ L, T, Z và chữ thập. Các phòng thường rộng 11 hoặc 13 ô, cao 9 hoặc 11 ô, còn phòng Boss có khung 15×11 ô. Sương mù xám xanh trong mờ có mép chuyển mềm và trôi chậm. Sương tan trong 0,3 giây khi bước vào phòng mới, biến mất hoàn toàn ở phòng đã ghé, tường quanh phòng và hành lang đã đi qua, kể cả khi xem toàn tầng. Sương đặt lại khi sang tầng mới hoặc bắt đầu lượt chơi mới (kể cả replay). Quái, thanh máu, rương và vật phẩm ở phòng chưa khám phá bị ẩn cho tới khi người chơi bước vào.
 - Camera bám giữa nhân vật, nhìn chếch mượt về phía chuột tối đa một ô khi ngắm tự do và tự điều chỉnh zoom theo kích thước phòng, có khoảng đệm để thấy hình dáng phòng và quái. Đầu mỗi tầng camera cho xem toàn tầng rồi zoom vào phòng xuất phát. Các đòn đánh có rung/giật theo hướng; lần đầu vào phòng boss mỗi tầng camera lia tới boss trong 1,8 giây (bấm phím hoặc chuột để bỏ qua), còn khi hạ boss có hiệu ứng zoom gần và chậm 0,7 giây. Các hiệu ứng không thay đổi nội dung fixed tick hoặc replay.
 - Cốt truyện: bạn bị nhốt trong một hầm ngục sống, mỗi lần gục ngã nó xếp lại mọi căn phòng. Muốn thoát phải hạ ba kẻ canh giữ và phá Trái Tim Hầm Ngục ở tầng 3. Lần chơi đầu có đoạn mở đầu ngắn, mục tiêu hiện tại luôn nằm dưới bảng máu, và mỗi gợi ý cách chơi chỉ hiện một lần (nhớ trong `user://runs/story.cfg`). Phần này chỉ là chữ, không ảnh hưởng seed hay replay.
-- Trong Settings, tùy chọn **Reduce Shake** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss, đồng thời giữ sương mù đứng yên. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
+- Trong Settings, tùy chọn **Giảm rung lắc** giảm mạnh rung/giật, tắt nhìn chếch và cảnh chậm khi hạ boss, đồng thời giữ sương mù đứng yên. Thiết lập được lưu cùng Auto-Aim trong `user://settings.cfg`.
 - Người chơi di chuyển mượt theo tám hướng, tự ngắm quái gần nhất trong tầm nhìn để bắn tên, quản lý túi đồ và trang bị, đồng thời có thể dùng vật phẩm qua bốn ô hotbar.
-- Có bảy loại quái thường và ba Boss, chia theo tầng (xem [`docs/floor-roster.md`](docs/floor-roster.md)):
+- Có chín loại quái thường và ba Boss, chia theo tầng (xem [`docs/floor-roster.md`](docs/floor-roster.md)):
 
   | Tầng | Giao diện | Quái thường | Boss (máu trong trận) |
   |---|---|---|---|
   | 1 | Hầm ngục | `Crawler`, `Spitter`, `Rusher`, `Poison Slime`, `Exploder` | Brood Mother (1200) |
   | 2 | Hầm mộ | `Crypt Guard` (cận chiến, chậm), `Bone Archer` (bắn xa), `Poison Slime` | The Crypt Warden (1625) |
-  | 3 | Vực sâu địa ngục | Như tầng 1 | Chúa Tể Địa Ngục (3500) |
+  | 3 | Vực sâu địa ngục | `Fire Imp` (bắn xa, gây cháy), `Lava Orc` (cận chiến, chết để lại vũng dung nham), `Exploder` | Chúa Tể Địa Ngục (3500) |
 
 - Cả ba Boss có hai giai đoạn, sang giai đoạn 2 khi còn nửa máu. Chúa Tể Địa Ngục ở giai đoạn 1 lao tới và để lại vệt dung nham, sang giai đoạn 2 hóa thành pháo đài đứng yên giữa phòng, bắn cầu lửa gây cháy. Mỗi tầng sau, quái thường thêm 30% máu và 15% sát thương so với tầng 1.
 - Bước vào phòng có quái thì cửa gỗ có ổ khóa đóng lại và rung khi người chơi cố đi qua. Hai đợt có 2–4 quái ở tầng 1, mỗi tầng sau thêm một con, điều chỉnh số lượng theo diện tích sàn và sinh cách người chơi ít nhất ba ô theo một trong hai trục. Bảng ở giữa phía trên hiển thị chân dung từng quái, số quái đã hạ và đợt hiện tại. Hạ hết quái thì cửa mở và hiện thông báo dọn sạch phòng.
@@ -33,10 +33,10 @@ Cùng seed, cấu hình sinh map và phiên bản generator sẽ cho cùng bố 
 - Giao diện trong trận ưu tiên hình thay cho chữ: bốn ô nhanh hiện hình bình, phím bấm và số lượng; túi đồ và trang bị là các ô hình. Rê chuột hoặc chọn một món để xem tên và công dụng. Seed của lượt nằm trong menu tạm dừng.
 - Có hiệu ứng âm thanh cho bắn, trúng, quái chết, cửa, nhặt đồ và kết quả, kèm phím tắt tiếng và chỉnh âm lượng.
 - Minimap (phím `M`) hiện hình dáng và tỷ lệ thực của các phòng đã ghé cùng vị trí nhân vật.
-- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng. Bước lên để xuống tầng sau, hồi một nửa máu và mang theo túi đồ, trang bị, buff từ rương và xu. Giới hạn số phòng tăng thêm một ở mỗi tầng sau. Hạ Boss tầng 3 để thắng lượt chơi. HUD hiện số tầng, ví dụ `Floor 2/3`.
+- Một lượt có 3 tầng. Hạ Boss ở tầng 1 và 2 thì cầu thang hiện ở chỗ Boss đứng. Bước lên để xuống tầng sau, hồi một nửa máu và mang theo túi đồ, trang bị, buff từ rương và xu. Giới hạn số phòng tăng thêm một ở mỗi tầng sau. Hạ Boss tầng 3 để thắng lượt chơi. HUD hiện số tầng, ví dụ `2/3`.
 - Mọi ngẫu nhiên (bố cục, loại phòng, quái, vật cản, phần thưởng, rương) đều lấy từ seed, nên cùng seed cho cùng các tầng và cùng phần thưởng. Tầng 1 dùng đúng seed của lượt, các tầng sau dùng seed phụ suy ra từ seed gốc (`SeedUtils.floor_seed`).
 - Gameplay chạy theo tick cố định 60 Hz. Run record trong `user://runs/` lưu seed, cấu hình, phiên bản generator và luật chơi, cùng input di chuyển, tấn công và các thao tác chọn lõi, rương, mua đồ, túi đồ, trang bị, hotbar theo tick.
-- HUD hiển thị seed. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc tạo lượt mới.
+- Seed hiện trong menu tạm dừng và popup kết quả. Popup hiện kết quả thắng hoặc thua, cho xem lại lượt vừa chơi hoặc chơi lại cùng seed.
 
 ## 2. Yêu cầu
 
@@ -108,8 +108,8 @@ Khi mở trực tiếp scene, `main.gd` dùng seed `42` và `Main.DEFAULT_RUN_CO
 | `floors` | `3` |
 
 Khi hạ Boss tầng cuối hoặc khi nhân vật chết, popup hiện seed và lý do kết thúc lượt chơi.
-**Watch Replay** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng và cách đặt vật thể cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Khi thiếu `shop_rooms` hoặc giá trị là `false`, game giữ các loại phòng, mức rơi 1–3 xu/phòng, phần thưởng boss và thao tác gán hotbar cũ. Generator room-grid giữ phiên bản 1. Số phiên bản luật chơi hiện tại là `GAMEPLAY_VERSION` trong [`run_manager.gd`](procedural-dungeon/scripts/run_management/run_manager.gd). Từ phiên bản 12: cùng seed thì cùng số lượng và loại quái, đợt 1 của mỗi phòng xuất hiện ở cùng vị trí dù vào từ cửa nào, và mỗi con quái, mỗi thùng luôn rơi cùng một món dù bị hạ theo thứ tự nào. Quái đợt 2 và quái con của boss chỉ dời chỗ khi người chơi đứng quá gần hoặc ô đó đang bị chiếm. Bản ghi và lượt chơi dở của phiên bản luật chơi cũ không phát lại hoặc chơi tiếp được. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
-**New Run** tạo seed mới tự động.
+**Xem phát lại** tạo một lượt từ seed và cấu hình đã lưu, rồi phát lại thao tác theo tick. Record phải có phiên bản luật chơi và phiên bản generator khớp với bản hiện tại. Khi thiếu `variable_room_shapes` hoặc giá trị là `false`, game dùng đúng kích thước, hình dạng và cách đặt vật thể cũ. Bản ghi cũ có `corridor_length: 4` vẫn tái tạo hành lang dài 4 ô. Khi thiếu `shop_rooms` hoặc giá trị là `false`, game giữ các loại phòng, mức rơi 1–3 xu/phòng, phần thưởng boss và thao tác gán hotbar cũ. Generator room-grid giữ phiên bản 1. Số phiên bản luật chơi hiện tại là `GAMEPLAY_VERSION` trong [`run_manager.gd`](procedural-dungeon/scripts/run_management/run_manager.gd). Từ phiên bản 12: cùng seed thì cùng số lượng và loại quái, đợt 1 của mỗi phòng xuất hiện ở cùng vị trí dù vào từ cửa nào, và mỗi con quái, mỗi thùng luôn rơi cùng một món dù bị hạ theo thứ tự nào. Quái đợt 2 và quái con của boss chỉ dời chỗ khi người chơi đứng quá gần hoặc ô đó đang bị chiếm. Bản ghi và lượt chơi dở của phiên bản luật chơi cũ không phát lại hoặc chơi tiếp được. `last_run.json` giữ lượt hoàn tất gần nhất sau khi mở lại game.
+**Chơi lại** bắt đầu lượt mới với đúng seed vừa chơi. Muốn seed mới, về menu, chọn **Chơi mới** và để trống ô seed.
 
 ## 4. Cách chạy test
 
@@ -158,6 +158,8 @@ CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeo
 | [`docs/requirements.md`](docs/requirements.md) | Yêu cầu chức năng, yêu cầu phi chức năng và ràng buộc của đề tài. |
 | [`docs/mvp-scope.md`](docs/mvp-scope.md) | Phạm vi MVP và mức ưu tiên của các hạng mục. |
 | [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) | Tiêu chí nghiệm thu cho gameplay, tái tạo dungeon và kiểm thử. |
+| [`docs/traceability.md`](docs/traceability.md) | Bảng truy vết từ yêu cầu tới issue, PR và test. |
+| [`docs/adr/`](docs/adr/README.md) | Các quyết định kiến trúc lớn, cách đã cân nhắc và hệ quả. |
 | [`docs/workflow.md`](docs/workflow.md) | Phân công, quy trình làm việc với branch, pull request và CI. |
 | [`docs/reading-guide.md`](docs/reading-guide.md) | Hướng dẫn đọc tài liệu theo vai trò trong nhóm. |
 | [`docs/enemy_actor_contract.md`](docs/enemy_actor_contract.md) | Giao diện khởi tạo, nhận sát thương, phát tín hiệu và dọn đối tượng quái. |
@@ -185,7 +187,7 @@ CI chạy benchmark với 200 seed mỗi preset và đính kèm artifact `dungeo
 
 Mỗi báo cáo lỗi trên GitHub Issues cần có đủ các mục sau.
 
-1. **Seed** hiển thị trên HUD hoặc popup kết quả.
+1. **Seed** hiển thị trong menu tạm dừng (`Esc`) hoặc popup kết quả.
 2. **Commit hoặc phiên bản game** gặp lỗi. Dùng `git rev-parse --short HEAD` nếu chạy từ mã nguồn.
 3. **Cấu hình sinh dungeon**, gồm `layout` và thông số áp dụng. Có thể lấy trường `config` từ `user://runs/last_run.json` nếu đó là lượt gặp lỗi.
 4. **Các bước tái hiện**, gồm các thao tác dẫn tới lỗi.

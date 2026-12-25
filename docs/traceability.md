@@ -1,0 +1,44 @@
+# Bảng truy vết yêu cầu
+
+Mỗi yêu cầu trong [`requirements.md`](requirements.md) nối tới tiêu chí nghiệm thu, issue, PR và test chứng minh. Bảng chỉ ghi các PR chính, không liệt kê mọi lần chỉnh sửa.
+
+## Yêu cầu chức năng
+
+| Yêu cầu | Tiêu chí | Issue | PR | Bằng chứng |
+|---|---|---|---|---|
+| FR-01 | AC-GEN-01 | [#4](https://github.com/Des19305/SE2026.02.2/issues/4) | [#6](https://github.com/Des19305/SE2026.02.2/pull/6), [#42](https://github.com/Des19305/SE2026.02.2/pull/42) | [`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_result_respects_config_and_keeps_bsp_contract_keys` |
+| FR-02 | AC-GEN-02 | [#3](https://github.com/Des19305/SE2026.02.2/issues/3), [#4](https://github.com/Des19305/SE2026.02.2/issues/4) | [#6](https://github.com/Des19305/SE2026.02.2/pull/6), [#42](https://github.com/Des19305/SE2026.02.2/pull/42), [#80](https://github.com/Des19305/SE2026.02.2/pull/80) | [`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_property_default_run_floors_are_valid` (1.000 seed × 3 tầng) |
+| FR-03 | AC-GEN-04 | [#4](https://github.com/Des19305/SE2026.02.2/issues/4) | [#6](https://github.com/Des19305/SE2026.02.2/pull/6), [#42](https://github.com/Des19305/SE2026.02.2/pull/42), [#158](https://github.com/Des19305/SE2026.02.2/pull/158) | [`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_different_seeds_produce_different_floors`<br>[`test_seed_enemies`](../procedural-dungeon/tests/test_seed_enemies.gd): `test_first_wave_is_identical_from_every_door` |
+| FR-04 | AC-GEN-03 | [#4](https://github.com/Des19305/SE2026.02.2/issues/4) | [#6](https://github.com/Des19305/SE2026.02.2/pull/6), [#42](https://github.com/Des19305/SE2026.02.2/pull/42) | [`test_dungeon_generator`](../procedural-dungeon/tests/test_dungeon_generator.gd): `test_same_seed_and_config_produce_identical_layout`<br>[`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_same_seed_produces_identical_floor`, `test_known_seed_layout_is_unchanged` |
+| FR-05 | AC-GAME-01 | [#5](https://github.com/Des19305/SE2026.02.2/issues/5), [#41](https://github.com/Des19305/SE2026.02.2/issues/41) | [#7](https://github.com/Des19305/SE2026.02.2/pull/7), [#46](https://github.com/Des19305/SE2026.02.2/pull/46), [#64](https://github.com/Des19305/SE2026.02.2/pull/64) | [`test_dungeon_movement`](../procedural-dungeon/tests/test_dungeon_movement.gd): `test_walk_ring_and_random_walk_stay_on_floor` |
+| FR-06 | AC-GAME-01 | [#5](https://github.com/Des19305/SE2026.02.2/issues/5) | [#7](https://github.com/Des19305/SE2026.02.2/pull/7), [#56](https://github.com/Des19305/SE2026.02.2/pull/56), [#76](https://github.com/Des19305/SE2026.02.2/pull/76) | [`test_dungeon_movement`](../procedural-dungeon/tests/test_dungeon_movement.gd): `test_player_blocked_by_walls`<br>[`test_room_obstacles`](../procedural-dungeon/tests/test_room_obstacles.gd): `test_solid_cells_block_walking_and_survive_door_unlock` |
+| FR-07 | AC-GAME-02 | [#14](https://github.com/Des19305/SE2026.02.2/issues/14) | [#22](https://github.com/Des19305/SE2026.02.2/pull/22), [#23](https://github.com/Des19305/SE2026.02.2/pull/23) | [`test_combat_attack`](../procedural-dungeon/tests/test_combat_attack.gd): `test_successful_player_attack_applies_damage_and_emits_signals`, `test_fatal_attack_clamps_hp_and_emits_died_once` |
+| FR-08 | AC-INV-01 | [#8](https://github.com/Des19305/SE2026.02.2/issues/8) | [#12](https://github.com/Des19305/SE2026.02.2/pull/12) | [`test_inventory_manager`](../procedural-dungeon/tests/test_inventory_manager.gd): `test_partial_stacks_fit_at_capacity_and_overflow_is_atomic`, `test_failed_removals_do_not_partially_mutate_or_emit` |
+| FR-09 | AC-GAME-03 | [#29](https://github.com/Des19305/SE2026.02.2/issues/29), [#34](https://github.com/Des19305/SE2026.02.2/issues/34), [#189](https://github.com/Des19305/SE2026.02.2/issues/189) | [#32](https://github.com/Des19305/SE2026.02.2/pull/32), [#44](https://github.com/Des19305/SE2026.02.2/pull/44), [#190](https://github.com/Des19305/SE2026.02.2/pull/190) | [`test_enemy_ai_and_spawning`](../procedural-dungeon/tests/test_enemy_ai_and_spawning.gd): `test_rusher_telegraphs_charges_and_stuns`, `test_spitter_projectile_can_be_dodged`, `test_exploder_warning_and_square_explosion` |
+| FR-10 | AC-GAME-04 | [#35](https://github.com/Des19305/SE2026.02.2/issues/35) | [#43](https://github.com/Des19305/SE2026.02.2/pull/43), [#100](https://github.com/Des19305/SE2026.02.2/pull/100), [#170](https://github.com/Des19305/SE2026.02.2/pull/170), [#184](https://github.com/Des19305/SE2026.02.2/pull/184) | [`test_boss_encounter`](../procedural-dungeon/tests/test_boss_encounter.gd): `test_boss_combat_and_victory_on_defeat` |
+| FR-11 | AC-SEED-01 | [#13](https://github.com/Des19305/SE2026.02.2/issues/13), [#83](https://github.com/Des19305/SE2026.02.2/issues/83), [#84](https://github.com/Des19305/SE2026.02.2/issues/84) | [#6](https://github.com/Des19305/SE2026.02.2/pull/6), [#33](https://github.com/Des19305/SE2026.02.2/pull/33), [#124](https://github.com/Des19305/SE2026.02.2/pull/124), [#126](https://github.com/Des19305/SE2026.02.2/pull/126) | [`test_run_manager`](../procedural-dungeon/tests/test_run_manager.gd): `test_start_writes_run_record_with_70_day_retention`<br>[`test_result_popup`](../procedural-dungeon/tests/test_result_popup.gd): `test_victory_result_presents_reason_and_seed` |
+| FR-12 | AC-SEED-02 | [#58](https://github.com/Des19305/SE2026.02.2/issues/58), [#71](https://github.com/Des19305/SE2026.02.2/issues/71) | [#65](https://github.com/Des19305/SE2026.02.2/pull/65), [#96](https://github.com/Des19305/SE2026.02.2/pull/96), [#101](https://github.com/Des19305/SE2026.02.2/pull/101) | [`test_fixed_tick_replay`](../procedural-dungeon/tests/test_fixed_tick_replay.gd): `test_replay_from_disk_restores_config_and_tick_inputs`, `test_fixed_tick_replay_matches_intermediate_and_final_state` |
+| FR-13 | AC-RUN-01 | [#35](https://github.com/Des19305/SE2026.02.2/issues/35), [#36](https://github.com/Des19305/SE2026.02.2/issues/36), [#84](https://github.com/Des19305/SE2026.02.2/issues/84) | [#43](https://github.com/Des19305/SE2026.02.2/pull/43), [#57](https://github.com/Des19305/SE2026.02.2/pull/57), [#126](https://github.com/Des19305/SE2026.02.2/pull/126) | [`test_boss_encounter`](../procedural-dungeon/tests/test_boss_encounter.gd): `test_player_death_before_boss_defeat_ends_run_as_defeat`<br>[`test_floors`](../procedural-dungeon/tests/test_floors.gd): `test_last_floor_boss_wins_the_run` |
+| FR-14 | AC-SEED-03, AC-ENG-01 đến 04 | [#16](https://github.com/Des19305/SE2026.02.2/issues/16), [#19](https://github.com/Des19305/SE2026.02.2/issues/19), [#48](https://github.com/Des19305/SE2026.02.2/issues/48), [#77](https://github.com/Des19305/SE2026.02.2/issues/77) | [#18](https://github.com/Des19305/SE2026.02.2/pull/18), [#40](https://github.com/Des19305/SE2026.02.2/pull/40), [#67](https://github.com/Des19305/SE2026.02.2/pull/67) | [`ci.yml`](../.github/workflows/ci.yml), [`benchmark.md`](benchmark.md), issue lỗi có seed [#48](https://github.com/Des19305/SE2026.02.2/issues/48), [#77](https://github.com/Des19305/SE2026.02.2/issues/77) |
+
+## Yêu cầu phi chức năng
+
+| Yêu cầu | Bằng chứng và phần còn thiếu |
+|---|---|
+| NFR-01 Tái lập | Cùng bằng chứng với FR-04 và FR-12. Quái, đồ rơi: [`test_seed_enemies`](../procedural-dungeon/tests/test_seed_enemies.gd): `test_enemy_loot_does_not_depend_on_kill_order` |
+| NFR-02 Hợp lệ | Property test 1.000 seed: [`test_room_grid_generator`](../procedural-dungeon/tests/test_room_grid_generator.gd): `test_property_many_seeds_produce_valid_floors` |
+| NFR-03 Hiệu năng | Số đo ở ba kích thước trong [`benchmark.md`](benchmark.md). Yêu cầu gốc chưa đặt ngưỡng bằng số. |
+| NFR-04 Bảo trì | Ranh giới mô-đun và API ở [`architecture.md`](architecture.md) §4 và §7. |
+| NFR-05 Kiểm thử được | Test chạy không cần mở game: `godot --headless --path . -s res://tests/run_tests.gd`. |
+| NFR-06 Chất lượng tích hợp | CI chạy import, toàn bộ test và xuất bản dựng trên mỗi push và PR. Còn thiếu: không phải PR nào cũng có người khác review. |
+| NFR-07 Dễ dùng | Bảng trợ giúp `H`, hướng dẫn trên sàn phòng đầu [#148](https://github.com/Des19305/SE2026.02.2/pull/148), gợi ý cho người mới [#183](https://github.com/Des19305/SE2026.02.2/pull/183). Còn thiếu: chưa lưu biên bản chơi thử, danh sách smoke test [#37](https://github.com/Des19305/SE2026.02.2/issues/37) còn mở. |
+
+## Quyết định liên quan
+
+- FR-01, FR-02: [ADR-001 Thêm generator room-grid bên cạnh BSP](adr/001-room-grid-ben-canh-bsp.md)
+- FR-12: [ADR-002 Phát lại bằng tick cố định và input](adr/002-replay-tick-co-dinh.md)
+- FR-08: [ADR-003 Lõi nâng cấp thay cửa hàng và trang bị](adr/003-loi-nang-cap-thay-cua-hang.md)
+
+## Khi thêm hoặc đổi yêu cầu
+
+Cập nhật dòng tương ứng trong cùng PR với phần code và test.
