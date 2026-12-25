@@ -48,11 +48,11 @@ The product is a 2D roguelike with procedurally generated dungeons. Its central 
 ## 6. Assumptions and Decisions to Confirm
 - Seeded randomness will be controlled centrally by the generator.
 - The team will define a canonical representation for comparing dungeon layouts.
-- Replay currently means reproducing the dungeon layout from the saved seed and generation configuration, not replaying every player action, unless the team decides otherwise.
+- Replay reproduces the whole run from the saved seed, configuration and per-tick input. This replaces the earlier layout-only assumption; see [ADR-002](adr/002-replay-tick-co-dinh.md).
 - Dungeon dimensions, algorithm, item rules, combat values, performance targets, and supported hardware are not yet specified.
 
 ## 7. Traceability
-Link each requirement to one or more GitHub Issues and to verification evidence (test, manual check, benchmark, or demonstration). Keep requirement IDs stable when editing.
+Link each requirement to one or more GitHub Issues and to verification evidence (test, manual check, benchmark, or demonstration). Keep requirement IDs stable when editing. The current mapping is in [`traceability.md`](traceability.md).
 
 ## 8. Change Management
 When a requirement changes, record the reason, affected requirements/modules/tests, and team decision in the relevant issue or pull request. Update this document and acceptance criteria accordingly.
