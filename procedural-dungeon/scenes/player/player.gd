@@ -9,6 +9,7 @@ signal cell_changed(old_cell: Vector2i, new_cell: Vector2i)
 signal health_changed(current_hp: int, max_hp: int)
 ## Emitted when the Player loses HP.
 signal damaged(amount: int, source: Node)
+signal healed(amount: int)
 signal max_hp_changed(max_hp: int)
 signal combat_state_changed(is_in_combat: bool)
 signal died(source: Node)
@@ -96,7 +97,7 @@ const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
 const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const SWING_VISUAL_DURATION: float = 0.16
-const SLASH_SWEEP_ANGLE_START: float = 0.0
+const SLASH_SWEEP_ANGLE_START: float = -1.15
 const SLASH_SWEEP_ANGLE_END: float = 1.15
 const SLASH_LUNGE_DISTANCE: float = 4.0
 const SLASH_VFX_SWEEP_FRACTION: float = 0.45
@@ -194,6 +195,7 @@ var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
 var _burn_source_ref: WeakRef = null
 var _lava_damage_cooldown: float = 0.0
+var _earthshatter_buff_remaining: float = 0.0
 ## True while [signal damaged] reports burn or lava: a steady drain, not a blow.
 var is_damage_over_time: bool = false
 var _speed_boost_multiplier := 1.0
@@ -348,6 +350,7 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
@@ -372,6 +375,7 @@ func apply_lava_damage(amount: int, interval: float = 0.5, source: Node = null) 
 	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
@@ -762,6 +766,14 @@ func is_attack_target_in_range(target: Node) -> bool:
 
 ## Applies the stats and look of [param id]. Called when a run starts, before
 ## reset_hp(); unknown IDs become the default character.
+func is_earthshatter_buff_active() -> bool:
+	return _earthshatter_buff_remaining > 0.0 and is_alive()
+
+
+func get_earthshatter_buff_remaining() -> float:
+	return _earthshatter_buff_remaining
+
+
 func set_character(id: String) -> void:
 	var next_class := id if Characters.has(id) else Characters.DEFAULT_ID
 	var changed := next_class != player_class
@@ -769,6 +781,7 @@ func set_character(id: String) -> void:
 	_character = Characters.find(player_class)
 	set_equipment_visual(_equipment_skin_id, _equipment_weapon_id)
 	if changed:
+		_earthshatter_buff_remaining = 0.0
 		active_skills_changed.emit()
 
 
@@ -1989,6 +2002,7 @@ func take_damage(amount: int, source: Node = null) -> Dictionary:
 	damaged.emit(amount, source)
 	if _current_hp == 0:
 		_is_dead = true
+		_earthshatter_buff_remaining = 0.0
 		_invulnerability_timer = 0.0
 		_damage_invulnerability_timer = 0.0
 		_suppress_dash_hit_visuals = false
@@ -2021,6 +2035,7 @@ func heal(amount: int) -> Dictionary:
 
 	_current_hp += healing_applied
 	health_changed.emit(_current_hp, _max_hp)
+	healed.emit(healing_applied)
 	return {"ok": true, "error": ""}
 
 
@@ -2068,6 +2083,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	_movement_slow_sources.clear()
 	clear_burn()
 	_lava_damage_cooldown = 0.0
+	_earthshatter_buff_remaining = 0.0
 	var previous_current_hp := _current_hp
 	var previous_max_hp := _max_hp
 	var boons_changed := (
@@ -2198,6 +2214,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 	_movement_slow_sources.clear()
 	clear_burn()
 	_lava_damage_cooldown = 0.0
+	_earthshatter_buff_remaining = 0.0
 	_cooldown = 0.0
 	_attack_cooldown = 0.0
 	_attack_flash_timer = 0.0
@@ -2372,8 +2389,9 @@ func swing_melee() -> Dictionary:
 	if direction.x != 0:
 		_sprite_flip_h = direction.x < 0
 	var damage := MeleeAttackScript.swing_damage(get_attack_damage(), _combo_step)
+	var extra_reach := WarriorSkillsScript.EARTHSHATTER_BUFF_BONUS_REACH if is_earthshatter_buff_active() else 0
 	var cells := MeleeAttackScript.arc_cells(
-		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step, get_core_level("wide_slash")
+		cell, direction, _is_cell_los_passable, _can_blade_reach, _combo_step, get_core_level("wide_slash"), extra_reach
 	)
 	attack_triggered.emit(direction)
 	_resolving_melee = true
@@ -2610,6 +2628,7 @@ func use_active_skill(
 		angles = ActiveSkillsScript.fan_shot_angles(ActiveSkillsScript.FAN_SHOT_BASE_COUNT, extra_projectiles)
 		if melee_class:
 			range_cells = ActiveSkillsScript.FAN_SHOT_WARRIOR_RANGE_CELLS
+			pierce = 1
 			vfx_style = &"blade_fan"
 			_swing_visual_timer = SWING_VISUAL_DURATION
 			_swing_visual_direction = fire_vector
@@ -2645,6 +2664,7 @@ func use_active_skill(
 		_resolving_skill_aoe = true
 		active_skill_attack_requested.emit(id, skill_cells, dmg)
 		_resolving_skill_aoe = false
+		_earthshatter_buff_remaining = WarriorSkillsScript.EARTHSHATTER_BUFF_DURATION
 	else:
 		var spawn_res := _spawn_projectile_spread(
 			fire_vector,
@@ -3026,7 +3046,10 @@ func _try_dash(direction: Vector2i, delta: float) -> bool:
 		_dash_active_ticks_remaining = 0
 		return false
 
-	_dash_cooldown_ticks_remaining = DASH_COOLDOWN_TICKS
+	var dash_cd := DASH_COOLDOWN_TICKS
+	if is_earthshatter_buff_active():
+		dash_cd = maxi(roundi(float(DASH_COOLDOWN_TICKS) * WarriorSkillsScript.EARTHSHATTER_BUFF_DASH_COOLDOWN_MULT), 1)
+	_dash_cooldown_ticks_remaining = dash_cd
 	_invulnerability_timer = maxf(_invulnerability_timer, delta * float(DASH_ACTIVE_TICKS))
 	modulate.a = INVULNERABILITY_BLINK_ALPHA
 	_request_redraw()
@@ -3049,27 +3072,51 @@ func _dash_through_enemies(direction: Vector2i) -> Array[Vector2i]:
 		_sprite_flip_h = direction.x < 0
 	var crossed: Array[Vector2i] = []
 	var at := cell
+	var is_diagonal := direction.x != 0 and direction.y != 0
+	var perp := Vector2i(-direction.y, direction.x)
 	for step_index in range(int(_character["dash_cells"])):
 		var next := at + direction
 		if not is_alive() or not _is_shot_path_passable(cell, next, true):
 			break
-		if direction.x != 0 and direction.y != 0 and (
+		if is_diagonal and (
 			not _is_cell_los_passable(at + Vector2i(direction.x, 0))
 			or not _is_cell_los_passable(at + Vector2i(0, direction.y))
 		):
 			break
 		var target: Node = _attack_target_provider.call(next) if _attack_target_provider.is_valid() else null
 		if target != null:
-			crossed.append(next)
+			_append_unique_dash_cell(crossed, next)
+			if is_diagonal:
+				_append_dash_side_cell(crossed, at + Vector2i(direction.x, 0))
+				_append_dash_side_cell(crossed, at + Vector2i(0, direction.y))
+			else:
+				_append_dash_side_cell(crossed, next + perp)
+				_append_dash_side_cell(crossed, next - perp)
 			if not target.has_method("get_hurtbox_cells") or _read_node_cell(target) == next:
 				at = next
 				continue
 		if is_cell_passable(next):
 			_enter_cell(next)
+			if is_diagonal:
+				_append_dash_side_cell(crossed, at + Vector2i(direction.x, 0))
+				_append_dash_side_cell(crossed, at + Vector2i(0, direction.y))
+			else:
+				_append_dash_side_cell(crossed, next + perp)
+				_append_dash_side_cell(crossed, next - perp)
 		elif target == null:
 			break
 		at = next
 	return crossed
+
+
+func _append_unique_dash_cell(cells: Array[Vector2i], target_cell: Vector2i) -> void:
+	if not cells.has(target_cell):
+		cells.append(target_cell)
+
+
+func _append_dash_side_cell(cells: Array[Vector2i], target_cell: Vector2i) -> void:
+	if _can_blade_reach(target_cell) and _is_cell_los_passable(target_cell):
+		_append_unique_dash_cell(cells, target_cell)
 
 
 ## Advances gameplay state once for a fixed tick.
@@ -3105,6 +3152,8 @@ func step_tick(
 		_damage_invulnerability_timer = maxf(_damage_invulnerability_timer - delta, 0.0)
 	if _lava_damage_cooldown > 0.0:
 		_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
+	if _earthshatter_buff_remaining > 0.0:
+		_earthshatter_buff_remaining = maxf(_earthshatter_buff_remaining - delta, 0.0)
 	_step_burn(delta)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)

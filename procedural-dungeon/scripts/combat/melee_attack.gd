@@ -30,7 +30,8 @@ static func arc_cells(
 	is_open: Callable,
 	can_reach: Callable,
 	combo_step: int = 0,
-	wide_level: int = 0
+	wide_level: int = 0,
+	extra_reach: int = 0
 ) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = [origin]
 	var front := RING.find(direction)
@@ -52,25 +53,25 @@ static func arc_cells(
 				and not is_open.call(origin + Vector2i(0, step.y)):
 			continue
 		cells.append(target)
-	if combo_step == COMBO_LENGTH - 1:
-		var step1 := origin + direction
-		var step2 := origin + direction * 2
-		var can_extend := (
-			bool(can_reach.call(step1))
-			and bool(is_open.call(step1))
-			and bool(can_reach.call(step2))
-			and bool(is_open.call(step2))
-		)
-		if can_extend and direction.x != 0 and direction.y != 0:
-			can_extend = (
-				bool(is_open.call(origin + Vector2i(direction.x, 0)))
-				or bool(is_open.call(origin + Vector2i(0, direction.y)))
-			) and (
-				bool(is_open.call(step1 + Vector2i(direction.x, 0)))
-				or bool(is_open.call(step1 + Vector2i(0, direction.y)))
-			)
-		if can_extend:
-			cells.append(step2)
+	var forward_steps := 1 + maxi(extra_reach, 0) + (1 if combo_step == COMBO_LENGTH - 1 else 0)
+	if forward_steps > 1:
+		var prev := origin
+		for step_index in range(1, forward_steps + 1):
+			var next := origin + direction * step_index
+			if not bool(can_reach.call(next)):
+				break
+			if direction.x != 0 and direction.y != 0 \
+					and not bool(is_open.call(prev + Vector2i(direction.x, 0))) \
+					and not bool(is_open.call(prev + Vector2i(0, direction.y))):
+				break
+			if step_index > 1:
+				if not bool(is_open.call(next)):
+					break
+				if not cells.has(next):
+					cells.append(next)
+			elif not bool(is_open.call(next)):
+				break
+			prev = next
 	return cells
 
 

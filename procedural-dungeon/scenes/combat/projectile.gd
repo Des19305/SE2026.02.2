@@ -532,7 +532,7 @@ func _spawn_impact(world_position: Vector2) -> void:
 	var effect_kind: StringName
 	if is_enemy_projectile:
 		effect_kind = &"acid_impact" if vfx_style == &"acid" else &"boss_impact"
-	elif vfx_style == &"arrow":
+	elif vfx_style == &"arrow" or vfx_style == &"blade_fan":
 		effect_kind = &"impact"
 	else:
 		return

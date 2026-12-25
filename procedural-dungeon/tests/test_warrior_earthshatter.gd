@@ -82,7 +82,7 @@ func test_skill_unlocked_by_core_hits_area_and_plays_feedback() -> void:
 	main._skills_pressed_pending.clear()
 	var result := main.player.use_active_skill(ActiveSkillsScript.EARTHSHATTER_ID)
 	check(result["ok"], "Earthshatter activates")
-	check_eq(enemy.get_current_hp(), 73, "enemy takes the level-one skill damage")
+	check_eq(enemy.get_current_hp(), 70, "enemy takes the level-one skill damage")
 	check_eq(main.player.get_skill_cooldown_ticks_remaining(ActiveSkillsScript.EARTHSHATTER_ID), 360,
 		"skill cooldown starts after activation")
 	check(main.sound_manager.history.has("earthshatter"), "Earthshatter has a distinct SFX")
@@ -109,8 +109,120 @@ func test_every_enemy_inside_the_shockwave_takes_damage() -> void:
 		var result := main.player.use_active_skill(ActiveSkillsScript.EARTHSHATTER_ID)
 		if result["cells"].has(enemy.get_cell()):
 			hit += 1
-			check_eq(enemy.get_current_hp(), 73, "enemy at %s takes the skill damage" % offset)
+			check_eq(enemy.get_current_hp(), 70, "enemy at %s takes the skill damage" % offset)
 		main._combat_targets_by_cell.erase(enemy.get_cell())
 		enemy.free()
 	check(hit > 4, "cells beyond the four neighbours were covered")
 	check(not main.player._resolving_skill_aoe, "area flag is cleared after the skill")
+
+
+func test_earthshatter_buff_reach_lifesteal_expiry_and_reset() -> void:
+	await _start_warrior()
+	main.player._core_levels = {"earthshatter": 1}
+	main.player._current_hp = 100
+	main.player.health_changed.emit(main.player._current_hp, main.player._max_hp)
+
+	# Clear a corridor to the right so +1 reach and dash_slash are unambiguous.
+	var origin := main.player.cell
+	for dx in range(1, 5):
+		main.dungeon_grid.set_cell_solid(origin + Vector2i(dx, 0), false)
+	var far_enemy: Enemy = main.spawn_enemy(origin + Vector2i(2, 0), 200)["enemy"]
+	far_enemy.process_mode = Node.PROCESS_MODE_INHERIT
+
+	# Activate Earthshatter -> starts 3.0s buff.
+	var cast_res := main.player.use_active_skill(ActiveSkillsScript.EARTHSHATTER_ID)
+	check(cast_res["ok"], "Earthshatter casts cleanly")
+	check(main.player.is_earthshatter_buff_active(), "buff is active right after casting Earthshatter")
+	check(is_equal_approx(main.player.get_earthshatter_buff_remaining(), 3.0), "buff duration starts at 3.0s")
+
+	# Lifesteal formula: 5% at lv1, +10% per level (15% lv2, 25% lv3).
+	check(is_equal_approx(WarriorSkillsScript.earthshatter_lifesteal_ratio(1), 0.05), "lv1 lifesteal ratio is 5%")
+	check(is_equal_approx(WarriorSkillsScript.earthshatter_lifesteal_ratio(2), 0.15), "lv2 lifesteal ratio is 15%")
+	check(is_equal_approx(WarriorSkillsScript.earthshatter_lifesteal_ratio(3), 0.25), "lv3 lifesteal ratio is 25%")
+	check_eq(WarriorSkillsScript.earthshatter_lifesteal_amount(20, 1), 1, "lv1 heals 1 HP on 20 dmg")
+	check_eq(WarriorSkillsScript.earthshatter_lifesteal_amount(20, 2), 3, "lv2 heals 3 HP on 20 dmg")
+	check_eq(WarriorSkillsScript.earthshatter_lifesteal_amount(20, 3), 5, "lv3 heals 5 HP on 20 dmg")
+
+	# Normal swing (step 0) now reaches 2 tiles forward and heals 5% of 20 = 1 HP at lv1.
+	var hp_before_swing := main.player.get_current_hp()
+	main.player._attack_cooldown = 0.0
+	main.player.set_explicit_aim_vector(Vector2.RIGHT)
+	var swing_res := main.player.swing_melee()
+	check(swing_res["ok"], "buffed melee swing succeeds")
+	check(swing_res["cells"].has(origin + Vector2i(2, 0)), "buffed melee swing reaches +1 tile forward")
+	check_eq(far_enemy.get_current_hp(), 150, "enemy takes Earthshatter (30) + buffed swing (20)")
+	check_eq(main.player.get_current_hp(), hp_before_swing + 1, "melee hit heals 5% (1 HP) at lv1 while buff is active")
+	var heal_nums := main.get_active_damage_numbers().filter(
+		func(n: Node) -> bool: return n.get("text") == "+1" and n.get("color") == DamageNumber.HEAL_COLOR
+	)
+	check(not heal_nums.is_empty(), "healing spawns green +1 floating number with DamageNumber animation")
+
+	# Buffed slash VFX is scaled slightly (~1.18x) while keeping steel/white look.
+	var slash_scales: Array[float] = []
+	for effect in main.get_tree().get_nodes_in_group("combat_vfx"):
+		if effect.get_script() == CombatVfxScript and effect.get("effect_kind") == &"slash":
+			slash_scales.append(float(effect.get("effect_scale")))
+	check(slash_scales.any(func(s: float) -> bool: return s >= 1.15), "buffed slash VFX scales up for +1 reach")
+
+	# Wall at distance 1 blocks +1 buffed reach.
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), true)
+	main.player._attack_cooldown = 0.0
+	var blocked_swing := main.player.swing_melee()
+	check(not blocked_swing["cells"].has(origin + Vector2i(2, 0)), "wall blocks buffed +1 reach")
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), false)
+
+	# dash_slash halves dash CD (24 ticks instead of 48), keeps invulnerability/damage, and heals (clamped to max_hp).
+	main.player._current_hp = 159
+	main.player._dash_cooldown_ticks_remaining = 0
+	main.player._dash_active_ticks_remaining = 0
+	check(main.player.step_tick(Main.FIXED_TICK_SECONDS, Vector2i.RIGHT, false, true)["dashed"], "buffed dash_slash succeeds")
+	check_eq(main.player.get_dash_cooldown_ticks(), roundi(float(Player.DASH_COOLDOWN_TICKS) * 0.5) - 1, "buffed dash cooldown is halved")
+	check(main.player.is_invulnerable(), "buffed dash keeps invulnerability effect")
+	check_eq(main.player.get_current_hp(), main.player.get_max_hp(), "dash_slash lifesteal clamps to max_hp")
+
+	# Level 2 lifesteal (15% of 20 = 3 HP).
+	main.player._core_levels = {"earthshatter": 2}
+	main.player._current_hp = 100
+	main.player._attack_cooldown = 0.0
+	main.player._combo_ticks_remaining = 0
+	main.player.set_explicit_aim_vector(Vector2.LEFT)
+	main.player.swing_melee()
+	check_eq(main.player.get_current_hp(), 103, "lv2 melee hit heals 15% (3 HP)")
+
+	# Core & skill descriptions mention buff effects.
+	check(UpgradeCores.describe("earthshatter", 1).contains("5%"), "lv1 core unlock mentions 5% lifesteal")
+	check(UpgradeCores.describe("earthshatter", 2).contains("15%"), "lv2 core description mentions 15% lifesteal")
+	check(UpgradeCores.describe("earthshatter", 3).contains("25%"), "lv3 core description mentions 25% lifesteal")
+	check(String(ActiveSkillsScript.get_definition(ActiveSkillsScript.EARTHSHATTER_ID)["description"]).contains("50%"),
+		"skill description mentions 50% dash cooldown reduction")
+
+	# Advance past 3.0s (180 ticks) -> buff expires cleanly.
+	for _tick in 180:
+		main.player.step_tick(Main.FIXED_TICK_SECONDS)
+	check(not main.player.is_earthshatter_buff_active(), "buff expires after 3.0s of fixed ticks")
+	check_eq(main.player.get_earthshatter_buff_remaining(), 0.0, "buff timer reaches 0.0")
+
+	# After expiry: reach returns to normal, melee hit heals 0, dash CD returns to full 48 ticks.
+	main.player._current_hp = 100
+	var post_origin := main.player.cell
+	var adj_enemy: Enemy = main.spawn_enemy(post_origin + Vector2i(1, 0), 200)["enemy"]
+	adj_enemy.process_mode = Node.PROCESS_MODE_INHERIT
+	main.player._attack_cooldown = 0.0
+	main.player._combo_ticks_remaining = 0
+	main.player.set_explicit_aim_vector(Vector2.RIGHT)
+	var expired_swing := main.player.swing_melee()
+	check(not expired_swing["cells"].has(post_origin + Vector2i(2, 0)), "normal reach restored after buff expiry")
+	check_eq(main.player.get_current_hp(), 100, "no lifesteal after buff expiry")
+	main.player._dash_cooldown_ticks_remaining = 0
+	main.player._dash_active_ticks_remaining = 0
+	check(main.player.step_tick(Main.FIXED_TICK_SECONDS, Vector2i.LEFT, false, true)["dashed"], "normal dash succeeds after expiry")
+	check_eq(main.player.get_dash_cooldown_ticks(), Player.DASH_COOLDOWN_TICKS - 1, "dash cooldown returns to full 48 ticks after expiry")
+
+	# Buff resets on run reset and on death.
+	main.player._earthshatter_buff_remaining = 2.5
+	main.player.reset_hp()
+	check(not main.player.is_earthshatter_buff_active(), "buff clears on reset_hp()")
+	main.player._earthshatter_buff_remaining = 2.5
+	main.player.take_damage(main.player.get_max_hp())
+	check(not main.player.is_earthshatter_buff_active(), "buff clears on death")
+	check_eq(main.player.get_earthshatter_buff_remaining(), 0.0, "buff timer resets to 0.0 on death")

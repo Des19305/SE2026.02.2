@@ -411,13 +411,18 @@ func test_player_arrow_spawns_directional_impact_vfx_and_keeps_other_projectiles
 	check(found_boss, "enemy boss projectile still spawns boss_impact")
 	check(found_acid, "enemy acid projectile still spawns acid_impact")
 
-	# 4) blade_fan and explosive_arrow do not spawn arrow impact VFX via _spawn_impact.
+	# 4) blade_fan spawns directional impact sparks; explosive_arrow does not.
 	var before_count := parent.get_child_count()
 	var fan := ProjectileScript.new()
 	fan.vfx_style = &"blade_fan"
 	parent.add_child(fan)
-	fan.setup(player, Vector2.RIGHT, grid, null, 10, 4.0)
+	fan.setup(player, Vector2.RIGHT, grid, null, 10, 5.0)
+	fan.poisonous = true
 	fan._spawn_impact(enemy.global_position)
+	var fan_impact := parent.get_child(parent.get_child_count() - 1) as CombatVfx
+	check(fan_impact != null, "blade_fan spawns a CombatVfx impact node")
+	if fan_impact != null:
+		check_eq(fan_impact.effect_kind, &"impact", "blade_fan spawns impact kind")
 
 	var exp_arrow := ProjectileScript.new()
 	exp_arrow.vfx_style = &"explosive_arrow"
@@ -425,10 +430,22 @@ func test_player_arrow_spawns_directional_impact_vfx_and_keeps_other_projectiles
 	parent.add_child(exp_arrow)
 	exp_arrow.setup(player, Vector2.RIGHT, grid, null, 10, 6.0)
 	exp_arrow._spawn_impact(enemy.global_position)
-	check_eq(parent.get_child_count(), before_count + 2,
-		"blade_fan and explosive_arrow must not spawn arrow impact VFX")
+	check_eq(parent.get_child_count(), before_count + 3,
+		"blade_fan spawns impact VFX while explosive_arrow does not")
 
 	parent.free()
+
+
+func test_warrior_wide_slash_arc() -> void:
+	var holder := Node2D.new()
+	var normal_slash := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.0)
+	var wide_lv1 := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.12, CombatVfxScript.WIDE_SLASH_LV1_HALF_ANGLE)
+	var wide_lv2 := CombatVfxScript.spawn(holder, &"slash", Vector2.ZERO, Vector2.RIGHT, 1.22, CombatVfxScript.WIDE_SLASH_LV2_HALF_ANGLE)
+	check(is_equal_approx(normal_slash.arc_half_angle, 1.15), "default slash half angle is 1.15 rad")
+	check(is_equal_approx(wide_lv1.arc_half_angle, 2.1), "wide_slash lv1 half angle is 2.1 rad")
+	check(is_equal_approx(wide_lv2.arc_half_angle, PI), "wide_slash lv2 half angle is PI (360 deg)")
+	check(is_equal_approx(CombatVfxScript.slash_tip_angle(Vector2.RIGHT, 1.0, PI), PI), "360-deg slash tip finishes at +PI")
+	holder.free()
 
 
 func test_bow_recoil_snap_muzzle_flash_and_hitstop_freeze() -> void:

@@ -97,7 +97,7 @@ func test_character_config_is_validated_and_default_is_unchanged() -> void:
 
 func test_stats_and_look_follow_the_character() -> void:
 	await _start()
-	check_eq([main.player.get_current_hp(), main.player.get_max_hp(), main.player.get_attack_damage()], [160, 160, 18], "warrior stats")
+	check_eq([main.player.get_current_hp(), main.player.get_max_hp(), main.player.get_attack_damage()], [160, 160, 20], "warrior stats")
 	check(is_equal_approx(main.player.get_attack_interval(), 0.45), "warrior swings every 0.45 s")
 	check_eq(main.player.get_equipment_visual(), {"skin_id": "knight_m", "weapon_id": "sword"}, "knight with a sword")
 	main.inventory_manager.add_item("leather_cap", 1)
@@ -132,14 +132,14 @@ func test_swing_hits_every_enemy_in_front_once() -> void:
 	var result := _swing(Vector2i.RIGHT)
 	check(result["ok"], "swing starts")
 	for enemy in [front, up, down]:
-		check_eq(enemy.get_current_hp(), 482, "each enemy in the arc takes 18 once")
+		check_eq(enemy.get_current_hp(), 480, "each enemy in the arc takes 20 once")
 	for enemy in [side, behind, far]:
 		check_eq(enemy.get_current_hp(), 500, "enemies outside the arc are unharmed")
 	check(not main.player.step_tick(TICK, Vector2i.ZERO, true, false, Vector2i.RIGHT)["attack"].get("ok", false), "cooldown blocks the next swing")
-	check_eq(front.get_current_hp(), 482, "no damage while on cooldown")
+	check_eq(front.get_current_hp(), 480, "no damage while on cooldown")
 	# Diagonal swing: the front cell and both of its neighbours.
 	check(_swing(Vector2i(1, -1))["ok"], "diagonal swing")
-	check_eq([side.get_current_hp(), up.get_current_hp(), front.get_current_hp(), down.get_current_hp()], [482, 464, 464, 482], "diagonal arc")
+	check_eq([side.get_current_hp(), up.get_current_hp(), front.get_current_hp(), down.get_current_hp()], [480, 460, 460, 480], "diagonal arc")
 
 
 func test_swing_hits_boss_and_an_overlapping_enemy() -> void:
@@ -152,8 +152,8 @@ func test_swing_hits_boss_and_an_overlapping_enemy() -> void:
 	rusher.cell = origin
 	main._overlapping_enemies[rusher] = true
 	check(_swing(Vector2i.DOWN)["ok"], "swing at the boss")
-	check_eq(main.boss.get_current_hp(), boss_hp - 18, "boss takes one hit")
-	check_eq(rusher.get_current_hp(), 482, "an enemy on the player's cell is hit once")
+	check_eq(main.boss.get_current_hp(), boss_hp - 20, "boss takes one hit")
+	check_eq(rusher.get_current_hp(), 480, "an enemy on the player's cell is hit once")
 
 
 func test_swing_does_not_cross_walls() -> void:
@@ -162,10 +162,10 @@ func test_swing_does_not_cross_walls() -> void:
 	var enemy := _dummy(target)
 	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), true)
 	_swing(Vector2i(1, 1))
-	check_eq(enemy.get_current_hp(), 482, "one open side leaves room for the blade")
+	check_eq(enemy.get_current_hp(), 480, "one open side leaves room for the blade")
 	main.dungeon_grid.set_cell_solid(origin + Vector2i(0, 1), true)
 	_swing(Vector2i(1, 1))
-	check_eq(enemy.get_current_hp(), 482, "a closed corner stops the blade")
+	check_eq(enemy.get_current_hp(), 480, "a closed corner stops the blade")
 	var guarded := _dummy(origin + Vector2i(-1, 0))
 	main.player.set_locked_doors([guarded.cell])
 	_swing(Vector2i.LEFT)
@@ -178,12 +178,12 @@ func test_combo_finisher_and_reset() -> void:
 	var damages: Array = []
 	for i in 4:
 		damages.append(_swing(Vector2i.RIGHT)["damage"])
-	check_eq(damages, [18, 18, 27, 18], "every third swing in a row is stronger")
-	check_eq(enemy.get_current_hp(), 500 - 81, "combo damage reaches the enemy")
+	check_eq(damages, [20, 20, 30, 20], "every third swing in a row is stronger")
+	check_eq(enemy.get_current_hp(), 500 - 90, "combo damage reaches the enemy")
 	for i in MeleeAttack.COMBO_WINDOW_TICKS + 1:
 		main.player.step_tick(TICK)
 	_swing(Vector2i.RIGHT)
-	check_eq(_swing(Vector2i.RIGHT)["damage"], 18, "waiting too long restarts the combo")
+	check_eq(_swing(Vector2i.RIGHT)["damage"], 20, "waiting too long restarts the combo")
 
 
 func test_swing_breaks_crates() -> void:
@@ -202,14 +202,16 @@ func test_dash_cuts_through_each_enemy_once() -> void:
 	var first := _dummy(origin + Vector2i(1, 0))
 	var second := _dummy(origin + Vector2i(2, 0))
 	var aside := _dummy(origin + Vector2i(1, 1))
+	var far_aside := _dummy(origin + Vector2i(1, 2))
 	check(_dash(Vector2i.RIGHT), "dash through two enemies")
 	check_eq(main.player.cell, origin + Vector2i(3, 0), "land behind them")
-	check_eq([first.get_current_hp(), second.get_current_hp()], [482, 482], "each enemy on the path takes one hit")
-	check_eq(aside.get_current_hp(), 500, "enemies beside the path are unharmed")
+	check_eq([first.get_current_hp(), second.get_current_hp()], [480, 480], "each enemy on the path takes one hit")
+	check_eq(aside.get_current_hp(), 480, "enemy adjacent to the swept path takes one hit")
+	check_eq(far_aside.get_current_hp(), 500, "enemy outside dash slash width is unharmed")
 	check(main.player.is_invulnerable(), "still invulnerable while dashing")
 	for i in 12:
 		main.player.step_tick(TICK)
-	check_eq(first.get_current_hp(), 482, "no second hit after the dash")
+	check_eq(first.get_current_hp(), 480, "no second hit after the dash")
 
 
 func test_dash_stops_at_walls_and_strikes_without_landing() -> void:
@@ -221,7 +223,7 @@ func test_dash_stops_at_walls_and_strikes_without_landing() -> void:
 	var enemy := _dummy(at + Vector2i(0, 1))
 	check(_dash(Vector2i.DOWN), "an enemy against a wall is still struck")
 	check_eq(main.player.cell, at, "no free cell behind it: stay in place")
-	check_eq(enemy.get_current_hp(), 482, "strike lands once")
+	check_eq(enemy.get_current_hp(), 480, "strike lands once")
 	main.dungeon_grid.set_cell_solid(at + Vector2i(0, -1), true)
 	check(not _dash(Vector2i.UP), "a wall blocks the dash")
 	check_eq(main.player.get_dash_cooldown_ticks(), 0, "a blocked dash costs nothing")
@@ -379,7 +381,7 @@ func test_warrior_combo_window_90_ticks_and_finisher_2_tile_reach() -> void:
 	var res3 := _swing(Vector2i.RIGHT)
 	check_eq(res3["combo_step"], 2, "third swing is finisher step 2")
 	check(res3["cells"].has(origin + Vector2i(2, 0)), "finisher reaches 2 tiles straight forward")
-	check_eq(far.get_current_hp(), 500 - 27, "finisher deals 27 damage at 2 tiles forward")
+	check_eq(far.get_current_hp(), 500 - 30, "finisher deals 30 damage at 2 tiles forward")
 
 	# Wall at distance 1 blocks finisher from reaching distance 2.
 	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), true)
@@ -387,7 +389,7 @@ func test_warrior_combo_window_90_ticks_and_finisher_2_tile_reach() -> void:
 	_swing(Vector2i.RIGHT)
 	var blocked_res := _swing(Vector2i.RIGHT)
 	check(not blocked_res["cells"].has(origin + Vector2i(2, 0)), "wall at 1 tile blocks 2-tile finisher")
-	check_eq(far.get_current_hp(), 500 - 27, "enemy behind wall is unharmed")
+	check_eq(far.get_current_hp(), 500 - 30, "enemy behind wall is unharmed")
 	main.dungeon_grid.set_cell_solid(origin + Vector2i(1, 0), false)
 
 	# Wall at distance 2 stops the finisher before entering the wall cell.
@@ -412,7 +414,18 @@ func test_resolve_melee_hits_supports_multi_cell_hurtboxes() -> void:
 
 	var swing_res := _swing(Vector2i.RIGHT)
 	check(swing_res["ok"], "swing against multi-cell hurtbox succeeds")
-	check_eq(multi.get_current_hp(), 200 - 18, "swing hits multi-cell target via get_occupied_cells() once")
+	check_eq(multi.get_current_hp(), 200 - 20, "swing hits multi-cell target via get_occupied_cells() once")
 
 	main._combat_group.erase(multi)
 	multi.queue_free()
+
+
+func test_warrior_sweep_angle_and_diagonal_dash_slash() -> void:
+	check(is_equal_approx(Player.SLASH_SWEEP_ANGLE_START, -1.15), "sword sweep aligns with -1.15 slash start")
+	var origin := await _arena()
+	var corner_enemy := _dummy(origin + Vector2i(1, 0))
+	var wall_blocked := _dummy(origin + Vector2i(1, -1))
+	main.dungeon_grid.set_cell_solid(origin + Vector2i(0, -1), true)
+	check(_dash(Vector2i(1, 1)), "diagonal dash succeeds")
+	check_eq(corner_enemy.get_current_hp(), 480, "diagonal dash hits corner cell enemy once")
+	check_eq(wall_blocked.get_current_hp(), 500, "enemy behind wall is not hit")

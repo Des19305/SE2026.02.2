@@ -322,14 +322,20 @@ func test_skills_work_for_both_ranger_and_warrior() -> void:
 	check(main.player.is_melee(), "warrior is melee")
 	var close_enemy := _spawn_arena_enemy(origin + Vector2i(2, 0), 100)
 	var fired: Array = []
+	var spawned_pierce: Array[int] = []
 	main.player.projectile_fired.connect(func(proj: Node, _dir: Vector2i) -> void:
 		fired.append(proj)
+		spawned_pierce.append((proj as Projectile).pierce_count)
 	)
 	main.player.set_explicit_aim_vector(Vector2.RIGHT)
 	_press_key(KEY_Q)
 	main.advance_fixed_ticks(12)
 	check_eq(fired.size(), 3, "Warrior Q fires 3 short-range blade fan projectiles")
-	check_eq((fired[0] as Projectile).vfx_style, &"blade_fan", "Warrior Q uses blade_fan style")
+	var first_fan := fired[0] as Projectile
+	check_eq(first_fan.vfx_style, &"blade_fan", "Warrior Q uses blade_fan style")
+	check(is_equal_approx(ActiveSkillsScript.FAN_SHOT_WARRIOR_RANGE_CELLS, 5.0), "Warrior Q range is 5.0 cells")
+	check_eq(spawned_pierce[0], 1, "Warrior blade_fan pierces 1 enemy")
+	check(is_equal_approx(ActiveSkillsScript.EXPLOSIVE_ARROW_WARRIOR_DAMAGE_MULT, 2.0), "Warrior E damage mult is 2.0")
 	check(close_enemy.get_current_hp() < 100, "Warrior Q damages enemy in range")
 
 	fired.clear()
@@ -347,7 +353,7 @@ func test_skills_work_for_both_ranger_and_warrior() -> void:
 func test_deterministic_60hz_replay_parity() -> void:
 	var origin := await _prepare_boss_arena(PlayerCharacters.RANGER)
 	var dummy := _spawn_arena_enemy(origin + Vector2i(3, 0), 120)
-	check_eq(RunManagerScript.GAMEPLAY_VERSION, 22, "GAMEPLAY_VERSION bumped to 22")
+	check_eq(RunManagerScript.GAMEPLAY_VERSION, 23, "GAMEPLAY_VERSION bumped to 23")
 
 	# Tick 0: press Q (fan_shot) aimed right, step right.
 	main.set_tick_input(Vector2i.RIGHT, false, false, Vector2i.RIGHT, Vector2.RIGHT, [&"fan_shot"])
