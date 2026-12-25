@@ -165,6 +165,34 @@ const CHORT_RUN_FRAMES: Array[Rect2] = [
 	Rect2(480, 273, 16, 23),
 ]
 
+# FIRE_IMP -> Imp (16x16)
+const IMP_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(368, 64, 16, 16),
+	Rect2(384, 64, 16, 16),
+	Rect2(400, 64, 16, 16),
+	Rect2(416, 64, 16, 16),
+]
+const IMP_RUN_FRAMES: Array[Rect2] = [
+	Rect2(432, 64, 16, 16),
+	Rect2(448, 64, 16, 16),
+	Rect2(464, 64, 16, 16),
+	Rect2(480, 64, 16, 16),
+]
+
+# LAVA_ORC -> Orc Warrior (16x23)
+const ORC_WARRIOR_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(368, 177, 16, 23),
+	Rect2(384, 177, 16, 23),
+	Rect2(400, 177, 16, 23),
+	Rect2(416, 177, 16, 23),
+]
+const ORC_WARRIOR_RUN_FRAMES: Array[Rect2] = [
+	Rect2(432, 177, 16, 23),
+	Rect2(448, 177, 16, 23),
+	Rect2(464, 177, 16, 23),
+	Rect2(480, 177, 16, 23),
+]
+
 # BOSS -> Big Demon (32x36)
 const BIG_DEMON_IDLE_FRAMES: Array[Rect2] = [
 	Rect2(16, 428, 32, 36),

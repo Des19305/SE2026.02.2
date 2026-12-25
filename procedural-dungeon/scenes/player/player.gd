@@ -192,7 +192,7 @@ var _burn_remaining: float = 0.0
 var _burn_tick_elapsed: float = 0.0
 var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
-var _burn_source: Node = null
+var _burn_source_ref: WeakRef = null
 var _lava_damage_cooldown: float = 0.0
 ## True while [signal damaged] reports burn or lava: a steady drain, not a blow.
 var is_damage_over_time: bool = false
@@ -285,18 +285,20 @@ func apply_burn(duration: float = 3.0, tick_damage: int = 2, tick_interval: floa
 	_burn_remaining = duration
 	_burn_damage = tick_damage
 	_burn_tick_interval = maxf(tick_interval, 0.05)
-	_burn_source = source
+	_burn_source_ref = weakref(source) if is_instance_valid(source) else null
 	if not was_burning:
 		_burn_tick_elapsed = 0.0
 	queue_redraw()
 
 
 func clear_burn(only_source: Node = null) -> void:
-	if only_source != null and _burn_source != only_source:
-		return
+	if only_source != null:
+		var current_source: Variant = _burn_source_ref.get_ref() if _burn_source_ref != null else null
+		if current_source != only_source:
+			return
 	_burn_remaining = 0.0
 	_burn_tick_elapsed = 0.0
-	_burn_source = null
+	_burn_source_ref = null
 	queue_redraw()
 
 
@@ -314,14 +316,21 @@ func _step_burn(delta: float) -> void:
 	if not is_alive():
 		clear_burn()
 		return
-	if _burn_source != null and (not is_instance_valid(_burn_source) or (_burn_source.has_method("is_alive") and not _burn_source.is_alive())):
-		clear_burn()
-		return
+	if _burn_source_ref != null:
+		var src: Variant = _burn_source_ref.get_ref()
+		if src == null or not is_instance_valid(src) or (src.has_method("is_alive") and not src.is_alive()):
+			clear_burn()
+			return
 	_burn_remaining = maxf(_burn_remaining - delta, 0.0)
 	_burn_tick_elapsed += delta
 	while _burn_tick_elapsed >= _burn_tick_interval and is_alive():
 		_burn_tick_elapsed -= _burn_tick_interval
-		_apply_burn_tick_damage(_burn_damage, _burn_source)
+		var tick_source: Node = null
+		if _burn_source_ref != null:
+			var ref_val: Variant = _burn_source_ref.get_ref()
+			if ref_val is Node and is_instance_valid(ref_val):
+				tick_source = ref_val as Node
+		_apply_burn_tick_damage(_burn_damage, tick_source)
 	if _burn_remaining <= 0.0:
 		clear_burn()
 	else:
@@ -331,10 +340,11 @@ func _step_burn(delta: float) -> void:
 func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 	if not is_alive() or amount <= 0:
 		return
+	var safe_source: Node = source if is_instance_valid(source) else null
 	_current_hp = maxi(_current_hp - amount, 0)
 	health_changed.emit(_current_hp, _max_hp)
 	is_damage_over_time = true
-	damaged.emit(amount, source)
+	damaged.emit(amount, safe_source)
 	is_damage_over_time = false
 	if _current_hp == 0:
 		_is_dead = true
@@ -343,7 +353,7 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		clear_burn()
-		died.emit(source)
+		died.emit(safe_source)
 
 
 ## Applies environmental lava damage without triggering or consuming combat i-frames.

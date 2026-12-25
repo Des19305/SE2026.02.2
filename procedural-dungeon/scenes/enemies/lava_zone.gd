@@ -21,6 +21,12 @@ var player: Node = null
 var owner_actor: Node = null
 var damage_per_tick: int = DAMAGE_PER_TICK
 var damage_interval: float = DAMAGE_INTERVAL
+var apply_burn_on_contact: bool = false
+var burn_duration: float = 5.0
+var burn_damage: int = 5
+var burn_tick_interval: float = 1.0
+var immediate_burn_tick: bool = true
+var contact_damage: int = 0
 var _remaining: float = LIFETIME
 var _damage_elapsed: float = 0.0
 var _player_inside: bool = false
@@ -28,6 +34,22 @@ var _fixed_tick_managed: bool = false
 var _visual_time: float = 0.0
 var _active: bool = false
 var _shape_seed: float = 0.0
+
+
+func configure_burn(
+	enabled: bool = true,
+	duration: float = 5.0,
+	tick_damage: int = 5,
+	tick_interval: float = 1.0,
+	immediate_tick: bool = true,
+	entry_damage: int = -1
+) -> void:
+	apply_burn_on_contact = enabled
+	burn_duration = maxf(duration, 0.0)
+	burn_damage = maxi(tick_damage, 0)
+	burn_tick_interval = maxf(tick_interval, 0.05)
+	immediate_burn_tick = immediate_tick
+	contact_damage = maxi(entry_damage if entry_damage >= 0 else burn_damage, 0)
 
 
 func setup(
@@ -53,6 +75,7 @@ func setup(
 	_remaining = maxf(duration, 0.01)
 	damage_per_tick = maxi(tick_damage, 1)
 	damage_interval = maxf(tick_interval, 0.05)
+	contact_damage = 0
 	_damage_elapsed = 0.0
 	_player_inside = false
 	_active = true
@@ -124,16 +147,29 @@ func _step(delta: float) -> void:
 		var diff: Vector2 = (player as Node2D).position - position
 		inside = absf(diff.x) <= half_cell and absf(diff.y) <= half_cell
 
+	var was_inside := _player_inside
 	_player_inside = inside
 	if _player_inside:
-		if player.has_method("apply_lava_damage"):
-			player.apply_lava_damage(damage_per_tick, damage_interval, self)
+		if apply_burn_on_contact:
+			# Entry / contact damage fires once per entry into the puddle.
+			if not was_inside and immediate_burn_tick and contact_damage > 0:
+				if player.has_method("apply_lava_damage"):
+					player.apply_lava_damage(contact_damage, burn_tick_interval, self)
+				elif player.has_method("take_damage"):
+					player.take_damage(contact_damage, self)
+			# Continuously refresh Burn duration while the player remains inside
+			# without re-triggering immediate contact damage or resetting tick cadence.
+			if player.has_method("apply_burn") and burn_duration > 0.0 and burn_damage > 0:
+				player.apply_burn(burn_duration, burn_damage, burn_tick_interval, owner_actor)
 		else:
-			_damage_elapsed += delta
-			while _damage_elapsed >= damage_interval:
-				_damage_elapsed -= damage_interval
-				if player.has_method("take_damage"):
-					player.take_damage(damage_per_tick, self)
+			if player.has_method("apply_lava_damage"):
+				player.apply_lava_damage(damage_per_tick, damage_interval, self)
+			else:
+				_damage_elapsed += delta
+				while _damage_elapsed >= damage_interval:
+					_damage_elapsed -= damage_interval
+					if player.has_method("take_damage"):
+						player.take_damage(damage_per_tick, self)
 	else:
 		_damage_elapsed = 0.0
 
