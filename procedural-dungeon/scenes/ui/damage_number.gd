@@ -21,6 +21,7 @@ const SPAWN_X_JITTER_MAX: float = 8.0
 const OUTLINE_SIZE: int = 3
 const ENEMY_HIT_COLOR := Color("#FFE066")
 const PLAYER_HIT_COLOR := Color("#FF4D4D")
+const HEAL_COLOR := Color("#5BE37D")
 const OUTLINE_COLOR := Color(0.06, 0.07, 0.1, 0.95)
 const FADE_DELAY_FRACTION: float = 0.25
 
@@ -51,16 +52,17 @@ func _ready() -> void:
 	_ensure_label()
 
 
-## Configures the floating damage text, world spawn position, and color.
+## Configures the floating damage/heal text, world spawn position, and color.
 func setup(
 	damage_amount: int,
 	world_position: Vector2,
 	display_color: Color = ENEMY_HIT_COLOR,
 	duration: float = DEFAULT_LIFETIME,
-	distance: float = DEFAULT_FLOAT_DISTANCE
+	distance: float = DEFAULT_FLOAT_DISTANCE,
+	prefix: String = "-"
 ) -> void:
 	amount = maxi(damage_amount, 0)
-	text = "-%d" % amount
+	text = "%s%d" % [prefix, amount]
 	color = display_color
 	lifetime = maxf(duration, 0.05)
 	float_distance = distance

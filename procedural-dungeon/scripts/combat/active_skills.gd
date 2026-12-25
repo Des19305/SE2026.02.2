@@ -38,12 +38,12 @@ const FAN_SHOT_STEP_RAD: float = deg_to_rad(15.0)
 ## Controlled maximum total cone angle (48 deg = +-24 deg) so stacking with
 ## Triple Shot (+2 -> 5 arrows) distributes shots cleanly without overlap.
 const FAN_SHOT_MAX_TOTAL_SPREAD_RAD: float = deg_to_rad(48.0)
-const FAN_SHOT_WARRIOR_RANGE_CELLS: float = 3.5
+const FAN_SHOT_WARRIOR_RANGE_CELLS: float = 5.0
 
 const EXPLOSIVE_ARROW_COOLDOWN_TICKS: int = 360
 const EXPLOSIVE_ARROW_RADIUS_CELLS: float = 1.5
 const EXPLOSIVE_ARROW_RANGER_DAMAGE_MULT: float = 2.5
-const EXPLOSIVE_ARROW_WARRIOR_DAMAGE_MULT: float = 1.5
+const EXPLOSIVE_ARROW_WARRIOR_DAMAGE_MULT: float = 2.0
 const EXPLOSIVE_ARROW_MIN_DAMAGE: int = 20
 const EXPLOSIVE_ARROW_WARRIOR_RANGE_CELLS: float = 4.0
 const EARTHSHATTER_COOLDOWN_TICKS: int = 360

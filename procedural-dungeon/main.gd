@@ -59,6 +59,7 @@ const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
 const CameraDirectorScript := preload("res://scripts/visuals/camera_director.gd")
 const ActiveSkillsScript := preload("res://scripts/combat/active_skills.gd")
 const RangerSkillsScript := preload("res://scripts/combat/ranger_skills.gd")
+const WarriorSkillsScript := preload("res://scripts/combat/warrior_skills.gd")
 const L10nScript := preload("res://scripts/localization/l10n.gd")
 
 ## A new floor was built: floor 1 at run start, later floors after the stairs.
@@ -365,6 +366,7 @@ func _ready() -> void:
 	run_manager.floor_started.connect(_on_floor_started)
 	player.died.connect(_on_player_died)
 	player.damaged.connect(_on_player_damaged)
+	player.healed.connect(_on_player_healed)
 	player.moved.connect(_on_player_moved)
 	player.locked_door_bumped.connect(_on_locked_door_bumped)
 	player.projectile_fired.connect(_on_player_projectile_fired)
@@ -1673,33 +1675,58 @@ func _on_player_projectile_fired(projectile: Projectile, _direction: Vector2i) -
 
 func _on_player_melee_swung(direction: Vector2i, cells: Array[Vector2i], damage: int, combo_step: int) -> void:
 	var finisher := combo_step == MeleeAttack.COMBO_LENGTH - 1
+	var wide_level := player.get_core_level("wide_slash")
+	var half_angle := CombatVfxScript.SLASH_DEFAULT_HALF_ANGLE
+	var slash_scale := 1.25 if finisher else 1.0
+	if wide_level == 1:
+		half_angle = CombatVfxScript.WIDE_SLASH_LV1_HALF_ANGLE
+		slash_scale *= 1.12
+	elif wide_level >= 2:
+		half_angle = CombatVfxScript.WIDE_SLASH_LV2_HALF_ANGLE
+		slash_scale *= 1.22
+	if player.is_earthshatter_buff_active():
+		slash_scale *= 1.18
 	CombatVfxScript.spawn(player, &"slash_finisher" if finisher else &"slash",
-		player.get_visual_center(), Vector2(direction), 1.25 if finisher else 1.0)
-	_resolve_melee_hits(cells, damage)
+		player.get_visual_center(), Vector2(direction), slash_scale, half_angle)
+	_resolve_melee_hits(cells, damage, true)
 	for at in cells:
 		damage_obstacle(at)
 
 
 func _on_player_melee_dashed(from_cell: Vector2i, cells: Array[Vector2i], damage: int) -> void:
-	for at in cells:
-		if at != from_cell:
-			CombatVfxScript.spawn(dungeon_renderer, &"slash",
-				dungeon_renderer.to_global(dungeon_grid.cell_center(at)), Vector2(player.facing_direction), 0.8)
-	_resolve_melee_hits(cells, damage)
+	var dash_dir := Vector2(player.facing_direction)
+	if dash_dir.is_zero_approx():
+		dash_dir = Vector2.RIGHT
+	var dash_level := player.get_core_level("dash_slash")
+	var trail_scale := 1.0 + 0.12 * float(maxi(dash_level - 1, 0))
+	var impact_scale := 0.85 + 0.12 * float(maxi(dash_level - 1, 0))
+	if dungeon_renderer != null and dungeon_grid != null:
+		var from_world := dungeon_renderer.to_global(dungeon_grid.cell_center(from_cell))
+		var to_world := dungeon_renderer.to_global(dungeon_grid.cell_center(player.cell))
+		var trail_pos := from_world.lerp(to_world, 0.5)
+		CombatVfxScript.spawn(dungeon_renderer, &"dash_trail", trail_pos, dash_dir, trail_scale)
+	var hit_targets := _resolve_melee_hits(cells, damage, true)
+	if dungeon_renderer != null:
+		for target in hit_targets:
+			if is_instance_valid(target) and target is Node2D:
+				CombatVfxScript.spawn(dungeon_renderer, &"impact", (target as Node2D).global_position, dash_dir, impact_scale)
 
 
 func _on_player_active_skill_attack_requested(skill_id: StringName, cells: Array[Vector2i], damage: int) -> void:
 	if skill_id != ActiveSkillsScript.EARTHSHATTER_ID:
 		return
-	CombatVfxScript.spawn(dungeon_renderer, &"earthshatter", player.global_position, Vector2(player.facing_direction))
-	_resolve_melee_hits(cells, damage)
+	var shatter_level := player.get_core_level(String(ActiveSkillsScript.EARTHSHATTER_ID))
+	var shatter_scale := 1.0 + 0.15 * float(maxi(shatter_level - 1, 0))
+	CombatVfxScript.spawn(dungeon_renderer, &"earthshatter", player.global_position, Vector2(player.facing_direction), shatter_scale)
+	_resolve_melee_hits(cells, damage, false)
 	if sound_manager != null:
 		sound_manager.play("earthshatter")
 
 
 ## Hits every living enemy standing on [param cells] once. The victims are
 ## collected first: a hit can kill, spawn a wave or open doors.
-func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
+## Returns the targets that actually took damage.
+func _resolve_melee_hits(cells: Array[Vector2i], damage: int, allow_lifesteal: bool = false) -> Array[Node]:
 	var candidates := _get_auto_target_candidates()
 	for enemy in _overlapping_enemies:
 		if _is_node_living_occupant(enemy) and not candidates.has(enemy):
@@ -1710,11 +1737,22 @@ func _resolve_melee_hits(cells: Array[Vector2i], damage: int) -> void:
 			if target.process_mode != Node.PROCESS_MODE_DISABLED and not victims.has(target) \
 					and Projectile.target_cells(target).has(at):
 				victims.append(target)
+	var hit_targets: Array[Node] = []
 	for target in victims:
 		if is_instance_valid(target) and target.is_alive():
 			var result: Dictionary = combat_manager.resolve_attack(player, target, damage)
+			if bool(result.get("ok", false)):
+				hit_targets.append(target)
+			if allow_lifesteal and bool(result.get("ok", false)) and player.is_earthshatter_buff_active():
+				var heal_amount := WarriorSkillsScript.earthshatter_lifesteal_amount(
+					int(result.get("damage", damage)),
+					player.get_core_level(String(ActiveSkillsScript.EARTHSHATTER_ID))
+				)
+				if heal_amount > 0:
+					player.heal(heal_amount)
 			if player.has_poison_boon():
 				_on_poison_arrow_hit(target, result)
+	return hit_targets
 
 
 func _on_flask_detonated(impact_cell: Vector2i, projectile: Projectile) -> void:
@@ -4026,16 +4064,24 @@ func _clear_combat_targets() -> void:
 				projectile.queue_free()
 
 
-## Spawns a purely visual floating damage number at [param world_position].
+## Spawns a purely visual floating damage/heal number at [param world_position].
 func spawn_damage_number(
 	amount: int,
 	world_position: Vector2,
-	display_color: Color = DamageNumberScript.ENEMY_HIT_COLOR
+	display_color: Color = DamageNumberScript.ENEMY_HIT_COLOR,
+	prefix: String = "-"
 ) -> Node:
 	if dungeon_renderer == null or amount <= 0:
 		return null
 	var indicator := DamageNumberScript.new()
-	indicator.setup(amount, world_position, display_color)
+	indicator.setup(
+		amount,
+		world_position,
+		display_color,
+		DamageNumberScript.DEFAULT_LIFETIME,
+		DamageNumberScript.DEFAULT_FLOAT_DISTANCE,
+		prefix
+	)
 	dungeon_renderer.add_child(indicator)
 	_damage_numbers.append(indicator)
 	return indicator
@@ -4066,6 +4112,12 @@ func _trigger_heavy_hitstop_in_tick() -> void:
 func _trigger_hitstop_from_damage_in_tick(amount: int, is_kill: bool) -> void:
 	if _in_fixed_tick and hitstop_controller != null:
 		hitstop_controller.trigger_hit_from_damage(amount, is_kill)
+
+
+func _on_player_healed(amount: int) -> void:
+	if player == null or not is_instance_valid(player) or amount <= 0:
+		return
+	spawn_damage_number(amount, player.position, DamageNumberScript.HEAL_COLOR, "+")
 
 
 func _on_player_damaged(amount: int, source: Node) -> void:

@@ -21,9 +21,14 @@ const FIRE_COLOR := Color("#ff704d")
 const DUST_COLOR := Color("#b8aa91")
 const DARK_SCORCH_COLOR := Color(0.12, 0.08, 0.07, 0.42)
 
+const SLASH_DEFAULT_HALF_ANGLE: float = 1.15
+const WIDE_SLASH_LV1_HALF_ANGLE: float = 2.1
+const WIDE_SLASH_LV2_HALF_ANGLE: float = PI
+
 var effect_kind: StringName = &"impact"
 var direction: Vector2 = Vector2.RIGHT
 var effect_scale: float = 1.0
+var arc_half_angle: float = SLASH_DEFAULT_HALF_ANGLE
 var age: float = 0.0
 var lifetime: float = IMPACT_LIFETIME
 
@@ -41,7 +46,8 @@ static func spawn(
 	kind: StringName,
 	world_position: Vector2,
 	flight_direction: Vector2 = Vector2.RIGHT,
-	new_scale: float = 1.0
+	new_scale: float = 1.0,
+	new_arc_half_angle: float = SLASH_DEFAULT_HALF_ANGLE
 ) -> CombatVfx:
 	if parent == null or not is_instance_valid(parent):
 		return null
@@ -49,6 +55,7 @@ static func spawn(
 	effect.effect_kind = kind
 	effect.direction = flight_direction.normalized() if not flight_direction.is_zero_approx() else Vector2.RIGHT
 	effect.effect_scale = maxf(new_scale, 0.1)
+	effect.arc_half_angle = clampf(new_arc_half_angle, 0.1, PI)
 	effect.lifetime = _lifetime_for(kind)
 	if parent is Node2D:
 		effect.position = (parent as Node2D).to_local(world_position)
@@ -354,39 +361,57 @@ func _draw_charge_trail(progress: float) -> void:
 		draw_line(offset + spread, offset + spread - direction * 11.0 * effect_scale, Color(ENERGY_COLOR, fade * 0.62), 2.0)
 
 
-## Crescent that sweeps across the three cells of a melee swing.
+## Crescent (or full 360° ring at PI) that sweeps across the cells of a melee swing.
 func _draw_slash(progress: float, color: Color) -> void:
 	var fade := 1.0 - progress * progress
 	var middle := direction.angle()
-	var start := middle - 1.15
-	var tip := slash_tip_angle(direction, progress)
+	var is_full_ring := arc_half_angle >= PI - 0.001
+	var start := middle - arc_half_angle
+	var tip := slash_tip_angle(direction, progress, arc_half_angle)
 	var outer := PackedVector2Array()
 	var inner := PackedVector2Array()
-	const STEPS := 14
-	for i in STEPS + 1:
-		var ratio := float(i) / STEPS
-		var ray := Vector2.from_angle(lerpf(start, tip, ratio))
-		outer.append(ray * 40.0 * effect_scale)
-		inner.append(ray * (40.0 - 13.0 * sin(ratio * PI) - 0.5) * effect_scale)
+	var steps := 24 if is_full_ring else 14
+	var radius := 40.0 * effect_scale
+	for i in steps + 1:
+		var ratio := float(i) / float(steps)
+		var angle := lerpf(start, tip, ratio)
+		var ray := Vector2.from_angle(angle)
+		var width_mod := 10.0 + 3.0 * sin(ratio * PI) if is_full_ring else 13.0 * sin(ratio * PI) + 0.5
+		outer.append(ray * radius)
+		inner.append(ray * (radius - width_mod * effect_scale))
 	inner.reverse()
 	draw_colored_polygon(outer + inner, Color(color, fade * 0.75))
 	inner.reverse()
 	draw_polyline(outer, Color(1.0, 1.0, 1.0, fade), 2.0, true)
 
 
-static func slash_tip_angle(slash_direction: Vector2, progress: float) -> float:
+static func slash_tip_angle(slash_direction: Vector2, progress: float, half_angle: float = SLASH_DEFAULT_HALF_ANGLE) -> float:
 	var middle := slash_direction.angle()
-	return lerpf(middle, middle + 1.15, minf(progress * 2.2, 1.0))
+	var clamped_half := clampf(half_angle, 0.1, PI)
+	if clamped_half >= PI - 0.001:
+		return lerpf(middle - clamped_half, middle + clamped_half, minf(progress * 2.2, 1.0))
+	return lerpf(middle, middle + clamped_half, minf(progress * 2.2, 1.0))
 
 
-## Speed lines left behind where a dash ended.
+## Directional motion streak left behind along a dash path.
 func _draw_dash_trail(progress: float) -> void:
-	var fade := 1.0 - progress
+	var fade := 1.0 - progress * progress
 	var side := Vector2(-direction.y, direction.x)
+	# Outer crisp wind streaks aligned to the dash direction.
 	for i in 5:
-		var lane := side * (float(i) - 2.0) * 5.0
-		var tail := (34.0 + float(i % 2) * 18.0) * fade * effect_scale
-		draw_line(lane - direction * 6.0, lane - direction * (6.0 + tail), Color(0.6, 0.88, 1.0, fade * 0.7), 2.0)
+		var lane := side * (float(i) - 2.0) * 5.5
+		var tail := (30.0 + float(i % 2) * 16.0) * (1.0 - progress * 0.65) * effect_scale
+		var head := direction * (6.0 * (1.0 - progress)) * effect_scale
+		var alpha := (0.72 if i == 2 else 0.48) * fade
+		draw_line(lane + head, lane - direction * tail, Color(0.62, 0.9, 1.0, alpha), 2.4 if i == 2 else 1.6)
+	# Subtle center streak and tapered chevrons for speed readability.
+	var core_len := 26.0 * (1.0 - progress * 0.45) * effect_scale
+	draw_line(direction * 4.0 * effect_scale, -direction * core_len, Color(0.92, 0.98, 1.0, fade * 0.8), 1.8)
+	for j in 2:
+		var tip := direction * (2.0 - float(j) * 12.0 - progress * 6.0) * effect_scale
+		var wing := 8.5 * (1.0 - float(j) * 0.2) * effect_scale
+		draw_line(tip - direction * 6.0 * effect_scale + side * wing, tip, Color(0.76, 0.94, 1.0, fade * (0.65 - float(j) * 0.2)), 1.6)
+		draw_line(tip - direction * 6.0 * effect_scale - side * wing, tip, Color(0.76, 0.94, 1.0, fade * (0.65 - float(j) * 0.2)), 1.6)
 
 
 func _draw_arrow_rain(progress: float) -> void:

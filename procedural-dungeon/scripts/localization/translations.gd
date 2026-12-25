@@ -44,12 +44,12 @@ const CATALOG := {
 		"core.arrow_rain.name": "Mưa tên (C)",
 		"core.arrow_rain.description": "Nhấn C để gọi mưa tên %d đợt (hồi 7 giây)",
 		"core.earthshatter.name": "Địa chấn (C)",
-		"core.earthshatter.description": "+25% sát thương Địa chấn",
+		"core.earthshatter.description": "+25%% sát thương Địa chấn, hút máu tăng lên %d%% khi buff",
 		"core.heal.name": "Hồi máu",
 		"core.heal.description": "Hồi 30 máu",
 		"core.fan_shot.unlock": "Nhấn Q để bắn 3 tia hình quạt, hồi 3 giây",
 		"core.explosive_arrow.unlock": "Nhấn E để bắn đòn nổ diện rộng, hồi 6 giây",
-		"core.earthshatter.unlock": "Nhấn C gây sát thương quanh người, hồi 6 giây",
+		"core.earthshatter.unlock": "Nhấn C gây sát thương quanh người (hồi 6s). Trong 3s sau: +1 tầm chém, hút 5% máu, giảm 50% hồi chiêu lướt",
 		# Main Menu
 		"main_menu.title": "PROCEDURAL DUNGEON",
 		"main_menu.subtitle": "Hầm ngục vô tận",
@@ -296,7 +296,7 @@ const CATALOG := {
 		"skill.arrow_rain.description": "Gọi mưa tên dội nhiều đợt sát thương diện rộng xuống kẻ địch gần nhất hoặc theo hướng ngắm.",
 		"skill.earthshatter.name": "Địa chấn",
 		"skill.earthshatter.short": "Hồi chiêu 6 giây",
-		"skill.earthshatter.description": "Đập mạnh xuống đất, gây 150% sát thương trong phạm vi 2 ô quanh Chiến binh.",
+		"skill.earthshatter.description": "Đập mạnh xuống đất, gây 150% sát thương trong phạm vi 2 ô quanh Chiến binh. Kích hoạt buff 3 giây: +1 tầm chém, hút 5% máu (+10%/cấp) và giảm 50% hồi chiêu lướt.",
 	},
 	"en": {
 		"core.level_up": "LEVEL UP %d",
@@ -337,12 +337,12 @@ const CATALOG := {
 		"core.arrow_rain.name": "Arrow Rain (C)",
 		"core.arrow_rain.description": "Press C to call %d arrow-rain waves (7s cooldown)",
 		"core.earthshatter.name": "Earthshatter (C)",
-		"core.earthshatter.description": "+25% Earthshatter damage",
+		"core.earthshatter.description": "+25%% Earthshatter damage, lifesteal increases to %d%% while buffed",
 		"core.heal.name": "Heal",
 		"core.heal.description": "Heal 30 HP",
 		"core.fan_shot.unlock": "Press Q to fire a 3-shot fan, 3s cooldown",
 		"core.explosive_arrow.unlock": "Press E to fire an area blast, 6s cooldown",
-		"core.earthshatter.unlock": "Press C to strike nearby enemies, 6s cooldown",
+		"core.earthshatter.unlock": "Press C to strike nearby enemies (6s CD). For 3s: +1 slash reach, 5% lifesteal, 50% lower dash CD",
 		# Main Menu
 		"main_menu.title": "PROCEDURAL DUNGEON",
 		"main_menu.subtitle": "Endless Depths",
@@ -589,7 +589,7 @@ const CATALOG := {
 		"skill.arrow_rain.description": "Calls down waves of arrows in an area around the nearest enemy in range or along your aim direction.",
 		"skill.earthshatter.name": "Earthshatter",
 		"skill.earthshatter.short": "6s cooldown",
-		"skill.earthshatter.description": "Slam the ground, dealing 150% damage to enemies within 2 tiles of the Warrior.",
+		"skill.earthshatter.description": "Slam the ground, dealing 150% damage to enemies within 2 tiles of the Warrior. Grants a 3s buff: +1 slash reach, 5% lifesteal (+10%/level), and 50% reduced dash cooldown.",
 	},
 }
 
