@@ -35,6 +35,8 @@ Kết quả ghi một trong ba giá trị: **Đạt**, **Trượt**, **Bị ch�
 | ST-14 | Xem phát lại | AC-SEED-02 | Ở màn kết quả, chọn **Xem phát lại**. | Diễn biến và kết quả giống lượt vừa chơi. Phím bấm không can thiệp được. | Chưa chạy |
 | ST-15 | Chơi lại | AC-SEED-02 | Ở màn kết quả, chọn **Chơi lại**. | Lượt mới dùng đúng seed và nhân vật cũ. | Chưa chạy |
 | ST-16 | Mở lại game | AC-SEED-01 | Đóng game khi đã có một lượt hoàn tất, rồi mở lại. | Game mở bình thường, cài đặt và ngôn ngữ được giữ. | Chưa chạy |
+| ST-17 | Chơi tiếp | AC-SAVE-01 | Xuống tầng 2, về menu, đóng game, mở lại rồi chọn **Chơi tiếp**. | Vào lại tầng 2 với lõi, xu và bình như lúc mới xuống tầng. | Chưa chạy |
+| ST-18 | Đổi ngôn ngữ | AC-LANG-01 | Đổi sang tiếng Anh trong Cài đặt, đóng game rồi mở lại. | Giao diện vẫn là tiếng Anh. | Chưa chạy |
 
 ## Khi có dòng Trượt
 
