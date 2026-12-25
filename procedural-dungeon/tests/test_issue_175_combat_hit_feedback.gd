@@ -224,7 +224,7 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	check_eq(boss.cell, initial_cell, "Boss cell must not change on hit")
 	check_eq(boss.get_hit_knockback_offset(), Vector2.ZERO, "Boss must not receive knockback")
 	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 1 hit should trigger hit shake")
-	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_AMPLITUDE_PX + 0.01,
 		"Boss hit shake amplitude must be capped")
 	var sparks_p1 := boss.get_boss_hit_spark_count()
 	check(sparks_p1 >= BossScript.BOSS_SPARK_MIN_COUNT and sparks_p1 <= BossScript.BOSS_SPARK_MAX_COUNT,
@@ -233,7 +233,7 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	# Repeated hits must cap shake amplitude and not stack unlimitedly
 	for _i in range(5):
 		boss.take_damage(10, attacker)
-	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_MAX_AMPLITUDE_PX + 0.01,
+	check(boss.get_boss_hit_shake_offset().length() <= BossScript.BOSS_HIT_SHAKE_AMPLITUDE_PX + 0.01,
 		"Repeated Boss hits must cap shake amplitude")
 	check_eq(boss.position, initial_pos, "Repeated Boss hits must not move Boss world position")
 
@@ -258,7 +258,10 @@ func test_boss_hit_reaction_all_phases_capped_and_hitstop() -> void:
 	# Phase 2 hit
 	boss.take_damage(500, attacker)
 	check(boss.is_phase_two(), "Boss should enter Phase 2 below 50% HP")
-	boss._process(0.25)
+	check_eq(boss.get_boss_hit_shake_offset(), Vector2.ZERO,
+		"Entering Phase 2 should clear the shake of the hit that caused it")
+	check_eq(boss.get_boss_hit_spark_count(), 0,
+		"Entering Phase 2 should clear stale sparks")
 	var res_p2 := boss.take_damage(25, attacker)
 	check(res_p2.get("ok", false), "Boss Phase 2 hit should succeed")
 	check(boss.get_boss_hit_shake_timer() > 0.0, "Boss Phase 2 hit should trigger hit shake")
