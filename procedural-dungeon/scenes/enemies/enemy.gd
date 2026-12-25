@@ -9,6 +9,7 @@ const HitFlashScript := preload("res://scripts/visuals/hit_flash.gd")
 const HealthBarScript := preload("res://scripts/visuals/enemy_health_bar.gd")
 const CombatVfxScript := preload("res://scripts/visuals/combat_vfx.gd")
 const HitstopControllerScript := preload("res://scripts/hitstop_controller.gd")
+const CursedCryptEnemySpritesScript := preload("res://scripts/visuals/cursed_crypt_enemy_sprites.gd")
 const ANIM_FPS := 6.0
 
 signal health_changed(current_hp: int, max_hp: int)
@@ -20,9 +21,11 @@ signal aggro_entered(enemy: Node)
 signal moved(old_cell: Vector2i, new_cell: Vector2i)
 signal attacked(target: Node, damage: int)
 signal sound_requested(sound_name: StringName)
+signal resurrection_started(enemy: Node)
+signal resurrected(enemy: Node)
 
-enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD }
-enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER, FIRE_IMP, LAVA_ORC }
+enum State { IDLE, AGGRO, TELEGRAPH, CHARGING, STUNNED, SHOOTING, WARNING, DEAD, RESURRECTING }
+enum Archetype { CRAWLER, SPITTER, RUSHER, POISON_SLIME, EXPLODER, CRYPT_GUARD, BONE_ARCHER, FIRE_IMP, LAVA_ORC, GRAVE_WITCH }
 
 const DEFAULT_MAX_HP: int = 30
 const DETECTION_RANGE: int = 5
@@ -45,15 +48,14 @@ const ARCHETYPE_STATS: Dictionary = {
 	Archetype.POISON_SLIME: {"hp": 30, "damage": 0, "attack_speed": 1.0, "move_interval": 0.65},
 	Archetype.EXPLODER: {"hp": 26, "damage": 0, "attack_speed": 1.0, "move_interval": 0.35},
 	Archetype.CRYPT_GUARD: {"hp": 34, "damage": 12, "attack_speed": 0.75, "move_interval": 0.7},
-	Archetype.BONE_ARCHER: {"hp": 20, "damage": 8, "attack_speed": 0.45, "move_interval": 0.65},
+	Archetype.BONE_ARCHER: {"hp": 20, "damage": 8, "attack_speed": 0.55, "move_interval": 0.65},
 	Archetype.FIRE_IMP: {"hp": 22, "damage": 8, "attack_speed": 0.55, "move_interval": 0.55},
 	Archetype.LAVA_ORC: {"hp": 38, "damage": 13, "attack_speed": 0.65, "move_interval": 0.65},
+	Archetype.GRAVE_WITCH: {"hp": 24, "damage": 2, "attack_speed": 0.167, "move_interval": 0.58},
 }
 ## Slow enough to sidestep (Player moves ~8 cells/s), unlike the Player's 15.
 const SPITTER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.5
 const SPITTER_PROJECTILE_RANGE_CELLS: float = 6.0
-const BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.0
-const BONE_ARCHER_PROJECTILE_RANGE_CELLS: float = 4.0
 const FIRE_IMP_ATTACK_RANGE: int = 4
 const FIRE_IMP_PROJECTILE_SPEED_CELLS_PER_SEC: float = 5.5
 const FIRE_IMP_PROJECTILE_RANGE_CELLS: float = 6.0
@@ -66,6 +68,37 @@ const LAVA_ORC_BURN_DURATION: float = 2.0
 const LAVA_ORC_BURN_DAMAGE: int = 2
 const LAVA_ORC_BURN_TICK_INTERVAL: float = 0.5
 const LAVA_ORC_PUDDLE_CONTACT_DAMAGE: int = 4
+const BONE_ARCHER_ATTACK_RANGE: int = 7
+const BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC: float = 6.0
+const BONE_ARCHER_PROJECTILE_RANGE_CELLS: float = 7.0
+const BONE_ARCHER_SINGLE_WINDUP: float = 0.65
+const BONE_ARCHER_SINGLE_COOLDOWN: float = 1.8
+const BONE_ARCHER_FAN_WINDUP: float = 0.9
+const BONE_ARCHER_FAN_INTERVAL: float = 0.15
+const BONE_ARCHER_FAN_COOLDOWN: float = 3.5
+const BONE_ARCHER_FAN_ANGLE_DEG: float = 20.0
+const BONE_ARCHER_FAN_DAMAGE_RATIO: float = 0.55
+const BONE_ARCHER_FAN_CHANCE: int = 30
+const CRYPT_GUARD_NORMAL_WINDUP: float = 0.55
+const CRYPT_GUARD_NORMAL_RECOVERY: float = 0.65
+const CRYPT_GUARD_SLAM_WINDUP: float = 1.1
+const CRYPT_GUARD_SLAM_RECOVERY: float = 1.0
+const CRYPT_GUARD_SLAM_DAMAGE_MULT: float = 1.6
+const CRYPT_GUARD_SLAM_RADIUS_TILES: float = 1.5
+const GRAVE_WITCH_CAST_RANGE: int = 6
+const GRAVE_WITCH_CURSE_RADIUS_TILES: float = 1.5
+const GRAVE_WITCH_CURSE_TELEGRAPH: float = 0.9
+const GRAVE_WITCH_CURSE_DURATION: float = 2.5
+const GRAVE_WITCH_CURSE_SLOW_MULTIPLIER: float = 0.7
+const GRAVE_WITCH_CURSE_TICK_INTERVAL: float = 0.5
+const GRAVE_WITCH_CURSE_COOLDOWN: float = 6.0
+const RESURRECTION_CHANCE: int = 30
+const RESURRECTION_DELAY: float = 1.5
+const RESURRECTION_HP_RATIO: float = 0.5
+const RESURRECTION_RISE_GRACE: float = 0.35
+const RESURRECTION_RNG_SALT: int = 5_412_887
+const RESURRECTION_EVENT_STRIDE: int = 1_000_039
+const ARCHER_ATTACK_RNG_SALT: int = 6_192_341
 const ENEMY_PROJECTILE_GROUP := &"enemy_projectiles"
 const ENEMY_PROJECTILE_COLOR := Color("#ff8a70")
 const VISUAL_BOB_AMPLITUDE: float = 1.5
@@ -167,6 +200,31 @@ var _hit_stun_immunity_timer: float = 0.0
 var _exploded: bool = false
 var _attack_windup_timer: float = 0.0
 var _fire_imp_aim_offset: Vector2i = Vector2i.ZERO
+# --- Floor 2 Cursed Crypt enemy state ---
+var resurrection_seed: int = 0
+var _has_resurrected: bool = false
+var _resurrection_timer: float = 0.0
+var _resurrection_rise_timer: float = 0.0
+var _resurrection_override: int = -1 # -1 = deterministic roll, 0 = force fail, 1 = force succeed
+# Crypt Guard
+var _guard_attack_phase: int = 0 # 0 = idle/chase, 1 = normal windup, 2 = slam windup, 3 = recovery
+var _guard_timer: float = 0.0
+var _guard_slam_cell: Vector2i = Vector2i.ZERO
+var _guard_attack_count: int = 0
+var _guard_force_heavy_next: bool = false
+# Bone Archer
+var _archer_phase: int = 0 # 0 = ready/move, 1 = single windup, 2 = fan windup, 3 = fan firing
+var _archer_timer: float = 0.0
+var _archer_aim_dir: Vector2 = Vector2.DOWN
+var _archer_fan_shots_fired: int = 0
+var _archer_attack_count: int = 0
+var _archer_attack_override: int = -1 # -1 = deterministic 70/30, 0 = force single, 1 = force fan
+# Grave Witch
+var _witch_casting: bool = false
+var _witch_telegraph_timer: float = 0.0
+var _witch_curse_cell: Vector2i = Vector2i.ZERO
+var _witch_active_visual_timer: float = 0.0
+var _witch_active_visual_cell: Vector2i = Vector2i.ZERO
 
 
 func _ready() -> void:
@@ -185,23 +243,75 @@ func _ensure_visual_sprite() -> void:
 	add_child(_visual_sprite)
 
 
+func _get_cursed_crypt_anim_name() -> StringName:
+	var moving := _visual_move_active or _state == State.AGGRO
+	match _archetype:
+		Archetype.CRYPT_GUARD:
+			if _guard_attack_phase == 2:
+				return &"crypt_guard_slam_windup"
+			if _guard_attack_phase == 1:
+				return &"crypt_guard_normal_windup"
+			if _guard_attack_phase == 3:
+				return &"crypt_guard_recovery"
+			return &"crypt_guard_move" if moving else &"crypt_guard_idle"
+		Archetype.BONE_ARCHER:
+			if _archer_phase == 2:
+				return &"bone_archer_fan_windup"
+			if _archer_phase == 1:
+				return &"bone_archer_single_windup"
+			if _archer_phase == 3 or _state == State.SHOOTING:
+				return &"bone_archer_shoot"
+			return &"bone_archer_move" if moving else &"bone_archer_idle"
+		Archetype.GRAVE_WITCH:
+			if _witch_casting:
+				return &"grave_witch_cast"
+			return &"grave_witch_move" if moving else &"grave_witch_idle"
+	return &""
+
+
 func _update_visual_sprite() -> void:
 	if _visual_sprite == null or not is_instance_valid(_visual_sprite):
 		return
+	var mod := Color.WHITE
+	if _state == State.RESURRECTING:
+		var pulse := 0.55 + 0.45 * sin(_anim_time * 12.0)
+		mod = Color(0.55 + 0.3 * pulse, 0.35 + 0.5 * pulse, 0.85, 0.65 + 0.25 * pulse)
+	elif _state == State.WARNING and _exploder_warning_flash_visible:
+		mod = Color(2.0, 1.0, 0.55, 1.0)
+	elif _state == State.TELEGRAPH:
+		mod = Color(1.45, 0.95, 0.8, 1.0)
+	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
+		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
+		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
+
+	var custom_anim := _get_cursed_crypt_anim_name()
+	if custom_anim != &"":
+		var tex: Texture2D = CursedCryptEnemySpritesScript.get_frame(custom_anim, _anim_frame)
+		if tex != null:
+			var custom_scale := 1.45 if _archetype == Archetype.CRYPT_GUARD else (1.25 if _archetype == Archetype.BONE_ARCHER else 1.35)
+			_visual_sprite.texture = tex
+			_visual_sprite.region_enabled = false
+			_visual_sprite.flip_h = _facing_left
+			_visual_sprite.scale = Vector2(custom_scale, custom_scale)
+			_visual_sprite.modulate = mod
+			var draw_size := Vector2(CursedCryptEnemySpritesScript.FRAME_SIZE, CursedCryptEnemySpritesScript.FRAME_SIZE) * custom_scale
+			var base_position := Vector2(
+				0.0,
+				float(DungeonGrid.CELL_SIZE) * 0.45 - draw_size.y * 0.5
+			)
+			var bob_offset := _get_visual_bob_offset()
+			_visual_sprite.position = base_position \
+				+ (_visual_world_position - position) \
+				+ Vector2(0.0, bob_offset)
+			_apply_hit_feedback_to_sprite()
+			return
+
 	_visual_sprite.texture = _sprite_sheet
 	if _sprite_sheet == null:
 		return
 	var frames := _get_archetype_frames()
 	var region: Rect2 = frames[_anim_frame % frames.size()]
 	var scale_factor := 1.6 if region.size.y <= 16.0 else 1.45
-	var mod := Color.WHITE
-	if _state == State.WARNING and _exploder_warning_flash_visible:
-		mod = Color(2.0, 1.0, 0.55, 1.0)
-	elif _state == State.TELEGRAPH:
-		mod = Color(1.7, 0.9, 0.6, 1.0)
-	elif _max_hp > 0 and float(_current_hp) / float(_max_hp) <= LOW_HEALTH_TINT_THRESHOLD:
-		var pulse := 0.78 + 0.22 * sin(_anim_time * 7.0)
-		mod = Color(1.0, 1.0 - 0.52 * pulse, 1.0 - 0.62 * pulse, 1.0)
 	mod *= _get_archetype_tint()
 	if _archetype == Archetype.EXPLODER and _state == State.WARNING:
 		var swelling := 1.0 + 0.16 * (1.0 - _exploder_warning_timer / EXPLODER_WARNING_DURATION)
@@ -264,6 +374,24 @@ func setup(
 	_attack_windup_timer = 0.0
 	_fire_imp_aim_offset = Vector2i.ZERO
 	_room_player_present = false
+	_has_resurrected = false
+	_resurrection_timer = 0.0
+	_resurrection_rise_timer = 0.0
+	_guard_attack_phase = 0
+	_guard_timer = 0.0
+	_guard_slam_cell = Vector2i.ZERO
+	_guard_attack_count = 0
+	_guard_force_heavy_next = false
+	_archer_phase = 0
+	_archer_timer = 0.0
+	_archer_aim_dir = Vector2.DOWN
+	_archer_fan_shots_fired = 0
+	_archer_attack_count = 0
+	_witch_casting = false
+	_witch_telegraph_timer = 0.0
+	_witch_curse_cell = Vector2i.ZERO
+	_witch_active_visual_timer = 0.0
+	_witch_active_visual_cell = Vector2i.ZERO
 	_set_facing(Vector2i.DOWN)
 	_move_cooldown = 0.0
 	_attack_cooldown = 0.0
@@ -349,9 +477,11 @@ func get_attack_range() -> int:
 	if _archetype == Archetype.SPITTER:
 		return SPITTER_ATTACK_RANGE
 	if _archetype == Archetype.BONE_ARCHER:
-		return 4
+		return BONE_ARCHER_ATTACK_RANGE
 	if _archetype == Archetype.FIRE_IMP:
 		return FIRE_IMP_ATTACK_RANGE
+	if _archetype == Archetype.GRAVE_WITCH:
+		return GRAVE_WITCH_CAST_RANGE
 	return ATTACK_RANGE
 
 
@@ -389,7 +519,7 @@ func is_attack_target_in_range(target: Node) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
 	var target_cell: Vector2i = _read_entity_cell(target)
-	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER, Archetype.FIRE_IMP]:
+	if _archetype in [Archetype.SPITTER, Archetype.BONE_ARCHER, Archetype.FIRE_IMP, Archetype.GRAVE_WITCH]:
 		return (
 			maxi(absi(target_cell.x - cell.x), absi(target_cell.y - cell.y)) <= get_attack_range()
 			and _has_line_of_sight(target_cell)
@@ -451,7 +581,74 @@ func is_initialized() -> bool:
 
 
 func is_alive() -> bool:
-	return _initialized and not _is_dead and _state != State.DEAD and _current_hp > 0
+	return _initialized and not _is_dead and _state != State.DEAD and _state != State.RESURRECTING and _current_hp > 0
+
+
+func is_resurrecting() -> bool:
+	return _initialized and _state == State.RESURRECTING
+
+
+func has_resurrected() -> bool:
+	return _has_resurrected
+
+
+func get_resurrection_timer() -> float:
+	return _resurrection_timer
+
+
+func is_resurrection_eligible() -> bool:
+	return _archetype in [Archetype.CRYPT_GUARD, Archetype.BONE_ARCHER, Archetype.GRAVE_WITCH]
+
+
+func set_resurrection_override(force_value: int) -> void:
+	_resurrection_override = force_value
+
+
+func force_crypt_guard_heavy_next(enabled: bool = true) -> void:
+	_guard_force_heavy_next = enabled
+
+
+func set_archer_attack_override(force_value: int) -> void:
+	_archer_attack_override = force_value
+
+
+static func roll_resurrection_for(seed_value: int, event_index: int) -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + RESURRECTION_RNG_SALT + event_index * RESURRECTION_EVENT_STRIDE
+	return rng.randi_range(0, 99) < RESURRECTION_CHANCE
+
+
+func _roll_resurrection() -> bool:
+	if _resurrection_override == 1:
+		return true
+	if _resurrection_override == 0:
+		return false
+	return roll_resurrection_for(resurrection_seed, loot_index)
+
+
+func _cancel_active_attacks() -> void:
+	_guard_attack_phase = 0
+	_guard_timer = 0.0
+	_archer_phase = 0
+	_archer_timer = 0.0
+	_archer_fan_shots_fired = 0
+	_witch_casting = false
+	_witch_telegraph_timer = 0.0
+
+
+func _complete_resurrection() -> void:
+	_has_resurrected = true
+	_is_dead = false
+	_resurrection_timer = 0.0
+	_current_hp = maxi(int(ceil(float(_max_hp) * RESURRECTION_HP_RATIO)), 1)
+	_state = State.AGGRO
+	_resurrection_rise_timer = RESURRECTION_RISE_GRACE
+	_attack_cooldown = maxf(_attack_cooldown, RESURRECTION_RISE_GRACE)
+	health_changed.emit(_current_hp, _max_hp)
+	resurrected.emit(self)
+	sound_requested.emit(&"crypt_resurrect")
+	_update_visual_sprite()
+	queue_redraw()
 
 
 ## The health bar only appears once the enemy has lost HP.
@@ -496,7 +693,15 @@ func _apply_damage(amount: int, source: Node, can_stun: bool) -> Dictionary:
 	health_changed.emit(_current_hp, _max_hp)
 	damaged.emit(amount, source)
 	if _current_hp == 0:
-		_die(source)
+		_cancel_active_attacks()
+		if is_resurrection_eligible() and not _has_resurrected and _roll_resurrection():
+			_is_dead = true
+			_state = State.RESURRECTING
+			_resurrection_timer = RESURRECTION_DELAY
+			resurrection_started.emit(self)
+			_update_visual_sprite()
+		else:
+			_die(source)
 	elif _state == State.IDLE:
 		_enter_aggro()
 	if _current_hp > 0:
@@ -661,7 +866,17 @@ func get_death_visual(source: Node = null) -> Dictionary:
 
 func step_tick(delta: float) -> void:
 	_fixed_tick_managed = true
-	if not _initialized or _is_dead or _player == null:
+	if not _initialized:
+		return
+	if _state == State.RESURRECTING:
+		_anim_time += delta
+		_resurrection_timer = maxf(_resurrection_timer - delta, 0.0)
+		_update_visual_sprite()
+		queue_redraw()
+		if _resurrection_timer <= 0.0:
+			_complete_resurrection()
+		return
+	if _is_dead or _player == null:
 		return
 	_anim_time += delta
 	var next_frame := int(floor(_anim_time * ANIM_FPS)) % 4
@@ -741,8 +956,22 @@ func step_ai(
 	combat_manager_override: Node = null,
 	occupancy_override: Callable = Callable()
 ) -> void:
+	if _state == State.RESURRECTING:
+		_resurrection_timer = maxf(_resurrection_timer - delta, 0.0)
+		queue_redraw()
+		if _resurrection_timer <= 0.0:
+			_complete_resurrection()
+		return
 	if not is_alive():
 		return
+	if _witch_active_visual_timer > 0.0:
+		_witch_active_visual_timer = maxf(_witch_active_visual_timer - delta, 0.0)
+		queue_redraw()
+	if _resurrection_rise_timer > 0.0:
+		_resurrection_rise_timer = maxf(_resurrection_rise_timer - delta, 0.0)
+		queue_redraw()
+		if _resurrection_rise_timer > 0.0:
+			return
 
 	_hit_stun_immunity_timer = maxf(_hit_stun_immunity_timer - delta, 0.0)
 	if _hit_stun_timer > 0.0:
@@ -764,7 +993,7 @@ func step_ai(
 	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
 
 	match _archetype:
-		Archetype.SPITTER, Archetype.BONE_ARCHER:
+		Archetype.SPITTER:
 			_step_spitter(
 				delta,
 				target_player,
@@ -782,6 +1011,15 @@ func step_ai(
 				occupancy_override
 			)
 			return
+		Archetype.BONE_ARCHER:
+			_step_bone_archer(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
+			return
 		Archetype.RUSHER:
 			_step_rusher(delta, target_player, player_cell, combat_manager_override, occupancy_override)
 			return
@@ -789,7 +1027,21 @@ func step_ai(
 			_step_crawler(target_player, player_cell, occupancy_override)
 			return
 		Archetype.CRYPT_GUARD:
-			_step_crawler(target_player, player_cell, occupancy_override)
+			_step_crypt_guard(
+				delta,
+				target_player,
+				player_cell,
+				combat_manager_override,
+				occupancy_override
+			)
+			return
+		Archetype.GRAVE_WITCH:
+			_step_grave_witch(
+				delta,
+				target_player,
+				player_cell,
+				occupancy_override
+			)
 			return
 		Archetype.LAVA_ORC:
 			_step_lava_orc(delta, target_player, player_cell, combat_manager_override, occupancy_override)
@@ -833,6 +1085,7 @@ func step_ai(
 			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
 		)
 		_try_step_toward(player_cell, occ_checker)
+
 
 
 func _step_crawler(
@@ -935,6 +1188,102 @@ func _step_lava_orc(
 		_try_step_toward(player_cell, occ_checker)
 
 
+func _step_crypt_guard(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	var distance: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+	if _state == State.IDLE:
+		if distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	# Active wind-up or recovery phases
+	if _guard_attack_phase == 3: # Recovery
+		_guard_timer = maxf(_guard_timer - delta, 0.0)
+		queue_redraw()
+		if _guard_timer <= 0.0:
+			_guard_attack_phase = 0
+			_state = State.AGGRO
+			queue_redraw()
+		return
+
+	if _guard_attack_phase == 1: # Normal Attack wind-up
+		_guard_timer = maxf(_guard_timer - delta, 0.0)
+		queue_redraw()
+		if _guard_timer <= 0.0:
+			var attack_damage: int = get_attack_damage()
+			var active_combat: Node = (
+				combat_manager_override if combat_manager_override != null else _combat_manager
+			)
+			if player_cell == cell + facing_direction and active_combat != null and active_combat.has_method("resolve_attack"):
+				var res: Dictionary = active_combat.resolve_attack(self, target_player, attack_damage)
+				if res.get("ok", false):
+					attacked.emit(target_player, int(res.get("damage", attack_damage)))
+			CombatVfxScript.spawn(get_parent(), &"crypt_guard_swing", global_position, Vector2(facing_direction))
+			sound_requested.emit(&"crypt_guard_swing")
+			_guard_attack_phase = 3
+			_guard_timer = CRYPT_GUARD_NORMAL_RECOVERY
+			_state = State.AGGRO
+			queue_redraw()
+		return
+
+	if _guard_attack_phase == 2: # Heavy Attack (Ground Slam) wind-up
+		_guard_timer = maxf(_guard_timer - delta, 0.0)
+		queue_redraw()
+		if _guard_timer <= 0.0:
+			var slam_damage: int = maxi(int(round(float(get_attack_damage()) * CRYPT_GUARD_SLAM_DAMAGE_MULT)), 1)
+			var dist_tiles: float = Vector2(player_cell - _guard_slam_cell).length()
+			if dist_tiles <= CRYPT_GUARD_SLAM_RADIUS_TILES:
+				var active_combat: Node = (
+					combat_manager_override if combat_manager_override != null else _combat_manager
+				)
+				if active_combat != null and active_combat.has_method("resolve_attack"):
+					var res: Dictionary = active_combat.resolve_attack(self, target_player, slam_damage)
+					if res.get("ok", false):
+						attacked.emit(target_player, int(res.get("damage", slam_damage)))
+				elif target_player.has_method("take_damage"):
+					var res: Dictionary = target_player.take_damage(slam_damage, self)
+					if res.get("ok", false):
+						attacked.emit(target_player, slam_damage)
+			var slam_world: Vector2 = grid.cell_center(_guard_slam_cell) if grid != null else global_position
+			CombatVfxScript.spawn(get_parent(), &"charge_impact", slam_world, Vector2(facing_direction), 1.2)
+			sound_requested.emit(&"crypt_guard_slam")
+			_guard_attack_phase = 3
+			_guard_timer = CRYPT_GUARD_SLAM_RECOVERY
+			_state = State.AGGRO
+			queue_redraw()
+		return
+
+	# Ready to start an attack if adjacent
+	if distance <= ATTACK_RANGE and _attack_cooldown <= 0.0:
+		_update_facing(player_cell)
+		var use_heavy: bool = _guard_force_heavy_next or (_guard_attack_count % 3 == 2)
+		_guard_force_heavy_next = false
+		_guard_attack_count += 1
+		if use_heavy:
+			_guard_attack_phase = 2
+			_guard_timer = CRYPT_GUARD_SLAM_WINDUP
+			_guard_slam_cell = player_cell
+			_state = State.TELEGRAPH
+		else:
+			_guard_attack_phase = 1
+			_guard_timer = CRYPT_GUARD_NORMAL_WINDUP
+			_state = State.TELEGRAPH
+		queue_redraw()
+		return
+
+	if distance > ATTACK_RANGE and _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		_try_step_toward(player_cell, occ_checker)
+
+
 func _step_fire_imp(
 	delta: float,
 	target_player: Node,
@@ -985,6 +1334,240 @@ func _step_fire_imp(
 	if _move_cooldown <= 0.0:
 		_state = State.AGGRO
 		_try_step_toward(player_cell, occ_checker)
+
+
+func _roll_archer_fan_shot() -> bool:
+	if _archer_attack_override == 1:
+		return true
+	if _archer_attack_override == 0:
+		return false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = resurrection_seed + ARCHER_ATTACK_RNG_SALT + loot_index * 997 + _archer_attack_count * 31
+	return rng.randi_range(0, 99) < BONE_ARCHER_FAN_CHANCE
+
+
+func _step_bone_archer(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	combat_manager_override: Node,
+	occupancy_override: Callable
+) -> void:
+	var dx: int = player_cell.x - cell.x
+	var dy: int = player_cell.y - cell.y
+	var chebyshev_distance: int = maxi(absi(dx), absi(dy))
+
+	if _state == State.IDLE:
+		var manhattan_distance: int = absi(dx) + absi(dy)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	# Single shot wind-up
+	if _archer_phase == 1:
+		_archer_timer = maxf(_archer_timer - delta, 0.0)
+		queue_redraw()
+		if _archer_timer <= 0.0:
+			_fire_bone_archer_arrow(_archer_aim_dir, get_attack_damage(), target_player, combat_manager_override)
+			_archer_phase = 0
+			_attack_cooldown = BONE_ARCHER_SINGLE_COOLDOWN
+			_state = State.SHOOTING
+			queue_redraw()
+		return
+
+	# Fan shot wind-up
+	if _archer_phase == 2:
+		_archer_timer = maxf(_archer_timer - delta, 0.0)
+		queue_redraw()
+		if _archer_timer <= 0.0:
+			_archer_phase = 3
+			_archer_fan_shots_fired = 0
+			_archer_timer = 0.0
+			_state = State.SHOOTING
+			_fire_next_fan_arrow(target_player, combat_manager_override)
+		return
+
+	# Fan shot sequential firing (3 arrows, 0.15s apart)
+	if _archer_phase == 3:
+		_archer_timer = maxf(_archer_timer - delta, 0.0)
+		if _archer_timer <= 0.0:
+			_fire_next_fan_arrow(target_player, combat_manager_override)
+		return
+
+	var in_range_and_los: bool = chebyshev_distance <= get_attack_range() and _has_line_of_sight(player_cell)
+	if in_range_and_los and _attack_cooldown <= 0.0:
+		var raw_aim := Vector2(player_cell - cell)
+		_archer_aim_dir = raw_aim.normalized() if not raw_aim.is_zero_approx() else Vector2(facing_direction)
+		_set_facing(_closest_eight_direction(player_cell))
+		var use_fan: bool = _roll_archer_fan_shot()
+		_archer_attack_count += 1
+		if use_fan:
+			_archer_phase = 2
+			_archer_timer = BONE_ARCHER_FAN_WINDUP
+		else:
+			_archer_phase = 1
+			_archer_timer = BONE_ARCHER_SINGLE_WINDUP
+		_state = State.TELEGRAPH
+		queue_redraw()
+		return
+
+	if _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		if chebyshev_distance <= 2:
+			_state = State.AGGRO
+			_try_step_away_from(player_cell, occ_checker)
+		elif not in_range_and_los:
+			_state = State.AGGRO
+			_try_step_toward(player_cell, occ_checker)
+
+
+func _fire_next_fan_arrow(target_player: Node, combat_manager_override: Node) -> void:
+	var angles_deg: Array[float] = [-BONE_ARCHER_FAN_ANGLE_DEG, 0.0, BONE_ARCHER_FAN_ANGLE_DEG]
+	var fan_damage: int = maxi(int(round(float(get_attack_damage()) * BONE_ARCHER_FAN_DAMAGE_RATIO)), 1)
+	var shot_dir: Vector2 = _archer_aim_dir.rotated(deg_to_rad(angles_deg[_archer_fan_shots_fired]))
+	_fire_bone_archer_arrow(shot_dir, fan_damage, target_player, combat_manager_override)
+	_archer_fan_shots_fired += 1
+	if _archer_fan_shots_fired >= 3:
+		_archer_phase = 0
+		_archer_fan_shots_fired = 0
+		_attack_cooldown = BONE_ARCHER_FAN_COOLDOWN
+		queue_redraw()
+	else:
+		_archer_timer = BONE_ARCHER_FAN_INTERVAL
+
+
+func _fire_bone_archer_arrow(
+	flight_dir: Vector2,
+	dmg: int,
+	target_player: Node,
+	combat_manager_override: Node
+) -> bool:
+	var parent_node: Node = get_parent()
+	if parent_node == null:
+		return false
+	var active_combat: Node = (
+		combat_manager_override if combat_manager_override != null else _combat_manager
+	)
+	var projectile: Projectile = ProjectileScript.new()
+	var setup_result: Dictionary = projectile.setup(
+		self,
+		flight_dir,
+		grid,
+		active_combat,
+		dmg,
+		BONE_ARCHER_PROJECTILE_RANGE_CELLS,
+		Enemy._projectile_target_at.bind(weakref(target_player)),
+		Callable(),
+		Callable(),
+		0,
+		0,
+		Vector2i.ZERO
+	)
+	if not setup_result.get("ok", false):
+		projectile.free()
+		return false
+	projectile.speed = BONE_ARCHER_PROJECTILE_SPEED_CELLS_PER_SEC * DungeonGrid.CELL_SIZE
+	projectile.set_fixed_tick_managed(_fixed_tick_managed)
+	projectile.modulate = Color("#9dd8d2")
+	projectile.hit_target.connect(_on_projectile_hit_target.bind(true))
+	projectile.hit_obstacle.connect(_on_spitter_projectile_hit_obstacle.bind(true))
+	projectile.add_to_group(ENEMY_PROJECTILE_GROUP)
+	parent_node.add_child(projectile)
+	CombatVfxScript.spawn(parent_node, &"bone_arrow", global_position, flight_dir)
+	sound_requested.emit(&"bone_archer_shot")
+	return true
+
+
+func _step_grave_witch(
+	delta: float,
+	target_player: Node,
+	player_cell: Vector2i,
+	occupancy_override: Callable
+) -> void:
+	var dx: int = player_cell.x - cell.x
+	var dy: int = player_cell.y - cell.y
+	var chebyshev_distance: int = maxi(absi(dx), absi(dy))
+
+	if _state == State.IDLE:
+		var manhattan_distance: int = absi(dx) + absi(dy)
+		if manhattan_distance <= get_detection_range():
+			_enter_aggro()
+		else:
+			return
+
+	if _witch_casting:
+		_witch_telegraph_timer = maxf(_witch_telegraph_timer - delta, 0.0)
+		queue_redraw()
+		if _witch_telegraph_timer <= 0.0:
+			_witch_casting = false
+			_witch_active_visual_cell = _witch_curse_cell
+			_witch_active_visual_timer = 0.6
+			_attack_cooldown = GRAVE_WITCH_CURSE_COOLDOWN
+			_state = State.AGGRO
+			var dist_tiles: float = Vector2(player_cell - _witch_curse_cell).length()
+			if dist_tiles <= GRAVE_WITCH_CURSE_RADIUS_TILES and target_player.has_method("apply_curse"):
+				var tick_dmg: int = maxi(int(round(float(_attack_damage) * _damage_multiplier)), 1)
+				target_player.apply_curse(
+					GRAVE_WITCH_CURSE_DURATION,
+					GRAVE_WITCH_CURSE_SLOW_MULTIPLIER,
+					tick_dmg,
+					GRAVE_WITCH_CURSE_TICK_INTERVAL,
+					self
+				)
+			sound_requested.emit(&"grave_witch_cast")
+			queue_redraw()
+		return
+
+	var in_range_and_los: bool = chebyshev_distance <= get_attack_range() and _has_line_of_sight(player_cell)
+	if in_range_and_los and _attack_cooldown <= 0.0:
+		_set_facing(_closest_eight_direction(player_cell))
+		_witch_casting = true
+		_witch_telegraph_timer = GRAVE_WITCH_CURSE_TELEGRAPH
+		_witch_curse_cell = player_cell
+		_state = State.TELEGRAPH
+		queue_redraw()
+		return
+
+	if _move_cooldown <= 0.0:
+		var occ_checker: Callable = (
+			occupancy_override if occupancy_override.is_valid() else _occupancy_checker
+		)
+		if chebyshev_distance <= 2:
+			_try_step_away_from(player_cell, occ_checker)
+		elif not in_range_and_los:
+			_try_step_toward(player_cell, occ_checker)
+
+
+func _try_step_away_from(player_cell: Vector2i, occ_checker: Callable) -> bool:
+	var best_dir := Vector2i.ZERO
+	var best_dist: int = absi(cell.x - player_cell.x) + absi(cell.y - player_cell.y)
+	for dir in CARDINAL_DIRS:
+		var next_cell: Vector2i = cell + dir
+		if not _can_enter_cell(next_cell):
+			continue
+		if next_cell == player_cell:
+			continue
+		if occ_checker.is_valid() and bool(occ_checker.call(next_cell)):
+			continue
+		var d: int = absi(next_cell.x - player_cell.x) + absi(next_cell.y - player_cell.y)
+		if d > best_dist:
+			best_dist = d
+			best_dir = dir
+	if best_dir == Vector2i.ZERO:
+		return false
+	var old_cell := cell
+	cell = cell + best_dir
+	_set_facing(best_dir)
+	var from_visual_world := _get_rendered_movement_world_position()
+	position = grid.cell_center(cell)
+	_start_visual_move(from_visual_world, position, _move_interval)
+	_move_cooldown = _move_interval
+	queue_redraw()
+	moved.emit(old_cell, cell)
+	return true
 
 
 func _step_spitter(
@@ -1631,6 +2214,8 @@ static func get_archetype_frames(archetype: Archetype, moving: bool = false) -> 
 			return Atlas.WOGOL_RUN_FRAMES if moving else Atlas.WOGOL_IDLE_FRAMES
 		Archetype.CRYPT_GUARD:
 			return Atlas.SKELET_RUN_FRAMES if moving else Atlas.SKELET_IDLE_FRAMES
+		Archetype.GRAVE_WITCH:
+			return Atlas.NECROMANCER_FRAMES
 		Archetype.POISON_SLIME:
 			return Atlas.SWAMPY_FRAMES
 		Archetype.EXPLODER:
@@ -1671,8 +2256,75 @@ func _draw_attack_windup_telegraph() -> void:
 	draw_line(dir * 6.0, dir * (12.0 + 8.0 * progress), Color(1.0, 0.85, 0.35, 0.85), 2.0)
 
 
+func _draw_crypt_guard_telegraph() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	if _guard_attack_phase == 1:
+		var progress: float = 1.0 - _guard_timer / CRYPT_GUARD_NORMAL_WINDUP
+		var dir := Vector2(facing_direction)
+		var center := dir * cell_size * 0.65
+		var angle := dir.angle()
+		draw_arc(center, cell_size * 0.45, angle - 0.9, angle + 0.9, 14, Color(1.0, 0.72, 0.35, lerpf(0.35, 0.9, progress)), 2.0)
+	elif _guard_attack_phase == 2:
+		var progress: float = 1.0 - _guard_timer / CRYPT_GUARD_SLAM_WINDUP
+		var offset := Vector2(_guard_slam_cell - cell) * cell_size
+		var radius := CRYPT_GUARD_SLAM_RADIUS_TILES * cell_size
+		var alpha := lerpf(0.3, 0.85, progress)
+		draw_circle(offset, radius * progress, Color(0.85, 0.28, 0.22, alpha * 0.22))
+		draw_arc(offset, radius, 0.0, TAU, 28, Color(1.0, 0.42, 0.28, alpha), 2.5)
+
+
+func _draw_bone_archer_telegraph() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	if _archer_phase == 1:
+		var progress: float = 1.0 - _archer_timer / BONE_ARCHER_SINGLE_WINDUP
+		var end_pos := _archer_aim_dir * cell_size * 2.5
+		draw_line(Vector2.ZERO, end_pos, Color(0.62, 0.85, 0.83, lerpf(0.3, 0.85, progress)), 1.5)
+	elif _archer_phase == 2:
+		var progress: float = 1.0 - _archer_timer / BONE_ARCHER_FAN_WINDUP
+		var alpha := lerpf(0.3, 0.85, progress)
+		for deg in [-BONE_ARCHER_FAN_ANGLE_DEG, 0.0, BONE_ARCHER_FAN_ANGLE_DEG]:
+			var ray_dir := _archer_aim_dir.rotated(deg_to_rad(deg))
+			draw_line(Vector2.ZERO, ray_dir * cell_size * 2.8, Color(0.62, 0.92, 0.88, alpha), 1.8)
+
+
+func _draw_grave_witch_curse() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var radius := GRAVE_WITCH_CURSE_RADIUS_TILES * cell_size
+	if _witch_casting:
+		var progress: float = 1.0 - _witch_telegraph_timer / GRAVE_WITCH_CURSE_TELEGRAPH
+		var offset := Vector2(_witch_curse_cell - cell) * cell_size
+		var alpha := lerpf(0.3, 0.9, progress)
+		draw_circle(offset, radius * progress, Color(0.58, 0.22, 0.82, alpha * 0.22))
+		draw_arc(offset, radius, 0.0, TAU, 28, Color(0.72, 0.35, 0.95, alpha), 2.2)
+		draw_arc(offset, radius * 0.55, 0.0, TAU, 20, Color(0.32, 0.88, 0.52, alpha * 0.8), 1.5)
+	if _witch_active_visual_timer > 0.0:
+		var offset := Vector2(_witch_active_visual_cell - cell) * cell_size
+		var alpha := clampf(_witch_active_visual_timer / 0.6, 0.0, 1.0)
+		draw_circle(offset, radius, Color(0.45, 0.18, 0.72, alpha * 0.28))
+		draw_arc(offset, radius, 0.0, TAU, 28, Color(0.35, 0.95, 0.55, alpha * 0.85), 2.0)
+
+
+func _draw_resurrection_effect() -> void:
+	var cell_size := float(DungeonGrid.CELL_SIZE)
+	var progress: float = 1.0 - clampf(_resurrection_timer / RESURRECTION_DELAY, 0.0, 1.0)
+	var pulse := 0.65 + 0.35 * sin(_anim_time * 14.0)
+	var outer_r := cell_size * lerpf(0.85, 0.38, progress)
+	draw_circle(Vector2.ZERO, cell_size * 0.42, Color(0.52, 0.2, 0.78, 0.22 * pulse))
+	draw_arc(Vector2.ZERO, outer_r, 0.0, TAU, 24, Color(0.72, 0.32, 0.98, 0.85), 2.0)
+	draw_arc(Vector2.ZERO, outer_r * 0.65, 0.0, TAU, 20, Color(0.3, 0.92, 0.55, 0.8 * pulse), 1.6)
+	for i in 6:
+		var angle := TAU * float(i) / 6.0 + progress * 3.0
+		var p := Vector2.from_angle(angle) * outer_r
+		draw_circle(p, 2.2, Color(0.35, 0.95, 0.6, 0.9))
+
+
 func _draw() -> void:
-	if not _initialized or _is_dead:
+	if not _initialized:
+		return
+	if _state == State.RESURRECTING:
+		_draw_resurrection_effect()
+		return
+	if _is_dead:
 		return
 	var shadow_center := _visual_world_position - position + Vector2(
 		0.0,
@@ -1684,10 +2336,18 @@ func _draw() -> void:
 	if _state == State.TELEGRAPH:
 		if _archetype == Archetype.RUSHER:
 			_draw_rusher_telegraph()
+		elif _archetype == Archetype.CRYPT_GUARD:
+			_draw_crypt_guard_telegraph()
+		elif _archetype == Archetype.BONE_ARCHER:
+			_draw_bone_archer_telegraph()
+		elif _archetype == Archetype.GRAVE_WITCH:
+			_draw_grave_witch_curse()
 		else:
 			_draw_attack_windup_telegraph()
 	elif _state == State.WARNING:
 		_draw_explosion_warning()
+	if _archetype == Archetype.GRAVE_WITCH and _witch_active_visual_timer > 0.0 and _state != State.TELEGRAPH:
+		_draw_grave_witch_curse()
 	var hp_y: float
 	var visual_offset := Vector2.ZERO
 	if _visual_sprite != null:

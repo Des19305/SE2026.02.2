@@ -3375,6 +3375,7 @@ func _spawn_room_wave(room_index: int, wave_number: int) -> Dictionary:
 			continue
 		var enemy: Node = res["enemy"]
 		enemy.loot_index = room_index * 12 + (wave_number - 1) * 6 + idx
+		enemy.resurrection_seed = SeedUtilsScript.floor_seed(int(run_manager.get_current_seed()) if run_manager != null and run_manager.has_method("get_current_seed") else 0, current_floor)
 		if boss_adjacent:
 			enemy._damage_multiplier = 1.25
 			enemy._pool_damage_multiplier = 1.25

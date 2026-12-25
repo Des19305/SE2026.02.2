@@ -39,6 +39,7 @@ const ENEMY_DEATH_SOUNDS: Array[String] = [
 	"bone_archer_death",
 	"fire_imp_death",
 	"lava_orc_death",
+	"grave_witch_death",
 ]
 
 var volume: float = DEFAULT_VOLUME

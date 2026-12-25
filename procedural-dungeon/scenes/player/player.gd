@@ -194,6 +194,12 @@ var _burn_tick_elapsed: float = 0.0
 var _burn_damage: int = 2
 var _burn_tick_interval: float = 0.25
 var _burn_source_ref: WeakRef = null
+const CURSE_SLOW_SOURCE_ID: String = "grave_witch_curse"
+var _curse_remaining: float = 0.0
+var _curse_tick_elapsed: float = 0.0
+var _curse_damage: int = 2
+var _curse_tick_interval: float = 0.5
+var _curse_source: Node = null
 var _lava_damage_cooldown: float = 0.0
 var _earthshatter_buff_remaining: float = 0.0
 ## True while [signal damaged] reports burn or lava: a steady drain, not a blow.
@@ -315,6 +321,64 @@ func get_burn_remaining() -> float:
 	return _burn_remaining
 
 
+func apply_curse(
+	duration: float = 2.5,
+	slow_multiplier: float = 0.7,
+	tick_damage: int = 2,
+	tick_interval: float = 0.5,
+	source: Node = null
+) -> void:
+	if not is_alive() or duration <= 0.0:
+		return
+	var was_cursed := _curse_remaining > 0.0
+	_curse_remaining = duration
+	_curse_damage = maxi(tick_damage, 0)
+	_curse_tick_interval = maxf(tick_interval, 0.05)
+	_curse_source = source
+	if not was_cursed:
+		_curse_tick_elapsed = 0.0
+	set_movement_speed_multiplier(CURSE_SLOW_SOURCE_ID, clampf(slow_multiplier, 0.05, 1.0))
+	queue_redraw()
+
+
+func clear_curse() -> void:
+	var was_cursed := _curse_remaining > 0.0 or _movement_slow_sources.has(CURSE_SLOW_SOURCE_ID)
+	_curse_remaining = 0.0
+	_curse_tick_elapsed = 0.0
+	_curse_source = null
+	if _movement_slow_sources.has(CURSE_SLOW_SOURCE_ID):
+		clear_movement_slow(CURSE_SLOW_SOURCE_ID)
+	if was_cursed:
+		queue_redraw()
+
+
+func is_cursed() -> bool:
+	return _curse_remaining > 0.0
+
+
+func get_curse_remaining() -> float:
+	return _curse_remaining
+
+
+func _step_curse(delta: float) -> void:
+	if _curse_remaining <= 0.0:
+		return
+	if not is_alive():
+		clear_curse()
+		return
+	_curse_remaining = maxf(_curse_remaining - delta, 0.0)
+	if _curse_damage > 0:
+		_curse_tick_elapsed += delta
+		while _curse_tick_elapsed + 0.0001 >= _curse_tick_interval and is_alive():
+			_curse_tick_elapsed = maxf(_curse_tick_elapsed - _curse_tick_interval, 0.0)
+			var active_source: Node = _curse_source if is_instance_valid(_curse_source) else null
+			_apply_burn_tick_damage(_curse_damage, active_source)
+	if _curse_remaining <= 0.0001:
+		clear_curse()
+	else:
+		queue_redraw()
+
+
 func _step_burn(delta: float) -> void:
 	if _burn_remaining <= 0.0:
 		return
@@ -360,6 +424,7 @@ func _apply_burn_tick_damage(amount: int, source: Node) -> void:
 		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		clear_burn()
+		clear_curse()
 		died.emit(safe_source)
 
 
@@ -385,6 +450,7 @@ func apply_lava_damage(amount: int, interval: float = 0.5, source: Node = null) 
 		_suppress_dash_hit_visuals = false
 		modulate.a = 1.0
 		clear_burn()
+		clear_curse()
 		died.emit(source)
 	return true
 
@@ -2109,6 +2175,7 @@ func reset_hp(defer_signals: bool = false) -> Dictionary:
 	end_combat()
 	_movement_slow_sources.clear()
 	clear_burn()
+	clear_curse()
 	_lava_damage_cooldown = 0.0
 	_earthshatter_buff_remaining = 0.0
 	var previous_current_hp := _current_hp
@@ -2240,6 +2307,7 @@ func setup(new_grid: DungeonGrid) -> Dictionary:
 		return {"ok": false, "error": "start cell is not walkable"}
 	_movement_slow_sources.clear()
 	clear_burn()
+	clear_curse()
 	_lava_damage_cooldown = 0.0
 	_earthshatter_buff_remaining = 0.0
 	_cooldown = 0.0
@@ -2815,6 +2883,7 @@ func _process(delta: float) -> void:
 		if _lava_damage_cooldown > 0.0:
 			_lava_damage_cooldown = maxf(_lava_damage_cooldown - delta, 0.0)
 		_step_burn(delta)
+		_step_curse(delta)
 		if _invulnerability_timer > 0.0:
 			_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 			if _invulnerability_timer <= 0.0 and not is_dashing():
@@ -3207,6 +3276,7 @@ func step_tick(
 	if _earthshatter_buff_remaining > 0.0:
 		_earthshatter_buff_remaining = maxf(_earthshatter_buff_remaining - delta, 0.0)
 	_step_burn(delta)
+	_step_curse(delta)
 	if _invulnerability_timer > 0.0:
 		_invulnerability_timer = maxf(_invulnerability_timer - delta, 0.0)
 		if _invulnerability_timer <= 0.0 and not was_dashing:
@@ -3482,6 +3552,10 @@ func _draw_lock_on_reticle() -> void:
 		draw_line(corner, corner + Vector2(0.0, s.y * arm), reticle_color, LOCK_RETICLE_LINE_WIDTH, true)
 
 
+func get_status_visual_local_origin() -> Vector2:
+	return (_visual_world_position - position) + Vector2(0.0, _get_visual_bob_offset())
+
+
 func _draw() -> void:
 	CombatVfxScript.draw_shadow(
 		self,
@@ -3515,20 +3589,32 @@ func _draw() -> void:
 			var offset := trail_origin - trail_dir * (8.0 + i * 5.0)
 			draw_line(offset, offset - trail_dir * 7.0, Color(0.35, 0.85, 1.0, 0.8 - i * 0.2), 2.0)
 		draw_arc(trail_origin + Vector2(0, 5), 12.0, 0.0, TAU, 24, Color(0.35, 0.85, 1.0, 0.7), 1.5, true)
-	if _get_slow_multiplier() < 1.0:
-		var phase := _anim_time * 2.8
-		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
-		draw_arc(Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+	var status_origin := get_status_visual_local_origin()
+	if is_cursed():
+		var phase := _anim_time * 3.2
+		var curse_purple := Color(0.72, 0.36, 0.96, 0.88)
+		var curse_green := Color(0.32, 0.92, 0.52, 0.86)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.4, 0.0, TAU, 24, curse_purple, 1.8, true)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 9.5 + cos(phase) * 1.0, 0.0, TAU, 20, Color(curse_green, 0.72), 1.3, true)
 		for i in 4:
 			var angle := phase + TAU * float(i) / 4.0
-			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
+			var wisp := status_origin + Vector2(cos(angle) * 12.0, -9.0 + sin(angle * 1.3) * 7.0)
+			var wisp_col := curse_green if i % 2 == 0 else curse_purple
+			draw_circle(wisp, 1.8 + 0.4 * sin(phase + float(i)), Color(wisp_col, 0.85))
+	elif _get_slow_multiplier() < 1.0:
+		var phase := _anim_time * 2.8
+		var toxin_color := Color(0.68, 0.95, 0.28, 0.88)
+		draw_arc(status_origin + Vector2(0.0, -5.0), 13.0 + sin(phase) * 1.5, 0.0, TAU, 24, toxin_color, 1.8, true)
+		for i in 4:
+			var angle := phase + TAU * float(i) / 4.0
+			var wisp := status_origin + Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
 			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
 	if is_burning() and (_burn_fx_node == null or not is_instance_valid(_burn_fx_node)):
 		var burn_phase := _anim_time * 7.5
-		draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+		draw_arc(status_origin + Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
 		for i in 3:
 			var a := burn_phase + TAU * float(i) / 3.0
-			draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
+			draw_circle(status_origin + Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 	if _dash_cooldown_ticks_remaining > 0:
 		# Fills up while the dash recharges and disappears once it is ready.
 		var bar := Rect2(_visual_world_position - position + Vector2(-10.0, DungeonGrid.CELL_SIZE * 0.5), Vector2(20.0, 3.0))
