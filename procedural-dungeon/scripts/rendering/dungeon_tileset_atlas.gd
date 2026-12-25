@@ -165,6 +165,34 @@ const CHORT_RUN_FRAMES: Array[Rect2] = [
 	Rect2(480, 273, 16, 23),
 ]
 
+# BIG_ZOMBIE -> Big Zombie (32x36)
+const BIG_ZOMBIE_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(16, 332, 32, 36),
+	Rect2(48, 332, 32, 36),
+	Rect2(80, 332, 32, 36),
+	Rect2(112, 332, 32, 36),
+]
+const BIG_ZOMBIE_RUN_FRAMES: Array[Rect2] = [
+	Rect2(144, 332, 32, 36),
+	Rect2(176, 332, 32, 36),
+	Rect2(208, 332, 32, 36),
+	Rect2(240, 332, 32, 36),
+]
+
+# TINY_ZOMBIE -> Tiny Zombie (16x16)
+const TINY_ZOMBIE_IDLE_FRAMES: Array[Rect2] = [
+	Rect2(368, 16, 16, 16),
+	Rect2(384, 16, 16, 16),
+	Rect2(400, 16, 16, 16),
+	Rect2(416, 16, 16, 16),
+]
+const TINY_ZOMBIE_RUN_FRAMES: Array[Rect2] = [
+	Rect2(432, 16, 16, 16),
+	Rect2(448, 16, 16, 16),
+	Rect2(464, 16, 16, 16),
+	Rect2(480, 16, 16, 16),
+]
+
 # FIRE_IMP -> Imp (16x16)
 const IMP_IDLE_FRAMES: Array[Rect2] = [
 	Rect2(368, 64, 16, 16),

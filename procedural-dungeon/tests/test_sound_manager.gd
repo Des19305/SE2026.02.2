@@ -127,6 +127,8 @@ func test_each_enemy_archetype_has_a_distinct_death_sound() -> void:
 		"bone_archer_death",
 		"fire_imp_death",
 		"lava_orc_death",
+		"big_zombie_death",
+		"tiny_zombie_death",
 	]
 	for archetype in EnemyScript.Archetype.values():
 		var enemy := EnemyScript.new()

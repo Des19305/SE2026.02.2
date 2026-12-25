@@ -34,11 +34,13 @@ Tất cả nằm trong một bảng: `procedural-dungeon/scripts/progression/flo
 		EnemyScript.Archetype.CRYPT_GUARD,
 		EnemyScript.Archetype.BONE_ARCHER,
 		EnemyScript.Archetype.POISON_SLIME,
+		EnemyScript.Archetype.BIG_ZOMBIE,
+		EnemyScript.Archetype.TINY_ZOMBIE,
 	],
 },
 ```
 
-Quái ở tầng 2 tự được cộng 30% máu và 15% sát thương, nên chỉ số gốc phải tính cả phần này.
+Xác sống khổng lồ chậm, nhiều máu và báo trước đòn dậm diện rộng; xác sống nhỏ chạy nhanh và cắn yếu. Quái ở tầng 2 tự được cộng 30% máu và 15% sát thương, nên chỉ số gốc phải tính cả phần này.
 
 ## Thêm boss cho tầng 2
 
