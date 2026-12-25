@@ -209,6 +209,7 @@ var _stepping_tick: bool = false
 var _visual_sprite: Sprite2D = null
 var _weapon_sprite: Sprite2D = null
 var _bow_fx_node: Node2D = null
+var _burn_fx_node: Node2D = null
 var _visual_world_position: Vector2 = Vector2.ZERO
 var _visual_move_from: Vector2 = Vector2.ZERO
 var _visual_move_to: Vector2 = Vector2.ZERO
@@ -290,6 +291,7 @@ func apply_burn(duration: float = 3.0, tick_damage: int = 2, tick_interval: floa
 	_burn_source_ref = weakref(source) if is_instance_valid(source) else null
 	if not was_burning:
 		_burn_tick_elapsed = 0.0
+	_queue_burn_fx_redraw()
 	queue_redraw()
 
 
@@ -301,6 +303,7 @@ func clear_burn(only_source: Node = null) -> void:
 	_burn_remaining = 0.0
 	_burn_tick_elapsed = 0.0
 	_burn_source_ref = null
+	_queue_burn_fx_redraw()
 	queue_redraw()
 
 
@@ -336,6 +339,7 @@ func _step_burn(delta: float) -> void:
 	if _burn_remaining <= 0.0:
 		clear_burn()
 	else:
+		_queue_burn_fx_redraw()
 		queue_redraw()
 
 
@@ -996,6 +1000,10 @@ func _ensure_visual_sprite() -> void:
 	_bow_fx_node.name = "BowFireFx"
 	_bow_fx_node.draw.connect(_draw_bow_fire_fx)
 	_weapon_sprite.add_child(_bow_fx_node)
+	_burn_fx_node = Node2D.new()
+	_burn_fx_node.name = "BurnFx"
+	_burn_fx_node.draw.connect(_draw_burn_fx)
+	_visual_sprite.add_child(_burn_fx_node)
 
 
 ## Returns the continuous normalized aim vector used for weapon rotation and
@@ -1061,6 +1069,23 @@ func _reset_bow_fire_feedback() -> void:
 func _queue_bow_fx_redraw() -> void:
 	if _bow_fx_node != null and is_instance_valid(_bow_fx_node):
 		_bow_fx_node.queue_redraw()
+
+
+func _queue_burn_fx_redraw() -> void:
+	if _burn_fx_node != null and is_instance_valid(_burn_fx_node):
+		_burn_fx_node.queue_redraw()
+
+
+func _draw_burn_fx() -> void:
+	if _burn_fx_node == null or not is_instance_valid(_burn_fx_node):
+		return
+	if not is_burning():
+		return
+	var burn_phase := _anim_time * 7.5
+	_burn_fx_node.draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+	for i in 3:
+		var a := burn_phase + TAU * float(i) / 3.0
+		_burn_fx_node.draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 
 
 func _draw_bow_fire_fx() -> void:
@@ -1225,6 +1250,8 @@ func _update_visual_sprite() -> void:
 	_visual_sprite.scale = pose_scale
 	_visual_sprite.rotation = pose_rot
 	_visual_sprite.self_modulate = pose_tint
+	if _burn_fx_node != null and is_instance_valid(_burn_fx_node):
+		_burn_fx_node.position = -base_position
 	_update_weapon_sprite(pose, pose_rot)
 
 
@@ -2865,8 +2892,10 @@ func advance_visual_frame(delta: float, movement_delta: float, swing_delta: floa
 	if _dash_cooldown_ticks_remaining > 0 or _dash_bar_visible:
 		_dash_bar_visible = _dash_cooldown_ticks_remaining > 0
 		queue_redraw()
-	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0 or is_burning():
+	if _get_slow_multiplier() < 1.0 or speed_boost_ticks_remaining > 0:
 		queue_redraw()
+	if is_burning():
+		_queue_burn_fx_redraw()
 	_update_lock_on_reticle_visual(delta)
 
 
@@ -3453,10 +3482,6 @@ func _draw_lock_on_reticle() -> void:
 		draw_line(corner, corner + Vector2(0.0, s.y * arm), reticle_color, LOCK_RETICLE_LINE_WIDTH, true)
 
 
-func get_burn_visual_origin() -> Vector2:
-	return (_visual_world_position - position) + Vector2(0.0, _get_visual_bob_offset()) + _get_swing_lunge_offset()
-
-
 func _draw() -> void:
 	CombatVfxScript.draw_shadow(
 		self,
@@ -3498,13 +3523,12 @@ func _draw() -> void:
 			var angle := phase + TAU * float(i) / 4.0
 			var wisp := Vector2(cos(angle) * 12.0, -10.0 + sin(angle * 1.3) * 8.0)
 			draw_circle(wisp, 1.8 + 0.5 * sin(phase + float(i)), Color(toxin_color, 0.8))
-	if is_burning():
-		var burn_origin := get_burn_visual_origin()
+	if is_burning() and (_burn_fx_node == null or not is_instance_valid(_burn_fx_node)):
 		var burn_phase := _anim_time * 7.5
-		draw_arc(burn_origin + Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
+		draw_arc(Vector2(0.0, -4.0), 11.5 + sin(burn_phase) * 1.4, 0.0, TAU, 20, Color(1.0, 0.42, 0.08, 0.85), 1.8, true)
 		for i in 3:
 			var a := burn_phase + TAU * float(i) / 3.0
-			draw_circle(burn_origin + Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
+			draw_circle(Vector2(cos(a) * 9.0, -6.0 + sin(a) * 5.0), 2.0, Color(1.0, 0.82, 0.25, 0.9))
 	if _dash_cooldown_ticks_remaining > 0:
 		# Fills up while the dash recharges and disappears once it is ready.
 		var bar := Rect2(_visual_world_position - position + Vector2(-10.0, DungeonGrid.CELL_SIZE * 0.5), Vector2(20.0, 3.0))

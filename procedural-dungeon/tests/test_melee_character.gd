@@ -493,14 +493,18 @@ func test_burn_visual_origin_tracks_smooth_visual_position() -> void:
 	var origin := await _arena()
 	main.player.apply_burn(3.0, 2, 0.5)
 	check(main.player.is_burning(), "player is burning")
+	check(main.player._burn_fx_node != null and is_instance_valid(main.player._burn_fx_node),
+		"burn fx node exists on warrior")
+	check_eq(main.player._burn_fx_node.get_parent(), main.player._visual_sprite,
+		"burn fx node is attached to visual sprite")
 	# Simulate mid-step interpolation between old cell and new cell.
 	var old_world := main.dungeon_grid.cell_center(origin)
 	var new_world := main.dungeon_grid.cell_center(origin + Vector2i.RIGHT)
 	main.player.position = new_world
 	main.player._visual_world_position = old_world.lerp(new_world, 0.25)
-	var expected_offset := main.player._visual_world_position - main.player.position
-	check(expected_offset.x < -10.0, "mid-step visual offset lags behind logical cell")
-	var burn_origin := main.player.get_burn_visual_origin()
-	check(is_equal_approx(burn_origin.x, expected_offset.x), "burn visual follows smooth X interpolation")
-	check(is_equal_approx(burn_origin.y, expected_offset.y + main.player._get_visual_bob_offset()),
-		"burn visual follows smooth Y/bob interpolation")
+	main.player._update_visual_sprite()
+	var expected_world: Vector2 = main.player._visual_sprite.global_position - main.player.get_sprite_base_offset()
+	check(main.player._burn_fx_node.global_position.is_equal_approx(expected_world),
+		"burn fx node tracks smooth visual sprite position")
+	check(not main.player._burn_fx_node.global_position.is_equal_approx(main.player.global_position),
+		"burn fx node does not snap to logical position mid-step")
