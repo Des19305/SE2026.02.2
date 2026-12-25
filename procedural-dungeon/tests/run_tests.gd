@@ -33,6 +33,14 @@ func _has_property(object: Object, property_name: String) -> bool:
         return false
 
 
+## Suites keep the objects they test, and those objects keep the suite's signal
+## lambdas. Clearing the suite's variables breaks that cycle so both are freed.
+func _release_suite_references(suite: Object) -> void:
+        for property in suite.get_property_list():
+                if property["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE and typeof(suite.get(property["name"])) == TYPE_OBJECT:
+                        suite.set(property["name"], null)
+
+
 func _init() -> void:
         call_deferred("_run_tests")
 
@@ -88,6 +96,8 @@ func _run_tests() -> void:
                         if suite.has_method("after_each"):
                                 await suite.call("after_each")
 
+                        _release_suite_references(suite)
+
                         var problems: Array[String] = []
 
                         # RefCounted tests report failure through a non-empty String.
@@ -129,6 +139,9 @@ func _run_tests() -> void:
                                         print("    - %s" % problem)
 
         OS.remove_logger(collector)
+
+        # Let the audio server drop sounds still playing from the last tests.
+        await create_timer(0.3).timeout
 
         print("\n%d tests, %d passed, %d failed" % [
                 total,
