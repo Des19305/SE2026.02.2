@@ -36,6 +36,7 @@ var _story_box: VBoxContainer
 var _story: Label
 var _story_hint: Label
 var _story_open := false
+var _story_finished_callback: Callable = Callable()
 
 
 func _init() -> void:
@@ -87,7 +88,7 @@ func _add_title(box: VBoxContainer, font_size: int, color: Color) -> Label:
 ## Clicks and keys must not reach a screen that is on its way out.
 func _input(event: InputEvent) -> void:
 	if _covering:
-		if (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed() and not event.is_echo():
+		if _story_open and (event is InputEventKey or event is InputEventMouseButton) and event.is_pressed() and not event.is_echo():
 			_story_open = false
 		get_viewport().set_input_as_handled()
 
@@ -150,19 +151,32 @@ func set_titles(title: String, subtitle: String = "") -> void:
 
 
 ## The opening story, read on the black screen before the titles.
-func set_story(text: String, hint: String) -> void:
+## [param on_finished] is invoked only after the story is actually displayed and
+## completes (either skipped by input or after [constant STORY_HOLD]).
+func set_story(text: String, hint: String, on_finished: Callable = Callable()) -> void:
 	_story.text = text
 	_story_hint.text = hint
+	_story_finished_callback = on_finished
+
+
+func _complete_story_callback() -> void:
+	var callback := _story_finished_callback
+	_story_finished_callback = Callable()
+	if callback.is_valid():
+		callback.call()
 
 
 func _tell_story() -> void:
 	_story_open = true
 	_start_tween().tween_property(_story_box, "modulate:a", 1.0, 0.5)
 	var left := STORY_HOLD
-	while _story_open and left > 0.0:
+	while _covering and _story_open and left > 0.0:
 		await get_tree().process_frame
 		left -= get_process_delta_time()
 	_story_open = false
+	if not _covering:
+		return
+	_complete_story_callback()
 	_start_tween().tween_property(_story_box, "modulate:a", 0.0, 0.25)
 	await _tween.finished
 
@@ -241,9 +255,16 @@ func _kill_tween() -> void:
 func cancel_fade() -> void:
 	_kill_tween()
 	_covering = false
+	_story_open = false
+	_story_finished_callback = Callable()
 	if _veil != null:
 		_veil.color = Color(0.0, 0.0, 0.0, 0.0)
 		_titles.modulate.a = 0.0
+		_story_box.modulate.a = 0.0
+	if _story != null:
+		_story.text = ""
+	if _story_hint != null:
+		_story_hint.text = ""
 	visible = false
 
 

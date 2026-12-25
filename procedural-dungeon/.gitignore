@@ -1,5 +1,10 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+export_credentials.cfg
+
 # Local export output (CI builds into build/ and attaches zips to GitHub Releases)
 build/
+*.exe
+*.pck
+*.wasm

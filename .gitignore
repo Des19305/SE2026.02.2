@@ -1,2 +1,24 @@
+# Godot 4+ caches and local editor state
 .godot/
 procedural-dungeon/Godot/
+export_credentials.cfg
+
+# Build / export artifacts
+dist/
+ProceduralDungeon-*.zip
+
+# Logs, crash dumps, and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*.dmp
+.DS_Store
+Thumbs.db
+
+# Local user/save data (never commit player or playtest saves)
+story.cfg
+settings.cfg
+last_run.json
+active_checkpoint.json
+active_checkpoint.json.bak
